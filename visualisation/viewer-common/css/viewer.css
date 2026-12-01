@@ -133,6 +133,14 @@ select, input[type=number] { background: #0d1318; color: var(--text); border: 1p
 .controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
 .time { margin-left: auto; font: 11px var(--mono); color: var(--dim); }
 
+/* boat mode (giro3d/js/boat.js): keys and read-out above the playback bar */
+.boat-hud { position: absolute; left: 50%; bottom: 96px; transform: translateX(-50%); width: min(760px, calc(100% - 24px));
+  background: var(--panel); border: 1px solid var(--border); padding: 5px 12px; z-index: 10; pointer-events: none;
+  font: 11px/1.6 var(--mono); color: var(--dim); text-align: center; }
+.boat-hud b { color: var(--accent); margin-right: 6px; }
+.boat-hud .boat-read { color: var(--text); }
+.boat-hud .aground { color: var(--warn); }
+
 /* tooltip, log, fatal */
 #tooltip { position: absolute; pointer-events: none; z-index: 20; background: rgba(13,19,24,.96);
   border: 1px solid var(--border); padding: 6px 10px; font: 11px/1.6 var(--mono); max-width: 280px; }

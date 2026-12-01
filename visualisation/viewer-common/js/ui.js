@@ -183,6 +183,8 @@ export const UI_HTML = `
 
     <section class="buttons">
       <button id="home" class="btn">Home view</button>
+      <button id="boat-btn" class="btn" type="button" aria-pressed="false" hidden
+              title="Boat mode: a boat on the water of the frame shown, drifting with the flow (W/S throttle, A/D steer, Esc to leave)">Boat</button>
       <span id="engine-label" class="engine"></span>
     </section>
     </div>

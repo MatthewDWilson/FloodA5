@@ -813,6 +813,38 @@ or a run that has finished, opens at the first frame. The pointer's latitude and
 longitude show at the bottom-right edge of the map, and the top bar gives the
 viewer's FloodA5 version (0.9.1).
 
+**Boat mode** (Giro3D only, since 0.9.4; a test of what three.js makes
+possible). *Boat* (beside *Home view*; shown only by engines that offer it)
+puts a small boat on the water of the frame shown — at the wet cell with at
+least 0.5 m of water nearest the centre of the view — and a camera behind
+and above it at ground level:
+
+| Key / mouse | |
+|---|---|
+| W, ↑ / S, ↓ | throttle ahead / astern (top speed through still water 3 m/s) |
+| A, ← / D, → | steer to port / starboard |
+| drag | look around the boat (double-click: behind it again) |
+| wheel | camera distance (4–400 m) |
+| Esc (or *Boat* again) | leave: the camera and the globe controls as they were |
+| space | play / pause, as always (the arrows steer while the boat is out) |
+
+The boat floats at the height the water surface is drawn (the water level,
+or with *depth × exaggeration* the exaggerated surface; with *Smooth
+surface* the smooth one; while playing smoothly, the blend of two frames), pitched and rolled with the plane through the
+water under its bow, stern and sides, and drifts with the cell's velocity
+(`vel_u`, `vel_v`: the run must have them; blended like the depths) plus its own thrust — over two
+seconds it takes up the current's speed. It stays on cells that are wet
+(depth ≥ *Wet if depth ≥*) with the water drawn above the cell's bed (in a
+sub-grid channel the level can be below the cell's mean bed, the water hidden
+under the bed surface); at the edge of the water it stops, or slides along
+the bank, and the read-out says *aground*. Left dry by falling water it waits
+for the water, or can be poled into a wet neighbour. It works while the run
+plays (the flow changes with the frames) and when paused. The boat only
+reads the flow: nothing it does changes the run. The model is Kenney's
+*Watercraft Kit* speedboat (CC0, `visualisation/giro3d/models/`).
+Not yet: water hidden inside the hull, wakes, particles in the flow; the
+camera can end up behind trees and buildings of the 3D tiles.
+
 **Basemaps and the Cesium ion token.** Both viewers: *Google
 Photorealistic 3D*, *OpenStreetMap (flat)*, *None*. Terrain: *Cesium World
 Terrain + OSM* (CesiumJS; needs the token) or *Terrarium terrain + OSM*
