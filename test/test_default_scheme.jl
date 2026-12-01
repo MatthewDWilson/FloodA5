@@ -9,6 +9,9 @@
 #       options by default, the 0.2.x options with --scheme v0.2, the
 #       pre-2026-10 options with --scheme legacy, and explicit flags
 #       overriding the scheme
+#   D3  run_flood_model called from Julia defaults as the CLI does (0.9.8):
+#       standard flow and Courant 0.7 (SGS's 0.5 is SGS_DEFAULT_COURANT, as
+#       in the CLI); an explicit courant is kept
 #
 #   FLOODA5_NO_VIS=1 julia --project=. test/test_default_scheme.jl
 
@@ -104,6 +107,24 @@ end
     # Explicit damping options are honoured
     exp, _ = _cli_log("--momentum-damping", "0.1", "--eta-filter", "0")
     @test occursin("momentum_damping = 0.1 (wave)", exp) && !occursin("eta_filter", exp)
+end
+
+@testset "D3 — run_flood_model defaults as the CLI (0.9.8)" begin
+    dir = mktempdir()
+    out = joinpath(dir, "d3.h5")
+    run_flood_model(; mesh_source = (:generate_cartesian, AOI, 25.0, nothing, nothing),
+                    injection_specs = [(0.0007, 0.0007, 1.0)], sim_duration = 20.0, dt_max = 2.0,
+                    output_path = out, output_interval = 10.0)
+    o = FO.run_info(out)["options"]
+    @test o["flow_model"] == "standard"          # was :sgs before 0.9.8
+    @test o["courant"] == 0.7
+    @test o["scheme"] == "recommended"
+    # an explicit Courant number is kept
+    out2 = joinpath(dir, "d3b.h5")
+    run_flood_model(; mesh_source = (:generate_cartesian, AOI, 25.0, nothing, nothing),
+                    injection_specs = [(0.0007, 0.0007, 1.0)], sim_duration = 20.0, dt_max = 2.0,
+                    courant = 0.6, output_path = out2, output_interval = 10.0)
+    @test FO.run_info(out2)["options"]["courant"] == 0.6
 end
 
 println("\nDefault-scheme tests complete.")

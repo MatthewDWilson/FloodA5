@@ -545,8 +545,7 @@ end
 **Sign convention:** `flux > 0` (and `flux_Q > 0`) is flow from `cell_j` to
 `cell_i`. The face kernels form dWSE_n = WSE_i − WSE_j, so WSE_i > WSE_j gives
 q < 0, a negative face volume `edge_vol[e]`, and the gather subtracts it from
-cell i. (The `EdgeList` docstring in `FloodModel.jl` states the opposite;
-the code is as described here.)
+cell i.
 
 **Orientation is not geometric.** `cell_i < cell_j` follows the cell order,
 which on A5 (and in Morton order on any mesh) is not aligned with any

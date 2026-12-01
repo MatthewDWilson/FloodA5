@@ -402,9 +402,9 @@ Returns volumetric flux Q (m³/s). Sign convention matches `_bates_flux`:
 Q < 0 when WSE_i > WSE_j (flow i→j). Returns 0.0 if h_flow ≤ HFLOW_THRESHOLD.
 
 This function is selected by `step_standard!`/`step_sgs!` Phase A when
-`state.gradient_correction == true`; see `_bates_flux` for the legacy
-(uncorrected) path used when `false` (current default — see
-FloodA5_NonOrthogonal_Correction_Plan.md §10.6.2 for the rationale).
+`state.gradient_correction == true` (on for standard flow under `--scheme
+recommended`; docs/HYDRAULICS.md §7); see `_bates_flux` for the uncorrected
+two-point path used when `false` (SGS, and `--scheme legacy`).
 """
 @inline function _bates_flux_corrected(q_prev :: Float64,
                                         h_flow :: Float64,
@@ -871,8 +871,10 @@ percentile depth of *any* wet cell, which is neither conservative (the deepest
 with ℓ_i = `state.cell_length[i]` = 4A_i/P_i (the hydraulic diameter: equal to
 dx on a square cell, so the Courant number keeps its LISFLOOD-FP meaning;
 the review's 2A/P is half of this and would halve dt at the same courant).
-The SGS terrain-range depth cap still applies, so overfull channel cells do
-not set dt. Falls back to √A if `cell_length` is empty (hand-built FlowState).
+For SGS the depth is the hydraulic depth V / A_wet (`_sgs_cfl_depth`, never
+more than h; 0.7.0), and the faces' flow areas give a second rate
+(`_sgs_face_rate`), so a cell holding a sliver of a channel limits dt by
+its faces. Falls back to √A if `cell_length` is empty (hand-built FlowState).
 
 Note: this function reads FlowState fields and is therefore not a pure scalar
 kernel.  It lives in flow2d.jl because it is tightly coupled to the physics
@@ -887,9 +889,9 @@ function _cfl_dt(state::FlowState, method::FlowMethod; courant::Float64=0.7)::Fl
     end
 
     # Collect wet-cell depths for the CFL calculation.
-    # For SGS, water_depth now holds the true hypsometric depth (uncapped) for display.
-    # We apply the terrain-range cap here so that overfull channel cells do not force
-    # the whole domain to tiny dt — the cap is (z_max - z_min) per cell.
+    # For SGS, water_depth holds the depth above the lowest ground (for display);
+    # the time step uses the hydraulic depth V / A_wet instead (`_sgs_cfl_depth`;
+    # before 0.7.0 a cap at the cell's relief z_max - z_min).
     # The 99th-percentile is used instead of the absolute maximum for the same reason.
     # WP0 fix (2026-10): was `method == SGSFlow`, which compares an instance
     # (e.g. SGSFlow(0.03)) with the type and is therefore always false — the

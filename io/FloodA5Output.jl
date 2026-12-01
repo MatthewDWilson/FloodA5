@@ -303,7 +303,7 @@ Write the statistics over the run that the model gathers while it runs
 (`/statistics`, since 0.8.13): one Float32 dataset per statistic
 (`max_water_depth`, `time_max_water_depth`, …; n_cells, file order) and
 attributes saying how they were gathered (`cadence`, `interval_s`,
-`flood_depth`, `n_states`, `t_first`, `t_last`). The model rewrites
+`flood_depth`, `n_states`, `t_last`). The model rewrites
 them with every output frame, so a run that stops early keeps the
 statistics of its frames. The datasets are contiguous and overwritten in
 place (a rewritten compressed dataset would leave its old space unused).

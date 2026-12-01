@@ -42,3 +42,6 @@ visualisation/viewer-common/*.png
 
 # Access keys (io/FloodA5Keys.jl; template keys.example.json): never commit
 keys.json
+
+# determinism check output (test/check_determinism.jl)
+det_t*.txt

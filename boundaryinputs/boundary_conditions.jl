@@ -18,11 +18,13 @@
 #
 # BCType hierarchy
 # ----------------
-#   Closed       — no flux (legacy implicit, enabled by --closed-boundaries)
-#   ZeroGradient — ghost WSE = boundary cell WSE; transmissive/non-reflective
-#   Critical     — Q = A × √(g × h³); free outfall (future, stub ready)
-#   FixedWSE     — fixed water surface (tide); requires time series (future)
-#   FixedQ       — prescribed outflow discharge (future)
+#   Closed       — no flux (--closed-boundaries, or per segment from --bc-file)
+#   ZeroGradient — open outflow (the default): with --open-boundary normal a
+#                  free outflow at normal depth; see docs/HYDRAULICS.md §11.2
+#   Critical     — critical-depth outflow: ghost WSE = sill + (2/3)(WSE − sill)
+#   FixedWSE     — fixed water surface (tide); not implemented (skipped with
+#                  a warning)
+#   FixedQ       — prescribed outflow discharge; not implemented (likewise)
 #
 # Unsupported .bci boundary types
 # --------------------------------
@@ -53,17 +55,20 @@
 
 Boundary condition type for domain-edge (ghost) edges.
 
-  Closed       — no flux through this boundary edge.
-                 Legacy implicit behaviour; enabled by --closed-boundaries.
-  ZeroGradient — ghost cell WSE = boundary cell WSE.
-                 Transmissive / non-reflective outflow.
-                 New default.
-  Critical     — critical-depth outflow: Q = A × √(g h³).
-                 Planned; enum value reserved.
+  Closed       — no flux through this boundary edge (--closed-boundaries, or
+                 per segment from --bc-file).
+  ZeroGradient — open outflow, the default. With --open-boundary normal
+                 (the default since 0.3.0) a free outflow at normal depth: the
+                 ghost continues the bed slope from the inward neighbour at the
+                 boundary cell's depth; with legacy, it extrapolates the water-
+                 surface slope from a neighbour (`_ghost_wse`; docs/HYDRAULICS.md
+                 §11.2).
+  Critical     — critical-depth outflow: the ghost WSE is
+                 sill + (2/3)(WSE − sill) (`_ghost_wse`).
   FixedWSE     — prescribed water surface elevation (tide / downstream stage).
-                 Planned (tide session); requires a time series input.
-  FixedQ       — prescribed outflow discharge.
-                 Planned.
+                 Not implemented: skipped with a warning.
+  FixedQ       — prescribed outflow discharge. Not implemented: skipped with
+                 a warning.
 """
 # ---------------------------------------------------------------------------
 # BCType and GhostEdge are defined in FloodModel.jl (before FlowState) so
@@ -630,7 +635,7 @@ function _extract_geojson_coords(geom)::Vector{Vector{Vector{Float64}}}
     elseif gtype == "MultiPolygon"
         return [[[Float64(pt[1]), Float64(pt[2])] for pt in poly[1]] for poly in coords]
     else
-        @warn "BC file: unsupported geometry type '$gtype'. Only LineString and Polygon are supported."
+        @warn "BC file: unsupported geometry type '$gtype'. Supported: LineString, Polygon, MultiLineString, MultiPolygon."
         return Vector{Vector{Vector{Float64}}}()
     end
 end

@@ -135,7 +135,7 @@ const _CARL_CHECKS = [
           detail = m -> _carl_list(m, "storage_m3", ("a5_sgs",))),
     # The 10 mm/h rain is a test forcing: early in the event (inflow 100–230 m³/s)
     # the river alone wets little more than its channels, so most of the 6 h
-    # flooded area is rain-on-grid (A5: 3.06 km² with rain, 1.25 without).
+    # flooded area is rain-on-grid (A5: 3.02 km² with rain, 1.19 without).
     Check("most of the 6 h flooded area (> 0.1 m) is rain-on-grid: without rain it is < 60% of the area with rain",
           m -> all(m["$(g)_li_norain"]["wet_area_0p1_km2"] < 0.6 * m["$(g)_li"]["wet_area_0p1_km2"] for g in ("a5", "cart"));
           detail = m -> join(("$g: $(_carl_fmt(m["$(g)_li"]["wet_area_0p1_km2"])) km² with rain, " *
@@ -358,9 +358,9 @@ end
 # cell-mean cell with that volume spread over it. A 5 m Cartesian grid
 # resolves the banks: local-inertial and SWE on it are what the 22 m models
 # (standard, SWE and SGS) should each be judged against (plan of 2026-11,
-# §9.3). GPU runs: 582 012 cells for 55.5 h is hours for local-inertial and
-# about a day for SWE; they are not part of `carlisle_peak`, which must stay
-# runnable on a CPU in under an hour. The mesh is the benchmark suite's
+# §9.3). GPU runs: 582 012 cells for 55.5 h took 1 h 10 min (local-inertial)
+# and 3 h 51 min (SWE) on an RTX 4000 SFF Ada; they are not part of
+# `carlisle_peak`, which runs on a CPU. The mesh is the benchmark suite's
 # (`julia --project=. benchmarks/run.jl`, test/case_runs/perf/).
 "The 22 m runs of `carlisle_peak` compared with the 5 m runs (`_carl_fine_metrics`)."
 const _CARL_FINE_VS = ("a5_swe", "a5_li", "a5_sgs", "a5_sgs_nocrit", "cart_swe", "cart_li")
@@ -433,8 +433,8 @@ let
         5 m runs on their own cells (run `carlisle_peak` first); it holds the
         agreed SGS bar. The 5 m mesh takes its elevations from the raster's
         pixels, so the DEM registration fix of 0.8.0 does not change it.
-        Needs a CUDA GPU and the 5 m mesh of the benchmark suite; hours
-        (local-inertial) to about a day (SWE).""",
+        Needs a CUDA GPU and the 5 m mesh of the benchmark suite; about
+        1 h (local-inertial) and 4 h (SWE) on a workstation GPU.""",
         prep = Prep[],
         jobs = [Job("cart5_li", vcat(["--meshload", cart5, "--flow-model", "standard"], _CARL_PEAK_RUN, gpu("float64"));
                     threads = 2, mesh = "cartesian5", solver = "li"),

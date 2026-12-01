@@ -3,7 +3,7 @@
 # WP4 stage 2 (2026-10): frozen copies of step_standard! and step_sgs! as they
 # were at the end of WP4 stage 1 (main @ b2482c1), kept as the reference that
 # the restructured step functions (and, later, the GPU kernels) must match bit
-# for bit — see test/test_wp4_equivalence.jl. Do not optimise these; change
+# for bit — see test/test_wp4_stage2.jl. Do not optimise these; change
 # them only together with a deliberate, documented change of the physics.
 
 function step_standard_reference!(state::FlowState, dt::Float64; velocity::Bool = true)
