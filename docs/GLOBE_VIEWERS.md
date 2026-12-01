@@ -43,7 +43,7 @@ per second (frames 10 → 34–54 over 20 s, each rendered), status "running".
 | Terrain | Cesium World Terrain (ion token), quantized mesh | Terrarium (AWS open data, no key) — in England from EA LiDAR, so in the DEM's datum (offset ≈ 0 at Carlisle) |
 | Basemap heights for the offset | `sampleHeightMostDetailed` loads the detail it needs | Rays onto the loaded tiles: the viewer looks down over the domain and waits for the tiles first |
 | Custom drawing | `CustomShader` on a glTF model built in the browser | Plain three.js mesh + `ShaderMaterial`: simpler, full three.js available |
-| Boat mode (0.9.5, the three.js test) | Not offered (the engine declares no `boat` capability: no button) | A glTF boat on the drawn water, drifting with the flow, chase camera at ground level (`giro3d/js/boat.js`; physics shared: `viewer-common/js/boat-physics.js`) |
+| Boat mode (0.9.4, the three.js test) | Not offered (the engine declares no `boat` capability: no button) | A glTF boat on the drawn water, drifting with the flow, chase camera at ground level (`giro3d/js/boat.js`; physics shared: `viewer-common/js/boat-physics.js`) |
 | Licence / governance | Apache-2.0; Cesium (Bentley); ion services commercial | MIT; Oslandia, OSGeo incubation; three.js ecosystem |
 | Maturity of the globe | Long-standing | Globe mode since 2024; two major versions in 2026 (3.0 beta) |
 

@@ -33,7 +33,7 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
-## [0.9.5] — 2026-12-02
+## [0.9.4] — 2026-12-02
 
 Globe viewer: boat mode on Giro3D (branch `wpv-boat`; PATCH: viewer only,
 results unchanged; `projectinstructions/FloodA5_GlobeViewer_Plan_Stage2_2026-11.md`

@@ -205,7 +205,7 @@ json_(port, path) = JSON3.read(String(get_(port, path).body))
             end
             r = get_(port, "/viz/viewer-common/js/app.js")
             @test r.status == 200 && occursin("javascript", HTTP.header(r, "Content-Type"))
-            # boat mode (0.9.5): the model, the texture it references, the boat's modules
+            # boat mode (0.9.4): the model, the texture it references, the boat's modules
             r = get_(port, "/viz/giro3d/models/boat-speed-a.glb")
             @test r.status == 200 && HTTP.header(r, "Content-Type") == "model/gltf-binary"
             @test get_(port, "/viz/giro3d/models/Textures/colormap.png").status == 200

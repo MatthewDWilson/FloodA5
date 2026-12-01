@@ -1,4 +1,4 @@
-// boat.js — boat mode for the Giro3D engine (0.9.5; the three.js test of the
+// boat.js — boat mode for the Giro3D engine (0.9.4; the three.js test of the
 // globe-viewer plan, item F1–F2): a boat on the water of the frame shown and
 // a chase camera at ground level on the globe (EPSG:4978).
 //

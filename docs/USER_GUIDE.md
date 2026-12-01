@@ -813,7 +813,7 @@ or a run that has finished, opens at the first frame. The pointer's latitude and
 longitude show at the bottom-right edge of the map, and the top bar gives the
 viewer's FloodA5 version (0.9.1).
 
-**Boat mode** (Giro3D only, since 0.9.5; a test of what three.js makes
+**Boat mode** (Giro3D only, since 0.9.4; a test of what three.js makes
 possible). *Boat* (beside *Home view*; shown only by engines that offer it)
 puts a small boat on the water of the frame shown — at the wet cell with at
 least 0.5 m of water nearest the centre of the view — and a camera behind

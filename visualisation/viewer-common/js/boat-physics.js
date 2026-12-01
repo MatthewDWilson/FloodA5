@@ -1,4 +1,4 @@
-// boat-physics.js — boat mode's engine-independent part (0.9.5): the water
+// boat-physics.js — boat mode's engine-independent part (0.9.4): the water
 // surface under a hull, the plane fitted to it, and the boat's drift with the
 // flow. Pure functions of the frame shown; no three.js, no DOM. The rendering
 // and the controls are the engine's (giro3d/js/boat.js).

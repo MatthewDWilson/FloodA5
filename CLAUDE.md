@@ -12,7 +12,7 @@ A5 pentagonal DGGS (plus a Cartesian backend). The core is a flat script,
 Physics plan of record: `projectinstructions/FloodA5_Review_and_ForwardPlan_2026-10.md`
 (work packages WP0–WP7). Branch per work package (CI runs on `main`, `wp*` and
 `maint-*` pushes); every merged PR bumps the version and is tagged
-(`VERSIONING.md`). Status (2026-12-02): 0.9.5 — the default engine is
+(`VERSIONING.md`). Status (2026-12-02): 0.9.4 — the default engine is
 `--flow-model standard` (SGS opt-in; `swe` a full option). Before: WP0–WP5, the SWE engine, the
 Δt-consistent 0.3.0 scheme, CPU/GPU backends, the channel series, output
 format 2 (0.4.0). The **consolidation** phase
@@ -97,7 +97,7 @@ momentum (convective terms / form losses).
 0.9.3: viewer smooth playback (frames blended on the GPU, two texture slots;
 pacer in `viewer-common/js/interp.js`) and smooth-surface shading from
 per-vertex slopes (`geometry.js` `surfaceGradients`; *Shading* box).
-0.9.5: boat mode, Giro3D only (the three.js test, plan F1–F2): engines declare
+0.9.4: boat mode, Giro3D only (the three.js test, plan F1–F2): engines declare
 `capabilities`; physics pure in `viewer-common/js/boat-physics.js` (reads the
 drawn surface, blend included; never changes the flow), three.js and camera in
 `giro3d/js/boat.js`, the CC0 Kenney model in `giro3d/models/`.

@@ -43,7 +43,7 @@ export class Giro3DEngine {
     this.layers = [];
     this.basemap = null;
     this.webgl2 = null;
-    this.capabilities = { boat: true };        // boat mode (0.9.5, ./boat.js): Giro3D only
+    this.capabilities = { boat: true };        // boat mode (0.9.4, ./boat.js): Giro3D only
     this.boat = null;
   }
 

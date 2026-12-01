@@ -1899,7 +1899,7 @@ export function startViewer(engine) {
   }
 
   // -------------------------------------------------------------------------
-  // Boat mode (0.9.5): an engine capability (Giro3D). The engine drives a boat
+  // Boat mode (0.9.4): an engine capability (Giro3D). The engine drives a boat
   // on the frame shown through this read-only view; it never changes the data.
   // -------------------------------------------------------------------------
 
