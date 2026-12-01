@@ -203,3 +203,11 @@ without `_orient_collinear!`-style signs.
 - Every behaviour change needs a test in `test/` that CI runs (`ci/run_tests.sh`).
 - Report numbers with the run command that produced them; compare at matched
   simulation times.
+- Public docs (README, `docs/*.md`) describe the current version only; FloodA5
+  is presented as a multi-mesh model (A5 is one family). When a formulation,
+  default or layout is superseded, move its full description to
+  `docs/LEGACY.md` under an ID with its document's letter (H HYDRAULICS,
+  M METHODS, G MESHES, Q A5_QUIRKS, U USER_GUIDE, A ARCHITECTURE, T TEST_CASES,
+  D DATA_FORMATS, V GLOBE_VIEWERS, R README; e.g. §H15.4), keep one line with
+  its versions and `LEGACY.md §…` in the document, and keep cited section
+  numbers stable (code cites e.g. HYDRAULICS §15.12, TEST_CASES §2c).

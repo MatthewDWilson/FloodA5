@@ -1,5 +1,5 @@
 # cases/registry/point_spread.jl — flat-bed point source in a closed square
-# (docs/TEST_CASES.md §1, §5b). The spreading pattern should be circular; its
+# (docs/TEST_CASES.md §1). The spreading pattern should be circular; its
 # departures measure the mesh's directional bias (A4: four-fold, Cartesian
 # diagonal vs cardinal; A6: six-fold; R: cardinal/diagonal front radius).
 
@@ -25,7 +25,7 @@ _pt_worst(m, key) = join(("$j $(round(d[key]; sigdigits = 3))" for (j, d) in sor
 register!(Case(
     name = "point_spread_smoke", tier = :smoke,
     title = "Flat point source, Cartesian 50 m, 20 min (CI)",
-    doc = "docs/TEST_CASES.md §5b",
+    doc = "docs/TEST_CASES.md §1",
     description = """
     The smallest end-to-end case: a 900-cell Cartesian grid on the square AOI,
     2 m³/s injected at the centre for 20 minutes with closed boundaries. Runs
@@ -64,7 +64,7 @@ let jobs = Job[]
     register!(Case(
         name = "point_spread", tier = :standard,
         title = "Flat point source on A5 and Cartesian meshes (directional bias)",
-        doc = "docs/TEST_CASES.md §1, §5b",
+        doc = "docs/TEST_CASES.md §1",
         description = """
         10 m³/s injected at the centre of the closed, flat 1.5 km square for one
         hour, standard flow with the default scheme, on A5 (res 16, 18) and

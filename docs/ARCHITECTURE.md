@@ -1,40 +1,196 @@
 # FloodA5 — Architecture
 
-This document is for developers who want to understand how FloodA5 is structured,
-where to find things, and how to extend the model. For the physics see
-[METHODS.md](METHODS.md); for running the model see [USER_GUIDE.md](USER_GUIDE.md).
+This document is for developers who want to understand how FloodA5 is
+structured, where to find things, and how to extend it. It describes the code
+as of version 0.9.3. For the equations see [METHODS.md](METHODS.md) and
+[HYDRAULICS.md](HYDRAULICS.md); for running the model see
+[USER_GUIDE.md](USER_GUIDE.md); for the mesh contract see
+[MESHES.md](MESHES.md); for file layouts see [DATA_FORMATS.md](DATA_FORMATS.md).
+Earlier designs are summarised in the History table at the end, with the full
+text in `LEGACY.md` §A.
 
 ---
 
 ## 1. Overview
 
-FloodA5 is a Julia application with a Python subprocess for grid operations. The
-split is deliberate: Julia provides multithreaded performance for the simulation
-loop; Python provides access to the `pya5` A5 DGGS library, which has no Julia
-binding.
+FloodA5 is a Julia application. `FloodModel.jl` is a flat script, not a
+package: it `include`s the mesh layer (`mesh/`), the solvers
+(`surfacewater/`), the sources and boundary conditions (`boundaryinputs/`),
+the output format (`io/`) and the visualisers (`visualisation/`), and is run
+directly (`julia --project=. FloodModel.jl …`) or included by tests and scripts
+with `ENV["FLOODMODEL_INCLUDE_ONLY"] = "1"` (definitions only, no `main()`).
+The analysis module, the test-case registry, the static plots and the web
+replay are separate modules that read output files and never include
+`FloodModel.jl`.
 
-```
-FloodModel.jl          Entry point, CLI, simulation loop, FlowState
-mesh/A5Grid.jl         Julia module: mesh struct, DEM sampling, SGS tables
-mesh/CartesianGrid.jl  Cartesian (4-connected) mesh backend — pure Julia,
-                       no Python bridge (see mesh/CartesianGrid.jl
-                       and HYDRAULICS.md §14)
-mesh/DiamondFlux.jl    Diamond face-flux reconstruction (opt-in; see HYDRAULICS.md §7.2)
-mesh/a5_bridge.py      Python subprocess: pya5 calls (0.x and 1.x), GeoParquet I/O
-mesh/migrate_mesh_ids.py   pya5 0.x → 1.x cell-ID migration (A5_QUIRKS.md §11)
-mesh/mesh_families.py  Generic polygon meshes: hex, rotated Cartesian, Voronoi, import
-mesh/dggs_families.py  DGGS meshes: H3, IGEO7, ISEA3H, HEALPix, rHEALPix (docs/MESHES.md)
-mesh/DGGSGrid.jl       --meshgen-dggs: runs dggs_families.py and loads the mesh (plain include)
-surfacewater/flow2d.jl Pure physics kernels (Bates, Manning R-A, CFL)
-surfacewater/kernels.jl  Per-edge time-step kernels (StdOpts/SGSOpts type parameters)
-surfacewater/reference_steps.jl  Frozen reference step functions (bit-equality tests)
-boundaryinputs/        Source types, BC types, hydrograph I/O
-visualisation/         CesiumJS and GLMakie backends, post-processing tools
-```
+Python is used for mesh generation only (and for A5 cell queries): A5 meshes
+come from pya5, the DGGS families from h3 and DGGAL, the planar families from
+shapely/geopandas. FloodA5 always uses PyCall's Python (Julia's Conda.jl
+Python). `mesh/A5Grid.jl` imports pya5 when it loads, so pya5 must be
+importable for any run, whatever the mesh family.
 
-All Julia modules are included (not imported) by `FloodModel.jl` using `include()`.
-There are no registered Julia packages — the entire application lives in the
-repository and is run directly with `julia FloodModel.jl`.
+### 1.1 Repository map
+
+| Path | What it holds |
+|---|---|
+| `FloodModel.jl` | Entry point: CLI (`main`, `print_help`), `run_flood_model`, `initialise_flow_model`, `run_simulation!`, the step functions `step_standard!` / `step_sgs!`, and the core types (`FlowState`, `EdgeList`, `GhostEdge`, `BCType`, sources, `FlowMethod`) |
+| `mesh/A5Grid.jl` | Module `A5Grid`: the mesh types (`A5Mesh`/`A5Cell`, aliases `PolyMesh`/`PolyCell`), GeoParquet load/save, DEM sampling, SGS table building and lookups, polygon geometry (`_edge_geometry`, areas, shared sides), A5 cell queries through PyCall |
+| `mesh/CartesianGrid.jl` | Cartesian grids (lon/lat grid over an AOI's bounding box, or aligned cell-for-cell with a raster), pure Julia |
+| `mesh/DGGSGrid.jl` | `--meshgen-dggs`: runs `mesh/dggs_families.py` and loads its mesh |
+| `mesh/DiamondFlux.jl` | The diamond face-normal gradient (`DiamondFluxTable`, vertex records) |
+| `mesh/a5_bridge.py` | A5 mesh generation with pya5 (0.x and 1.x), run as a subprocess |
+| `mesh/dggs_families.py` | H3, IGEO7, ISEA3H, HEALPix, rHEALPix meshes |
+| `mesh/mesh_families.py` | Planar meshes: hexagons, rotated Cartesian, Voronoi (jittered, centroidal), imported polygons |
+| `mesh/migrate_mesh_ids.py` | A5 meshes from pya5 0.x IDs to 1.x IDs (`julia setup.jl --migrate-meshes`) |
+| `surfacewater/` | Physics and kernels: see §2 |
+| `boundaryinputs/` | Sources (`sources.jl`), boundary conditions (`boundary_conditions.jl`), hydrograph readers (`timeseries_io.jl`) |
+| `io/FloodA5Output.jl` | Module `FloodA5Output` (`FO`): HDF5 output format 2, writer and reader, run record, `--rerun` |
+| `io/FloodA5Keys.jl` | Access keys (Cesium ion, Google tiles) from the environment or `keys.json` |
+| `io/variables.toml` | Descriptions of the output and viewer variables (one source for the viewers, plots, notebooks) |
+| `analysis/` | Module `FloodA5Analysis` (`FA`): loading runs, metrics, hazard and run statistics |
+| `cases/` | Module `FloodA5Cases` (`FC`): the test-case registry and runner (`cases/run.jl`) |
+| `visualisation/` | GLMakie viewer (live and replay), the web globe viewers' server and pages (CesiumJS, Giro3D), static plots (`FloodA5Plots`, `FP`) |
+| `benchmarks/` | Performance suite (`benchmarks/run.jl`, results per machine) |
+| `notebooks/` | Jupyter notebooks over the cases (committed without outputs) |
+| `test/`, `ci/` | Unit and regression tests, diagnostics; the CI test list and environment (§7) |
+| `setup.jl` | Environment setup (Python, packages), mesh migration |
+
+### 1.2 The mesh layer: one contract, many generators
+
+The solvers see a mesh only through the contract in MESHES.md §1: a
+GeoParquet file, one row per cell, with the cell polygon (corner vertices),
+centre, ID and the IDs of the cells that share a side. Every family is loaded
+into the same in-memory type (`A5Mesh`, alias `PolyMesh`; §3), and everything
+downstream of mesh acquisition — DEM sampling, SGS tables, the edge list,
+ghost edges, all solvers and backends — is family-independent. The name
+`A5Mesh` is historical.
+
+| Family | Generator | Language | Command line | ID scheme (`A5Mesh.id_scheme`) |
+|---|---|---|---|---|
+| A5 | `A5Grid.mesh_for_aoi` → `mesh/a5_bridge.py` (subprocess) | Julia + Python | `--meshgen AOI --meshres N`, or `--meshgen-dggs AOI --dggs a5` | `a5-v1` (pya5 1.x), `a5-v0` (0.x) |
+| Cartesian | `generate_cartesian_mesh`, `generate_cartesian_mesh_raster` | Julia | `--meshgen-cartesian AOI --dx M`, or `--meshgen-cartesian raster.tif` | `cartesian` |
+| H3, IGEO7, ISEA3H, HEALPix, rHEALPix | `dggs_generate` → `mesh/dggs_families.py` (subprocess) | Julia + Python | `--meshgen-dggs AOI --dggs FAMILY (--meshres N \| --dx M)` | the family name |
+| hexagons, rotated Cartesian, Voronoi, imported polygons | `mesh/mesh_families.py` | Python | run separately, then `--meshload` | `polygon` |
+| any of the above, saved | `A5Grid.load_mesh_geoparquet` | Julia | `--meshload mesh.parquet` | as stored |
+
+The per-family geometry (valence, orthogonality, equal-area) is in MESHES.md
+§2–§4; A5's own quirks (dual sublattice, ID padding, pya5 versions) in
+A5_QUIRKS.md. Rules that follow from the contract and bite in code: valence
+varies within a mesh (boundary cells, Voronoi), so size arrays by
+`state.max_neighbours` and find boundary cells from unshared polygon sides,
+never from a neighbour count; the edge orientation `cell_i < cell_j` follows
+cell index order and is not geometric (§3, `EdgeList`).
+
+### 1.3 How a run flows
+
+`main()` (FloodModel.jl) handles `--help`, `--version`, `--replay` and
+`--rerun` first, then pops every flag (`_pop_flag`, `_pop_bool`), resolves the
+command-line defaults (`--flow-model standard`; Courant 0.7, or 0.5 for
+`sgs`), builds a `mesh_source` tuple (`:generate`, `:generate_cartesian`,
+`:generate_dggs` or `:load`) and calls `run_flood_model(; …)`, which runs:
+
+1. **Options.** `scheme_options(scheme, flow_method)` fills every numerical
+   option the caller left unset (`--scheme recommended` by default;
+   HYDRAULICS.md §15.11); `scheme_boundary_limiter` the open-boundary limiter.
+   `_check_precision` refuses an impossible `--precision` before any work.
+   With `--vis cesium|giro3d` the viewer's server starts now.
+2. **Mesh.** Generated (`mesh_for_aoi`, `generate_cartesian_mesh[_raster]`,
+   `dggs_generate`) or loaded (`load_mesh_geoparquet`, which refuses an A5
+   mesh whose ID scheme differs from the installed pya5's).
+3. **DEM.** `check_dem_coverage`, then `sample_dem_mean!` (default: the mean
+   of 256 Halton points per cell) or `sample_dem_centroid!`; elevations are
+   sampled at pixel centres (0.8.0). The mesh is re-saved to `--meshout`.
+4. **SGS tables** (`--flow-model sgs` only, if the mesh has none):
+   `build_sgs_tables!` (hypsometric curve per cell, one face table per face,
+   connectivity, `--sgs-sampling bilinear|pixels`), re-saved. `--mesh-only`
+   stops here.
+5. **Cell order.** `spatial_cell_order` + `permute_mesh` put the cells in
+   Morton order (`--cell-order spatial`, the default), except under legacy
+   Q-centring with θ < 1, which depends on the file's order (§6). Output is
+   written back in the file's order (`SimOutput.perm`).
+6. **Flow state.** `initialise_flow_model(mesh, method; …)` builds the
+   `FlowState` (§3): elevation, Manning's n (uniform or a raster), cell areas
+   from the polygons, adjacency (the mesh's `neighbours`, or shared vertices),
+   `adj_matrix` and `max_neighbours`, the SGS tables (layout 4 required), the
+   `EdgeList` (`_build_edge_list`, `_orient_collinear!`), a connectivity
+   check, ghost edges (`_build_ghost_edges`), WLSQ gradient and cell-vector
+   weights, the CFL length ℓ = 4A/P, the diamond table (if the face gradient
+   is diamond or diamond-wetdry) and, for `swe`, `SWEWork`.
+7. **Sources and boundaries.** Point sources are resolved to their nearest
+   cells (`InjectionPoint`, `RainPoint`, `InflowPoint`; `.bci` `QVAR`/`QFIX`
+   entries), then boundary types are applied: `.bci` `FREE` entries,
+   `--bc-file` (`load_bc_file`), `--closed-boundaries`. The GLMakie window
+   opens here (`--vis makie`).
+8. **Output.** `SimOutput`, the run record (options after the scheme
+   defaults, argv, provenance, input files from `_run_inputs`) and
+   `FO.create_output` (through `_write_mesh_metadata!`), so a run can be
+   reproduced with `--rerun` (DATA_FORMATS.md §2).
+9. **Time loop.** Run-level switches are set (`LIMITER_STATS`,
+   `BOUNDARY_POSITIVITY`, `SGS_CONVEYANCE`, `SGS_PATH`, `SGS_CRITICAL`; §3),
+   the compute backend is chosen (§6a) and `run_simulation!` runs (through
+   `Base.invokelatest`, so a GPU run sees CUDA.jl's methods).
+10. **End.** `FO.write_summary!` (mass balance, timings), the viewer is told
+    the run is complete, the timing summary is printed.
+
+**One step of `run_simulation!`:**
+
+1. Δt = min(CFL limit, `--dt-max`, time left); at least 0.1 s for the
+   local-inertial models. The CFL limit is `_cfl_dt` (host) or `_device_cfl`.
+2. With `--source-order pre` (standard flow's default): rainfall and every
+   source's `apply_source!` add volume.
+3. Depth sync (standard flow: h = V/A; SGS keeps its depth in step).
+4. The step: `step_standard!`, `step_sgs!`, `step_swe!`, or `_device_step!`
+   on a device.
+5. With `--source-order post` (SGS's default since 0.9.0):
+   `_apply_sources_post!` adds the sources after the flux update and re-syncs
+   the depth of the cells they touch. Not available for SWE.
+6. Velocities are computed only when something reads them (an output frame,
+   the viewer, the statistics); statistics (`--stats-interval`), viewer frames
+   and HDF5 frames (`_write_frame!`) follow; every 50 steps a mass-balance
+   log line.
+
+**Inside a step.** The local-inertial steps are sequences of passes; each is
+a kernel over faces or cells (§6, §6a):
+
+| Phase | `step_standard!` | `step_sgs!` |
+|---|---|---|
+| 0 | WSE per cell; WSE gradients (with gradient correction); diamond vertex values; active-edge set; start-of-step momentum snapshot | WSE, wetted centroid and wetted fraction per cell from the tables (`_sgs_wse_k!`); active-edge set |
+| A | Face fluxes `_face_flux_std!` (`kernels.jl`): Bates (2010) local-inertial flux with the face gradient, friction, Froude cap and limiters; writes `edges.flux[e]` and the face's volume `edge_vol[e]` | Face fluxes `_face_flux_sgs!`: the same equation in discharge form on the face tables (flow area, 2-D conveyance), with the flow-path geometry and critical-flow limit; writes `edges.flux_Q[e]` |
+| B | Positivity: one scale factor per donor cell (`_positivity_scale_gather!`) | same |
+| B+C | Per-cell gather of the face volumes and volume update (`_gather_apply!`) | same, depth from the tables |
+| D | Open-boundary outflow (`_apply_ghost_fluxes_standard!`) | `_apply_ghost_fluxes_sgs!` |
+| D2 | η filter (`--eta-filter`; `eta_filter.jl`) | — |
+| E | Velocity (`_compute_velocity!`), only when requested | same |
+| F | Cell discharge vectors (`_reconstruct_qvec!`) for vector friction, cell/blend momentum or consistent Q-centring | for vector friction or consistent Q-centring |
+| G | Momentum damping (`--momentum-damping`; off by default) | — |
+
+`step_swe!` (`swe_reference.jl`) sub-steps under its own CFL limit: per stage,
+primitives, limited gradients (MUSCL), HLLC face fluxes with hydrostatic
+reconstruction, boundary faces, update; order 2 is SSP-RK2. Its conserved
+state is `state.volume` and the cell discharge `state.qvec_u`/`qvec_v`.
+
+### 1.4 Include order
+
+`FloodModel.jl` includes, in this order: `mesh/A5Grid.jl` (module),
+`visualisation/VisualisationServer.jl` and `MakieVisualiser.jl` (stubbed by
+`FLOODA5_NO_VIS=1`), `mesh/CartesianGrid.jl`, `mesh/DGGSGrid.jl`,
+`io/FloodA5Output.jl`, `analysis/hazard.jl` (as module `FloodA5Stats`, `HZ`);
+then the types `FlowMethod`, `EdgeList`; `mesh/DiamondFlux.jl`,
+`surfacewater/swe_types.jl`, `precision.jl`, `backend.jl`; `StepWorkspace`,
+`BCType`, `GhostEdge`, the source types, `FlowState`; the mesh-geometry and
+initialisation functions; `surfacewater/flow2d.jl`;
+`boundaryinputs/boundary_conditions.jl`, `sources.jl`, `timeseries_io.jl`;
+the step functions; then `surfacewater/reference_steps.jl`,
+`limiter_stats.jl`, `kernels.jl`, `eta_filter.jl`, `momentum_damping.jl`,
+`swe_reference.jl`, `std_device.jl`, `sgs_device.jl`, `device_run.jl`.
+
+Types must precede their use in struct fields, which is why `DiamondFluxTable`,
+`SWEWork`, `BCType`, `GhostEdge` and the source types are defined before
+`FlowState`. Methods may be defined later than their callers (Julia resolves
+calls at run time), so the kernel files come after the step functions that
+call them. The mesh files and the output module are guarded with
+`isdefined(Main, …)` so that test harnesses can include them first or stub
+them.
 
 ---
 
@@ -42,628 +198,628 @@ repository and is run directly with `julia FloodModel.jl`.
 
 ### `FloodModel.jl`
 
-The entry point and main application file. Responsibilities:
+- **Types** — `FlowMethod` (`StandardFlow`, `SGSFlow`, `SWEFlow`), `EdgeList`,
+  `StepWorkspace`, `BCType`, `GhostEdge`, `AbstractSource` with
+  `InjectionPoint` and `RainPoint`, `FlowState`, `SimOutput`, `TimingLog`.
+  Positional `FlowState` constructors for every earlier field count are kept
+  for test fixtures (§3).
+- **CLI** — `main()`, `_pop_flag`/`_pop_bool`, `print_help()` (the
+  command-line reference text; the defaults themselves are resolved in code,
+  in `main()` and `scheme_options`).
+- **Run orchestration** — `run_flood_model` (§1.3), `scheme_options`,
+  `scheme_boundary_limiter`, `_check_precision`, `spatial_cell_order`,
+  `permute_mesh`, the run record helpers (`_run_inputs`, `_run_mesh_source`,
+  `_mesh_save_path`, `_vis_run_record`).
+- **Flow initialisation** — `initialise_flow_model`, `_build_edge_list`,
+  `_build_adjacency_matrix!`, `_build_adjacency_shared_vertices`,
+  `_build_wlsq_weights!`, `_build_cell_edge_index!`, `_build_mom_weights!`,
+  `_orient_collinear!`, `_check_mesh_connectivity`.
+- **Time loop and steps** — `run_simulation!`, `step_standard!`,
+  `step_sgs!`, `_gather_apply!`, `_positivity_scale_gather!`,
+  `_active_edges!`, the ghost-edge passes, `_compute_velocity!`,
+  `_reconstruct_qvec!`, `_apply_sources_post!`.
+- **Output** — `_write_mesh_metadata!`, `_write_frame!`, the run statistics
+  (`_stats_update!`, `_write_statistics!`, through `HZ.StatsAccumulator`).
 
-- **Type definitions** — `FlowState`, `EdgeList`, `InjectionPoint`, `RainPoint`,
-  `AbstractSource`, `GhostEdge`, `BCType`, and the `FlowMethod` hierarchy
-  (`StandardFlow`, `SGSFlow`). These are defined here rather than in their
-  respective modules because `FlowState` references them and Julia requires
-  types to be defined before use.
-- **CLI parsing** — `_pop_flag` / `_pop_bool` helpers and the `main()` function.
-  The `print_help()` function is the authoritative CLI reference.
-- **Mesh initialisation** — `initialise_flow_model(mesh, method)` builds the
-  `EdgeList`, assigns SGS tables, detects boundary cells, builds ghost edges,
-  pre-computes the WLSQ gradient and cell-momentum weight matrices (always,
-  regardless of whether the directional-bias corrections are enabled — see
-  `HYDRAULICS.md` §7), and — only when `--face-flux-method diamond` is
-  selected — builds the diamond flux table (`mesh/DiamondFlux.jl`), which is
-  otherwise left as `nothing` since it is more expensive to construct than
-  the always-built WLSQ weights.
-- **Simulation loop** — `run_simulation!(state, method, sources, ...)` drives
-  the timestep loop. Each outer-loop step:
-  1. Applies all water sources (`apply_source!` for every `AbstractSource`)
-  2. Syncs `water_depth` from `volume` (standard solver only — SGS derives
-     WSE from the hypsometric table directly inside `step_sgs!`)
-  3. Calls `step_standard!` or `step_sgs!`, which implement their own
-     internal phases (see below)
-  4. Logs progress and writes output frames
+### `mesh/`
 
-  The step functions have their own internal phase lettering, which is
-  *not* the same as the outer loop's steps above:
+**`A5Grid.jl`** (module `A5Grid`). Despite the name, the mesh layer for every
+family:
 
-  | Phase | `step_standard!` | `step_sgs!` |
-  |---|---|---|
-  | A | Parallel edge flux computation | Parallel edge flux computation |
-  | B | Serial `dV` scatter | Serial `dV` scatter, per-edge donor limiter |
-  | C | Parallel cell volume update | Parallel cell volume update |
-  | D | Open-boundary (ghost-edge) outflow | Open-boundary (ghost-edge) outflow |
-  | E | Velocity computation | Velocity computation |
-  | F | Cell-vector reconstruction `_reconstruct_qvec!` (`--momentum-model cell\|blend` or `--friction-model vector`) | Same, for `--friction-model vector` only |
+- **Types** — `A5Cell`, `A5Mesh` (§3), `DEMSource`/`FileDEM`, `SGSTable`.
+- **I/O** — `load_mesh_geoparquet`, `save_mesh_geoparquet` (keeps the
+  `flooda5` schema metadata, `mesh.meta`), `save_mesh_geojson`,
+  `mesh_summary`; ID-scheme checks (`a5_id_scheme`, `check_id_scheme`).
+- **DEM sampling** — `check_dem_coverage`, `sample_dem_mean!` (Halton points
+  in each polygon), `sample_dem_centroid!`, bilinear interpolation through
+  pixel centres (ArchGDAL; query points reprojected to the DEM's CRS).
+- **Geometry** — `_polygon_area_m2`, `_shared_edge`, `_edge_geometry` (face
+  width, centre distance, oriented cos θ, face normal, in an equirectangular
+  frame about the face), `_polygon_sides`, `boundary_side_slots`.
+- **SGS tables** — `build_sgs_tables!` (per cell: a working grid of DEM
+  samples, the volume and wetted-area curves, wetted centroids, connectivity;
+  per face: the profile along the face and its table, `face_table_from_profile`;
+  `sampling = :pixels` reads whole-pixel blocks on a matching Cartesian mesh),
+  `sgs_table` (one cell's `SGSTable` from `mesh.array_vars`), and the
+  run-time lookups `wse_from_volume`, `wetted_area_from_wse`, `wet_centroid`,
+  `face_apk` (flow area, wetted width, conveyance integral) and `face_crit`
+  (critical integral). The lookups accept an `SGSTable` or a NamedTuple of
+  views of one, so the device path uses them unchanged.
+- **A5 only** — `mesh_for_aoi` (point-in-polygon sampling on CPU threads or
+  CUDA, then `a5_bridge.py`), `lonlat_to_cell`, `cell_to_boundary`,
+  `grid_disk_neighbours`, … through PyCall under a `ReentrantLock`.
 
-**Include order matters.** `flow2d.jl` is included after type definitions but
-before the step functions, because the step functions call kernels defined there.
-`boundaryinputs/` files are included after `InjectionPoint` and `RainPoint` are
-defined (sources dispatch on these types). The include order is:
+**`CartesianGrid.jl`** (plain include). `generate_cartesian_mesh(aoi, dx)`:
+a full rectangle over the AOI's bounding box in lon/lat, square in metres at
+one reference latitude (`--cartesian-lat-ref`); `generate_cartesian_mesh_raster`:
+one cell per pixel of a raster in its own projected CRS, with the raster as
+the bed elevation. Adjacency is written from (row, column) arithmetic. Cells
+outside the DEM get NaN elevation and act as walls.
 
-```julia
-include("mesh/A5Grid.jl")
-include("visualisation/VisualisationServer.jl")
-include("visualisation/MakieVisualiser.jl")
-# ... type definitions ...
-include("surfacewater/flow2d.jl")
-include("boundaryinputs/boundary_conditions.jl")
-include("boundaryinputs/sources.jl")
-include("boundaryinputs/timeseries_io.jl")
-```
+**`DGGSGrid.jl`** (plain include). `dggs_generate(family, aoi; level |
+target_dx)` runs `mesh/dggs_families.py` in FloodA5's Python, loads the
+result and records family, library, level, refinement ratio and equal-area
+flag in `mesh.meta`. `--dggs a5` is routed to the A5 generator
+(`a5_level_for_dx`).
 
-### `mesh/A5Grid.jl`
+**`DiamondFlux.jl`** (plain include, before `FlowState`). The diamond
+face-normal gradient (HYDRAULICS.md §7.2): per face, the two cell centres and
+the face's two end vertices; vertex values are area-weighted cell values
+(`VertexRecord`, `eta_at_vertex`). `build_diamond_flux_table(cells, edges)`
+builds the `DiamondFluxTable` (one entry per edge, plus a flattened vertex
+CSR for the once-per-vertex pass). Built only when the face gradient is
+`diamond` or `diamond-wetdry` (the default under `--scheme recommended`).
 
-Julia module (`module A5Grid ... end`). Provides the mesh API used by
-`FloodModel.jl`. Key responsibilities:
+**Python generators.** `a5_bridge.py` (`mesh_for_aoi`, `check`),
+`dggs_families.py`, `mesh_families.py` and `migrate_mesh_ids.py` write
+GeoParquet meshes in the contract; `a5_cell_geometry.py` and
+`a5_mesh_diagnostic.py` are standalone A5 diagnostics. See §5.
 
-- **`A5Mesh` and `A5Cell` structs** — the in-memory mesh representation.
-  `A5Mesh.cells` is a `Vector{A5Cell}`; static variables (elevation, friction)
-  live in `A5Mesh.static_vars :: Dict{String, Vector{Float64}}`. Array variables
-  (SGS curves) live in `A5Mesh.array_vars :: Dict{String, Matrix{Float64}}`.
-- **Mesh generation** — `mesh_for_aoi(geojson, resolution)` delegates to
-  `a5_bridge.py` via subprocess. Python handles all `pya5` calls and writes the
-  GeoParquet file; Julia reads it back.
-- **DEM sampling** — `sample_dem_mean!` and `sample_dem_centroid!` use ArchGDAL
-  for GDAL-based raster access and CRS reprojection. Halton points are generated
-  in `_halton(base, n, offset)`.
-- **SGS pre-processing** — `build_sgs_tables!` builds hypsometric curves for
-  cells and edges. The cell PIP step runs on GPU (CUDA) when available.
-- **SGS runtime lookups** — `wse_from_volume`, `wetted_area_from_wse`,
-  `flow_area_from_wse`, `wetted_perim_from_wse`, `hydraulic_radius_from_wse`.
-  All are `@inline` for zero-overhead calls in the inner loop.
-- **Cell query API** — `lonlat_to_cell`, `cell_to_lonlat`, `cell_to_boundary`,
-  `cell_to_children`, `cell_to_parent`, `get_resolution`. These call `pya5` via
-  PyCall with a `ReentrantLock` for thread safety.
+### `surfacewater/`
 
-### `mesh/a5_bridge.py`
-
-Python subprocess called by `A5Grid.jl` for mesh generation. It:
-
-1. Calls `pya5.fill_polygon` + `pya5.uncompact` (pya5 0.x) or
-   `pya5.polygon_to_cells` + `pya5.uncompact` (pya5 1.x) to enumerate cells at
-   the target resolution, covering both A5 sublattices by adding `grid_disk`
-   neighbours. The cell-ID scheme is recorded in the output file's metadata
-   (`A5_QUIRKS.md` §11).
-2. Computes boundary polygons via `pya5.cell_to_boundary` for each cell.
-3. Normalises all cell IDs to 16-character zero-padded hex and all longitudes to
-   [-180, 180].
-4. Writes the mesh as GeoParquet using geopandas and pyarrow.
-
-The bridge is invoked as `python mesh/a5_bridge.py mesh_for_aoi <aoi_wkt> <res> <out>`.
-A smoke-test mode is available: `python mesh/a5_bridge.py check`.
-
-**Why subprocess and not PyCall?** PyCall can call `pya5` for single-cell queries
-(with a GIL lock), but `pya5`'s batch operations interact poorly with PyCall's
-garbage collector in multithreaded Julia contexts. The subprocess boundary provides
-complete isolation.
-
-### `mesh/DiamondFlux.jl`
-
-Implements the diamond face-flux reconstruction (`--face-flux-method
-diamond`; see `HYDRAULICS.md` §7.2). Deliberately does **not** add fields to
-`EdgeList` — all diamond-specific geometry lives in a separate
-`DiamondFluxTable`, keyed 1:1 with `EdgeList` by edge index, referenced from
-`FlowState.diamond_table` (`nothing` unless `--face-flux-method diamond` is
-selected). Key exports: `VertexRecord`, `eta_at_vertex`, `build_diamond_flux_table`.
-When `--face-flux-method legacy` (the default) is selected, this file's
-functions are loaded but never called — zero behavioural change.
-
-### `surfacewater/flow2d.jl`
-
-Pure physics kernels — no `FlowState`, no mesh, no I/O. All functions are
-`@inline` and operate on scalar `Float64` arguments only.
-
-Key functions:
-
-| Function | Description |
+| File | Responsibility |
 |---|---|
-| `_bates_flux` | Bates eq. 9 inertial formulation. Base flux kernel. |
-| `_bates_flux_limited` | `_bates_flux` + Froude limiter + volume limiter + consistent `q_stored`. Used by `step_standard!`. |
-| `_manning_flux_ra` | Manning R-A formulation (`A`, `R` based). Used by `step_sgs!`. |
-| `_ghost_wse` | Ghost-cell WSE for each BC type. |
-| `_bates_ghost_flux` | Outflow flux across a ghost edge (standard solver). |
-| `_manning_ghost_flux` | Outflow flux across a ghost edge (SGS solver). |
-| `_cfl_dt` | Wave-speed CFL timestep. |
-| `_q_centred` | Q-centred (spatially smoothed) unit discharge. |
-| `_bates_flux_corrected` / `_bates_flux_limited_corrected` | WLSQ or diamond-corrected driving head, standard flow. See `HYDRAULICS.md` §7. |
-
-Constants: `_G = 9.81`, `HFLOW_THRESHOLD = 0.001`, `FROUDE_LIMIT = 0.8`.
-`N_SIDES = 5` and `DONOR_EDGE_DIVISOR = 10` (`= 2 × N_SIDES`) still exist in
-`FloodModel.jl`, but only as **A5-specific legacy defaults** kept for the
-existing A5 test fixtures — production code no longer reads either
-directly. The live, mesh-derived equivalents are `state.max_neighbours`
-(5 on A5, 4 on the Cartesian backend, derived from the loaded mesh's own
-adjacency) and `_donor_edge_divisor(state) = 2.0 * state.max_neighbours`,
-and the Fix B volume limiter in `_bates_flux_limited`/
-`_bates_flux_limited_corrected` takes a `vol_limit_divisor` keyword
-(default `5.0`, i.e. unchanged A5 behaviour for any caller that doesn't
-pass it) which `step_standard!` sets to `Float64(state.max_neighbours)`.
-See the `FlowState.max_neighbours` comment in the struct listing below, and
-the project's internal development history (available on request), for the full reasoning. `Q_CENTRE_THETA_DEFAULT = 0.9` is
-only the *default* — the live value is `state.q_centre_theta`, set via
-`--q-centre-theta` and threaded through explicitly (it was promoted from a
-plain constant to a `FlowState` field so it could be varied per run for
-the directional-bias correction work — see `HYDRAULICS.md` §7).
-
-This file is designed to be includable independently (e.g. by a GPU kernel
-wrapper or a 3D coupling plugin) without pulling in the full application.
+| `flow2d.jl` | Scalar physics: constants (`_G`, `HFLOW_THRESHOLD = 0.001 m`, `FROUDE_LIMIT = 0.8`), the Bates flux kernels (`_bates_flux_limited`, `_bates_flux_limited_corrected`), the R–A discharge kernels for SGS (`_manning_flux_ra[_corrected]`), friction (`_friction_q`, component or vector), the Froude cap, Q-centring (`_q_centred`), the SGS face helpers (`_sgs_radius`, `_sgs_path`, `_sgs_critical_q`, `_sgs_face_rate`), the CFL limits (`_cfl_dt`, `_cfl_dt_local`), `_positivity_scale!`, the ghost-face fluxes, and the SGS run-level switches and defaults (`SGS_CONVEYANCE`, `SGS_PATH`, `SGS_CRITICAL`, `SGS_DEFAULT_COURANT = 0.5`, `SGS_DEFAULT_SOURCE_ORDER = :post`) |
+| `kernels.jl` | The face-flux passes as kernels: `StdOpts{…}` / `SGSOpts{…}` (options as type parameters), `_std_arrays` / `_sgs_arrays` (the arrays a pass reads, as a NamedTuple), `_face_flux_std!` / `_face_flux_sgs!` and their full-pass and active-list launchers, the level helpers (`_edge_levels`, `_diamond_dn`) |
+| `std_device.jl` | Every other standard-flow pass as a kernel body (WSE, gradients, diamond vertices, positivity, gather, η filter, cell vectors, momentum damping, ghost faces, CFL rate, depth), the device argument builder `_std_device_args` and driver `_std_step!`, the ghost-face dependency levels `_ghost_schedule` |
+| `sgs_device.jl` | The same for SGS: packed tables (`_sgs_flat`, `_tab`), `_sgs_wse_k!`, `_gather_sgs_k!`, `_ghost_sgs_k!`, `_sgs_device_args`, `_sgs_step!` |
+| `swe_reference.jl`, `swe_types.jl` | The full shallow-water solver (`--flow-model swe`): `SWEWork`, `_build_swe_work`, HLLC (`_swe_hllc`), the stage kernels, `step_swe!`, `_swe_velocity!` |
+| `eta_filter.jl` | Conservative free-surface high-pass filter, `--eta-filter C_s` (standard flow; 0.05 under `--scheme recommended`) |
+| `momentum_damping.jl` | Divergence-free damping of circulating face discharges, `--momentum-damping C_m` (standard flow; off by default) |
+| `backend.jl` | `ComputeBackend`, `CPUThreads`, `KADevice`, `foreach_index!`, `on_host_order!`, ordered reductions, `_cuda_backend` (§6a) |
+| `device_run.jl` | `DeviceRun{K}`: the time loop's per-step work on a device, `_device_sources!`, `_device_sync!` |
+| `precision.jl` | `--precision`: `@fp T …`, `AbsLevels`/`RelLevels`, `_to_precision` (§6a) |
+| `limiter_stats.jl` | `--limiter-stats` instrumentation (flags per face and step; results unchanged), `BOUNDARY_POSITIVITY` |
+| `reference_steps.jl` | Frozen copies of `step_standard!`/`step_sgs!` (`step_*_reference!`) that the live steps must match bit for bit (`test/test_wp4_stage2.jl`). Do not edit except with a deliberate, documented physics change |
 
 ### `boundaryinputs/`
 
-Three files, included after type definitions in `FloodModel.jl`:
+- **`sources.jl`** — `InflowPoint` (a hydrograph at a cell, linear
+  interpolation `_interp_hydrograph`), and for every source type
+  `apply_source!(state, src, t, dt)`, `cumulative_volume(src, t)` and
+  `source_label`; `total_cumulative_input` (mass balance).
+  `InjectionPoint` and `RainPoint` are defined in `FloodModel.jl`.
+- **`boundary_conditions.jl`** — `BCType_from_string`, `BoundarySegment`,
+  `_ghost_wse` (the ghost level per type), `_build_ghost_edges` (one ghost
+  edge per unshared polygon side of a boundary cell; inward neighbour and
+  thalweg slope for normal-depth outflow), `load_bc_file` (GeoJSON
+  `--bc-file`), the `.bci` boundary entries (`BCIEntry`,
+  `apply_bci_free_entries!`). `BCType` and `GhostEdge` are defined in
+  `FloodModel.jl`.
+- **`timeseries_io.jl`** — `AbstractTimeSeriesReader`, `LisfloodBDYReader`,
+  `TwoColumnCSVReader`, `auto_timeseries_reader`, `read_timeseries`,
+  `parse_bci_file` (DATA_FORMATS.md §3).
 
-**`sources.jl`** — `AbstractSource` abstract type and `InflowPoint` concrete type.
-Dispatch methods `apply_source!(state, src, t, dt)` and `cumulative_volume(src, t)`
-for all source types. `InjectionPoint` and `RainPoint` are defined in `FloodModel.jl`
-as `AbstractSource` subtypes; `InflowPoint` is defined here.
+### `io/`
 
-**`boundary_conditions.jl`** — `BCType` enum, `GhostEdge` struct, `BoundarySegment`
-struct, `_build_ghost_edges(mesh, edges, ...)`, `_ghost_wse`, `_bates_ghost_flux`,
-`_manning_ghost_flux`, `load_bc_file` (GeoJSON reader), `apply_bci_free_entries!`.
-
-**`timeseries_io.jl`** — `AbstractTimeSeriesReader`, `LisfloodBDYReader`,
-`TwoColumnCSVReader`, `read_timeseries` dispatch, `parse_bci_file`.
-
-### `io/FloodA5Output.jl`
-
-Module `FloodA5Output` (aliased `FO` in `FloodModel.jl`): the HDF5 output
-format, writer and reader in one place (0.4.0; layout in `DATA_FORMATS.md`
-§2). It depends only on HDF5, JSON3, SHA and Dates, so analysis scripts and
-notebooks can load it without `FloodModel.jl`.
+**`FloodA5Output.jl`** (module `FloodA5Output`, `FO` in `FloodModel.jl`): the
+HDF5 output format 2 (since 0.4.0; layout in DATA_FORMATS.md §2), writer and
+reader in one place. It depends only on HDF5, JSON3, SHA and Dates, so
+analysis code and notebooks can load it without `FloodModel.jl`.
 
 - **Writer** — `create_output` (run record, mesh, empty `/results`),
-  `append_frame!`, `write_summary!`, `provenance` (git, environment).
-  `FloodModel.jl` calls them from `_write_mesh_metadata!` / `_write_frame!`,
-  with arrays already in the mesh file's cell order; `_run_mesh_source` and
-  `_run_inputs` decide which mesh file and input files a run records.
+  `append_frame!`, `write_summary!`, `write_statistics!`, `provenance` (git,
+  environment).
 - **Reader** — `n_frames`, `frame_times`, `frame_at`, `frame_vars`,
-  `read_frame`, `read_var`, `read_series`, `cell_table`, `cell_area`,
-  `cell_polygons`, `cell_neighbours`, `run_info`; each takes a path or an
-  open `HDF5.File` and reads format 2 and format 1 (≤ 0.3.x) files. Scripts
-  should read output through these, not by dataset path.
-- **Reproduction** — `extract_mesh`, `rerun_argv` (used by `--rerun`). The
-  CLI flags `rerun_argv` must drop or rewrite are listed in the module
-  (`_DROP_FLAGS`, `_BOOL_FLAGS`): a new mesh-generation or file-valued flag
-  in `main()` needs an entry there.
+  `read_frame`, `read_var`, `read_series`, `read_statistics`, `cell_table`,
+  `cell_area`, `cell_polygons`, `cell_neighbours`, `run_info`, `run_record`
+  (the display record of the viewers and plots), `variable_docs` (reads
+  `variables.toml`). Each takes a path or an open `HDF5.File` and also reads
+  format 1 (≤ 0.3.x). Read output only through these, never by dataset path.
+- **Reproduction** — `extract_mesh`, `rerun_argv` (used by `--rerun`), with
+  the flag sets `_BOOL_FLAGS` and `_DROP_FLAGS` (§4).
+
+**`FloodA5Keys.jl`** (module `FloodA5Keys`): `flooda5_key(name)` looks a key
+up in the environment, then `$FLOODA5_KEYS`, `keys.json` in the repository
+(git-ignored) and `~/.flooda5/keys.json`; `key_source` says where it came
+from. Never print a key's value.
+
+**`variables.toml`**: label, unit, definition and notes of every output and
+viewer variable. Read by `FO.variable_docs`; regenerate
+`visualisation/viewer-common/about.json` after editing it
+(`viewer-common/tools/make_about.jl`).
 
 ### `analysis/` — `FloodA5Analysis` (`FA`)
 
-Loading runs and computing metrics, for scripts and notebooks. Pure Julia:
-it does not include `FloodModel.jl` and needs no Python (loads in ~3 s). It
-reads output only through `FO`. Format-2 files carry the mesh geometry; for
+Loading runs and computing metrics, for scripts, cases and notebooks. Pure
+Julia: it does not include `FloodModel.jl` and needs no Python. It reads
+output only through `FO`. Format-2 files carry the mesh geometry; for
 format-1 files, pass the mesh's GeoParquet (`load_run(p; parquet = …)`).
 
-- `runs.jl`: `Run` and `MeshGeom` (cells in the output file's order:
-  ids, centres, elevation, area, polygons, neighbours, scalar statics),
-  `load_run`, `frame_at`, `matched_frames`, `field`/`depth`/`speed`/`wse`
-  (SGS-aware), `storage`, `local_xy`, `source_cell`, `check_frame`,
-  `print_frames`.
-- `parquet_mesh.jl`: `load_mesh_parquet` for format-1 runs, via ArchGDAL's
-  Parquet driver (Parquet2 cannot read the list columns), and
-  `polygon_area_m2`. The result matches what the model uses: row order, closed
-  rings, area `sgs_cell_area` or else polygon area, neighbour slot order,
-  z = 0 without a DEM. GDAL's Arrow reader deadlocks in Julia unless
-  `GDAL_NUM_THREADS=1`, which the loader sets while it reads.
-- `compare.jl`: run vs reference (storage, rms Δh, CSI, bias, deep-water
-  speed) and twin-run divergence with its e-folding time.
-- `shape.jl`: point-spread and planar-slope metrics (harmonics, sector
-  ratios, hull circularity, front radius by bearing, N/S split, deflection,
-  flow direction).
-- `noise.jl`: checkerboard and velocity-noise metrics (`noise_metrics`;
-  per cell, for maps, `wse_residual`).
-- `channel.jl`: straight-channel series metrics.
+| File | Contents |
+|---|---|
+| `runs.jl` | `Run`, `MeshGeom` (cells in the output file's order), `load_run`, `frame_at`, `matched_frames`, `field`/`depth`/`speed`/`wse` (SGS-aware), `storage`, `local_xy`, `source_cell`, `check_frame` |
+| `parquet_mesh.jl` | `load_mesh_parquet` for format-1 runs (GDAL's Parquet driver through ArchGDAL, with `GDAL_NUM_THREADS=1` while reading), `polygon_area_m2` |
+| `compare.jl` | Run against a reference (storage, rms Δh, CSI, bias, deep-water speed); twin-run divergence and its e-folding time |
+| `shape.jl` | Point-spread and planar-slope shape and direction metrics |
+| `noise.jl` | Checkerboard and velocity-noise metrics (`noise_metrics`, `wse_residual`) |
+| `channel.jl` | Straight-channel series metrics |
+| `sgs_audit.jl` | SGS table audit (hypsometry against terrain samples, sub-basins, Courant exposure) |
+| `aggregate.jl` | A fine run on a coarse mesh's cells, for like-for-like comparison across resolutions and with SGS |
+| `mesh_quality.jl` | Valence, orthogonality, skewness, area uniformity, face orientation of a mesh |
+| `hazard.jl` | Hazard to people (D·V, Defra hazard rating, ARR H1–H6, Chen et al. 2019 hazard degree) and statistics over a run (`StatsAccumulator`, `run_statistics`): pure, no dependencies, also included by the model (as `HZ`) and the viewers' server |
+| `hazard_run.jl` | The same on a loaded `Run` |
 
-The analysis scripts in `test/` (`wp1_metrics.jl`, `diag_vs_reference.jl`,
-`diag_divergence.jl`, `wp2_checkerboard.jl`, `channel_bench/analyse_channel.jl`,
-`test_point_spread.jl`, `test_octagonal_anisotropy.jl`, `test_planar_slope.jl`,
-`test_planar_symmetry.jl`) are thin command-line wrappers over `FA`. Their
-output is identical to the pre-module versions. Each keeps its own historical
-projection constants (Earth radius, metres per degree, origin snapping),
-passed to `FA` explicitly.
+New metrics go here as pure functions of arrays plus a `Run`-level wrapper;
+scripts in `test/` stay thin command-line wrappers over `FA`. Tests:
+`test/analysis/test_*.jl`, run by `test/test_analysis.jl`.
 
 ### `cases/` — test-case registry `FloodA5Cases` (`FC`)
 
-Named, runnable test cases (`docs/TEST_CASES.md`, "The test-case
-registry"). `cases/FloodA5Cases.jl` defines the data types and the runner;
-`cases/registry/*.jl` the cases (included in name order, into one module —
-helpers are prefixed per case); `cases/run.jl` the CLI (`list`, `show`,
-`prep`, `run`, `check`, `baseline`); `cases/expected/<case>.toml` the
-recorded metrics; `cases/scripts/` helper scripts used by preparation steps.
+Named, runnable test cases (TEST_CASES.md, "The test-case registry").
+`cases/FloodA5Cases.jl` defines the types and the runner; `cases/registry/*.jl`
+the cases (included in name order into one module, so helpers are prefixed
+per case; `_planar_common.jl` holds shared ones); `cases/run.jl` the command
+line (`list`, `show`, `prep`, `run`, `check`, `baseline`);
+`cases/expected/<case>.toml` the recorded metrics (older records in
+`cases/expected/v0.6.0/`, `v0.7.1/`, `v0.8.16/`); `cases/scripts/` helper
+scripts of the preparation steps.
 
 - A `Case` is data: `Prep` steps (`:floodmodel`, `:julia`, `:python`,
-  `:write`) skipped when their outputs exist; `Job`s, each a `FloodModel.jl`
-  argument list (the runner appends `--output {runs}/<job>.h5`); `analyse(ctx)`
-  with `FA`; `Check`s; tolerances. Placeholders `{case}`, `{runs}`, `{repo}`.
-- Runs are separate Julia processes (`-P` at a time, `-T` threads each) using
-  the active project, so CI runs them under `ci/`. A run is reused if its
-  output's run record has the same argv and `completed`; it does not compare
-  code versions (`--fresh` after a code change).
-- `analyse` adds `mass_balance_rel` (conservation, from the summary) and
-  `input_error_rel` to every job; `check` runs the physical checks, then
-  compares with the expected values (|Δ| ≤ atol + rtol·|expected|).
-- The smoke tier runs end to end in CI (`test/test_cases.jl`); the others are
-  run by hand. Expected values are recorded on one platform (Windows); the
-  smoke case's tolerance allows for CI's Linux round-off.
+  `:write`), skipped when their outputs exist; `Job`s, each a
+  `FloodModel.jl` argument list (the runner appends `--output
+  {runs}/<job>.h5`); `analyse(ctx)` with `FA`; `Check`s (with `xfail` for a
+  documented defect); tolerances. Placeholders `{case}`, `{runs}`, `{repo}`;
+  runs go to `test/case_runs/<case>/` (or `$FLOODA5_CASES_DIR`).
+- Runs are separate Julia processes (`-P` at a time, `-T` threads each) in
+  the active project. A run is reused if its output's run record has the
+  same argv and completed; the runner does not see code changes (`--fresh`
+  after a code change).
+- `analyse` adds `mass_balance_rel` and `input_error_rel` to every job;
+  `check` runs the physical checks, then compares with the expected values
+  (|Δ| ≤ atol + rtol·|expected|).
+- The `smoke` tier runs end to end in CI (`test/test_cases.jl`); `standard`
+  and `full` are run by hand. Expected values are recorded on one platform
+  (Windows); the smoke case's tolerance allows for Linux round-off.
 
 ### `visualisation/`
 
-Scripts and one static directory:
-
 | File | Description |
 |---|---|
-| `MakieVisualiser.jl` | GLMakie native desktop window. Module `MakieVisualiser`: `start`/`push_frame!` (live, `--vis makie`) and `replay` (an output file, same window plus frame and speed sliders). |
-| `replay_data.jl` | Module `FloodA5Replay`: the Makie-free half of replay (below). |
-| `replay.jl` | Replay command line (`replay.jl RUN.h5`, also `FloodModel.jl --replay`). |
-| `VisualisationServer.jl` | Server for the globe viewers (plain HTTP.jl, protocol 2: DATA_FORMATS.md §6). Module `VisualisationServer`: `start(; viewer)`, `set_mesh!`, `wants_frame`/`push_frame!` (live; frames thinned by wall-clock time within a memory budget), `set_replay!` (frames read on demand), `notify_complete!`, `stop`. Serves `cesium/`, `giro3d/` and `viewer-common/` (only those). Runs on the interactive thread pool; the time loop yields once per step with `--vis cesium|giro3d` (in Julia 1.12 the main task is on interactive thread 1). Always loaded (light), also under `FLOODA5_NO_VIS=1`. |
-| `web_replay.jl` | Replay an output file in a globe viewer (`web_replay.jl RUN.h5 [--viewer giro3d]`, also `FloodModel.jl --replay RUN.h5 --vis cesium|giro3d`). |
-| `view_h5_output.jl` | Standalone post-processing viewer for HDF5 output (map, cell time series, `--animate` PNG frames). |
-| `FloodViewer.jl` | Simpler standalone GLMakie viewer for HDF5 output. |
-| `visualise_mesh.jl` | Publication-quality mesh and SGS figures (wire-frame, cross-section, hypsometric curve). |
-| `viewer-common/` | What the globe viewers share (no build step; docs/GLOBE_VIEWERS.md). `js/app.js`: the viewer — controls, live and replay, playback, colour range, statistics, hover read-out, offset estimate — driving an *engine* (interface at the top of the file). `js/ui.js`: the controls' markup. `js/surface.js`: the surface model (modes, style) and the GLSL both engines' shaders use. `js/protocol.js`, `js/geometry.js` (incl. a correct ECEF→geodetic), `js/colormaps.js`: pure modules. `test/`: `node --test` (CI). `tools/smoke.mjs`: headless-browser check (local, not CI; `--profile`, `--netlog`). `css/`, `config.example.json`. |
-| `cesium/` | The CesiumJS 1.147 engine (loaded at run time from cesium.com): `js/engine.js` (viewer, basemaps, camera, picking, `sampleHeightMostDetailed`), `js/water.js` (one glTF model per surface built in the browser, each cell on its own vertices; per-cell values in float textures read by a `CustomShader` that moves vertices along the ellipsoid normal: no geometry rebuild per frame). |
-| `giro3d/` | The Giro3D 2.0.7 / three.js r180 engine (ES modules from esm.sh through the import map in `index.html`): `js/engine.js` (Instance, Globe, Tiles3D with the Cesium ion or Google auth plugin of 3d-tiles-renderer, globe controls, GPU picking, raycast height sampling), `js/water.js` (three.js mesh + `ShaderMaterial`, same model as CesiumJS), `js/terrarium.js` (Terrarium elevation tiles). |
+| `MakieVisualiser.jl` | GLMakie desktop window. `start`/`push_frame!` (live, `--vis makie`) and `replay` (an output file, with frame and speed sliders). Stubbed by `FLOODA5_NO_VIS=1` |
+| `replay_data.jl`, `replay.jl` | Module `FloodA5Replay`: the Makie-free half of replay (mesh adaptor, whole-run series rebuilt from the run record, frames on demand); the replay command line (`replay.jl RUN.h5`, also `FloodModel.jl --replay`) |
+| `VisualisationServer.jl` | Server of the web globe viewers (plain HTTP.jl; protocol 2, DATA_FORMATS.md §6): live runs (`set_mesh!`, `wants_frame`/`push_frame!`, frames thinned by wall-clock time) and replays (`set_replay!`); endpoints for frames, ranges, statistics, cell series, run record, variable docs, palettes. Includes `io/FloodA5Keys.jl` and `analysis/hazard.jl`. Runs on the interactive thread pool; the time loop yields once per step. Always loaded (light), also under `FLOODA5_NO_VIS=1` |
+| `web_replay.jl` | An output file in a globe viewer (`web_replay.jl RUN.h5 [--viewer giro3d]`, also `FloodModel.jl --replay RUN.h5 --vis cesium\|giro3d`); without a file, the viewer opens local files itself |
+| `viewer-common/` | Everything the two globe viewers share (no build step): `js/app.js` (the viewer, driving an *engine*; the variable list `VARS`), `ui.js`, `surface.js` (surface model and the GLSL both engines use), `geometry.js`, `protocol.js`, `colormaps.js`, `classes.js`, `palettes.js`/`palette-editor.js`, `plot.js` (cell time series, Chart.js), `interp.js` (temporal interpolation), `info.js`, `hazard.js`; `js/local/` (an output file read in the browser with h5wasm in a worker, or from a URL by range requests: a JavaScript port of the server's `/api` and of `analysis/hazard.jl`); `defaults.json`, `about.json`, `colormaps.json`, `palettes.json`; `test/` (`node --test`, in CI), `tools/` (`smoke.mjs` headless-browser check, `make_about.jl`, `make_palettes.jl`) |
+| `cesium/` | The CesiumJS engine (`js/engine.js`, `js/water.js`; CesiumJS 1.147 loaded at run time) |
+| `giro3d/` | The Giro3D engine (`js/engine.js`, `js/water.js`, `js/terrarium.js`; Giro3D 2.0.7, three.js 0.180 through the import map in `index.html`) |
+| `FloodA5Plots.jl`, `plots/` | Module `FloodA5Plots` (`FP`): static figures with CairoMakie (USER_GUIDE.md §6.5). `plots/core.jl` is Makie-free (tested in CI); `plots/makie.jl` loads only with CairoMakie |
+| `view_h5_output.jl`, `FloodViewer.jl`, `visualise_mesh.jl` | Standalone post-processing viewers and mesh/SGS figures |
 
-**Replay (`replay_data.jl` + `MakieVisualiser.replay`).** `FloodA5Replay`
-(pure Julia, on `analysis/` `FA`) opens an output file: a mesh adaptor with
-the fields `start` reads (`cells[i].id/center_lon/center_lat/boundary`,
-`resolution` from the median cell area), neighbour adjacency and source
-cells (for ring mode), the whole-run series (domain volume and wet cells
-read per frame; input volume rebuilt from the run record — options plus the
-embedded input files, parsed with `boundaryinputs/timeseries_io.jl` —
-and checked against `/summary`; removed volume known per frame only for
-closed boundaries), and `frame(k)` (one frame cached, HDF5 file held open).
-`MakieVisualiser.replay` builds the live window through `start(...;
-_replay = …)` (adds a slider row; the strip moves to row 4) and drives it
-through the same `_set_fields!`/`_update_ring_bars!` as `push_frame!`.
-CI tests the data half (`test/test_replay.jl`); the window is checked by
-rendering it to PNG (`replay.jl RUN.h5 --png out.png`).
+How the two globe engines differ and which to use: GLOBE_VIEWERS.md.
 
-**`FloodA5Plots.jl` (`FP`) — static figures with CairoMakie.** For notebooks
-and papers (`USER_GUIDE.md` §6.5); loads `analysis/` (`FA`), not
-`FloodModel.jl`. `plots/core.jl` is Makie-free (house-style colours, colour
-ranges, frame matching, extent classes, map projection, run sources, run
-styles) and is what CI tests (`test/test_plots.jl`, loaded without
-CairoMakie); `plots/makie.jl` is included only when CairoMakie loads
-(`fieldmap(s)`, `difference_map`, `extent_map`, `timeseries`,
-`storage_plot`, `mass_balance_plot`, `mark_points!`, `house_theme`) and is
-exercised by `test/test_plots_render.jl` (local only). Maps draw the cells
-as one fan-triangulated `mesh!`. `test/channel_bench/plot_channel.jl` uses
-its house style.
+### `benchmarks/` and `notebooks/`
+
+`benchmarks/run.jl` (with `BenchSuite.jl`) runs the sections `step` (step
+throughput on square Cartesian grids), `threads` (CPU scaling) and
+`carlisle` (whole runs), and keeps one result file per machine in
+`benchmarks/results/` (committed; `benchmarks/README.md`).
+`notebooks/01_…06_*.ipynb` are worked accounts of the cases (run through the
+registry, analysed with `FA`, drawn with `FP`); `notebooks/nbtools.jl`
+strips, checks and executes them (commit them stripped).
 
 ---
 
 ## 3. Key Data Structures
 
-### `FlowState`
-
-The central mutable struct, passed through the entire simulation loop. The
-fields below are grouped by purpose; see the struct definition in
-`FloodModel.jl` (it carries extensive inline comments explaining the
-non-obvious ones, particularly around the directional-bias fields) for the
-authoritative, fully-commented version.
+### `A5Mesh` / `A5Cell` (any mesh family)
 
 ```julia
-mutable struct FlowState
-    # ── Core per-cell state ──────────────────────────────────────────────
-    cell_ids    :: Vector{String}
-    water_depth :: Vector{Float64}   # m — diagnostic; derived from volume each step
-    volume      :: Vector{Float64}   # m³ — PRIMARY STATE VARIABLE
-    velocity    :: Vector{Float64}   # m/s scalar magnitude
-    vel_u       :: Vector{Float64}   # m/s eastward velocity component
-    vel_v       :: Vector{Float64}   # m/s northward velocity component
-    elevation   :: Vector{Float64}
-    manning_n   :: Vector{Float64}
-    cell_area   :: Vector{Float64}
-    cell_lons   :: Vector{Float64}
-    cell_lats   :: Vector{Float64}
-    adjacency   :: Dict{String, Vector{String}}
-    adj_matrix  :: Matrix{Int}       # (max_nb × n_cells)
-    edges       :: EdgeList
-    sgs_tables  :: Vector{Any}       # Vector{SGSTable} for SGS; empty for standard
+struct A5Cell                 # alias PolyCell
+    id         :: String      # cell ID (16 hex digits where the family has a 64-bit ID)
+    resolution :: Int         # family level; 0 for Cartesian and planar meshes
+    center_lon :: Float64     # the centre the solvers use (degrees)
+    center_lat :: Float64
+    boundary   :: Vector{Vector{Float64}}   # polygon corner vertices [lon, lat]
+    elevation  :: Float64     # convenience copy of static_vars["elevation"]; NaN if unsampled
+end
 
-    # ── Open boundary / ghost-edge state ─────────────────────────────────
-    boundary_mask :: BitVector
-    ghost_edges   :: Vector{Any}     # Vector{GhostEdge}
-    ghost_cell_bc :: Vector{Any}     # Vector{BCType}
-    vol_removed   :: Float64         # cumulative ghost-edge outflow (m³)
-
-    # ── Directional-bias correction state (see HYDRAULICS.md §7) ────────
-    # Always allocated and populated regardless of whether corrections are
-    # enabled — the cost of building them is small relative to mesh
-    # generation, and it keeps FlowState's shape independent of CLI flags.
-    grad_wse                  :: Matrix{Float64}   # (2 × n_cells) per-cell WSE gradient
-    wlsq_weights              :: Matrix{Float64}   # (2×max_neighbours × n_cells) pre-computed WLSQ projection
-    q_centre_theta            :: Float64           # --q-centre-theta
-    gradient_correction       :: Bool              # --gradient-correction
-    gradient_correction_alpha :: Float64           # --gradient-correction-alpha (legacy method only)
-    qvec_u, qvec_v            :: Vector{Float64}   # per-cell 2D discharge vector (--momentum-model cell)
-    cell_edge_index           :: Matrix{Int}       # (slot, cell) → edge index
-    mom_weights               :: Matrix{Float64}   # (2×max_neighbours × n_cells) WLSQ projection for qvec
-    momentum_model            :: Symbol            # :edge (default) or :cell
-    face_flux_method          :: Symbol            # :legacy (default) or :diamond
-    diamond_table             :: Any               # DiamondFluxTable, or nothing if :legacy
-
-    # ── Mesh-backend generalisation (cartesian-formulation branch) ──────
-    # max_neighbours: the mesh's own neighbour-count ceiling — 5 for A5,
-    # 4 for the Cartesian backend (mesh/CartesianGrid.jl), derived once in
-    # initialise_flow_model from the loaded mesh's actual adjacency, NOT a
-    # hardcoded constant. Sizes adj_matrix/wlsq_weights/mom_weights/
-    # cell_edge_index above (hence the "2×max_neighbours" comments) and
-    # sets the ×2-safety-margin donor/volume-limiter divisors (see
-    # `_donor_edge_divisor` and `vol_limit_divisor` in flow2d.jl). A cell
-    # with fewer actual neighbours than this ceiling (a boundary cell on
-    # either backend) simply leaves the extra matrix slots zero-padded —
-    # the ACTUAL per-cell neighbour count is always derivable on demand via
-    # `count(!iszero, view(adj_matrix, :, i))`, so no separate per-cell
-    # array is stored. `N_SIDES = 5` still exists as a module constant, but
-    # is now used only by A5-specific test fixtures — production code reads
-    # this field instead.
-    max_neighbours :: Int
-
-    # ── WP1/WP2 (2026-10; see HYDRAULICS.md §15) ─────────────────────────
-    # Fields 33–36. Backward-compatible 31-, 32- and 33-argument outer
-    # constructors default them to the pre-WP1 behaviour.
-    friction_model :: Symbol           # :component (default) or :vector
-    limiter        :: Symbol           # :legacy (default), :positivity or :hybrid
-    cfl_mode       :: Symbol           # :legacy (default) or :local
-    cell_length    :: Vector{Float64}  # ℓ_i = 4A_i/P_i, for cfl_mode :local
+mutable struct A5Mesh         # alias PolyMesh
+    resolution  :: Int
+    aoi_geojson :: String
+    cells       :: Vector{A5Cell}
+    static_vars :: Dict{String, Vector{Float64}}   # per cell: "elevation", "sgs_z_min", …
+    array_vars  :: Dict{String, Matrix{Float64}}   # per cell columns: SGS curves and face tables
+    adjacency   :: Dict{String, Vector{String}}    # cell ID → neighbour IDs (sharing a side)
+    id_scheme   :: String     # "a5-v1", "a5-v0", "cartesian", "polygon", or a DGGS family
+    meta        :: Dict{String,Any}   # the file's other `flooda5` metadata (DGGS family, level, …)
 end
 ```
 
-`momentum_model` may also be `:blend`, and `face_flux_method` `:diamond_wetdry`.
+`static_vars` and `array_vars` are persisted as GeoParquet columns
+(DATA_FORMATS.md §1), so a loaded mesh keeps its elevation and SGS tables.
 
-`A5Mesh` (in `mesh/A5Grid.jl`) has an `id_scheme` field since WP-M1: `"a5-v0"`
-(pya5 0.x cell IDs), `"a5-v1"` (pya5 1.x), `"cartesian"` or `"polygon"`. It is
-read from and written to the GeoParquet metadata, and `load_mesh_geoparquet`
-refuses an A5 mesh whose scheme differs from the installed pya5's.
+### `FlowState`
+
+The central mutable struct, built by `initialise_flow_model` and passed
+through the whole run. Arrays are in the simulation's cell order (Morton
+unless `--cell-order file`). All 43 fields, in order (the positional
+constructor's argument order; FloodModel.jl carries the full comments):
+
+```julia
+mutable struct FlowState
+    # ── cells ───────────────────────────────────────────────────────────────
+    cell_ids    :: Vector{String}
+    water_depth :: Vector{Float64}   # m; diagnostic, derived from volume (SGS: above the cell's lowest ground)
+    volume      :: Vector{Float64}   # m³; THE state variable
+    velocity    :: Vector{Float64}   # m/s magnitude; diagnostic, computed when read
+    vel_u, vel_v :: Vector{Float64}  # m/s east / north
+    elevation   :: Vector{Float64}   # bed (cell mean) m
+    manning_n   :: Vector{Float64}
+    cell_area   :: Vector{Float64}   # m², from the polygons (SGS: the tables' area)
+    cell_lons, cell_lats :: Vector{Float64}
+    adjacency   :: Dict{String, Vector{String}}
+    adj_matrix  :: Matrix{Int}       # (max_neighbours × n): neighbour index per slot, 0 = none
+    edges       :: EdgeList
+    sgs_tables  :: Vector{SGSTable}  # SGS only; empty otherwise
+    # ── boundaries ──────────────────────────────────────────────────────────
+    boundary_mask :: BitVector       # cells with an unshared polygon side
+    ghost_edges   :: Vector{GhostEdge}
+    ghost_cell_bc :: Vector{BCType}  # one per ghost edge
+    vol_removed   :: Float64         # cumulative outflow (m³)
+    # ── face gradient and momentum options (fields 20–31) ───────────────────
+    grad_wse        :: Matrix{Float64}   # (2 × n) WSE gradient, recomputed each step
+    wlsq_weights    :: Matrix{Float64}   # (2·max_neighbours × n), built once
+    q_centre_theta  :: Float64           # θ of Q-centring; 1 = off
+    gradient_correction       :: Bool
+    gradient_correction_alpha :: Float64
+    qvec_u, qvec_v  :: Vector{Float64}   # cell discharge vectors (m²/s); SWE: its discharge state
+    cell_edge_index :: Matrix{Int}       # (slot, cell) → edge
+    mom_weights     :: Matrix{Float64}   # (2·max_neighbours × n), built once
+    momentum_model  :: Symbol            # :edge | :cell | :blend
+    face_flux_method :: Symbol           # :legacy | :diamond | :diamond_wetdry
+    diamond_table   :: Union{Nothing,DiamondFluxTable}
+    # ── mesh, friction, limiter, CFL (32–37) ────────────────────────────────
+    max_neighbours :: Int                # the mesh's largest valence: a storage ceiling
+    friction_model :: Symbol             # :component | :vector
+    limiter        :: Symbol             # :legacy | :positivity | :hybrid
+    cfl_mode       :: Symbol             # :legacy | :local
+    cell_length    :: Vector{Float64}    # ℓ = 4A/P (m), for :local
+    q_centre_mode  :: Symbol             # :legacy | :oriented | :consistent
+    # ── work arrays and further options (38–43) ─────────────────────────────
+    ws                :: StepWorkspace   # per-step scratch, sized lazily
+    eta_filter_cs     :: Float64         # η filter C_s; 0 = off
+    mom_damping_cs    :: Float64         # momentum damping C_m; 0 = off
+    mom_damping_scale :: Symbol          # :wave | :flow
+    swe               :: Union{Nothing,SWEWork}   # SWE geometry and work arrays
+    open_boundary     :: Symbol          # :normal | :legacy
+end
+```
+
+Under the default `--scheme recommended` (standard flow) the options are
+`gradient_correction = true`, `face_flux_method = :diamond_wetdry`,
+`friction_model = :vector`, `limiter = :positivity`, `cfl_mode = :local`,
+`momentum_model = :edge`, `q_centre_theta = 1.0`, `eta_filter_cs = 0.05`,
+`mom_damping_cs = 0`, `open_boundary = :normal`; for SGS see
+`scheme_options`. `initialise_flow_model`'s own keyword defaults, and the
+backward-compatible constructors, are the legacy values (test fixtures rely
+on them).
+
+**Adding a field:** append it last and add an outer constructor taking the
+previous argument count that supplies its old default (as each of the
+existing ones does); then check every positional call site in `test/`.
 
 ### `EdgeList`
 
-Undirected edge list — each edge stored once, with `cell_i < cell_j`:
+Every interior face once, from the lower cell index: `cell_i < cell_j`.
 
 ```julia
 struct EdgeList
     n_edges     :: Int
-    cell_i      :: Vector{Int}       # lower-index cell
-    cell_j      :: Vector{Int}       # higher-index cell
-    width       :: Vector{Float64}   # shared edge length (m)
-    L           :: Vector{Float64}   # centre-to-centre haversine distance (m)
-    cos_theta   :: Vector{Float64}   # oriented cos θ = d̂·n̂ ∈ [0,1] (n̂ oriented so d̂·n̂ ≥ 0)
-    sill        :: Vector{Float64}   # sill elevation (m)
-    flux        :: Vector{Float64}   # q (m²/s) at t-dt — standard flow, SGS Bates kernel
-    flux_Q      :: Vector{Float64}   # Q (m³/s) at t-dt — SGS R-A kernel only, zero otherwise
-    collinear_i :: Vector{Int}       # Q-centred scheme: most-collinear edge on the ci side
-    collinear_j :: Vector{Int}       # Q-centred scheme: most-collinear edge on the cj side
-    skew_x      :: Vector{Float64}   # V̂ₓ — tangential correction vector component (see below)
-    skew_y      :: Vector{Float64}   # V̂ᵧ
-    dx_m        :: Vector{Float64}   # cj−ci displacement, local metres, x
-    dy_m        :: Vector{Float64}   # cj−ci displacement, local metres, y
-    nf_x        :: Vector{Float64}   # oriented unit face normal, x
-    nf_y        :: Vector{Float64}   # oriented unit face normal, y
+    cell_i      :: Vector{Int}       # lower cell index
+    cell_j      :: Vector{Int}       # higher cell index
+    width       :: Vector{Float64}   # face length (m)
+    L           :: Vector{Float64}   # centre-to-centre distance (m, haversine)
+    cos_theta   :: Vector{Float64}   # c = d̂·n̂ ∈ [0, 1] (n̂ oriented so that c ≥ 0)
+    sill        :: Vector{Float64}   # face bed: max(z_i, z_j), or the SGS face table's lowest level
+    flux        :: Vector{Float64}   # q (m²/s), standard flow's momentum state
+    flux_Q      :: Vector{Float64}   # Q (m³/s), SGS's momentum state; zero otherwise
+    collinear_i :: Vector{Int}       # Q-centring partner on cell_i's side (sign = orientation)
+    collinear_j :: Vector{Int}       # … on cell_j's side
+    skew_x, skew_y :: Vector{Float64}   # V̂ = n̂ − c·d̂ (dimensionless, |V̂| = sin θ), not an offset
+    dx_m, dy_m  :: Vector{Float64}   # cell_i → cell_j in local metres (diagnostic)
+    nf_x, nf_y  :: Vector{Float64}   # unit face normal, pointing from cell_i towards cell_j
 end
 ```
 
-**On `skew_x`/`skew_y`:** despite the field names (kept unchanged through a
-revision to minimise diff size), these hold the *directional* correction
-vector `V̂ = n̂ − c·d̂` (dimensionless, `|V̂| = sin θ`), **not** a positional
-offset in metres. An earlier formulation genuinely did store a positional
-offset here and was found to be geometrically incorrect — see the
-`_edge_geometry` docstring in `mesh/A5Grid.jl` for the full account if
-you're modifying anything that touches this field. This is exactly the
-kind of thing worth reading before touching this code, not after.
+**Sign convention:** `flux > 0` (and `flux_Q > 0`) is flow from `cell_j` to
+`cell_i`. The face kernels form dWSE_n = WSE_i − WSE_j, so WSE_i > WSE_j gives
+q < 0, a negative face volume `edge_vol[e]`, and the gather subtracts it from
+cell i. (The `EdgeList` docstring in `FloodModel.jl` states the opposite;
+the code is as described here.)
 
-**Sign convention:** `flux > 0` means flow from `cell_j` to `cell_i` (j is
-higher). When `WSE_i > WSE_j`: `dWSE > 0` → `q_new < 0` → `Q < 0` →
-`dV[i] += Q·dt` (i loses volume) — correct.
+**Orientation is not geometric.** `cell_i < cell_j` follows the cell order,
+which on A5 (and in Morton order on any mesh) is not aligned with any
+direction. Never combine the stored fluxes of different edges without the
+signs `_orient_collinear!` computes (it stores them in the sign of
+`collinear_i`/`collinear_j`).
 
 ### `SGSTable`
 
-Pre-computed hypsometric curves for one cell:
+Built by `build_sgs_tables!`, stored as columns of `mesh.array_vars`, read
+per cell by `sgs_table`. Layout 4 (since 0.8.0): tables of an older layout
+are refused by `initialise_flow_model` until rebuilt.
 
 ```julia
 struct SGSTable
-    elev_bins        :: Vector{Float64}   # WSE knots (n_bins)
-    vol_curve        :: Vector{Float64}   # cumulative volume (m³)
-    area_curve       :: Vector{Float64}   # wetted plan area (m²)
-    cell_area        :: Float64
-    z_min            :: Float64
-    z_max            :: Float64
-    # face tables (layout 3, 0.7.0): one per face, the same in both cells;
-    # column = adjacency slot, row = level sill + zr·((k−1)/(NF−1))², NF = 64
-    face_z0          :: Vector{Float64}   # (n_slots) sill = lowest activation level (m)
-    face_zr          :: Vector{Float64}   # (n_slots) height of the tabulated range (m)
-    face_A           :: Matrix{Float64}   # (NF × n_slots) flow area (m²)
-    face_P           :: Matrix{Float64}   # (NF × n_slots) wetted width (m)
-    face_K           :: Matrix{Float64}   # (NF × n_slots) Σ dx·h^(5/3) (m^(8/3))
-    wet_cx, wet_cy   :: Vector{Float64}   # (n_bins) wetted-area centroid (m from the cell centre)
-    face_C           :: Matrix{Float64}   # (NF × n_slots) Σ dx·h^(3/2) (m^(5/2)), layout 4 (0.8.0)
+    elev_bins  :: Vector{Float64}   # level knots (n_bins)
+    vol_curve  :: Vector{Float64}   # stored volume at each level (m³)
+    area_curve :: Vector{Float64}   # wetted plan area at each level (m²)
+    cell_area  :: Float64
+    z_min      :: Float64           # lowest ground in the cell (the depth datum)
+    z_max      :: Float64
+    # one face table per adjacency slot, the same in both cells of the face;
+    # row k at the level face_z0 + face_zr·((k−1)/(NF−1))², NF = SGS_FACE_LEVELS = 64
+    face_z0    :: Vector{Float64}   # (n_slots) the face's sill = lowest activation level (m)
+    face_zr    :: Vector{Float64}   # (n_slots) height of the tabulated range (m)
+    face_A     :: Matrix{Float64}   # (NF × n_slots) flow area Σ dx·h (m²)
+    face_P     :: Matrix{Float64}   # (NF × n_slots) wetted width (m)
+    face_K     :: Matrix{Float64}   # (NF × n_slots) conveyance integral Σ dx·h^(5/3) (m^(8/3))
+    wet_cx, wet_cy :: Vector{Float64}   # (n_bins) wetted-area centroid (m from the centre)
+    face_C     :: Matrix{Float64}   # (NF × n_slots) critical integral Σ dx·h^(3/2) (m^(5/2))
 end
 ```
+
+Above the top level `face_apk` and `face_crit` continue the face tables
+analytically with the full face width. The table's columns are adjacency
+slots; a mesh whose valence exceeds the tables' slot count is refused for
+SGS.
+
+### Other structures
+
+| Type | Where | What |
+|---|---|---|
+| `GhostEdge` | FloodModel.jl | One per unshared polygon side of a boundary cell: cell, width, distance, sill, momentum, inward neighbour, outward normal and midpoint offset (SWE), face-table slot and thalweg slope (SGS) |
+| `BCType` | FloodModel.jl | `Closed`, `ZeroGradient` (open; normal-depth outflow under `--open-boundary normal`), `Critical`, `FixedWSE`, `FixedQ` (the last two reserved: they fall back to the cell's level) |
+| `StepWorkspace` | FloodModel.jl | Per-step scratch reused across steps: face volumes, the momentum snapshot, the cell → edge CSR (`cptr`/`cedge`), the active-edge set, η-filter and momentum-damping arrays, SGS slots and flow-path arrays |
+| `SWEWork` | swe_types.jl | SWE face geometry, boundary-face CSR, stage scratch and fluxes (struct of arrays) |
+| `DiamondFluxTable` | DiamondFlux.jl | Per face: vertex indices and the four diamond coefficients; vertex records as a CSR |
+| `SimOutput` | FloodModel.jl | Output path, interval, cell permutation, frame counter, statistics accumulator |
+| `DeviceRun{K}` | device_run.jl | The device arrays of a run (`K` = `:std`, `:sgs`, `:swe`) |
+
+**Run-level switches.** A few options are global `Ref`s set by
+`run_flood_model` rather than `FlowState` fields: `SGS_CONVEYANCE`,
+`SGS_PATH`, `SGS_CRITICAL` (`flow2d.jl`; read by `SGSOpts`),
+`BOUNDARY_POSITIVITY` and `LIMITER_STATS` (`limiter_stats.jl`), and
+`ACTIVE_MAX_FRACTION` (tests). A process therefore runs one configuration at
+a time; tests that call the step functions directly must set them.
 
 ---
 
 ## 4. Extension Points
 
-### Adding a new water source type
+Every behaviour change needs a test that CI runs (§7), a CHANGELOG entry, and,
+for a physics change, the old behaviour behind a flag until it is validated.
 
-1. Define a new struct `<: AbstractSource` in `boundaryinputs/sources.jl`.
-2. Implement `apply_source!(state, src::MySource, t, dt)` — add volume to
-   `state.volume[src.cell_index]`.
-3. Implement `cumulative_volume(src::MySource, t)` — return the cumulative volume
-   added from t=0 to t (for mass balance logging).
-4. Add a CLI flag in `FloodModel.jl`'s `main()` and construct the source there.
+### Adding a mesh family
 
-The simulation loop calls `apply_source!` for every element of `all_sources ::
-Vector{AbstractSource}` each step, so no further changes are needed in the loop.
+1. Write a generator that produces a GeoParquet file in the mesh contract
+   (MESHES.md §1): corner-only polygons with bitwise-identical shared
+   vertices, a `neighbours` column, the `flooda5` schema metadata with an ID
+   scheme and `mesh_family`. Python generators follow `mesh_families.py`
+   (`write_mesh`) or `dggs_families.py` (`VertexSnapper`); a Julia generator
+   returns an `A5Mesh` as `CartesianGrid.jl` does.
+2. That is enough for `--meshload`. To generate it in a run, add a
+   `mesh_source` tag: parse the flags in `main()`, add a branch to
+   `run_flood_model`'s mesh acquisition and to `_mesh_save_path`, list the
+   new mesh-generation flags in `FO._DROP_FLAGS` (a rerun loads the embedded
+   mesh) and document them in `print_help`.
+3. Test it like `test/test_mesh_families.jl` / `test/test_dggs_meshes.jl`
+   (adjacency against the library, geometry, a short run under each flow
+   model) and add it to the `mesh_families_*` cases and to MESHES.md §2.
 
-### Adding a new boundary condition type
+### Adding a flow formulation or a kernel option
 
-1. Add a new variant to the `BCType` enum in `boundaryinputs/boundary_conditions.jl`.
-2. Add a branch in `_ghost_wse(wse_ci, sill, bc, ...)` to return the appropriate
-   ghost-cell WSE.
-3. Add the string name to `load_bc_file` and `apply_bci_free_entries!` for CLI/file
-   recognition.
-4. The flux kernel (`_bates_ghost_flux` / `_manning_ghost_flux`) already passes
-   `wse_ghost` from `_ghost_wse` — no change needed there unless the new BC type
-   requires a fundamentally different flux computation.
+A new option of an existing solver:
 
-`FixedWSE` (tidal BC) and `FixedQ` stubs are already present in `BCType`; their
-`_ghost_wse` branches return `wse_series_val` and are awaiting implementation of the
-time-series lookup.
+1. Add the state it needs to `FlowState` (appended, with a compatibility
+   constructor; §3) or, for a run-level switch, a `Ref` as `SGS_PATH`. Add it
+   to `initialise_flow_model`, `run_flood_model`, `scheme_options` (if a
+   scheme should set it), `main()` (the flag), `print_help`, and the run
+   record's `options`.
+2. Put the arithmetic in `flow2d.jl` (scalar, `@inline`) and branch on it in
+   the kernel through a type parameter of `StdOpts`/`SGSOpts`, never on a
+   runtime value inside the kernel.
+3. Keep the default bit-identical: `test/test_wp4_stage2.jl` compares the live
+   steps with the frozen `reference_steps.jl`, `test/check_determinism.jl`
+   across thread counts.
+4. Make it run on the device path too (§6a, "Adding a pass"), or refuse it
+   there in `DeviceRun` with an error.
+5. If the kernel reads new state, extend `_active_edges!`'s skip condition: a
+   face may be skipped only if visiting it would change nothing.
 
-### Adding a new physics kernel
+A new flow model (as `--flow-model swe` was added): a `FlowMethod` subtype,
+its geometry and work arrays (built in `initialise_flow_model`, as
+`SWEWork`), a step function called from `run_simulation!`, a `_cfl_dt`
+method, velocities for output, a `DeviceRun` kind for the device path, and an
+entry in `scheme_options` (SWE takes the legacy values: none of the
+local-inertial options applies).
 
-`surfacewater/flow2d.jl` is designed to hold all scalar physics. New kernels
-(infiltration, evaporation, a Riemann solver option) should be added here as
-`@inline` functions taking only `Float64` scalar arguments. The step functions
-in `FloodModel.jl` call these in their inner loops.
+### Adding a water source type
 
-A companion file (e.g. `surfacewater/infiltration.jl`) is preferable for larger
-additions, following the same pattern: pure scalar kernels, no `FlowState`
-dependency, included by `FloodModel.jl`.
+1. Define a struct `<: AbstractSource` with a `cell_index` field in
+   `boundaryinputs/sources.jl`.
+2. Implement `apply_source!(state, src, t, dt)` (add volume to
+   `state.volume[src.cell_index]`), `cumulative_volume(src, t)` (for the mass
+   balance), `source_label(src)` and `_src_volume(src, t, dt)` (the volume
+   over the step, `surfacewater/device_run.jl`: used for the conservation
+   accounting and by the device path).
+3. Construct it in `run_flood_model` from a new CLI flag; if the flag reads a
+   file, add it to `_run_inputs`.
+4. `DeviceRun` accepts only the known source types: add the new one there.
 
-A pass over cells or edges that uses such a kernel must run on every compute
-backend: write it as a kernel body launched by `foreach_index!` (§6a).
+### Adding a boundary condition type
 
-### Adding a new time-series format
+1. Add a value to `BCType` (FloodModel.jl) and its names to
+   `BCType_from_string` (`--bc-file`, `.bci`).
+2. Give it a ghost level in `_ghost_wse` (all float types: inside `@fp T`).
+   The ghost-face kernels (`_ghost_std_k!`, `_ghost_sgs_k!` and the CPU
+   passes) call it; change them only if the flux itself differs.
+3. Map it to an SWE boundary code in `_swe_bc_code` (or add a code to
+   `swe_types.jl` and handle it in `_swe_bnd_k!`).
+4. Test it in `test/test_open_boundary.jl`.
 
-1. Define a new struct `<: AbstractTimeSeriesReader` in `boundaryinputs/timeseries_io.jl`.
-2. Implement `read_timeseries(reader::MyReader) →
-   Dict{String, Tuple{Vector{Float64}, Vector{Float64}}}`, where the dict maps
-   series name → `(t_seconds, Q_m3s)`.
-3. The `InflowPoint` constructor and `parse_bci_file` call `read_timeseries` through
-   dispatch — no other changes are needed.
+`FixedWSE` and `FixedQ` exist as values but have no time-series input yet:
+`_ghost_wse` returns the cell's own level for them.
 
-Planned future readers: `WaterML2Reader`, `CFNetCDFGaugeReader`, `HydroMLReader`.
+### Adding a time-series format
 
-### Adding a new directional-bias correction
+Define a struct `<: AbstractTimeSeriesReader` in
+`boundaryinputs/timeseries_io.jl`, implement `read_timeseries(reader) →
+Dict{String, Tuple{Vector{Float64}, Vector{Float64}}}` (series name →
+(t in s, Q in m³/s)) and recognise it in `auto_timeseries_reader`.
+`InflowPoint` construction and `parse_bci_file` then use it unchanged.
 
-The `--gradient-correction` / `--face-flux-method` / `--momentum-model`
-machinery (see `HYDRAULICS.md` §7) is deliberately structured so a new
-correction can be added without touching the others:
+### Adding a command-line flag
 
-1. A new driving-head construction (like the diamond method) is a new
-   function taking pre-computed geometry and cell/edge state and returning
-   `dWSE_n`, dispatched on a new `face_flux_method` symbol in
-   `step_standard!` Phase A. It does not need a new flux kernel — B1's
-   proof (see `FloodA5_PhaseB_B1_FaceFluxEquation.md` in the project's
-   internal development history) established that any exact gradient
-   source plugs into the existing `_bates_flux_limited_corrected`
-   unchanged.
-2. A new momentum representation (like the cell-vector model) is a new
-   `momentum_model` symbol, a new per-cell or per-edge state array on
-   `FlowState`, and a dispatch branch computing `q_prev_eff` in
-   `step_standard!` Phase A plus a reconstruction step in Phase F.
-3. **Either kind of correction currently only reaches `step_standard!`.**
-   Extending either to `step_sgs!` is open work — see `HYDRAULICS.md` §9.5
-   for the specific known risk (interaction with the SGS dry-cell WSE
-   clamp) that needs resolving first.
+Flags are popped in `main()`; leftovers are an error. For `--rerun` to
+reproduce a run: a boolean flag goes in `FO._BOOL_FLAGS`; a mesh-generation
+or output flag in `FO._DROP_FLAGS`; a flag that reads a file in `_run_inputs`
+(so the file is embedded in the output). `test/test_output_format.jl` checks
+that a rerun is bit-identical.
 
-### Adding a new visualisation variable
+### Adding an output variable
 
-1. Add the variable to `FlowState` and compute it in the step function.
-2. Add the dataset to `_write_frame!` in `FloodModel.jl`.
-3. For the globe viewers: add it to `_web_vis_frame` (FloodModel.jl, live) and
-   `_WEB_REPLAY_VARS` (`visualisation/web_replay.jl`), and an entry in
-   `VARS` in `visualisation/viewer-common/js/app.js` (label, unit, colour map;
-   the surface is coloured by the variable's values through
-   `COLOR_MODE.texture`; both engines pick it up):
+1. Compute it on `FlowState` (or from it) and add it to `_write_frame!`
+   (cell vectors go through `_to_file_order`). On a device backend, make sure
+   `_device_sync!` brings back what it is computed from.
+2. Describe it in `io/variables.toml` (and regenerate the viewers'
+   `about.json`).
+3. Readers need no change (`FO.read_frame`/`read_var` take any variable
+   name); add it to DATA_FORMATS.md §2.
 
-```javascript
-const VARS = {
-  // …
-  myvar: { label: 'My variable', unit: 'm', source: 'myvar', cmode: COLOR_MODE.texture,
-           colormap: 'viridis', fixed: null },
-};
-```
+### Adding a viewer variable
 
-The viewer offers only the variables the server reports (`/api/info` `vars`).
+The globe viewers draw frame variables (from the output or a live run),
+derived hazard variables and statistics over the run:
+
+- **A frame variable**: add it to `_web_vis_frame` (live, FloodModel.jl),
+  `_WEB_REPLAY_VARS` (`web_replay.jl`) and `WEB_VARS`
+  (`viewer-common/js/local/localrun.js`), then an entry in `VARS`
+  (`viewer-common/js/app.js`: label, unit, source, colour mode, palette,
+  `kind: 'frame'`). Both engines pick it up.
+- **A derived (hazard) variable or a statistic**: add it to
+  `analysis/hazard.jl` (`HAZARD_VARS`, `STAT_VARS`) **and** its JavaScript
+  port `viewer-common/js/local/hazardcalc.js`, then to `VARS`.
+  `test/test_vis_local.jl` checks the two against each other (regenerate its
+  fixture with `test/vis_local_fixture.jl --write`).
+- Describe it in `io/variables.toml` and regenerate `about.json`. Test the
+  JavaScript with `node --test` (`viewer-common/test/`).
+
+### Adding a test case
+
+Add a `Case` in a new `cases/registry/<name>.jl` (helpers prefixed with the
+case's abbreviation): preparation steps that generate the case's own inputs
+under `{case}` (never share a derived DEM or mesh between cases), jobs,
+`analyse`, physical checks, tolerances and a `doc` reference into
+TEST_CASES.md. Record its expected values with `cases/run.jl baseline CASE`
+(and say so in the CHANGELOG); give it the `smoke` tier only if it runs in
+seconds, since the smoke tier runs in CI.
+
+### Superseded extension point
+
+Until 0.2.x this section described adding a directional-bias correction (a
+new face gradient or momentum representation in `step_standard!`). Since
+0.3.0 the `--scheme recommended` combination is the default and new
+hydraulics are kernel options as above: `LEGACY.md` §A1.
 
 ---
 
-## 5. Python Bridge Details
+## 5. Python Components
 
-### A5 cell ID conventions
+All Python runs in PyCall's Python (Julia's Conda.jl environment, with its
+`Library\bin` on PATH; `A5Grid._find_python`, `A5Grid.PYTHON_CMD[]`). Call
+it from Julia, not straight from a shell. Mesh generation runs Python as a
+subprocess that writes a GeoParquet file, which Julia then loads; single A5
+cell queries go through PyCall.
 
-- pya5 returns cell IDs as Python `int`. The bridge converts to hex via
-  `hex(cell_id).lstrip("0x").zfill(16)` — always 16 characters, zero-padded.
-- Julia normalises all IDs to 16-char hex on load: `_norm_id(id) = A5Grid._to_hex(parse(UInt64, id, base=16))`.
-- Never compare cell IDs without normalising both sides to 16-char hex.
+| Script | Run by | Libraries | Output |
+|---|---|---|---|
+| `mesh/a5_bridge.py` | `A5Grid.mesh_for_aoi` (`mesh_for_aoi`, `check`) | pya5 0.x or 1.x (one code path per major version), shapely, geopandas, pyarrow | A5 mesh, with neighbour lists and the ID scheme in the metadata |
+| `mesh/dggs_families.py` | `DGGSGrid.dggs_generate` | h3; dggal (IGEO7, ISEA3H, HEALPix, rHEALPix) | DGGS mesh; adjacency checked against the library's own |
+| `mesh/mesh_families.py` | the user, then `--meshload` | shapely, geopandas | planar meshes (`hex`, `rotcart`, `voronoi`, `import`) |
+| `mesh/migrate_mesh_ids.py` | `julia setup.jl --migrate-meshes` | pya5 1.x | the same mesh with pya5 1.x IDs |
 
-### Dual sublattice
-
-`pya5.fill_polygon + uncompact` returns cells from only one A5 sublattice. The
-bridge adds neighbours of these primary cells (via `grid_disk(cell, 1)`) and
-includes those whose centres fall inside the AOI — capturing both sublattices.
-Any mesh generated without this step will have zero edges and produce no flux.
-
-### `grid_disk` returns compact results
-
-`pya5.grid_disk(cell, 1)` returns a compact result — a mix of cells at different
-resolution levels. Always follow with `pya5.uncompact(disk, target_resolution)`
-(pya5 0.x) or `pya5.uncompact(disk)` and drop compaction markers (pya5 1.x) — see
-`A5_QUIRKS.md` §11 and `A5Grid.grid_disk_neighbours`.
+A5-specific conventions (16-digit zero-padded hex IDs and `_norm_cell_id`,
+the dual sublattice, compact `grid_disk` results, pya5 0.x and 1.x) are in
+A5_QUIRKS.md §1–§3 and §11. The bridge details formerly given here, written
+for pya5 0.x: `LEGACY.md` §A3.
 
 ---
 
-## 6. Thread Safety
+## 6. Thread Safety and Determinism
 
-- **Mesh generation** — `--threads 1` is the recommended default. The known
-  hazard: `ArchGDAL.createcoordtrans` (a PyCall-backed GDAL call) is invoked
-  from inside `Threads.@threads` loops in both `sample_dem_mean!` (standard
-  DEM sampling) and `build_sgs_tables!`'s Step 1 (hypsometric curve build).
-  Garbage collection firing on a non-main thread during one of these calls
-  can trigger a `PyCall` finaliser crash (`EXCEPTION_ACCESS_VIOLATION` or
-  similar). Two specific instances of this were found and fixed by making
-  the affected loop serial (`_shared_edge`'s internal implementation, and
-  `build_sgs_tables!`'s Step 2 edge-sill loop) — both are now safe under any
-  thread count — but the two loops named above still carry the same general
-  hazard and have not been made serial. In practice, `--threads auto` mesh
-  generation (including DEM sampling) has run successfully; the failure mode
-  was originally observed to depend on mesh size and GC timing rather than
-  occurring every time, so a clean run is not a guarantee. If mesh generation
-  ever crashes with a low-level fault rather than a Julia error, retry with
-  `--threads 1`.
-- **Simulation loop** — safe with any thread count, and (since WP0, 2026-10)
-  deterministic across thread counts. Since WP4 stage 2 every phase is either
-  a per-edge kernel (`surfacewater/kernels.jl`) that writes only its own
-  edge's slots, or a per-cell gather over a cell→edge CSR in edge order (the
-  volume update, positivity totals, velocity, cell vectors) — no shared
-  writes, no atomics, the same summation order as a serial loop. Q-centring
-  reads a start-of-step snapshot of the momentum array. Loops use Polyester
+- **Simulation steps** are safe under any thread count and give the same
+  results at any thread count (since 0.2.0). Every pass is either a per-face
+  kernel that writes only its own face's slots, or a per-cell gather over the
+  cell → edge CSR in edge order (volume update, positivity totals,
+  velocities, cell vectors), so there are no shared writes, no atomics, and
+  sums are taken in the order of a serial loop. Q-centring reads a
+  start-of-step snapshot of the momentum array. Loops use Polyester
   `@batch per=core` (non-allocating; `per=core` avoids spinning on every
-  logical core). Kernel helpers must accept `AbstractVector`, since
-  Polyester passes captured arrays as `PtrArray`s.
-  `test/check_determinism.jl` verifies identical results for 1 vs N threads,
-  and `test/test_wp4_stage2.jl` checks the steps against the frozen
-  `step_*_reference!` copies.
-- **Active edges** (WP4 stage 3) — Phase A visits only the edges that can
-  change: those of cells holding water, last step's set (so an edge that
-  has just dried is visited once more and zeroed by the kernel itself), and
-  edges that can carry flux while dry (none on normally built meshes). A full
-  pass runs on the first step, when elevations/sills/areas change, and when
-  more than half the cells hold water. The volume gather still covers every
-  edge, so mass balance is exactly that of a full pass. See `_active_edges!`
-  and `test/test_wp4_stage2.jl` R4.
-- **Cell order** — `run_flood_model` permutes the mesh into a spatial
-  (Morton) order before building the flow model (`--cell-order`); output is
-  mapped back to the file's order (`SimOutput.perm`). Edge orientation
-  (`cell_i < cell_j`) therefore follows the internal order, which is why the
-  order is not changed under legacy (orientation-dependent) Q-centring.
-- **Ghost-edge Phase E** — serial (ghost edges are owned by single cells).
-- **Cell queries** (`lonlat_to_cell` etc.) — thread-safe via `ReentrantLock(_pycall_lock)`.
-- **Compute backends** (WP5) — see §6a.
+  logical core); functions called inside must accept `AbstractVector`
+  (Polyester passes `PtrArray`s), and a closure must not capture a variable
+  assigned in only one branch (it is boxed and every access becomes
+  type-unstable). `test/check_determinism.jl` (1 against 4 threads in CI)
+  and `test/test_wp4_stage2.jl` (the live steps against
+  `reference_steps.jl`) check this.
+- **Active edges** — Phase A visits only the faces that can change: those of
+  cells holding water, last step's set (so a face that has just dried is
+  visited once more and zeroed by the kernel) and faces that can carry flow
+  while dry (none on normally built meshes). A full pass runs on the first
+  step, when elevations, sills or areas change, and while more than half the
+  cells hold water. The gather still covers every face, so the result is that
+  of a full pass. See `_active_edges!`; any new state a face kernel reads must
+  be covered by its skip condition.
+- **Cell order** — cells are permuted into Morton order before the flow
+  model is built (`--cell-order spatial`, the default; output in file
+  order). This changes round-off, and the local-inertial solvers amplify
+  round-off at wet/dry thresholds (HYDRAULICS.md §15.5): to compare results
+  bit for bit across code changes use `--cell-order file`. Legacy Q-centring
+  (`--q-centre-mode legacy`, θ < 1) depends on the edge orientation, so the
+  file's order is kept for it.
+- **Open boundaries (Phase D)** run serially on the CPU in ghost-edge order;
+  the order is part of the result (§6a).
+- **Mesh generation and DEM sampling** — use `--threads 1`. `sample_dem_mean!`
+  and `build_sgs_tables!` create GDAL coordinate transformations
+  (`ArchGDAL.createcoordtrans`) inside `Threads.@threads` loops while PyCall
+  is loaded, and a garbage collection on a non-main thread during such a call
+  has crashed with a low-level fault (`EXCEPTION_ACCESS_VIOLATION` from a
+  PyCall finaliser). Two such loops were made serial (`_shared_edge`, the SGS
+  edge-sill loop); the two above still run threaded and usually succeed with
+  `--threads auto`, but not always: if mesh generation crashes with a fault
+  rather than a Julia error, rerun it with `--threads 1`.
+- **A5 cell queries** (`lonlat_to_cell`, …) take a `ReentrantLock` around
+  PyCall.
+- **The web viewer's server** runs on Julia's interactive thread pool; the
+  time loop yields once per step so requests are served between steps.
+- **Compute backends** — §6a.
 
 ## 6a. Compute Backends (CPU threads and GPUs)
 
-Every solver (`standard`, `sgs`, `swe`) runs on the CPU or on an NVIDIA GPU
-from one code base (`--backend cpu|gpu`; `run_flood_model(...; backend =
-:cpu | :gpu | :ka_cpu)`).
+Every flow model (`standard`, `sgs`, `swe`) runs on the CPU or on an NVIDIA
+GPU from one code base (`--backend cpu|gpu|ka-cpu`; `run_flood_model(...;
+backend = :cpu | :gpu | :ka_cpu)`), since 0.3.1.
 
 **Kernel bodies and launchers** (`surfacewater/backend.jl`). Each per-step
 pass is an `@inline` body `body(i, args...)` for one cell, face, boundary
@@ -673,7 +829,7 @@ args...)` launches it:
 
 | Backend | What runs | Used for |
 |---|---|---|
-| `CPUThreads()` | Polyester `@batch per=core` | the default; bit-identical to the loops it replaced |
+| `CPUThreads()` | Polyester `@batch per=core` | the default; the reference path |
 | `KADevice(CUDABackend())` | a KernelAbstractions kernel on the GPU | `--backend gpu` |
 | `KADevice(KernelAbstractions.CPU())` | the device code path on the CPU | `--backend ka-cpu`; tests without a GPU |
 
@@ -702,15 +858,17 @@ would make two device copies. Alias after the transfer instead (see
 (K = `:swe`, `:std`, `:sgs`) holds the device arrays for the whole run. Each
 step computes Δt, rainfall, point sources, the depth sync and the step on
 the device. The host `FlowState` is brought up to date
-(`_device_sync!`) only where it is read: output frames, the visualiser, the
-every-50-steps log line, the debug lines and the end of the run.
+(`_device_sync!`) only where it is read: output frames, statistics, the
+visualiser, the every-50-steps log line, the debug lines and the end of the
+run.
 
-**Supported on a device:** the options of `--scheme recommended` and `v0.2` (and
-`legacy` with `--cfl-mode local`): edge momentum, the local CFL, any
-Q-centring mode and face gradient; η filter, momentum damping,
-positivity at boundaries; all source types; open, closed and critical
-boundaries. Not on a device (refused with an error): `--momentum-model
-cell|blend`, `--cfl-mode legacy` (a sort), `--limiter-stats`.
+**Supported on a device:** the options of `--scheme recommended` and `v0.2`
+(and `legacy` with `--cfl-mode local`): edge momentum, the local CFL, any
+Q-centring mode and face gradient; η filter, momentum damping, positivity
+at boundaries; the three source types (`InjectionPoint`, `RainPoint`,
+`InflowPoint`); open, closed and critical boundaries; both source orders.
+Refused with an error: `--momentum-model cell|blend`, `--cfl-mode legacy`
+(it needs a sort), `--limiter-stats`, other source types.
 
 **Order-dependent passes.** Point sources are added on one device thread,
 in source order. Open-boundary outflow (Phase D) on the CPU walks the ghost
@@ -724,10 +882,11 @@ edge order — which reproduces the CPU loop exactly. With
 (4 on a 360 × 360 grid); with `legacy` the neighbours run along the boundary
 and the levels approach one per edge.
 
-**Throughput** (`benchmarks/run.jl --sections step`, 0.6.0: all cells wet,
-Cartesian n × n, at least 10⁸ cell-steps timed per grid; million cell-steps
-per second; Xeon E-2278G, 8 cores / 16 threads, against an RTX 4000 SFF
-Ada, whose FP64 rate is 1/64 of FP32; GPU columns Float64 / Float32):
+**Throughput** (`benchmarks/run.jl --sections step`, measured with 0.6.0:
+all cells wet, Cartesian n × n, at least 10⁸ cell-steps timed per grid;
+million cell-steps per second; Xeon E-2278G, 8 cores / 16 threads, against
+an RTX 4000 SFF Ada, whose FP64 rate is 1/64 of FP32; GPU columns
+Float64 / Float32; `benchmarks/results/c002it-windows.json`):
 
 | cells | standard CPU | standard GPU 64 / 32 | SWE CPU | SWE GPU 64 / 32 |
 |---|---|---|---|---|
@@ -740,15 +899,16 @@ Float32 doubles the GPU rate from about 10⁶ cells (standard) and 2.5·10⁵
 cells (SWE); on smaller grids the fixed cost per step dominates and the
 precision makes little difference. Repeated runs vary by about 15%
 (standard, 1024², GPU Float64: 81–97). Timings of fewer than about 10⁷
-cell-steps on the GPU are unreliable (hence `--min-cellsteps`; the table of
-0.3.x here, from 20 steps per grid, understated the small grids). CPU thread
+cell-steps on the GPU are unreliable (hence `--min-cellsteps`). CPU thread
 scaling at 1024² (section `threads`): standard 3.1, 5.1, 7.7, 8.7, 9.3
 Mc·s/s at 1, 2, 4, 8, 16 threads; SWE 0.85, 1.4, 2.3, 3.1, 3.1.
 
-In a continuous run the GPU overtakes the CPU at about 10⁵ cells; below that, launch latency
-(about 20 launches per standard step with the default options) dominates. Dry cells cost nothing
-on the CPU (active-edge set, WP4) but are still visited on the GPU, so a
-mostly dry domain moves the crossover upward.
+In a continuous run the GPU overtakes the CPU at about 10⁵ cells; below that,
+launch latency (about 20 launches per standard step with the default
+options) dominates. Dry cells cost nothing on the CPU (active-edge set, §6)
+but are still visited on the GPU, so a mostly dry domain moves the crossover
+upward. Rerun the suite on your own hardware (`benchmarks/`,
+`notebooks/05_performance.ipynb`): FP64 throughput varies a lot between GPUs.
 
 **Float32** (`--precision float32`, 0.6.0; `surfacewater/precision.jl`).
 For the standard and SWE solvers on a device backend (`KADevice(ka;
@@ -777,25 +937,25 @@ Float32 usable:
 
 Output files are Float64 in either precision.
 
-**Precision and agreement.** The device path run on the
-CPU in Float64 is bit-identical to `CPUThreads` for all three solvers
-(`test/test_backend.jl`, in CI). On the GPU, single steps agree to round-off
-(10⁻¹⁵ relative); over a run the local-inertial solvers amplify round-off
-at wet/dry thresholds (depth rms 10⁻⁸–10⁻⁶ m on a rained plane over 1 h,
-shrinking with time), as they do between thread counts with a different
-cell order (HYDRAULICS.md §15.5). Carlisle res 18, 6 h (`--cell-order
-file`): on the Cartesian 20 m mesh the GPU run matches the CPU to 3·10⁻¹¹ m
-in every frame; on A5 (standard and SGS) the two agree to 10⁻⁹ m for 30 min,
-then diverge locally by up to 1–2 m — exactly as a CPU run in Morton cell
-order diverges from one in file order, in the same cells and at the same
-times — while total storage stays within 3·10⁻⁴ (CPU reordering: 5·10⁻⁴).
-At this size (30 000 cells) the GPU is slower than 16 CPU threads for
-standard flow (115 vs 41 s, 50 s of it compilation) and faster for SGS
-(127 vs 281 s, 0.3.x) and SWE (191 vs 583 s).
+**Precision and agreement.** The device path run on the CPU in Float64 is
+bit-identical to `CPUThreads` for all three solvers (`test/test_backend.jl`,
+in CI). On the GPU, single steps agree to round-off (10⁻¹⁵ relative); over a
+run the local-inertial solvers amplify round-off at wet/dry thresholds (depth
+rms 10⁻⁸–10⁻⁶ m on a rained plane over 1 h, shrinking with time), as they do
+between thread counts with a different cell order (HYDRAULICS.md §15.5).
+Carlisle res 18, 6 h (`--cell-order file`; measured with 0.3.x): on the
+Cartesian 20 m mesh the GPU run matches the CPU to 3·10⁻¹¹ m in every frame;
+on A5 the two agree to 10⁻⁹ m for 30 min, then diverge locally by up to
+1–2 m — exactly as a CPU run in Morton cell order diverges from one in file
+order, in the same cells and at the same times — while total storage stays
+within 3·10⁻⁴ (CPU reordering: 5·10⁻⁴). At this size (30 000 cells) the GPU
+is slower than 16 CPU threads for standard flow (115 vs 41 s, 50 s of it
+compilation) and faster for SWE (191 vs 583 s). (The 0.3.x SGS timing:
+`LEGACY.md` §A7.)
 
 Float32 against Float64, whole runs (`benchmarks/run.jl`, section
-`carlisle`; forcing of the `carlisle` case; differences at the end of the
-run, against the CPU run unless stated):
+`carlisle`, measured with 0.6.0; forcing of the `carlisle` case; differences
+at the end of the run, against the CPU run unless stated):
 
 | mesh, duration | model | config | wall s | storage ratio − 1 | CSI (0.1 m) | rms Δh wet, m | max Δh, m | conservation |
 |---|---|---|---|---|---|---|---|---|
@@ -822,76 +982,86 @@ precision, sets the difference. Each GPU process spends 40–50 s compiling
 kernels (`wall_first5_steps_s` in the run summary), which is most of the
 wall time of the small runs above; FP64 throughput varies a lot between GPUs
 (1/64 of FP32 on most workstation and consumer cards), so the Float32 gain
-should be measured per machine (`benchmarks/`,
-`notebooks/05_performance.ipynb`).
+should be measured per machine.
 
 **Adding a pass** (or a phase to an existing solver): write the body in the
 solver's `*_device.jl` (or `kernels.jl`), make the CPU function call it
 through `foreach_index!(CPUThreads(), ...)`, add its arrays to the solver's
-device-args builder, and call it from the device driver in the same place as
-in the CPU step. Bodies must not allocate, call `@info`/`error` with
-interpolated strings, read global `Ref`s, or dispatch on runtime values (use
-`Val` or type parameters). `test/test_backend.jl` must stay bit-identical
-on `KADevice(CPU())`, and the frozen-reference test must still pass.
+device-args builder, and call it from the device driver (`_std_step!`,
+`_sgs_step!`, `_swe_stage!`) in the same place as in the CPU step. Bodies
+must not allocate, call `@info`/`error` with interpolated strings, read
+global `Ref`s, or dispatch on runtime values (use `Val` or type parameters).
+Write literals inside `@fp T …`, form levels only through the level helpers,
+and keep volume sums in `eltype(volume)`. `test/test_backend.jl` must stay
+bit-identical on `KADevice(CPU())`, `test/test_precision.jl` must pass, and
+so must the frozen-reference test.
 
 ---
 
-## 7. Testing
+## 7. Testing and CI
 
-Tests live in `test/`. Run individual test files with:
+**Running tests.** From the repository root, with `FLOODA5_NO_VIS=1` (stubs
+GLMakie) and either the full project (`--project=.`) or the minimal headless
+one (`--project=ci`, fast to load):
 
 ```bash
-julia --threads auto --project=. test/test_sgs_unit.jl
+bash ci/run_tests.sh .                                  # the CI set (Git Bash); default project: ci
+FLOODA5_NO_VIS=1 julia --project=. test/test_wp0_regressions.jl   # one file
+julia --project=. -t 1 test/check_determinism.jl        # compare FINGERPRINT lines with -t 4
+(cd visualisation/viewer-common && node --test test/*.test.js)    # viewer JavaScript
+julia --project=. cases/run.jl run point_spread_smoke && julia --project=. cases/run.jl check point_spread_smoke
 ```
 
-Key test files:
+Tests include `FloodModel.jl` with `ENV["FLOODMODEL_INCLUDE_ONLY"] = "1"` and
+build small meshes in-process (mostly Cartesian), so most need no data files
+or mesh generation; pya5 must still be importable.
 
-| File | What it tests |
+**CI** (`.github/workflows/ci.yml`, on pushes to `main`, `wp*`, `maint-*`
+and on pull requests): Ubuntu, Julia 1.12, a matrix over pya5 0.7.3 and
+1.0.0, Python packages from `ci/python-requirements.txt` (with h3 and DGGAL;
+`FLOODA5_REQUIRE_DGGS=1` makes a missing DGGS library a failure). It runs
+`ci/run_tests.sh ci`, which runs every file below even if one fails, then
+the viewer's `node --test`, and then the thread-determinism check (1 against
+4 threads; the `FINGERPRINT` lines must be identical).
+
+| Area | Files (all in `test/`) |
 |---|---|
-| `test_a5grid.jl` | A5Grid cell API |
-| `test_edge_geometry.jl` | `_edge_geometry` (cos θ, tangential correction vector, face normal) |
-| `test_sgs_unit.jl` | SGS hypsometric lookups, 5-cell chain routing |
-| `test_sgs_edge_ra_tables.jl` | SGS edge flow area / wetted perimeter curves |
-| `test_inflow_point.jl` | `InflowPoint`, `_interp_hydrograph`, `.bdy` reader, `.bci` parser |
-| `test_open_boundary.jl` | Ghost edge geometry, BC types, outflow flux, mass balance |
-| `test_output_format.jl` | HDF5 output format 2: run record, embedded mesh and inputs, geometry, `--rerun` bit-identical (O1–O4), format-1 reader (O5) |
-| `bench_output_format.jl` | Format 1 vs format 2: write time, size, read times on an existing run (not in CI) |
-| `test_analysis.jl` | `analysis/` (FA): one format-2 fixture run, then `test/analysis/test_*.jl` — core loading, parquet mesh = format-2 mesh, compare/divergence, shape, noise, channel metrics on synthetic fields with known answers (`FA_TEST_ONLY=shape,…` runs a subset) |
-| `test_cases.jl` | `cases/` (FC): every registered case well formed (C1); the smoke tier end to end through the runner, against its expected values (C2); run reuse, changed commands, dry run (C3) |
-| `test_plots.jl` | `visualisation/FloodA5Plots.jl` (FP) without CairoMakie: colour ranges, labels/times, frame matching, extent classes (= `FA.compare_fields`), map projection and aspect, run sources, run styles, on synthetic runs (P1–P8) |
-| `test_plots_render.jl` | FP with CairoMakie: renders every figure type for two fixture runs to PNG (local only; skipped without CairoMakie) |
-| `test_flat_rainpoint.jl` | Flat-terrain point-source integration test |
-| `test_noc_correction.jl` | WLSQ gradient weights and reconstruction correctness (T-NOC1–5) |
-| `test_point_spread.jl` | Point-spread directional-bias benchmark (convex hull, Polsby–Popper circularity) |
-| `test_planar_symmetry.jl` | Planar-slope north/south volume-asymmetry benchmark — the primary directional-bias acceptance test |
-| `test_mirror_symmetry.jl` | Synthetic mirror-symmetric geometry — isolates the driving-head formula from real-mesh noise |
-| `test_cell_momentum.jl` | Cell-vector momentum reconstruction (`--momentum-model cell`) |
-| `test_analytical_gradient_threeway.jl` | Gradient-reconstruction exactness, raw/limited flux comparison, `:edge`-vs-`:cell` convergence |
-| `synthetic_dem/test_sgs_synthetic.jl` | Full SGS validation: mesh, routing, sub-cell notch, mass balance (T0–T4) |
+| Version, regressions | `test_version.jl` (version string in VERSION, FloodModel.jl, README badge, CHANGELOG), `test_wp0_regressions.jl` (correctness fixes, lake at rest under every flux/momentum option) |
+| Meshes and DEM | `test_pya5_compat.jl` (pya5 0.x/1.x, ID schemes), `test_mesh_families.jl` (planar families), `test_dggs_meshes.jl` (DGGS families), `test_dem_registration.jl` (pixel-centre sampling), `test_edge_geometry.jl` (`_edge_geometry`) |
+| SGS | `test_sgs_general.jl` (tables on a hexagonal mesh, slot order), `test_sgs_pixels.jl` (`--sgs-sampling pixels`), `test_sgs_unit.jl` (lookups, a 5-cell chain), `test_sgs_edge_ra_tables.jl` (face tables, critical-flow limit), `test_sgs_connectivity.jl` (connectivity, flow-path geometry) |
+| Scheme and hydraulic options | `test_default_scheme.jl` (`--scheme`), `test_qcentre.jl` (Q-centring orientation), `test_wp1_vector_friction.jl`, `test_wp2_momentum_limiters.jl`, `test_limiter_stats.jl`, `test_eta_filter.jl`, `test_momentum_damping.jl`, `test_noc_correction.jl` (WLSQ gradient), `test_gradient_direction.jl`, `test_mirror_symmetry.jl`, `test_cell_momentum.jl` |
+| Solvers and backends | `test_swe_reference.jl` (SWE), `test_wp4_equivalence.jl` (fast paths `===` the code they replaced), `test_wp4_stage2.jl` (live steps against `reference_steps.jl`, cell order, active edges), `test_backend.jl` (device path on the CPU bit-identical), `test_precision.jl` (Float32) |
+| Sources and boundaries | `test_inflow_point.jl` (hydrographs, `.bdy`/`.bci`), `test_open_boundary.jl` (ghost edges, BC types, outflow, mass balance) |
+| Output and analysis | `test_output_format.jl` (format 2, run record, `--rerun` bit-identical, format-1 reader), `test_run_statistics.jl` (`/statistics`), `test_analysis.jl` (runs `test/analysis/test_*.jl`) |
+| Visualisation | `test_replay.jl` (replay data), `test_vis_server.jl` (protocol 2), `test_keys.jl`, `test_vis_live.jl` (a live run with the server), `test_vis_local.jl` (browser-side reader against the server), `test_plots.jl` (FP without CairoMakie) |
+| Cases and notebooks | `test_cases.jl` (registry well formed; the smoke tier end to end against its expected values), `test_notebooks.jl` (notebooks committed stripped, `nbtools.jl`) |
 
-The synthetic DEM test (`test_sgs_synthetic.jl`) is the most comprehensive
-validation: it uses a purpose-built DEM with a Gaussian embankment containing
-a sub-cell notch, and confirms that the SGS solver routes 5–14× more water through
-the notch than the standard solver at the same injection history.
+**Not in CI** (run by hand): the `standard` and `full` case tiers (after a
+change that can move results: `cases/run.jl run CASE --fresh`, then `check`);
+`test/test_plots_render.jl` (CairoMakie); `visualisation/viewer-common/tools/smoke.mjs`
+(both engines in a headless browser); `test/benchmark_baseline.jl` and
+`benchmarks/run.jl`; and the diagnostic and audit scripts in `test/`
+(`audit_*.jl`, `diag_*.jl`, `diagnose_*.jl`, `wp1_metrics.jl`,
+`wp2_checkerboard.jl`, `test_point_spread.jl`, `test_planar_symmetry.jl`,
+`test_octagonal_anisotropy.jl`, `check_boundary_proximity.jl`, …), most of
+them thin wrappers over `FA`. Pre-0.3.0 run scripts are in `test/archive/`
+and rely on the defaults of that time. The former test table and the history
+of the diagnostic scripts: `LEGACY.md` §A5.
 
-Several one-off audit/diagnostic scripts (`audit_vertex_valence.jl`,
-`audit_diamond_gradient.jl`, `audit_centre_vs_centroid.jl`,
-`audit_vertex_winding.jl`, `diagnose_skew_bias.jl`, and others) were written
-during the directional-bias investigation to check specific geometric
-properties against real mesh data rather than as ongoing regression tests.
-They're kept in `test/` since they're cheap to re-run and useful if the
-mesh-generation pipeline changes, but aren't part of the standard test
-suite above.
+**Results that must not move.** Performance and refactoring changes must keep
+Float64 results bit-identical: compare determinism fingerprints, and compare
+Carlisle outputs frame by frame against `main` with `--cell-order file`.
 
-Three further diagnostic scripts were added on the `cartesian-formulation`
-branch, specifically for validating the Cartesian mesh backend
-(`mesh/CartesianGrid.jl`) and investigating a mesh-independent directional
-bias found while doing so — see `HYDRAULICS.md` §14 for the full story,
-including a resolution-refinement test whose result (the bias got *worse*,
-not better, at finer resolution) is still an open question:
+---
 
-| File | What it tests |
-|---|---|
-| `audit_cartesian_geometry.jl` | Adjacency correctness (count/symmetry/direction/distance, from `mesh.adjacency` directly) and edge-geometry orthogonality (`cos_theta`/`skew` via the real `_build_edge_list`) for any generated mesh — confirmed exact on the Cartesian backend. |
-| `test_octagonal_anisotropy.jl` | Cardinal-vs-diagonal directional bias, via sectors centred exactly on the 8 compass bearings (fixes `test_point_spread.jl`'s sectors, which are centred *between* cardinal and diagonal bearings) plus a fixed-radius exact-bearing sample. The tool that found the open anisotropy result above. |
-| `check_boundary_proximity.jl` | Reports how close a frame's wetted region is to each of the four domain edges (N/S/E/W separately) — a sanity check for whether a closed-boundary run's results might be contaminated by the front reaching a wall. |
+## History
+
+| Version | Change | LEGACY.md § |
+|---|---|---|
+| 0.1.0–0.2.x | Directional-bias corrections (gradient correction, diamond face gradient, cell-vector momentum) as the main extension point; superseded as the default path by `--scheme recommended` (0.3.0) | §A1 |
+| ≤ 0.2.x | Step phases with a serial `dV` scatter, a short include list, per-edge SGS curves (`flow_area_from_wse`, …); replaced by kernels and per-cell gathers (0.2.0), face tables (0.7.0–0.8.0) | §A2 |
+| 0.1.0–0.9.3 | A5 bridge details written for pya5 0.x (now A5_QUIRKS.md) | §A3 |
+| ≤ 0.9.3 | `FlowState` listing grouped around the directional-bias work, ending at field 36 | §A4 |
+| 0.1.x–0.4.x | Test table and the directional-bias and Cartesian-branch diagnostic scripts | §A5 |
+| 0.4.1 | `test/` analysis scripts moved onto `FA` | §A6 |
+| 0.3.x | GPU against CPU timing for SGS on Carlisle (SGS reworked in 0.7.0) | §A7 |

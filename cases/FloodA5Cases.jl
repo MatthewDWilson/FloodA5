@@ -115,7 +115,7 @@ Check(name, test; detail = m -> "", xfail = "") = Check(String(name), test, deta
          rtol, atol)
 
 - `tier`: `:smoke` (seconds; in CI), `:standard` (minutes), `:full` (hours).
-- `doc`: where the case is described (e.g. "docs/TEST_CASES.md §5b").
+- `doc`: where the case is described (e.g. "docs/TEST_CASES.md §2c").
 - `analyse(ctx) -> Dict{job => Dict{metric => value}}`; `ctx` has `dir`,
   `runs` (job name → `FA.Run`), `jobs` (job name → `Job`).
 - `rtol`/`atol`: regression tolerance per metric (`"*"` = default for all).

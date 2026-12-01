@@ -1,527 +1,452 @@
 # FloodA5 — Methods
 
-This document describes the numerical methods, grid geometry, and physical
-assumptions underlying FloodA5. It is intended for readers who want to understand
-what the model does and why, rather than how to run it (see [USER_GUIDE.md](USER_GUIDE.md)
-for that).
+FloodA5 is a two-dimensional flood inundation model written in Julia. It
+solves the shallow-water equations, in local-inertial or full form, by finite
+volumes on **unstructured polygon meshes of any family**: discrete global
+grids (A5, H3, IGEO7, ISEA3H, HEALPix, rHEALPix) and planar meshes
+(Cartesian grids, including grids aligned cell for cell with a DEM raster,
+hexagons, Voronoi tessellations, rotated grids, imported polygons). A5, the
+pentagonal grid the project started on, gives the model its name; it is one
+family among several.
+
+This document is the overview of the methods of the current version
+(0.9.3): what the model computes and with which numerical choices. It is
+written to be cited from. The detail and the evidence behind each choice are
+in [HYDRAULICS.md](HYDRAULICS.md) (cited below by section number); the mesh
+families in [MESHES.md](MESHES.md); running the model in
+[USER_GUIDE.md](USER_GUIDE.md); file formats in
+[DATA_FORMATS.md](DATA_FORMATS.md). Earlier formulations are listed in §10
+and described in full in LEGACY.md.
 
 ---
 
-## 1. The A5 Pentagonal Grid
-
-### 1.1 What is a DGGS?
-
-A Discrete Global Grid System (DGGS) tessellates the surface of the Earth into
-a hierarchy of cells. Unlike a projected raster, a DGGS operates natively in
-geographic coordinates; cells are defined on the sphere and their geometry is
-computed geodetically. FloodA5 uses the **A5 DGGS**, in which every cell is a
-pentagon.
-
-### 1.2 Key properties
-
-**Equal area.** All cells at a given resolution level have the same plan area,
-regardless of latitude. This is a fundamental property of the A5 design and means
-that areal quantities (rainfall volume, storage capacity) can be computed without
-any map-projection correction.
-
-**Uniform five-connectivity.** Every interior cell has exactly five edge-sharing
-neighbours. This eliminates the directional bias inherent in rectangular grids, where
-north–south and east–west directions are privileged. On a square grid a circular flood
-front becomes a diamond; on the A5 grid it remains circular.
-
-**Hierarchical multi-resolution.** Each cell at resolution level L contains exactly
-five children at level L+1. This strict parent–child relationship supports future
-adaptive mesh refinement without re-meshing.
-
-**Dual sublattice.** At any given resolution level, cells tile in two interleaved
-sublattices (identified by the leading nibble of the 64-bit cell ID). Both sublattices
-must be included in any mesh. FloodA5's mesh generation handles this automatically.
-
-### 1.3 Cell IDs
-
-Every A5 cell has a unique 64-bit integer identifier, serialised as a 16-character
-zero-padded hexadecimal string (e.g. `6345f2518e800000`). The ID encodes both the
-resolution level and the cell's hierarchical position. All cell IDs in FloodA5 are
-stored and compared in this 16-character form.
-
-### 1.4 Resolution levels
-
-The relationship between resolution level and cell size is approximately:
-
-| Level | Approx. cell area | Cell spacing |
-|-------|-------------------|--------------|
-| 10 | ~50 km² | ~7 km |
-| 12 | ~2 km² | ~1.4 km |
-| 14 | ~13 ha | ~355 m |
-| 16 | ~8,000 m² | ~89 m |
-| 18 | ~500 m² | ~22 m |
-| 20 | ~31 m² | ~5.6 m |
-
-Cell areas are exactly equal for all cells at a given level (the equal-area property).
-The values above are representative; use `_polygon_area_m2` for the exact geodetic
-area of a specific cell computed from its boundary polygon.
-
----
-
-## 2. Mesh Generation
-
-Given a GeoJSON area-of-interest (AOI) polygon and a target resolution level,
-the mesh is built in three steps:
-
-1. **Cell enumeration** — the A5 library (`pya5`) identifies all cells at the target
-   resolution whose centres fall inside the AOI, covering both sublattices.
-2. **Boundary computation** — the pentagon boundary vertices (five vertices + closing
-   repeat) for each cell are computed geodetically.
-3. **Adjacency construction** — for each pair of cells, the shared edge is identified
-   by matching boundary vertices. Only edges where both cells are in the mesh are
-   retained. The result is an undirected `EdgeList` where each edge is stored once,
-   with the lower cell index as `cell_i`.
-
-The Python bridge (`mesh/a5_bridge.py`) handles all `pya5` calls and writes the
-mesh to GeoParquet. The Julia side calls the bridge as a subprocess, avoiding
-thread-safety issues with PyCall on non-main threads.
-
-Edge geometry is computed from the actual cell boundary polygons:
-
-- **Edge width** (`w`) — haversine length of the shared edge arc.
-- **Centre-to-centre distance** (`L`) — haversine distance between the two cell
-  centres.
-- **Non-orthogonality angle** (`cos θ`) — dot product of the centre-to-centre
-  unit vector **d̂** with the edge face normal **n̂**, computed on a local
-  equirectangular projection. On A5 pentagons θ ranges from ~16° to ~38° (mean ~23°).
-- **WLSQ correction vector** (`V̂ = n̂ − (d̂·n̂)·d̂`) — the tangential component of
-  the face normal after removing its projection onto **d̂**. This encodes both the
-  direction and magnitude of the non-orthogonality and is used by the gradient
-  correction described in §5.3. By construction `|V̂| = sin θ`, so the correction is
-  zero for orthogonal edges and increases smoothly with skew angle.
-
----
-
-## 3. DEM Ingestion
-
-FloodA5 samples a user-supplied GeoTIFF DEM onto the mesh at initialisation time.
-Two sampling methods are available:
-
-**Mean sampling** (`--dem-method mean`, default) — distributes 256–512 quasi-random
-Halton points within each cell polygon and takes the arithmetic mean of the DEM
-values at those points. Halton sequences provide better coverage of the cell area than
-pseudo-random points at the same count, reducing sensitivity to the placement of
-individual sample points. This method gives a better estimate of the true mean cell
-elevation and is recommended for all production runs.
-
-**Centroid sampling** (`--dem-method centroid`) — a single bilinear sample at the
-cell centre. Fast, but sensitive to the location of the centre point within the
-terrain. Use only for quick exploratory runs.
-
-In both cases, DEM values are sampled using bilinear interpolation after reprojecting
-the query coordinates from WGS 84 into the DEM's native CRS. A pixel's value is
-taken to be its value at the pixel's centre (GDAL's pixel-is-area convention), so
-the interpolation runs between pixel centres; within half a pixel of the raster's
-edge the value is the nearest centre's. (Until 0.7.1 every sample was taken half a
-pixel east and south of its point; meshes sampled since 0.8.0 carry a
-`dem_registration` column.) Out-of-bounds cells
-receive `NaN` elevation (a warning is logged); they are hydraulically inert.
-
-Sampled elevations are stored as a static column in the GeoParquet mesh file so that
-subsequent runs with `--meshload` do not require re-sampling.
-
----
-
-## 4. Sub-Grid Sampling (SGS)
-
-### 4.1 Motivation
-
-At resolution level 14, each pentagon covers approximately 13 ha. A typical 1 m
-LiDAR DEM contains ~130,000 pixels in that area. Using a single representative
-elevation per cell discards virtually all of this information: channels, roads,
-embankments, and building footprints — the features that control urban flood routing
-— are invisible to the model.
-
-SGS addresses this by replacing the single cell elevation with a **hypsometric curve**:
-a pre-computed lookup table relating water surface elevation (WSE) to stored volume
-and wetted plan area. The model can then resolve partial wetting of a cell and route
-water through sub-cell topographic lows even when those features are narrower than
-the cell diameter.
-
-### 4.2 Pre-processing
-
-For each cell, SGS pre-processing:
-
-1. Distributes 512 quasi-random Halton points within the cell polygon and samples
-   the DEM at each point using bilinear interpolation.
-2. Sorts the resulting elevation distribution and bins it into 100 quantile-spaced
-   levels from `z_min` to `z_max`.
-3. At each elevation level, computes the cumulative stored volume (treating the DEM
-   surface as the bed and the current elevation as the water surface) and the wetted
-   plan area.
-4. Stores the resulting `(elevation, volume, area)` curves as Arrow list columns in
-   the GeoParquet mesh file.
-
-Along each shared cell boundary, the same sampling process builds cross-sectional
-hypsometric curves: the sorted elevation profile of the edge arc gives cross-sectional
-flow area `A(wse)` and wetted perimeter `P(wse)` at each of the 100 knot elevations.
-The minimum elevation along each edge arc is also stored as the **edge sill** — the
-threshold WSE below which no flow can cross that edge.
-
-Pre-processing is automatic when `--flow-model sgs` is used with `--meshgen`, and is
-stored in the mesh parquet for reuse. It is the most computationally expensive
-initialisation step (~5 s at resolution 14 for a 2,900-cell domain).
-
-### 4.3 Volume-to-WSE lookup
-
-At each timestep, the stored volume in each cell is converted to WSE via inverse
-interpolation of the volume curve (`wse_from_volume`). When a cell's volume exceeds
-the top of its terrain range — i.e., all terrain is submerged — the WSE is
-extrapolated linearly above `z_max`:
-
-```
-WSE = z_max + (V - V_full) / cell_area
-```
-
-This treats the cell as a vertical-walled container above its maximum terrain
-elevation, preserving a positive driving head for inter-cell flux in fully-submerged
-cells.
-
----
-
-## 5. Flow Routing
-
-### 5.1 Bates et al. (2010) inertial formulation
-
-Both the standard and SGS solvers route water using the inertial shallow-water
-formulation of Bates, Horritt & Fewtrell (2010), which approximates the full
-Saint-Venant equations by retaining the local acceleration term while neglecting
-advection. The unit discharge `q` (m²/s) across an edge is updated each timestep by:
-
-```
-q^t = [ q^{t−Δt} − g · h_flow · Δt · (ΔWSE / L_eff) ]
-      / [ 1 + g · h_flow · Δt · n² · |q^{t−Δt}| / h_flow^(10/3) ]
-```
-
-where:
-- `h_flow = max(WSE_i, WSE_j) − z_sill` — flow depth above the edge sill on the
-  higher side
-- `ΔWSE = WSE_i − WSE_j` — water surface slope (positive when cell i is higher)
-- `L_eff = L × cos θ` — effective centre-to-centre distance, corrected for
-  non-orthogonality
-- `n` — Manning's roughness coefficient
-- `z_sill` — edge sill elevation (standard: `max(elev_i, elev_j)`; SGS:
-  minimum DEM elevation along the shared boundary)
-
-The volumetric flux is `Q = q × w` (m³/s), where `w` is the edge width.
-
-**Sign convention:** `Q < 0` means flow from cell i to cell j (i is higher);
-`Q > 0` means flow from cell j to cell i. Volume changes are applied as
-`ΔV[i] += Q·Δt` and `ΔV[j] -= Q·Δt`.
-
-### 5.2 SGS R-A flux kernel
-
-For the SGS solver, the wide-channel approximation in the denominator
-(`h_flow^(10/3)`) is replaced by the Manning hydraulic radius formulation used
-in LISFLOOD-FP's sub-grid channel (SGC) solver:
-
-```
-Q^t = [ Q^{t−Δt} − g · A · Δt · (ΔWSE / L_eff) ]
-      / [ 1 + g · Δt · n² · |Q^{t−Δt}| / (R^(4/3) · A) ]
-```
-
-where `A` (m²) is the cross-sectional flow area and `R = A/P` (m) is the hydraulic
-radius, both derived from the pre-computed edge hypsometric curves at the current WSE.
-
-As the channel fills, `A` grows and `R` grows, making the friction term
-`n²|Q| / (R^(4/3)·A)` self-stabilising. Large fluxes are naturally damped without
-requiring an explicit volume limiter, and the formulation gives physically correct
-friction scaling for concentrated channel flow at fine resolutions (level 18,
-`dx ≈ 22 m`) where the wide-channel approximation breaks down.
-
-`A` and `R` are averaged from both sides of each edge (`A_edge = 0.5·(A_i + A_j)`,
-`R_edge = 0.5·(R_i + R_j)`) so that the flux kernel is symmetric.
-
-### 5.3 Stability fixes
-
-The following stability measures are applied to both solvers, informed by
-comparison with the LISFLOOD-FP ACC and CAESAR-Lisflood implementations:
-
-**Wave-speed CFL timestep.** The adaptive timestep is computed as:
-
-```
-Δt = 0.7 × dx_min / √(g × h_max)
-```
-
-where `dx_min = √(min cell area)` and `h_max` is the 99th-percentile water depth
-across wet cells (to prevent a single overfull cell from collapsing the timestep
-for the whole domain). The Courant number 0.7 matches the LISFLOOD-FP default.
-
-**Dry-edge threshold.** Edges with `h_flow ≤ 0.001 m` are treated as dry and
-flux is set to zero. This prevents stale momentum from carrying through thin films.
-
-**Froude limiter.** Unit discharge is capped at `q_max = h_flow × √(g·h_flow) × 0.8`
-(Froude number ≤ 0.8) for the standard solver. This suppresses supercritical
-oscillation on the pentagonal mesh, where five independently-evolving momentum
-states per cell provide no directional damping. The SGS R-A kernel is
-self-stabilising and does not require this cap.
-
-**Q-centred momentum smoothing.** The inertial term uses a spatially smoothed
-unit discharge:
-
-```
-q_eff = θ × q_prev + (1 − θ) × mean(q_collinear)
-```
-
-where `q_collinear` is the mean of the fluxes on the most collinear edges of the
-two adjacent cells (one on each side, averaged over however many are available —
-boundary cells may have only one). θ = 0.9 matches the LISFLOOD-FP default and
-provides additional damping of the checkerboard instability mode. The checkerboard
-oscillation has opposite signs on alternating edges, so averaging with the collinear
-neighbours cancels it; for a coherent flow field the smoothing has negligible effect.
-
-**Consistent momentum state.** The stored `q_prev` value for the next step is always
-the post-limiting unit discharge, not the raw Bates value. This ensures the momentum
-state is consistent with the volume actually transferred, resolving the primary driver
-of checkerboarding identified in comparison with LISFLOOD-FP.
-
-**Volume limiter.** As a last-resort mass-conservation guard, volume transfer via
-any single edge is capped at `V_donor / 10` per step, ensuring at most 50% of a
-cell's volume can leave via all five edges in a single timestep.
-
----
-
-### 5.4 Directional bias and its correction — current status
-
-A5 pentagon edges are generally not perpendicular to the centre-to-centre vector
-**d**. Uncorrected, the face-normal driving term in eq. (1) is approximated
-along **d** rather than along the true face normal **n̂**. On A5 cells the
-angle between **d** and **n̂** (the non-orthogonality angle θ) ranges from
-~16° to ~38° (mean ~23°), and this produces a measurable systematic
-directional bias: point-source flood fronts are elongated rather than
-circular, and flow on a planar slope deviates from the analytically expected
-downslope direction.
-
-**This is an active area of work with three independent, opt-in corrections
-implemented and validated to different degrees. None is the default flow
-path.** The uncorrected legacy Bates (2010) kernel — `_bates_flux` /
-`_manning_flux_ra`, `cos θ`-scaled `L_eff`, per-edge scalar momentum — remains
-the default for **both** the standard and SGS solvers. This is a change from
-earlier project documentation, which at one point recorded gradient
-correction as "enabled by default"; that was corrected once several sessions
-of real-mesh testing (see `HYDRAULICS.md` §7.1) showed the picture was more complicated
-than initially thought, and the default was reverted to `off` pending further
-validation. **Only the standard-flow solver (`--flow-model standard`) is
-affected by any of the flags below — the SGS solver does not use any of
-them, regardless of setting.**
-
-Full derivations, proofs, and the complete experimental record (including
-the dead ends) live in `HYDRAULICS.md` §5–§8. That document also notes where
-a fuller, session-by-session account is kept in the project's internal
-development history, for anyone doing further work in this area. This
-section gives the current summary only.
-
-#### Correction 1 — WLSQ gradient + skewness term (`--face-flux-method legacy`)
-
-A weighted least-squares (WLSQ) gradient is reconstructed once per cell per
-timestep from its neighbours' WSE values, averaged onto each face, and
-decomposed into an orthogonal term (direct two-cell WSE difference) plus a
-tangential correction scaled by `--gradient-correction-alpha`. This was the
-first correction implemented and is described in full in `HYDRAULICS.md` §7.1.
-
-**Known limitation, found during multi-session real-mesh testing:** the
-single per-cell gradient is shared across all five of that cell's
-differently-oriented faces, and — at `alpha=1` (full correction), combined
-with per-edge momentum storage — was found to overshoot into a *mirrored*
-directional bias under sustained ponding, with a response to timestep size
-that is not simply "improves as dt→0" (see `HYDRAULICS.md` §7.1 for the
-detailed evidence). `alpha=0` (orthogonal term only) is smaller in effect but
-stable and non-flipping, and is the better-supported setting if this
-correction is used at all.
-
-#### Correction 2 — Diamond face-flux reconstruction (`--face-flux-method diamond`)
-
-A face-local reconstruction that builds a bespoke gradient for each edge
-directly from that edge's own two adjacent cell centres and its own two
-shared vertices — no cell-averaged gradient shared across faces. Proven
-exact for linear WSE fields (algebraic proof plus real-mesh confirmation to
-machine precision on 98.8% of edges; see `HYDRAULICS.md` §7). Selected via
-`--face-flux-method diamond` together with `--gradient-correction on`.
-
-#### Correction 3 — Cell-vector momentum (`--momentum-model cell`)
-
-Independent of both correction terms above: replaces the five independent
-per-edge momentum scalars with a single 2D discharge vector per cell,
-reconstructed each step from all five face fluxes (Perot-style WLSQ),
-projected onto each face normal to supply `q_prev`. Empirically **the
-stronger of the levers tested** — in controlled planar-slope benchmarks it
-closed more of the measured bias on its own than either gradient correction
-alone. See `HYDRAULICS.md` §7.3.
-
-#### Current empirical picture (planar-slope closed-domain benchmark)
-
-| Configuration | N/S volume asymmetry, `\|asym\|` | Notes |
-|---|---|---|
-| Uncorrected (default) | 0.866–0.916 | Baseline |
-| `--gradient-correction on --gradient-correction-alpha 0.0` | ~0.85 | Small, stable, never flips |
-| `--gradient-correction on --gradient-correction-alpha 1.0` | flips sign, transient minimum near 0 | Larger effect, not production-safe as-is |
-| `--face-flux-method diamond --momentum-model cell` | 0.28 (res 18, re-run after WP0) | The earlier ~0.61 could not be reproduced; checkerboards on real terrain |
-| `--face-flux-method diamond --friction-model vector` (WP1) | 0.08 (res 18), 0.15 (res 16) | Decreases with refinement |
-| `diamond-wetdry`, vector, `--limiter hybrid --cfl-mode local` | **0.05** (res 18) | Current recommended experimental configuration |
-
-The remaining cause identified in 2026-10 (WP1) was the friction term: Bates
-2010 uses only the face-normal discharge, which makes face conductance depend
-on face orientation on any mesh. With a consistent face gradient *and* vector
-friction the bias decreases with refinement. See `HYDRAULICS.md` §15 for the
-full matrix, the Carlisle stability results and the options that were rejected.
-
-#### Computational cost
-
-Gradient correction (either method) adds one O(5 × n_cells) reconstruction
-pass per timestep on top of the flux loop; overhead of +11–30% wall time
-(depending on resolution) was measured in earlier testing against a shared
-kernel that was, at the time, also used by the SGS solver. That shared-kernel
-arrangement has since been superseded — SGS does not use gradient correction
-in the present codebase (§9.5 of `HYDRAULICS.md`) — so these figures are
-retained here for historical reference only, not as a current cost estimate.
-
-#### CLI control
-
-All of `--gradient-correction`, `--gradient-correction-alpha`,
-`--face-flux-method`, and `--momentum-model` default to the legacy,
-uncorrected behaviour. See `USER_GUIDE.md` §4.3a for the full flag reference,
-and `HYDRAULICS.md` §15 for the current recommended experimental
-configuration and its caveats (`--friction-model`, `--limiter` and
-`--cfl-mode` were added in 2026-10).
-
----
-
-### 5.5 Manning's roughness
-
-Manning's `n` per edge is the arithmetic mean of the two adjacent cell values:
-`n_edge = 0.5 × (n_i + n_j)`. This matches the LISFLOOD-FP convention and
-standard shallow-water modelling practice.
-
-A global value is set via `--manning-n` (default: 0.03 s/m^(1/3)). A per-cell
-friction raster (GeoTIFF) can be supplied via `--friction`, which overrides the
-global value at cells where the raster is finite.
-
----
-
-## 6. Boundary Conditions
-
-### 6.1 Domain boundary detection
-
-Cells with fewer than five edge-sharing neighbours in the mesh are domain-edge cells.
-Their missing edges face the exterior of the domain. FloodA5 represents these as
-**ghost edges** — virtual edges with pre-computed geometry (width, centre-to-centre
-distance, sill elevation) — and applies a BC flux kernel across each ghost edge at
-each timestep.
-
-Ghost edge widths are computed from the actual cell polygon vertices, not the mean
-edge width, to avoid systematic under- or over-estimation at irregular boundaries.
-
-### 6.2 Outflow boundary condition types
-
-| Type | Description | Default? |
-|---|---|---|
-| `ZeroGradient` | Ghost-cell WSE = boundary cell WSE; transmissive/non-reflective | ✓ |
-| `Closed` | No flux; equivalent to a solid wall | — |
-| `Critical` | Ghost-cell WSE = sill + (2/3)·(WSE − sill); free outfall | — |
-
-The zero-gradient condition sets `ΔWSE = 0` across the ghost edge, so the momentum
-term carries existing flow off the edge without reflection and without any additional
-pressure gradient driving flow out. This is the standard transmissive outflow
-condition used in most flood models.
-
-`--closed-boundaries` sets all boundary cells to `Closed`. This is useful for
-mass-balance benchmarking and catchment studies where no water should leave the domain.
-
-A GeoJSON file (`--bc-file`) can assign different BC types to specific boundary
-segments, for example to close a levee while leaving a river channel open.
-
-### 6.3 Inflow boundary conditions
-
-**Uniform rainfall** (`--rainfall`) — applies a constant volumetric flux to every
-cell each timestep: `ΔV = rate × Δt × cell_area`.
-
-**Localised rainfall** (`--rainpoint`) — same as uniform rainfall but applied only
-to the single nearest cell. Useful for point-source testing.
-
-**Constant injection** (`--injection-point`) — a fixed volumetric flow rate (m³/s)
-injected into the nearest cell. Represents a pipe outfall, pump, or other
-constant-rate source.
-
-**Time-varying hydrograph** (`--inflow-point`, `--inflow-bci`) — a volumetric flow
-rate that varies in time according to a user-supplied hydrograph. The rate is linearly
-interpolated between knot points, with flat extrapolation beyond the first and last
-knot. Hydrographs are supplied as two-column CSV files or LISFLOOD-FP `.bdy` files.
-
-Multiple sources of different types can be combined in a single run. Sources targeting
-the same cell are summed.
-
-### 6.4 LISFLOOD-FP compatibility
-
-FloodA5 reads LISFLOOD-FP `.bci` and `.bdy` boundary condition files for direct
-portability with existing LISFLOOD-FP workflows. Supported `.bci` entry types:
-
-| Code | Meaning |
+## 1. Meshes
+
+### 1.1 The mesh abstraction
+
+The solvers see a mesh only through per-cell and per-face geometry and the
+neighbour lists. A mesh is a GeoParquet file with one row per cell: an ID, a
+centre, the cell polygon (its corner vertices, one straight side per face)
+and the IDs of the cells that share a side with it. Any polygon mesh that
+satisfies this contract runs under every flow model and option, whatever its
+cell shapes and however many neighbours each cell has. The contract and its
+geometric rules (shared vertices bitwise identical, no hanging nodes) are in
+MESHES §1.
+
+On loading, FloodA5 computes the geometry it needs from the polygons, on a
+sphere of radius 6 371 km, in the same way for every family:
+
+| Quantity | How it is computed |
 |---|---|
-| `P QVAR` | Point source with time-varying discharge from a `.bdy` series |
-| `P QFIX` | Point source with constant discharge |
-| `P FREE` | Open outflow at that boundary cell |
+| Cell area A | Shoelace formula on an equirectangular projection about the polygon's mean latitude |
+| Face width w | Great-circle (haversine) length of the shared side |
+| Centre distance L | Great-circle distance between the two declared cell centres |
+| Face normal n̂, non-orthogonality | In an equirectangular projection about the face's mid-latitude: n̂ is oriented from cell i to cell j; cos θ = d̂·n̂ with d̂ the unit centre-to-centre vector |
+| Correction vector V̂ | V̂ = n̂ − (d̂·n̂)·d̂, the part of the face normal not along d̂ (\|V̂\| = sin θ), used by the gradient correction (§3.2) |
+| Cell length ℓ | ℓ = 4A/P, P the perimeter (equal to the side of a square cell); used by the time step (§4) |
+| Boundary sides | Polygon sides not shared with another cell of the mesh; each becomes a boundary face (§6) |
 
-Cardinal-direction edge entries (`N`, `E`, `S`, `W`) are not supported because
-FloodA5 domains are arbitrary polygons with no axis-aligned boundaries. When
-encountered, a helpful message is logged directing the user to use `--bc-file`
-(GeoJSON) instead.
+Faces that are not orthogonal to the centre-to-centre line are the norm, not
+the exception: in FloodA5's metric at 55° N the median non-orthogonality is
+20° on A5 (maximum 37°), 5–16° on the hexagonal global grids and 33° on
+HEALPix (MESHES §3). The standard flow model corrects for it (§3.2). On a
+sphere the face normals of a cell close only to O(L/R·tan φ) (about 1e-5 for
+40 m cells at 55° N); the full shallow-water solver balances the lake at rest
+face by face regardless (HYDRAULICS §15.10).
 
-### 6.5 Mass balance accounting
+Edges are stored once, with `cell_i < cell_j` in the simulation's cell
+order. That orientation is not geometric, so code that combines stored
+fluxes of different edges must orient them first.
 
-Outflow through ghost edges is accumulated in `state.vol_removed`. The mass balance
-at any time is:
+### 1.2 Families
+
+| Kind | Family | Cells | Generator |
+|---|---|---|---|
+| Discrete global grid | A5 | pentagons, 5 neighbours, equal-area, aperture 4 | pya5 (`--meshgen`, or `--meshgen-dggs --dggs a5`) |
+| | H3 | hexagons (12 pentagons on the globe), not equal-area, aperture 7 | h3 (`--meshgen-dggs --dggs h3`) |
+| | IGEO7, ISEA3H | equal-area hexagons, aperture 7 / 3 | DGGAL (`--dggs igeo7`, `isea3h`) |
+| | HEALPix, rHEALPix | equal-area quadrilaterals, aperture 4 / 9 | DGGAL (`--dggs healpix`, `rhealpix`) |
+| Planar | Cartesian | squares in degrees about a reference latitude | `--meshgen-cartesian AOI --dx M` |
+| | Raster-aligned Cartesian | one cell per pixel of a raster, squares in its projected CRS | `--meshgen-cartesian raster.tif` |
+| | Hexagons, rotated Cartesian, Voronoi (centroidal or jittered), imported polygons | as named | `mesh/mesh_families.py` |
+
+Which family to use for which job, how to make each mesh, the levels of the
+global grids near flood-model cell sizes, and each family's measured
+geometry are in MESHES §2–§4. On a real event at matched cell size the
+family matters little for the default local-inertial model (the Carlisle
+peak on eleven meshes; on those of ≈ 22 m cells storage 0.92–0.97 of the 5 m
+SWE benchmark, level rms 0.25–0.30 m; TEST_CASES §8); it matters more for channels about one cell
+wide, where conveyance depends on how the faces line up with the channel
+(TEST_CASES §8, HYDRAULICS §15.12).
+
+### 1.3 Generating and loading meshes
+
+A mesh is generated from a GeoJSON area of interest (AOI) or a raster, or
+loaded from a GeoParquet file (`--meshload`). The global-grid generators keep
+every cell whose polygon intersects the AOI; the Cartesian generator covers
+the AOI's bounding box; the planar generators cover the bounding box or, with
+`--clip`, the cells that meet the AOI polygon. Every generator writes the
+neighbour lists and records the mesh's ID scheme (and, for the planar and
+DGGS families, the family and its parameters) in the file's metadata, which
+FloodA5 carries into the output. A5 meshes are generated by a Python
+subprocess (`mesh/a5_bridge.py`), DGGS meshes by `mesh/dggs_families.py`,
+planar families by `mesh/mesh_families.py`; the Cartesian generators are pure
+Julia (`mesh/CartesianGrid.jl`). Mesh generation should run with `--threads 1`.
+
+A mesh is generated once and reused: DEM elevations and the SGS tables are
+written into the mesh file (`--meshout`), so a later `--meshload` needs no
+re-sampling. A friction raster is sampled at the start of each run.
+
+A5-specific behaviour — cell IDs, the pya5 0.x/1.x ID schemes and their
+migration, the resolution table — is in [A5_QUIRKS.md](A5_QUIRKS.md).
+
+---
+
+## 2. Terrain: DEM ingestion
+
+### 2.1 Cell elevations
+
+The bed elevation of a cell is sampled from a GeoTIFF DEM (`--dem`) when the
+mesh is built. Two methods are available (`--dem-method`):
+
+- **mean** (default): the arithmetic mean of the DEM at quasi-random points
+  in the cell. A 2-D Halton sequence (bases 2 and 3) places `--dem-samples`
+  candidates (default 256) in the cell's bounding box; those inside the
+  polygon are sampled and the valid values averaged. `--dem-seed` offsets
+  the sequence, for independent sample sets.
+- **centroid**: a single sample at the cell centre. Fast, but sensitive to
+  where the centre falls; for exploratory runs.
+
+Sample points are reprojected from WGS 84 into the DEM's CRS (GDAL); the
+raster itself is never warped. The DEM is interpolated bilinearly **between
+pixel centres**: a pixel's value is its value at its centre (GDAL's
+pixel-is-area convention), and within half a pixel of the raster's edge the
+value is the nearest centre's. Where one of the four surrounding pixels is
+nodata, the value of the pixel containing the point is used. Cells with no
+valid sample get a NaN elevation and are hydraulically inert: their faces
+are walls (`--dem-strict` makes that an error). Since 0.8.0 meshes carry a
+`dem_registration` column; a mesh without it, if sampled by FloodA5 from a
+DEM, was sampled half a pixel off (§10).
+
+**Raster-aligned Cartesian meshes** (`--meshgen-cartesian raster.tif`) take
+the raster's pixels themselves as the bed: each pixel is one cell, and its
+value is the cell's elevation (nodata pixels become inert cells; they can be
+removed with `cases/scripts/drop_nodata_cells.jl`). No sampling is involved,
+so a FloodA5 run and a raster model on the same DEM (LISFLOOD-FP, for
+example) share exactly the same cells and beds.
+
+### 2.2 Friction
+
+Manning's n is uniform (`--manning-n`, default 0.03 s m^-1/3) or sampled from a
+GeoTIFF (`--friction`) at the cell centres, overriding the uniform value
+where the raster is finite. The face value used by each flow model is given
+in §3.
+
+### 2.3 Sub-grid tables (SGS meshes)
+
+For the SGS flow model (§3.3) the mesh also stores, per cell, a hypsometric
+table (stored volume and wetted area against water level) and, per face, a
+conveyance table, all built from the DEM when the mesh is generated with
+`--flow-model sgs` (or when a loaded mesh without tables is given `--dem`).
+Two sampling modes exist (`--sgs-sampling`):
+
+- **bilinear** (default): each cell is covered by a regular working grid in
+  a local metric frame (`--sgs-samples`, default 1600 points over the cell's
+  bounding box; spacing never coarser than a DEM pixel), sampled on the same
+  bilinear surface through the pixel centres as §2.1; each polygon side is
+  sampled every half pixel.
+- **pixels** (0.9.2): for a raster-aligned Cartesian mesh whose cells are
+  whole k × k blocks of the DEM's pixels (made from a block average of the
+  DEM, `cases/scripts/block_dem.jl`), the tables are the pixels themselves.
+  A cell then stores, at every level, exactly what its pixels store, and a
+  face's bed is, per pixel pair across it, the higher of the two — what a
+  model on the DEM's own grid has. Any other mesh is refused.
+
+Tables can be built on every mesh family. Their construction (working grid,
+connectivity, the 64-level face tables) is in HYDRAULICS §9.1 and §9.3;
+their layout in the mesh file in DATA_FORMATS §1. Meshes built before 0.8.0
+(table layout < 4) are refused until rebuilt.
+
+---
+
+## 3. Flow models
+
+### 3.1 Common form
+
+Every flow model is a finite-volume scheme on the cells. The state is the
+water volume V of each cell (the primary variable, so mass is conserved to
+round-off) and a discharge per face (local-inertial models) or a discharge
+vector per cell (SWE). A face flux Q moves Q·Δt between its two cells; open
+boundary faces only remove water (§6). Water level η and depth h follow from
+V: η = z + V/A on a cell-mean bed, or the inverse of the cell's hypsometric
+table under SGS. The sign convention, the dry-face threshold and the sill
+of each model are in HYDRAULICS §1–§4.
+
+Three models are selected with `--flow-model`:
+
+| Model | Equations | Bed | Use it for | Detail |
+|---|---|---|---|---|
+| `standard` (default) | local inertial (Bates et al. 2010) | cell mean | most flood inundation; the fastest | §3.2; HYDRAULICS §1, §6–§8, §15 |
+| `sgs` (opt-in) | local inertial | sub-grid tables from the DEM | sub-cell channels, embankments and partial wetting on coarse cells | §3.3; HYDRAULICS §9, §15.13–§15.16 |
+| `swe` | full shallow water | cell mean | inertia and advection: dam breaks, rapidly varying or supercritical flow, flow round obstacles; the reference for the others | §3.4; HYDRAULICS §15.10 |
+
+### 3.2 Standard: local-inertial flow on cell-mean elevations
+
+The discharge per unit width q across each face follows the local-inertial
+momentum equation of Bates et al. (2010), semi-implicit in friction:
 
 ```
-input_vol − (domain_vol + vol_removed) ≈ 0
+q ← [ q − g·h_f·Δt·∂η/∂n ] / [ 1 + g·h_f·Δt·n²·|q| / h_f^(10/3) ]
 ```
 
-where `input_vol` is the cumulative volume from all sources and `domain_vol` is the
-current total stored volume. This quantity is logged every 50 steps as `mb_err`.
+with h_f = max(η_i, η_j) − z_sill the flow depth over the face's sill,
+z_sill = max(z_i, z_j), and n the smaller of the two cells' Manning values.
+A face whose h_f is at most 1 mm is dry (its flux and stored momentum are
+zeroed), and |q| is capped at Froude number 0.8. The face flux is Q = q·w.
+
+The default numerical scheme, `--scheme recommended` (default since 0.3.0),
+makes this mesh-general:
+
+| Choice | Default | Flag |
+|---|---|---|
+| Face-normal water-surface gradient ∂η/∂n | gradient correction on, diamond reconstruction from the face's two cells and two vertices; the two-point difference where the vertex stencil touches a dry cell | `--gradient-correction on --face-flux-method diamond-wetdry` |
+| Friction magnitude \|q\| | vector: √(q_n² + q_t²), q_t from cell discharge vectors reconstructed every step | `--friction-model vector` |
+| Wet/dry limiting | positivity: one scale factor per donor cell, s = min(1, V/outflow), applied to all its outflows and to their stored momentum; also at open boundaries | `--limiter positivity --boundary-limiter positivity` |
+| Momentum | one discharge per face, no Q-centring (θ = 1) | `--momentum-model edge --q-centre-theta 1` |
+| Free-surface filter | η filter, C_s = 0.05: a conservative exchange across wet faces in proportion to the jump in the water-level residual from a local planar fit, at a rate C_s·√(g h)/ℓ independent of Δt | `--eta-filter 0.05` |
+| Momentum damping | off | `--momentum-damping 0` |
+| Open boundaries | free outflow at normal depth | `--open-boundary normal` |
+| Sources | added before the face fluxes | `--source-order pre` |
+| Time step | local CFL, Courant 0.7 | `--cfl-mode local` (§4) |
+
+Any flag given explicitly overrides the scheme's value. The previous default
+schemes stay selectable for reproducing earlier results: `--scheme v0.2`
+(the 0.2.x default) and `--scheme legacy` (0.1.0 numerics). Why each choice
+was made, and what it was measured against, is in HYDRAULICS §15
+(§15.11 for the defaults as a whole: on Carlisle against the full
+shallow-water reference, 0.99× its 6 h storage on a Cartesian mesh and
+1.25× on A5; within 4% at 40, 20 and 10 m Cartesian resolution).
+
+### 3.3 SGS: local-inertial flow on sub-grid tables
+
+Sub-grid sampling replaces the cell-mean bed by the DEM's own geometry (§2.3).
+A cell's water level comes from its hypsometric table, so a partly wet cell
+holds water only in its low ground; a face conveys through the DEM profile
+along it, so channels, ditches, notches and walls narrower than a cell keep
+their effect. The face discharge follows the R–A form of the local-inertial
+equation used by LISFLOOD-FP's sub-grid channel model (Neal et al. 2012b):
+
+```
+Q ← [ Q − g·A·Δt·Δη/L ] / [ 1 + g·Δt·n²·|Q| / (R^(4/3)·A) ]
+```
+
+with the flow area A and radius R from the face's table at the higher of the
+two levels, and n the mean of the two cells' values. Under
+`--scheme recommended` SGS uses vector friction, the positivity limiter
+(interior and open boundaries), normal-depth open boundaries, no Q-centring
+and no gradient correction, plus options of its own, all on by default:
+
+| Choice | Default | Flag |
+|---|---|---|
+| Conveyance | 2-D: K = Σ dx·h^(5/3) over the face profile, R = (K/A)^(3/2) — every strip of the face carries its own Manning flow | `--sgs-conveyance 2d` |
+| Flow path of partly wet cells | the head difference over the distance between the cells' wetted-area centroids, and the face's flow area projected on that direction | `--sgs-path on` |
+| Critical-flow limit | no face (or open boundary side) passes more than critical flow, strip by strip, with the upstream level as head (0.8.0) | `--sgs-critical on` |
+| Connectivity | a face point conveys only from the level at which it is connected, below the water, to the main basins of both cells (set at mesh generation) | `--sgs-connectivity on` |
+| Sources | added with the flux update, after it (0.9.0) | `--source-order post` |
+| Time step | local CFL including a face-based limit, Courant 0.5 | §4 |
+
+**State of validation (0.9.2; HYDRAULICS §15.13–§15.16).** SGS's geometry is
+exact: with pixel tables a pool at rest reaches the exact level to 0.1 mm
+(case `sgs_pool`). With local-inertial hydraulics SGS matches 5 m
+local-inertial runs closely — on Carlisle on an aligned 25 m grid it stores
+0.89 of 5 m standard flow — but it stores 0.70–0.79 of the 5 m SWE benchmark
+on every mesh family, with levels 0.4–0.55 m low (HYDRAULICS §15.15): the
+head SWE loses at the river's constrictions needs convective momentum, which
+local-inertial hydraulics do not have. A hydraulic formulation with momentum
+on the same tables is the next development. Until then SGS is opt-in.
+
+### 3.4 SWE: the full shallow-water equations
+
+`--flow-model swe` solves the full 2-D shallow-water equations on cell-mean
+beds, with a discharge vector per cell:
+
+- HLLC fluxes in each face's normal frame (Toro et al. 1994);
+- hydrostatic reconstruction at the face bed (Audusse et al. 2004), so a
+  lake at rest is exact and depths stay non-negative at wet/dry fronts;
+- second order by default (`--swe-order 2`): MUSCL reconstruction with WLSQ
+  gradients and a Barth–Jespersen limiter, SSP-RK2 time stepping;
+- Manning friction semi-implicit in each stage, with the cell's own n;
+- optional eddy viscosity ν_t = C_E·h·u* (`--swe-viscosity C_E`, off by
+  default).
+
+It typically takes 5–10 times the time steps of the standard model. It is
+the reference against which the local-inertial choices were made, and at
+5 m it is the Carlisle benchmark (HYDRAULICS §15.10, §15.14).
 
 ---
 
-## 7. Adaptive Timestep
+## 4. Time step
 
-The simulation loop maintains an adaptive timestep bounded above by `--dt-max`.
-Each step:
+The step is adaptive, bounded above by `--dt-max` (default 60 s), and the
+last step is cut to end exactly at `--sim-duration`. If no cell is wet the
+step is `dt_max`.
 
-1. Compute `Δt_cfl = 0.7 × dx_min / √(g × h_99)` where `h_99` is the 99th-percentile
-   wet-cell water depth.
-2. Set `Δt = min(Δt_cfl, dt_max, t_end − t)` to avoid overshooting the end time.
-3. If all cells are dry, fall back to `Δt = dt_max` (the CFL denominator would be zero).
+- **Standard flow** (`--cfl-mode local`): Δt = C·min over wet cells
+  (h > 0.1 mm) of ℓ_i/√(g h_i), with ℓ = 4A/P and C = `--courant` (default
+  0.7, the LISFLOOD-FP value).
+- **SGS**: the same, with the cell's hydraulic depth, together with a limit
+  from its faces: a cell whose faces convey Σ A_f/L_f has levels that
+  oscillate at ω = √(g·Σ(A_f/L_f)/A_wet), and Δt ≤ 2C/ω (wetted area floored
+  at 2% of the cell). This matters for a cell that holds only a sliver of a
+  channel its faces carry. The default Courant number is 0.5.
+- **SWE**: Δt = C·min A_i / Σ_f w_f·s_f, with s_f the larger of the two
+  cells' |u| + √(g h) (the first-order positivity condition), plus the
+  explicit limit of the eddy viscosity. The solver re-checks this within
+  each step and sub-steps as needed, so a large inflow into a dry cell is
+  always stable.
 
-The final partial step is sized exactly to reach the requested simulation end time.
-
----
-
-## 8. Coordinate System
-
-All coordinates in FloodA5 are in **EPSG:4326** (WGS 84 geographic, longitude/latitude
-in decimal degrees). There is no CRS reprojection at the grid level. Distance and
-area computations use geodetic formulas:
-
-- Haversine formula for great-circle distances (edge widths, centre-to-centre lengths)
-- Shoelace formula on a local equirectangular projection centred on the polygon
-  centroid for cell areas (< 0.1% error at resolution 14)
-- Local equirectangular projection centred on the edge midpoint for non-orthogonality
-  correction (< 0.05% error at resolution 14)
-
-DEM ingestion reprojects sample points from WGS 84 into the DEM's native CRS using
-ArchGDAL before sampling; the DEM raster itself is never warped.
-
-When LISFLOOD-FP `.bci` files use projected coordinates (British National Grid,
-etc.), the `--bc-epsg` flag converts them to longitude/latitude internally before
-cell matching.
+The local-inertial models never take a step shorter than 0.1 s. The legacy
+rule (smallest cell with the 99th-percentile depth, `--cfl-mode legacy`)
+remains selectable (§10).
 
 ---
 
-## 9. References
+## 5. Water sources
 
+| Source | Flag | Applied to |
+|---|---|---|
+| Uniform rainfall (mm/h) | `--rainfall` | every cell: ΔV = rate·Δt·A |
+| Local rainfall (mm/h) | `--rainpoint LAT,LON,RATE` | the cell nearest the point |
+| Constant injection (m³/s) | `--injection-point LAT,LON,RATE` | the cell nearest the point |
+| Inflow hydrograph (m³/s) | `--inflow-point LAT,LON,FILE[,LABEL]` (two-column CSV or LISFLOOD-FP `.bdy`) | the cell nearest the point |
+| LISFLOOD-FP boundary file | `--inflow-bci FILE` (`--inflow-bdy`, `--bc-epsg` for projected coordinates) | `P QVAR` (hydrograph), `P QFIX` (constant), `P FREE` (open outflow at that cell) |
+
+Hydrographs are interpolated linearly between their points and held flat
+before the first and after the last. Sources can be combined; sources in the
+same cell add. Cardinal-direction `.bci` entries (`N`, `E`, `S`, `W`) are not
+supported, because FloodA5 domains need not have axis-aligned edges: use a
+GeoJSON boundary file (§6) instead.
+
+**When sources enter a step** (`--source-order`). `pre` adds them before the
+face fluxes are computed, so they take part in that step's routing (the
+default for standard flow, the only option for SWE). `post` adds them with
+the flux update (the SGS default since 0.9.0): the faces then see the level
+after the whole previous step, so a large inflow into a small cell does not
+raise the level its faces see by Q·Δt/A, which made SGS levels depend on Δt
+and, with the adaptive step, oscillate (HYDRAULICS §15.15).
+
+---
+
+## 6. Boundary conditions
+
+Every polygon side not shared with another mesh cell is a boundary face, with
+its own width, sill and (under SGS) conveyance table. Boundaries are found
+from unshared sides, not from neighbour counts, so they work on meshes of
+mixed valence. Three types are implemented:
+
+| Type | Behaviour |
+|---|---|
+| `ZeroGradient` (open, the default) | Free outflow. Under `--open-boundary normal` (default since 0.3.0) the ghost cell continues the **bed** slope from the inward neighbour at the boundary cell's own depth: outflow at normal depth. Under SGS the slope is the valley floor's. |
+| `Closed` | No flux: a wall. |
+| `Critical` | Free overfall: ghost level = sill + ⅔·(η − sill). |
+
+Open boundaries only remove water; a ghost level above the cell's never
+draws water into the domain. SWE uses the equivalent conditions (a
+reflecting wall; a transmissive outflow that is a wall for inward flow;
+outflow at least at critical speed). `--closed-boundaries` closes every
+boundary; a GeoJSON file (`--bc-file`, DATA_FORMATS §4) assigns a type to
+the boundary cells within 1.5 cell diameters of each of its features, e.g. to
+close a levee while leaving a river outlet open.
+
+**Mass balance.** Outflow is accumulated in `vol_removed`; the model logs
+`mb_err` = cumulative input − (stored volume + `vol_removed`) every 50 steps
+and records the final balance in the output's summary.
+
+---
+
+## 7. Coordinates
+
+Mesh geometry is stored in EPSG:4326 (WGS 84 longitude/latitude); there is no
+projected CRS at the mesh level, and §1.1's metric is computed on a 6 371 km
+sphere (FloodA5's areas are 0.3–0.5% below the libraries' ellipsoidal areas
+at 55° N; MESHES §3). Global grids come in geographic coordinates; the
+planar families are built in a local equirectangular plane about the AOI's
+centre; a raster-aligned Cartesian mesh's corners and centres are
+transformed from the raster's CRS, so its cells are exact squares in that CRS.
+DEM and friction samples are reprojected into the raster's CRS (§2.1).
+Projected coordinates in `.bci` files are converted with `--bc-epsg`.
+Antimeridian-crossing and polar AOIs are not supported (MESHES §1).
+
+---
+
+## 8. Computation
+
+- **Backends** (`--backend`): CPU threads (default; Polyester, one task per
+  core), an NVIDIA GPU (`gpu`, through KernelAbstractions and CUDA.jl; every
+  flow model), or the GPU code path on the CPU (`ka-cpu`, for testing). The
+  per-step passes are written once as kernels over cells, faces, boundary
+  faces and vertices (ARCHITECTURE §6a).
+- **Precision** (`--precision`): Float64 by default. `float32` (0.6.0) runs
+  standard and SWE in single precision on the device backends, with cell
+  volumes and mass totals in double precision and levels relative to a local
+  datum; mass is conserved as in Float64.
+- **Cell order** (`--cell-order`): cells are sorted along a Morton curve for
+  the simulation (default `spatial`), which changes results only at
+  round-off; output is written in the mesh file's order.
+- **Reproducibility**: results do not depend on the number of CPU threads
+  (`test/check_determinism.jl`), and an output file reproduces its own run
+  bit for bit (`--rerun`, §9).
+
+---
+
+## 9. Outputs
+
+`--output run.h5` writes a self-describing HDF5 file (format 2, since
+0.4.0; DATA_FORMATS §2): the run record (command line, resolved options,
+code version, input files and the mesh itself, so `--rerun run.h5`
+reproduces the run), the mesh's static data, and frames every
+`--output-interval` of water depth, volume, wetted fraction and cell
+velocity (magnitude and east/north components, from a weighted
+least-squares reconstruction of the face discharges divided by depth;
+HYDRAULICS §12). Statistics over the run — maximum depth and its time,
+maximum speed and depth × velocity, hazard class, time of first flooding,
+flood duration — are gathered while the model runs (`/statistics`, 0.8.13;
+`--stats-interval`, `--flood-depth`). Hazard variables and statistics are
+defined once in `analysis/hazard.jl` and shared by the model, the analysis
+module (`analysis/`) and the viewers. Visualisation (GLMakie, the CesiumJS
+and Giro3D globe viewers, static plots) is described in USER_GUIDE §6.
+
+---
+
+## 10. History
+
+Earlier formulations, the versions they applied to, and where their full
+description now lives.
+
+| Version | Change | LEGACY.md |
+|---|---|---|
+| ≤ 0.7.0 | This document described FloodA5 as a model of the A5 grid; from 0.7.1 (DGGS families) and 0.8.1 (`--meshgen-dggs`) the solvers are presented as mesh-general | §M1 |
+| ≤ 0.8.x | A5 mesh generation described as "cells whose centres fall inside the AOI"; the generator keeps every cell whose polygon intersects the AOI | §M2 |
+| ≤ 0.6.0 | SGS tables from 512 Halton points per cell, 100 quantile bins, per-cell edge curves averaged between the two cells; replaced in 0.7.0 by the working grid and one conveyance table per face | §M3 |
+| 0.1.x | Flux equations with L_eff = L·cos θ, uncorrected gradient, component friction; SGS R–A flux with A and R averaged over the two cells (to 0.6.0) | §M4 |
+| 0.1.x | Stability measures: legacy CFL rule (smallest cell, 99th-percentile depth), per-edge volume limiter and V/10 donor cap, Q-centring θ = 0.9; superseded in 0.2.0–0.3.0 (local CFL, positivity limiter, no Q-centring) | §M5 |
+| 0.1.x–0.2.0 | Directional-bias corrections as opt-in options with the uncorrected kernel as default; the corrections became the default in 0.2.0 | §M6 |
+| ≤ 0.2.x | Open boundaries described as zero-gradient (ΔWSE = 0); normal-depth outflow from 0.3.0 | §M7 |
+| ≤ 0.7.1 | DEM sampled half a pixel east and south of each point; at pixel centres from 0.8.0 (every elevation moved) | HYDRAULICS §15.14 |
+| ≤ 0.8.x | SGS sources added before the fluxes; with the flux update from 0.9.0 | HYDRAULICS §15.15 |
+| ≤ 0.9.1 | SGS tables only from the bilinear surface; pixel tables from 0.9.2 | HYDRAULICS §15.16 |
+| — | A statement that face Manning's n is the mean of the two cells' values (true for SGS; standard flow uses the smaller value) | §M8 |
+
+---
+
+## 11. References
+
+- Audusse, E., Bouchut, F., Bristeau, M.-O., Klein, R., Perthame, B. (2004).
+  A fast and stable well-balanced scheme with hydrostatic reconstruction for
+  shallow water flows. *SIAM Journal on Scientific Computing* 25(6),
+  2050–2065.
+- Barth, T.J., Jespersen, D.C. (1989). The design and application of upwind
+  schemes on unstructured meshes. AIAA paper 89-0366.
 - Bates, P.D., Horritt, M.S., Fewtrell, T.J. (2010). A simple inertial formulation
   of the shallow water equations for efficient two-dimensional flood inundation
   modelling. *Journal of Hydrology* 387(1–2), 33–45.
@@ -532,10 +457,24 @@ cell matching.
 - Moukalled, F., Mangani, L., Darwish, M. (2016). *The Finite Volume Method in
   Computational Fluid Dynamics.* Springer. Chapter 8: Gradient computation on
   unstructured meshes.
-- Neal, J.C. et al. (2012). How much physical complexity is needed to model flood
+- Neal, J.C. et al. (2012a). How much physical complexity is needed to model flood
   inundation? *Hydrological Processes* 26(15), 2264–2282.
-- Weller, H. (2014). Non-orthogonal version of the arbitrary polygonal C-grid and
-  a new diamond grid. *Geoscientific Model Development* 7, 779–797.
+- Neal, J., Schumann, G., Bates, P. (2012b). A subgrid channel model for
+  simulating river hydraulics and floodplain inundation over large and data
+  sparse areas. *Water Resources Research* 48, W11506.
+- Nguyen, M., Wilson, M.D., Lane, E.M., Brasington, J., Pearson, R.A. (2025).
+  Quantifying uncertainty in flood predictions in fixed Cartesian flood model due
+  to arbitrary conventions in grid alignment. *Water Resources Research* 61(5),
+  e2024WR038919. https://doi.org/10.1029/2024WR038919
+- Perot, B. (2000). Conservation properties of unstructured staggered mesh
+  schemes. *Journal of Computational Physics* 159(1), 58–89. *(Cell vectors
+  from face fluxes.)*
 - Thacker, W.C. (1981). Some exact solutions to the nonlinear shallow-water wave
   equations. *Journal of Fluid Mechanics* 107, 499–508.
-- A5 DGGS: [a5geo.org](https://a5geo.org)
+- Toro, E.F., Spruce, M., Speares, W. (1994). Restoration of the contact
+  surface in the HLL-Riemann solver. *Shock Waves* 4, 25–34. *(HLLC.)*
+- Weller, H. (2014). Non-orthogonal version of the arbitrary polygonal C-grid and
+  a new diamond grid. *Geoscientific Model Development* 7, 779–797.
+- Mesh libraries: A5 DGGS, [a5geo.org](https://a5geo.org) (Python package
+  `pya5`); H3 (Python package `h3` 4.x); DGGAL (Python package `dggal` 0.0.6)
+  for IGEO7, ISEA3H, HEALPix and rHEALPix.

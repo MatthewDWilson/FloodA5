@@ -6048,7 +6048,7 @@ function main(args=String[])
             @warn "--gradient-correction on under --flow-model sgs applies the " *
                   "legacy WLSQ + V̂ correction (with --gradient-correction-alpha). " *
                   "This SGS path is NOT yet validated (dry-cell gradient " *
-                  "contamination is an open question — see HYDRAULICS.md §9.4)."
+                  "contamination is an open question — see HYDRAULICS.md §9.5)."
         end
         if face_flux_method in (:diamond, :diamond_wetdry)
             @warn "--face-flux-method diamond has no effect under --flow-model sgs " *
