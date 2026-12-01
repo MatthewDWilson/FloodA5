@@ -8,9 +8,12 @@
 // An engine (cesium/js/engine.js, giro3d/js/engine.js) provides:
 //   name                                   'CesiumJS 1.147', …
 //   init(container, cfg, log)              create the 3D view
-//   basemaps(cfg) → [{value, label, available}]
-//   defaultBasemap(cfg) → name
-//   setBasemap(name) → name actually set   (falls back when unavailable)
+//   setCatalog(entries)                    the basemaps of basemaps.json (served form, basemaps.js)
+//   builtins(cfg) → [{role: 'imagery'|'terrain', value, label, available, reason}]
+//   support(entry) → '' | why the engine cannot show it
+//   builtinDatum(id) → 'ellipsoid' | … | undefined   the heights of a built-in (3D tiles, terrain)
+//   defaultBasemap(cfg), defaultTerrain(cfg) → id
+//   setBasemap(name) → name actually set   name: imagery[+terrain] ('osm+mapterhorn'; basemaps.js)
 //   photoreal(name) → bool                 basemap heights include buildings/trees
 //   heightDatum(name) → 'ellipsoid' | 'geoid' | 'flat'   what the basemap's heights are
 //   createSurface(mesh, {role, h0}) → surface {setDepth, setColorValues,
@@ -44,6 +47,8 @@ import { CLASS_SETS, classify, classOf, classLabels, classedName, classColors, p
 import { DEFAULT_HAZARD, LAND_USES, PERSON_PRESETS, normalizeHazard, hazardQuery, describeHazard } from './hazard.js';
 import { LocalSource, ABOUT_URL, DEFAULTS_URL } from './local/source.js';
 import { urlFileName, resolveRunUrl } from './local/rangefile.js';
+import { parseSelection, heightSource } from './basemaps.js';
+import { loadBasemaps, basemapMenus, fillBasemapMenus, usableSelection } from './basemap-ui.js';
 
 /** Largest plausible vertical offset (m): geoid heights are about −107 to +86 m worldwide. */
 const MAX_OFFSET = 120;
@@ -250,19 +255,20 @@ export function startViewer(engine) {
   // Basemaps
   // -------------------------------------------------------------------------
 
-  function populateBasemaps() {
-    const sel = $('basemap');
-    sel.innerHTML = '';
-    for (const b of engine.basemaps(app.cfg)) {
-      const o = document.createElement('option');
-      o.value = b.value;
-      o.textContent = b.label + (b.available ? '' : ' (needs a token)');
-      o.disabled = !b.available;
-      sel.appendChild(o);
-    }
+  // A basemap is imagery on terrain (basemaps.js): 'osm', 'osm+mapterhorn',
+  // 'google3d' (3D tiles: their own heights). The menus list the engine's
+  // built-ins and the entries of basemaps.json (basemap-ui.js).
+  async function populateBasemaps() {
+    app.basemapEntries = await loadBasemaps({ standalone: app.standalone, cfg: app.cfg, fetchJson, log });
+    engine.setCatalog(app.basemapEntries);
+    app.basemapMenus = basemapMenus(engine, app.cfg, app.basemapEntries);
+    fillBasemapMenus($('basemap'), $('terrain'), app.basemapMenus);
+    status.basemaps = app.basemapEntries.map(e => ({ id: e.id, kind: e.kind, available: e.available }));
   }
 
-  async function setBasemap(name) {
+  async function setBasemap(name, terrain) {
+    const asked = name;
+    name = usableSelection(name, app.basemapMenus, { defaultTerrain: engine.defaultTerrain(app.cfg), terrain });
     let got;
     try {
       got = await engine.setBasemap(name);
@@ -271,14 +277,18 @@ export function startViewer(engine) {
       got = name === 'osm' ? null : await engine.setBasemap('osm').catch(() => null);
     }
     if (!got) return;
-    if (got !== name) log(`${name} is not available — using ${got}.`, 'warn');
+    if (got !== asked && asked !== 'terrain') log(`${asked} is not available — using ${got}.`, 'warn');
     app.basemap = got; status.basemap = got;
-    $('basemap').value = got;
+    const sel = parseSelection(got);
+    $('basemap').value = sel.imagery;
+    if (!engine.photoreal(got)) $('terrain').value = sel.terrain;
+    $('terrain').disabled = engine.photoreal(got);           // 3D tiles bring their own heights
     // the bed surface stands in for terrain on the flat basemaps
-    if (app.bed && app.bedUser === null) setBed(got === 'osm' || got === 'none', false);
+    if (app.bed && app.bedUser === null) setBed(heightDatum(got) === 'flat', false);
     if (app.mesh) applyOffset();
     app.water?.setStyle(biasStyle(got));
-    log(`Basemap: ${$('basemap').selectedOptions[0]?.textContent || got}`);
+    log(`Basemap: ${$('basemap').selectedOptions[0]?.textContent || sel.imagery}` +
+        (engine.photoreal(got) || sel.terrain === 'flat' ? '' : `, terrain: ${$('terrain').selectedOptions[0]?.textContent || sel.terrain}`));
     updateCredits();
   }
 
@@ -329,7 +339,7 @@ export function startViewer(engine) {
                          mode: +$('display-mode').value, exag: +$('exag').value });
     const borders = $('show-borders').checked ? 1 : 0;
     app.water.setStyle({ borders }); app.bed.setStyle({ borders });
-    setBed(app.bedUser ?? (app.basemap === 'osm' || app.basemap === 'none'), false);
+    setBed(app.bedUser ?? heightDatum() === 'flat', false);
     status.meshCells = mesh.nCells;
     status.meshLoadMs = performance.now() - t0;          // download excluded: decode + surfaces
     if (performance.memory) status.heapMB = Math.round(performance.memory.usedJSHeapSize / 2 ** 20);
@@ -403,7 +413,9 @@ export function startViewer(engine) {
 
   function offsetKey(name = app.basemap) {
     const m = app.mesh;
-    return `flooda5.offset.${name || ''}.${m.originLon.toFixed(4)},${m.originLat.toFixed(4)}`;
+    // per height source (0.9.5): imagery over the same terrain shares the offset
+    const src = name ? heightSource(name, id => engine.builtinDatum(id)) : '';
+    return `flooda5.offset.${src}.${m.originLon.toFixed(4)},${m.originLat.toFixed(4)}`;
   }
 
   function flatOffset() {
@@ -1283,7 +1295,13 @@ export function startViewer(engine) {
     let d = {};
     try { d = await (await fetch(DEFAULTS_URL, { cache: 'no-cache' })).json(); } catch { /* defaults below */ }
     delete d._comment;
-    return { protocol: PROTOCOL, ion_token: '', google_key: '', ...d, standalone: true };
+    // the host's own config.json (optional): basemap keys (referrer-restricted: they reach every
+    // browser) and the default basemap — nothing else of it is used here
+    let h = {};
+    try { const r = await fetch(new URL('../config.json', DEFAULTS_URL), { cache: 'no-cache' }); if (r.ok) h = await r.json(); } catch { /* none */ }
+    const host = {};
+    for (const k of ['basemap_keys', 'default_basemap', 'default_terrain']) if (h && h[k] !== undefined) host[k] = h[k];
+    return { protocol: PROTOCOL, ion_token: '', google_key: '', ...d, ...host, standalone: true };
   }
 
   /** A live run's statistics are recomputed as frames arrive: at most every 10 s. */
@@ -1870,7 +1888,7 @@ export function startViewer(engine) {
         if (e.key === 'Escape') { closePaletteMenu(target); $(ids.button).focus(); }
       });
     }
-    $('basemap').onchange = () => setBasemap($('basemap').value);
+    $('basemap').onchange = $('terrain').onchange = () => setBasemap($('basemap').value, $('terrain').value);
     $('offset').onchange = () => setOffset(+$('offset').value);
     $('calibrate').onclick = () => calibrateOffset();
     $('home').onclick = () => flyHome();
@@ -2071,9 +2089,9 @@ export function startViewer(engine) {
       log(engine.name);
       setupPicking();
       setupContextMenu();
-      populateBasemaps();
+      await populateBasemaps();
       const want = q.get('basemap') || app.cfg.default_basemap || engine.defaultBasemap(app.cfg);
-      await setBasemap(want);
+      await setBasemap(want, q.get('terrain') || app.cfg.default_terrain || undefined);
       // ?file=URL: a file on a web server (0.8.15), instead of the server's run
       const fileParam = q.get('file');
       const fileUrl = fileParam ? resolveRunUrl(fileParam, location.href) : null;

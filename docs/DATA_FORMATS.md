@@ -501,7 +501,7 @@ on 127.0.0.1 and refuses requests whose `Host` header is not `localhost`,
 | Endpoint | Response | Description |
 |---|---|---|
 | `GET /` | 302 | → `/viz/{viewer}/index.html` (query kept), `viewer` = the server's (`cesium` default, `giro3d`) |
-| `GET /viz/{dir}/{path}` | file | Viewer files; `dir` is `cesium`, `giro3d` or `viewer-common` (`..`, hidden files, `config.json`, `keys.json` and `palettes.json` refused) |
+| `GET /viz/{dir}/{path}` | file | Viewer files; `dir` is `cesium`, `giro3d` or `viewer-common` (`..`, hidden files, `config.json`, `keys.json`, `palettes.json`, `basemaps.json` and `basemaps.local.json` refused) |
 | `GET /api/config` | JSON | `{protocol, cesium_url, ion_token, google_key, …}` — §7 |
 | `GET /api/info` | JSON | `{protocol, viewer, mode: "live"\|"replay", complete, frames, vars, derived, stats, mesh_ready, n_cells, label, flow_model, …}` (`derived`, `stats`: the hazard variables and statistics the run supports, since 0.8.9) |
 | `GET /api/mesh` | binary | The mesh (below); 204 until it is set |
@@ -514,6 +514,7 @@ on 127.0.0.1 and refuses requests whose `Host` header is not `localhost`,
 | `GET /api/run` | JSON | The run record (since 0.8.7; `{}` until set) — below |
 | `GET /api/about` | JSON | Variable descriptions (since 0.8.7): `io/variables.toml` as JSON, `{variables: {name: {label, unit, definition, notes?, viewer?, references?}}, topics: {name: {title, text}}}` |
 | `GET /api/palettes` | JSON | A group's shared palettes (since 0.8.11): `viewer-common/palettes.json` after the checks below, `{flooda5_palettes: 1, palettes: [...], error?}`; `palettes` is empty when the file is absent or fails (then `error` says why) |
+| `GET /api/basemaps` | JSON | Basemaps and terrain (since 0.9.5): the entries of `viewer-common/basemaps.json` and `basemaps.local.json` after the checks below, keys put in, `{flooda5_basemaps: 1, basemaps: [...], error?}` — basemap files, below |
 | `WS /api/live` | JSON messages | Notifications (below) |
 
 Frame variables use the output file's names: `water_depth`, `velocity`,
@@ -644,6 +645,79 @@ url, reference, source, licence, copyright, licence_text, maps: {name:
 All twenty have 256 entries in ColorSchemes.jl (no resampling); values are
 rounded to 8 bits.
 
+### Basemap files (since 0.9.5)
+
+The basemaps and terrain the viewers offer, beyond each engine's built-ins
+(Google Photorealistic 3D tiles; *None*; flat terrain; Cesium World Terrain
+on CesiumJS), are entries of `visualisation/viewer-common/basemaps.json`
+(in the repository: the ready-made, keyless, worldwide ones) and of an
+optional `basemaps.local.json` beside it (git-ignored: your own; listed
+under *Your basemaps* unless an entry names a `group`).
+`viewer-common/basemaps.example.json` has examples that need keys (MapTiler,
+Thunderforest, Mapbox, CARTO, Stadia, LINZ, Esri) and a WMS. The checks are
+in `viewer-common/js/basemaps.js` (`validateBasemapFile`) and the server's
+`validate_basemaps` (`visualisation/viewer_basemaps.jl`), with the same rules.
+A file that fails any of them is ignored as a whole, with the reason in
+the viewer's log.
+
+```json
+{
+  "flooda5_basemaps": 1,
+  "basemaps": [
+    { "id": "osm", "label": "OpenStreetMap", "group": "Maps", "kind": "xyz",
+      "url": "https://tile.openstreetmap.org/{z}/{x}/{y}.png", "maxZoom": 19,
+      "attribution": "© OpenStreetMap contributors",
+      "attributionUrl": "https://www.openstreetmap.org/copyright" },
+    { "id": "maptiler-satellite", "label": "MapTiler Satellite", "kind": "xyz",
+      "url": "https://api.maptiler.com/maps/satellite-v4/{z}/{x}/{y}.jpg", "tileSize": 512,
+      "key": "FLOODA5_MAPTILER_KEY", "keyPlacement": "query:key",
+      "attribution": "© MapTiler © OpenStreetMap contributors" }
+  ]
+}
+```
+
+| Field | Kinds | Required / default | Meaning |
+|---|---|---|---|
+| `id` | all | required | 1–40 of `a–z 0–9 _ . -`, starting with a letter or digit; unique. `google3d`, `none`, `flat`, `terrain` and `cesium-world-terrain` are reserved for the built-ins |
+| `label` | all | required | Menu text, 1–60 characters |
+| `kind` | — | required | Imagery: `xyz`, `wmts`, `wms`. Terrain: `terrarium`, `terrain-rgb` (the Mapbox/MapTiler encoding), `quantized-mesh` |
+| `url` | all | required | http(s), at most 2048 characters, no spaces or quotes. `xyz`, `terrarium`, `terrain-rgb`: `{z}`, `{x}` and `{y}` (or `{-y}`, rows from the south), optionally `{s}` and `{key}`. `wmts`: RESTful with `{TileMatrix}`, `{TileRow}`, `{TileCol}` (optionally `{TileMatrixSet}`, `{Style}`, `{s}`), or a KVP endpoint without them. `wms`: the GetMap endpoint. `quantized-mesh`: the tileset's base (where `layer.json` is). `wms` and `quantized-mesh` allow only `{key}` |
+| `attribution` | all | required | Plain text, 1–400 characters, shown with the map (CesiumJS's credits; the Giro3D viewer's credit line) |
+| `attributionUrl` | all | — | http(s) link of the attribution |
+| `group` | all | `Basemaps` (`Your basemaps` in basemaps.local.json) | Menu group (1–40 characters) |
+| `subdomains` | xyz, wmts, terrain tiles | needed with `{s}` | 1–10 names, e.g. `["a", "b", "c"]` |
+| `projection` | not quantized-mesh | `EPSG:3857` | Tile grid: `EPSG:3857` (GoogleMapsCompatible: one tile at zoom 0) or `EPSG:4326` (WorldCRS84Quad: 2 × 1 tiles at zoom 0); terrain tiles only `EPSG:3857` |
+| `tileSize` | not quantized-mesh | 256 | 256 or 512 |
+| `minZoom`, `maxZoom` | all | 0; 19 (imagery), 15 (terrain) | Zoom levels with tiles (0–24); beyond `maxZoom` the last level is enlarged |
+| `bounds` | all | — | `[west, south, east, north]` in degrees: no tiles requested outside |
+| `layer`, `tileMatrixSet` | wmts | required | WMTS layer and tile matrix set |
+| `style`, `format`, `matrixIdPrefix` | wmts | `default`, `image/png`, `""` | Matrix ids are `matrixIdPrefix` + zoom (e.g. `EPSG:3857:` + 5) |
+| `layers` | wms | required | WMS `LAYERS` |
+| `styles`, `format`, `version` | wms | `""`, `image/png`, `1.3.0` | `version` is `1.1.1` or `1.3.0` |
+| `heights` | terrain | `geoid` (terrarium, terrain-rgb), `ellipsoid` (quantized-mesh) | What the terrain's heights are above, for the vertical offset (USER_GUIDE §6.2) |
+| `key` | all | — | The **name** of a key — `FLOODA5_` then capitals, digits, `_` — never a value: looked up like the Cesium ion token (`io/FloodA5Keys.jl`: the environment, `FLOODA5_KEYS`, `keys.json`, `~/.flooda5/keys.json`) |
+| `keyPlacement` | all | `path` if the url has `{key}` | `path` (the key replaces `{key}`) or `query:<param>` (appended as `param=key`) |
+
+No other fields are accepted (a field of another kind is refused too).
+The text fields of `wmts` and `wms` have no spaces, quotes or `& ? # { }`.
+Limits: 0–64 entries, 64 KiB. The files never hold key values: the
+server puts each key in its url (`/api/basemaps`, URL-encoded), and an
+entry whose key is not set comes back with `available: false` and a
+`reason` naming the key; the menu shows it disabled, with the reason as its
+tooltip. The served form has `available` and `reason` and no
+`keyPlacement`. An engine can also refuse an entry: Giro3D has no
+quantized-mesh terrain. Without a server (a static host) the viewer reads
+`basemaps.json` and `basemaps.local.json` itself, with keys only from the
+host's `config.json` (`basemap_keys`, §7).
+
+Terrain on CesiumJS: `quantized-mesh` through `CesiumTerrainProvider`;
+`terrarium` and `terrain-rgb` through the viewer's own heightmap provider
+(`cesium/js/layers.js`: each tile decoded to 65 × 65 heights). On Giro3D:
+`terrarium` (`giro3d/js/terrarium.js`) and `terrain-rgb` (Giro3D's
+`MapboxTerrainFormat`) in an `ElevationLayer`. A basemap shown is imagery
+on terrain, named `imagery+terrain` (`osm+mapterhorn`; `osm` on flat
+terrain; `google3d`), as in `?basemap=`.
+
 ### Binary mesh (`/api/mesh`)
 
 Little-endian; every section 4-byte aligned.
@@ -699,7 +773,9 @@ also reads when there is no server.
 | `chartjs_url` | `FLOODA5_CHARTJS_URL` | Chart.js 4.5.1 from jsDelivr (`…/chart.js@4.5.1/+esm`) | The Chart.js ES module for the time-series plots (since 0.8.8; an ES module or the UMD build, e.g. a local copy for offline use) |
 | `h5wasm_url` | `FLOODA5_H5WASM_URL` | h5wasm 0.10.3 from jsDelivr (`…/h5wasm@0.10.3/dist/esm/hdf5_hl.js`) | The h5wasm ES module the viewer reads local files with (since 0.8.10; `hdf5_util.js` must sit beside it — for offline use, a copy in `viewer-common/vendor/`, git-ignored, as `/viz/viewer-common/vendor/hdf5_hl.js`) |
 | `no_data` | — | `false` | The server has no run: the viewer opens with a prompt to open a file (`web_replay.jl` without a file, since 0.8.10) |
-| `default_basemap` | — | `google3d` with a token, else `osm` | `google3d` / `terrain` / `osm` / `none` (the page's `?basemap=` overrides) |
+| `default_basemap` | — | `google3d` with a token, else `osm` | `google3d`, `none` or an imagery id of basemaps.json, optionally with `+terrain` (`osm+mapterhorn`); `terrain` (terrain + OpenStreetMap, as before 0.9.5) still works (the page's `?basemap=` overrides) |
+| `default_terrain` | — | `flat` | A terrain id (`flat`, `cesium-world-terrain`, or one of basemaps.json) under the default basemap (since 0.9.5; the page's `?terrain=` overrides) |
+| `basemap_keys` | — | none | **Static hosts only** (since 0.9.5): `{"FLOODA5_…": "key"}` for the basemaps that need keys, read from the host's `viewer-common/config.json` when there is no server (with `default_basemap` and `default_terrain`; nothing else of it). These keys reach every visitor's browser: use keys restricted to the site's address (referrer or origin) where the provider allows it. The local server ignores it: it takes keys from the key files |
 | `vertical_offset` | — | none | Offset (m) from model heights to ellipsoidal heights, used on basemaps with ellipsoidal heights (`web_replay.jl --offset`); without it the viewer estimates one per basemap and remembers it (USER_GUIDE §6.2) |
 | `autoplay` | — | `false` | Start playing a replay when the page opens (`web_replay.jl --autoplay`; the page's `?autoplay=1` overrides) |
 

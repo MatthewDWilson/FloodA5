@@ -170,7 +170,11 @@ export const UI_HTML = `
 
     <section>
       <h2>Basemap</h2>
-      <select id="basemap"></select>
+      <select id="basemap" aria-label="Basemap imagery"></select>
+      <div class="row">
+        <label for="terrain" class="short" title="Terrain under the basemap (basemaps.json; 3D tiles have their own)">Terrain</label>
+        <select id="terrain"></select>
+      </div>
       <div class="row">
         <label for="offset" class="short">Offset <span class="info" tabindex="0"
           title="Vertical offset (m), added to the model's heights to give the basemap's. For a DEM on a mean-sea-level datum and a basemap with ellipsoidal heights (3D tiles) it is the geoid height there: between about −107 and +86 m worldwide. Each basemap keeps its own; it is estimated from the basemap when not given (--offset). Estimate redoes it.">ⓘ</span></label>

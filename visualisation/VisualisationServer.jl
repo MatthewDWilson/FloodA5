@@ -30,6 +30,8 @@
 #   GET /api/about                 → variable descriptions (io/variables.toml)
 #   GET /api/palettes              → a group's shared palettes: viewer-common/palettes.json
 #                                    if present, validated (`shared_palettes`)
+#   GET /api/basemaps              → basemaps and terrain: viewer-common/basemaps.json (+ basemaps.local.json),
+#                                    validated, keys substituted (`shared_basemaps`, viewer_basemaps.jl)
 #
 # The viewer can also read an output file from the user's computer itself
 # (viewer-common/js/local/: h5wasm in a worker answers the same /api), and
@@ -753,7 +755,7 @@ end
 # ---------------------------------------------------------------------------
 
 "Files of the viewer directories never served as static files (palettes.json only through `/api/palettes`)."
-const _NOT_SERVED = ("config.json", "keys.json", "palettes.json")
+const _NOT_SERVED = ("config.json", "keys.json", "palettes.json", "basemaps.json", "basemaps.local.json")
 
 "Limits of a palette file (the same as the viewer's, viewer-common/js/palettes.js `LIMITS`)."
 const PALETTE_LIMITS = (min_stops = 2, max_stops = 32, max_name = 40, max_palettes = 64, max_bytes = 256 * 1024)
@@ -843,6 +845,9 @@ function shared_palettes(dir::AbstractString)
     end
     return out
 end
+
+# Basemaps and terrain (0.9.5): validate_basemaps, shared_basemaps (/api/basemaps)
+include(joinpath(@__DIR__, "viewer_basemaps.jl"))
 
 # ---------------------------------------------------------------------------
 # HTTP handling
@@ -942,6 +947,7 @@ function _route(s::VisServer, req::HTTP.Request)
         a == "run"    && length(parts) == 2 && return _json(lock(() -> copy(s.run), s.lock))
         a == "about"  && length(parts) == 2 && return _json(about())
         a == "palettes" && length(parts) == 2 && return _json(shared_palettes(s))
+        a == "basemaps" && length(parts) == 2 && return _json(shared_basemaps(s))
         if a == "mesh" && length(parts) == 2
             m = s.mesh
             return m === nothing ? HTTP.Response(204, "") : _binary(m.bytes)
