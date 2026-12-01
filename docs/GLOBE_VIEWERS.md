@@ -20,10 +20,12 @@ thin adapter (`cesium/js/engine.js`, `giro3d/js/engine.js`; 165 and 367
 lines at 0.9.3): viewer, basemaps, camera, picking, basemap heights, and its
 version of `water.js`.
 
-So every viewer feature works on both engines, including the recent ones:
+So the viewer's features work on both engines, including the recent ones:
 the FloodA5 version after the logo and the pointer's latitude/longitude
-(0.9.1), real-time (1:1) playback (0.9.1), smooth surfaces (0.8.14), and
-smooth playback and shading without facets (0.9.3). Smooth playback blends
+(0.9.1), real-time (1:1) playback (0.9.1), smooth surfaces (0.8.14),
+smooth playback and shading without facets (0.9.3), and basemaps and terrain
+from `basemaps.json` (0.9.5). The exception is boat mode (0.9.4), which only
+the Giro3D engine offers (below). Smooth playback blends
 the two frames either side of the playback time in the vertex shader (frame
 k in texture slot k mod 2), paced by `js/interp.js`.
 
@@ -54,9 +56,10 @@ Smooth playback (0.9.3, CHANGELOG; headless Edge, `smoke.mjs`, 4 frames/s):
 |---|---|---|
 | Delivery | One script from cesium.com (`FLOODA5_CESIUM_URL` for a local copy: offline) | ES-module packages from esm.sh (a dozen entries), pinned in an import map in `giro3d/index.html`; offline would need a local mirror or a bundle |
 | Google Photorealistic 3D Tiles | Native (`createGooglePhotorealistic3DTileset`), Google Maps logo shown | 3d-tiles-renderer auth plugin (Cesium ion token or Google key); the viewer shows the Google Maps logo and the data providers (0.8.16) |
-| Terrain | Cesium World Terrain (ion token), quantized mesh | Terrarium (AWS open data, no key) — in England from EA LiDAR, so in the DEM's datum (offset ≈ 0 at Carlisle) |
+| Terrain | Cesium World Terrain (ion token); from `basemaps.json`: quantized-mesh tilesets, and Terrarium / Terrain-RGB tiles through the viewer's own heightmap provider (`cesium/js/layers.js`) | From `basemaps.json`: Terrarium and Terrain-RGB tiles in an `ElevationLayer`; no quantized-mesh (listed as unavailable). The ready-made Terrarium (AWS open data, no key) is from EA LiDAR in England, so in the DEM's datum (offset ≈ 0 at Carlisle) |
 | Basemap heights for the offset | `sampleHeightMostDetailed` loads the detail it needs | Rays onto the loaded tiles: the viewer looks down over the domain and waits for the tiles first |
 | Custom drawing | `CustomShader` on a glTF model built in the browser | Plain three.js mesh + `ShaderMaterial`: simpler, full three.js available |
+| Boat mode (0.9.4, the three.js test) | Not offered (the engine declares no `boat` capability: no button) | A glTF boat on the drawn water, drifting with the flow, chase camera at ground level (`giro3d/js/boat.js`; physics shared: `viewer-common/js/boat-physics.js`) |
 | Licence / governance | Apache-2.0; Cesium (Bentley); ion services commercial | MIT; Oslandia, OSGeo incubation; three.js ecosystem |
 | Maturity of the globe | Long-standing | Globe mode since 2024; two major versions in 2026 (3.0 beta) |
 

@@ -1,7 +1,7 @@
 # FloodA5 — Hydraulics Reference
 
 This document describes the hydraulic formulations of FloodA5 **as of version
-0.9.3**: the equations each flow model solves, how they are discretised on a
+0.9.6**: the equations each flow model solves, how they are discretised on a
 polygon mesh, the options that control them and their defaults, and the
 evidence behind those defaults. It is written for modellers choosing and
 configuring a solver, for researchers reading the method, and for developers
@@ -438,10 +438,15 @@ a warning). History: `LEGACY.md §H7.3`.
 
 The Bates / LISFLOOD-FP friction term uses only the face-normal discharge
 |q_n|. In the friction-dominated limit the conductance of a face then depends
-on its orientation: on a Cartesian grid diagonal flow is 2^¼ = 1.19 times too
-conductive and the flow is deflected by up to 12.8°, a property of the
-scheme's continuum limit that refinement cannot remove (Cozzolino et al.
-2021). Vector friction uses the full magnitude
+on its orientation. Cozzolino et al. (2021, §2.1) show that such decoupled
+friction (each component from its own discharge component, as on a Cartesian
+grid) understates the friction modulus by a factor down to 1/√2 along the grid
+diagonals and turns the friction vector by up to 0.071π (12.8°) from the flow;
+so in uniform flow a diagonal is 2^¼ = 1.19 times too conductive and the flow
+is deflected from the steepest slope by up to 12.8°. They also show (§2.2) that
+the continuous equations with decoupled friction are not rotationally
+invariant, so the error belongs to the equations the scheme converges to and
+refinement cannot remove it. Vector friction uses the full magnitude
 
     |q|_f = √(q*_f² + q_t²),   q_t = ½·[(q_v,i + q_v,j)·n_x − (q_u,i + q_u,j)·n_y]
 
@@ -1027,9 +1032,10 @@ directional bias. History: `LEGACY.md §H10`.
 - Bates, P.D., Horritt, M.S., Fewtrell, T.J. (2010). A simple inertial
   formulation of the shallow water equations for efficient two-dimensional
   flood inundation modelling. *Journal of Hydrology* 387(1-2), 33-45.
-- Cozzolino, L. et al. (2021). *Advances in Water Resources* 152, 103919
-  (orientation dependence of the decoupled friction term of local-inertial
-  schemes).
+- Cozzolino, L., Varra, G., Cimorelli, L., Pianese, D., Della Morte, R. (2021).
+  Friction decoupling and loss of rotational invariance in 2D flooding models.
+  *Advances in Water Resources* 152, 103919.
+  https://doi.org/10.1016/j.advwatres.2021.103919 (preprint: arXiv:2009.11188)
 - de Almeida, G.A.M., Bates, P., Freer, J.E., Souvignet, M. (2012). Improving
   the stability of a simple formulation of the shallow water equations for
   2-D flood modeling. *Water Resources Research* 48, W05528.

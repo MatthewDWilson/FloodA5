@@ -8,9 +8,12 @@
 // An engine (cesium/js/engine.js, giro3d/js/engine.js) provides:
 //   name                                   'CesiumJS 1.147', …
 //   init(container, cfg, log)              create the 3D view
-//   basemaps(cfg) → [{value, label, available}]
-//   defaultBasemap(cfg) → name
-//   setBasemap(name) → name actually set   (falls back when unavailable)
+//   setCatalog(entries)                    the basemaps of basemaps.json (served form, basemaps.js)
+//   builtins(cfg) → [{role: 'imagery'|'terrain', value, label, available, reason}]
+//   support(entry) → '' | why the engine cannot show it
+//   builtinDatum(id) → 'ellipsoid' | … | undefined   the heights of a built-in (3D tiles, terrain)
+//   defaultBasemap(cfg), defaultTerrain(cfg) → id
+//   setBasemap(name) → name actually set   name: imagery[+terrain] ('osm+mapterhorn'; basemaps.js)
 //   photoreal(name) → bool                 basemap heights include buildings/trees
 //   heightDatum(name) → 'ellipsoid' | 'geoid' | 'flat'   what the basemap's heights are
 //   createSurface(mesh, {role, h0}) → surface {setDepth, setColorValues,
@@ -23,6 +26,8 @@
 //   tilesLoaded() → bool
 //   credits() → html (or '' when the engine shows its own)
 //   webgl2 → bool
+//   capabilities → {boat: bool, …}         optional features (absent: none); with boat:
+//     startBoat(view), stopBoat(), boatState()   boat mode (giro3d/js/boat.js; view: boatView below)
 //
 // window.__flooda5 exposes the viewer's state and window.__flooda5api a small
 // scripting interface (viewer-common/tools/smoke.mjs, the browser console).
@@ -42,6 +47,8 @@ import { CLASS_SETS, classify, classOf, classLabels, classedName, classColors, p
 import { DEFAULT_HAZARD, LAND_USES, PERSON_PRESETS, normalizeHazard, hazardQuery, describeHazard } from './hazard.js';
 import { LocalSource, ABOUT_URL, DEFAULTS_URL } from './local/source.js';
 import { urlFileName, resolveRunUrl } from './local/rangefile.js';
+import { parseSelection, heightSource } from './basemaps.js';
+import { loadBasemaps, basemapMenus, fillBasemapMenus, usableSelection } from './basemap-ui.js';
 
 /** Largest plausible vertical offset (m): geoid heights are about −107 to +86 m worldwide. */
 const MAX_OFFSET = 120;
@@ -248,19 +255,20 @@ export function startViewer(engine) {
   // Basemaps
   // -------------------------------------------------------------------------
 
-  function populateBasemaps() {
-    const sel = $('basemap');
-    sel.innerHTML = '';
-    for (const b of engine.basemaps(app.cfg)) {
-      const o = document.createElement('option');
-      o.value = b.value;
-      o.textContent = b.label + (b.available ? '' : ' (needs a token)');
-      o.disabled = !b.available;
-      sel.appendChild(o);
-    }
+  // A basemap is imagery on terrain (basemaps.js): 'osm', 'osm+mapterhorn',
+  // 'google3d' (3D tiles: their own heights). The menus list the engine's
+  // built-ins and the entries of basemaps.json (basemap-ui.js).
+  async function populateBasemaps() {
+    app.basemapEntries = await loadBasemaps({ standalone: app.standalone, cfg: app.cfg, fetchJson, log });
+    engine.setCatalog(app.basemapEntries);
+    app.basemapMenus = basemapMenus(engine, app.cfg, app.basemapEntries);
+    fillBasemapMenus($('basemap'), $('terrain'), app.basemapMenus);
+    status.basemaps = app.basemapEntries.map(e => ({ id: e.id, kind: e.kind, available: e.available }));
   }
 
-  async function setBasemap(name) {
+  async function setBasemap(name, terrain) {
+    const asked = name;
+    name = usableSelection(name, app.basemapMenus, { defaultTerrain: engine.defaultTerrain(app.cfg), terrain });
     let got;
     try {
       got = await engine.setBasemap(name);
@@ -269,14 +277,18 @@ export function startViewer(engine) {
       got = name === 'osm' ? null : await engine.setBasemap('osm').catch(() => null);
     }
     if (!got) return;
-    if (got !== name) log(`${name} is not available — using ${got}.`, 'warn');
+    if (got !== asked && asked !== 'terrain') log(`${asked} is not available — using ${got}.`, 'warn');
     app.basemap = got; status.basemap = got;
-    $('basemap').value = got;
+    const sel = parseSelection(got);
+    $('basemap').value = sel.imagery;
+    if (!engine.photoreal(got)) $('terrain').value = sel.terrain;
+    $('terrain').disabled = engine.photoreal(got);           // 3D tiles bring their own heights
     // the bed surface stands in for terrain on the flat basemaps
-    if (app.bed && app.bedUser === null) setBed(got === 'osm' || got === 'none', false);
+    if (app.bed && app.bedUser === null) setBed(heightDatum(got) === 'flat', false);
     if (app.mesh) applyOffset();
     app.water?.setStyle(biasStyle(got));
-    log(`Basemap: ${$('basemap').selectedOptions[0]?.textContent || got}`);
+    log(`Basemap: ${$('basemap').selectedOptions[0]?.textContent || sel.imagery}` +
+        (engine.photoreal(got) || sel.terrain === 'flat' ? '' : `, terrain: ${$('terrain').selectedOptions[0]?.textContent || sel.terrain}`));
     updateCredits();
   }
 
@@ -302,6 +314,7 @@ export function startViewer(engine) {
     if (!r.ok) throw new Error(`/api/mesh: HTTP ${r.status}`);
     const t0 = performance.now();
     const mesh = parseMesh(await r.arrayBuffer());
+    if (app.boat) await setBoat(false);
     app.water?.destroy(); app.bed?.destroy();
     app.water = app.bed = null;
     app.cache.clear(); app.cellIds.clear();
@@ -326,7 +339,7 @@ export function startViewer(engine) {
                          mode: +$('display-mode').value, exag: +$('exag').value });
     const borders = $('show-borders').checked ? 1 : 0;
     app.water.setStyle({ borders }); app.bed.setStyle({ borders });
-    setBed(app.bedUser ?? (app.basemap === 'osm' || app.basemap === 'none'), false);
+    setBed(app.bedUser ?? heightDatum() === 'flat', false);
     status.meshCells = mesh.nCells;
     status.meshLoadMs = performance.now() - t0;          // download excluded: decode + surfaces
     if (performance.memory) status.heapMB = Math.round(performance.memory.usedJSHeapSize / 2 ** 20);
@@ -400,7 +413,9 @@ export function startViewer(engine) {
 
   function offsetKey(name = app.basemap) {
     const m = app.mesh;
-    return `flooda5.offset.${name || ''}.${m.originLon.toFixed(4)},${m.originLat.toFixed(4)}`;
+    // per height source (0.9.5): imagery over the same terrain shares the offset
+    const src = name ? heightSource(name, id => engine.builtinDatum(id)) : '';
+    return `flooda5.offset.${src}.${m.originLon.toFixed(4)},${m.originLat.toFixed(4)}`;
   }
 
   function flatOffset() {
@@ -1280,7 +1295,13 @@ export function startViewer(engine) {
     let d = {};
     try { d = await (await fetch(DEFAULTS_URL, { cache: 'no-cache' })).json(); } catch { /* defaults below */ }
     delete d._comment;
-    return { protocol: PROTOCOL, ion_token: '', google_key: '', ...d, standalone: true };
+    // the host's own config.json (optional): basemap keys (referrer-restricted: they reach every
+    // browser) and the default basemap — nothing else of it is used here
+    let h = {};
+    try { const r = await fetch(new URL('../config.json', DEFAULTS_URL), { cache: 'no-cache' }); if (r.ok) h = await r.json(); } catch { /* none */ }
+    const host = {};
+    for (const k of ['basemap_keys', 'default_basemap', 'default_terrain']) if (h && h[k] !== undefined) host[k] = h[k];
+    return { protocol: PROTOCOL, ion_token: '', google_key: '', ...d, ...host, standalone: true };
   }
 
   /** A live run's statistics are recomputed as frames arrive: at most every 10 s. */
@@ -1867,7 +1888,7 @@ export function startViewer(engine) {
         if (e.key === 'Escape') { closePaletteMenu(target); $(ids.button).focus(); }
       });
     }
-    $('basemap').onchange = () => setBasemap($('basemap').value);
+    $('basemap').onchange = $('terrain').onchange = () => setBasemap($('basemap').value, $('terrain').value);
     $('offset').onchange = () => setOffset(+$('offset').value);
     $('calibrate').onclick = () => calibrateOffset();
     $('home').onclick = () => flyHome();
@@ -1887,10 +1908,65 @@ export function startViewer(engine) {
     window.addEventListener('keydown', e => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement ||
           e.target.closest?.('.palette-menu, .palette-editor, .legend, .tabs, #plot, .ctx-menu, .open-prompt')) return;
+      if (app.boat && e.key.startsWith('Arrow')) return;          // (boat mode: the arrows steer)
       if (e.key === ' ') { e.preventDefault(); app.playing ? stopPlay() : startPlay(); }
       else if (e.key === 'ArrowRight') { stopPlay(); step(1); }
       else if (e.key === 'ArrowLeft') { stopPlay(); step(-1); }
     });
+    $('boat-btn').onclick = () => setBoat(!app.boat);
+  }
+
+  // -------------------------------------------------------------------------
+  // Boat mode (0.9.4): an engine capability (Giro3D). The engine drives a boat
+  // on the frame shown through this read-only view; it never changes the data.
+  // -------------------------------------------------------------------------
+
+  /** The texture slot of the depths shown (app.depth): frame i in slot i mod 2, a statistic in slot 0. */
+  const shownSlot = () => (app.slotData[1] && app.slotData[1].depth === app.depth ? 1 : 0);
+
+  const boatView = {
+    get mesh() { return app.mesh; },
+    get locator() { return app.locator; },
+    get centres() { return app.centres; },
+    get depth() { return app.depth; },
+    get offset() { return app.offset; },
+    get wet() { return Math.max(+$('min-depth').value || 0, 0); },
+    get mode() { return +$('display-mode').value === 1 ? 1 : 0; },
+    get exag() { return +$('exag').value; },
+    get smooth() {
+      const v = app.cornerBuf[shownSlot()];
+      return app.smooth.water && app.corners && v ? { corners: app.corners, values: v } : null;
+    },
+    get frameId() { return isStatic(app.varName) || app.current < 0 ? null : app.frames.at(app.current)?.id ?? null; },
+    // smooth playback: the blend's second frame and its weight, as the shader draws them (null: one frame)
+    get blend() {
+      const it = app.interp;
+      if (!(it.i0 >= 0 && it.w > 0) || isStatic(app.varName)) return null;
+      const s = slotOf(it.i0 + 1), d = app.slotData[s];
+      if (!d || d.i !== it.i0 + 1) return null;
+      return { w: it.w, depth: d.depth, values: app.smooth.water ? app.cornerBuf[s] : null,
+               frameId: app.frames.at(it.i0 + 1)?.id ?? null };
+    },
+    frameVar: (name, id = boatView.frameId) => (id === null || id === undefined ? Promise.resolve(null) : getVar(id, name)),
+    centre: () => { const r = engine.canvas.getBoundingClientRect(); return engine.pickLonLat(r.width / 2, r.height / 2); },
+    exit: () => setBoat(false),
+    log,
+  };
+
+  async function setBoat(on) {
+    on = !!on && !!engine.capabilities?.boat;
+    if (on && !app.depth) { log('Boat mode: show a frame first.', 'warn'); on = false; }
+    try {
+      if (on) await engine.startBoat(boatView); else engine.stopBoat?.();
+    } catch (e) {
+      log(`Boat mode: ${e.message || e}`, 'err');
+      engine.stopBoat?.(); on = false;
+    }
+    app.boat = on; status.boat = on;
+    $('boat-btn').classList.toggle('active', on);
+    $('boat-btn').setAttribute('aria-pressed', String(on));
+    if (document.activeElement === $('boat-btn')) $('boat-btn').blur();     // (space would press it again)
+    return on;
   }
 
   // -------------------------------------------------------------------------
@@ -1954,6 +2030,13 @@ export function startViewer(engine) {
     vars: () => availableVars(),
     setDepthBias: f => app.water?.setStyle({ depthBias: f }),
     play: () => startPlay(),
+    boat: {                    // boat mode (engines with capabilities.boat)
+      start: () => setBoat(true),
+      stop: () => setBoat(false),
+      state: () => engine.boatState?.() ?? null,
+      input: inp => engine.boat?.setInput(inp),         // {throttle, steer}, or null for the keys
+      camera: c => engine.boat?.setCamera(c || {}),      // {dist, pitch, yaw}
+    },
     tilesLoaded: () => engine.tilesLoaded(),
     wetCell: () => {           // the deepest cell, for pointing the camera
       if (!app.depth) return null;
@@ -2000,14 +2083,15 @@ export function startViewer(engine) {
                            onPick: (target, id) => (target === 'bed' ? setBedPalette(id) : setPalette(id)) });
       await engine.init($('viewer'), app.cfg, log);
       status.webgl2 = engine.webgl2;
+      $('boat-btn').hidden = !engine.capabilities?.boat;
       status.engine = engine.name;          // with its version, once loaded
       $('engine-label').textContent = engine.name;
       log(engine.name);
       setupPicking();
       setupContextMenu();
-      populateBasemaps();
+      await populateBasemaps();
       const want = q.get('basemap') || app.cfg.default_basemap || engine.defaultBasemap(app.cfg);
-      await setBasemap(want);
+      await setBasemap(want, q.get('terrain') || app.cfg.default_terrain || undefined);
       // ?file=URL: a file on a web server (0.8.15), instead of the server's run
       const fileParam = q.get('file');
       const fileUrl = fileParam ? resolveRunUrl(fileParam, location.href) : null;

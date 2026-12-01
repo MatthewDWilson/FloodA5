@@ -33,8 +33,11 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+## [0.9.6] — 2026-12-02
+
 The public documentation rewritten for the current version (branch `docs-current`;
-PATCH: documentation only, results unchanged).
+PATCH: documentation only, results unchanged; it describes 0.9.6, the model being
+that of 0.9.3 — 0.9.4 and 0.9.5 changed the viewer only).
 
 ### Changed
 - **FloodA5 presented as a model for any mesh family** (A5 among the discrete
@@ -75,9 +78,105 @@ PATCH: documentation only, results unchanged).
   - Multi-polygon AOIs are accepted.
   - `--closed-boundaries` overrides `--bc-file`.
 - **Carlisle event** (TEST_CASES): the hydrograph peaks are given correctly (the Eden at 55.5 h).
+- **Cozzolino et al. (2021)** cited in full (authors, title, volume, DOI), and the
+  HYDRAULICS §7.4 text checked against the paper: what it shows (§2.1, §2.2)
+  and what FloodA5 infers from it are stated separately.
+- **GLOBE_VIEWERS**: boat mode (0.9.4, Giro3D only) and the basemap and terrain
+  sources of 0.9.5 in the engine comparison.
 - Two citations of HYDRAULICS sections updated to the new numbering: the SGS
   gradient-correction warning in `FloodModel.jl` and METHODS. The `point_spread`
   cases now cite TEST_CASES §1.
+
+## [0.9.5] — 2026-12-02
+
+Globe viewer: basemaps and terrain from a file (branch `wpv-basemaps`;
+PATCH: viewer only, results unchanged;
+`projectinstructions/FloodA5_GlobeViewer_Plan_Stage2_2026-11.md` E).
+
+- **`viewer-common/basemaps.json`** (both engines): imagery (`xyz`, `wmts`,
+  `wms`) and terrain (`terrarium`, `terrain-rgb`, `quantized-mesh`) as
+  entries with a url template, tile grid (`EPSG:3857` or `EPSG:4326`, 256 or
+  512 px), zooms, bounds, a required attribution and, for providers that
+  need one, the *name* of a key (`FLOODA5_*`, looked up like the ion token
+  by `io/FloodA5Keys.jl`) with its placement (`{key}` in the path or
+  `query:<param>`). Strict checks in the browser (`js/basemaps.js`) and the
+  server (`visualisation/viewer_basemaps.jl`, same rules; unknown fields
+  refused, 64 entries, 64 KiB). Your own entries go in the git-ignored
+  `basemaps.local.json` beside it (*Your basemaps*);
+  `basemaps.example.json` shows keyed providers (MapTiler raster,
+  Terrain-RGB and quantized-mesh, Thunderforest, Mapbox, CARTO, Stadia,
+  LINZ, Esri) and a WMS. DATA_FORMATS §6 (basemap files), USER_GUIDE §6.2.
+- Ready-made, keyless and worldwide, terms checked at each provider
+  (2026-11-27; GeoLibre's list, MIT, as a starting point): OpenStreetMap,
+  OpenTopoMap, EOX Sentinel-2 cloudless 2016 (CC BY 4.0; WMTS), NASA GIBS
+  Blue Marble (WMS), Terrarium (AWS) and Mapterhorn terrain. Left out as
+  defaults: Esri World Imagery (an ArcGIS account by its terms), CARTO (a
+  key since 2026), Stadia (keyless only on localhost), EOX 2018+
+  (non-commercial).
+- **`GET /api/basemaps`**: both files after the checks, each key put into
+  its url on the server (`basemaps.json` stays key-free; neither file is
+  served as a static file; key values are never logged); an entry whose key
+  is not set comes back `available: false` with the key's name as the
+  reason. Without a server the viewer reads the files itself, with keys only
+  from the host's `config.json` `basemap_keys` (they reach every visitor:
+  referrer-restricted keys).
+- **Menus**: *Basemap* (imagery; Google 3D tiles and *None* built in) and
+  *Terrain* (flat, Cesium World Terrain on CesiumJS, the file's terrain),
+  grouped; unavailable entries disabled with the reason as a tooltip.
+  `?basemap=osm&terrain=mapterhorn` or `?basemap=osm+mapterhorn`;
+  `default_terrain` in config.json; the old names (`osm`, `none`,
+  `google3d`, `terrain` = terrain + OSM) still work.
+- **Engines**: CesiumJS — `UrlTemplateImageryProvider`,
+  `WebMapTileServiceImageryProvider`, `WebMapServiceImageryProvider`,
+  `CesiumTerrainProvider` (quantized-mesh) and a heightmap provider of its
+  own for Terrarium and Terrain-RGB tiles (`cesium/js/layers.js`); Giro3D —
+  OpenLayers `XYZ`, `WMTS`, `TileWMS` sources in a `ColorLayer`, an
+  `ElevationLayer` with our Terrarium format or Giro3D's
+  `MapboxTerrainFormat` (`giro3d/js/layers.js`); quantized-mesh is listed
+  as unavailable on Giro3D. Attributions: CesiumJS's credits; Giro3D's
+  credit line from the entries.
+- The vertical offset is kept per height source (the 3D tiles, or the
+  terrain, whatever the imagery): offsets saved before for `terrain`, `osm`
+  and `none` are estimated again once. The depth-bias range follows the
+  height datum as before (terrain vs tiles/flat).
+
+## [0.9.4] — 2026-12-02
+
+Globe viewer: boat mode on Giro3D (branch `wpv-boat`; PATCH: viewer only,
+results unchanged; `projectinstructions/FloodA5_GlobeViewer_Plan_Stage2_2026-11.md`
+F1–F2, the test of what three.js makes possible, for the engine decision G).
+Provisional number (0.9.4 is `wpv-basemaps`); renumbered at merge if needed.
+
+- **Engine capabilities.** An engine may declare `capabilities` (`{boat: true}`
+  in Giro3D; none in CesiumJS) and the UI offers a feature only where it is
+  declared: the *Boat* button beside *Home view*.
+- **Boat mode** (Giro3D): a low-poly speedboat (Kenney *Watercraft Kit*, CC0,
+  `visualisation/giro3d/models/` with its licence and a README) on the water
+  of the frame shown, starting at the wet cell nearest the view centre with
+  ≥ 0.5 m of water drawn above the bed. Each animation frame it samples the
+  water surface under its centre, bow, stern and sides — the heights the
+  water shader draws: water level or exaggerated depth, the smooth surface's
+  fans, the blend of two frames during smooth playback — and takes heave
+  from a plane fitted to them, pitch and roll from its slopes (smoothed,
+  ±15°). It drifts with the cell velocity (`vel_u`, `vel_v` of the frame
+  shown, blended during smooth playback; it takes up the current's speed
+  over 2 s) plus thrust and helm (W/S, A/D or the arrows: the arrows do not
+  step frames while the boat is out). It stays in wet cells whose water is
+  drawn above the bed and grounds (or slides along the bank) at the edge.
+  It works while playing and paused, and only reads the flow.
+- **Ground-level camera** on the EPSG:4978 globe: up is the geodetic normal
+  each frame, yaw relative to local east-north-up, behind and above the
+  boat; drag to look around, the wheel for the distance; Esc restores the
+  camera and the globe controls (Giro3D's FirstPersonControls assume a flat
+  z-up map). A read-out shows speed, current, depth, heading, *aground*.
+- Shared, engine-independent physics in `viewer-common/js/boat-physics.js`
+  (water sampling, plane fit, drift integration, grounding; 16 unit tests in
+  `test/boat-physics.test.js`); three.js, camera and keys in
+  `giro3d/js/boat.js`; scripting: `__flooda5api.boat.{start, stop, state,
+  input, camera}`. `test_vis_server.jl` checks the model is served.
+- Not yet (F3): water hidden inside the hull, wakes and foam, particles; the
+  camera does not avoid 3D-tile trees and buildings; the hull's centre alone
+  decides grounding (the bow can overhang a bank).
 
 ## [0.9.3] — 2026-11-29
 

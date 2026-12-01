@@ -1,6 +1,6 @@
 # FloodA5 — Test Cases
 
-FloodA5's benchmarks, as of version 0.9.3: what each one tests, how to run it,
+FloodA5's benchmarks, as of version 0.9.6: what each one tests, how to run it,
 and the results it records. They test the three flow models — standard flow
 (local-inertial, the default), SGS (sub-grid sampling) and the full
 shallow-water equations (SWE) — on several mesh families: Cartesian grids
@@ -72,7 +72,7 @@ workstation with the commands shown in each section.
 
 A check may state the correct behaviour that the model is known not to have
 yet; it is then marked as an expected failure (XFAIL, with its reason in the
-registry) and does not fail the case. In 0.9.3 there are three, all about the
+registry) and does not fail the case. In 0.9.6 there are three, all about the
 difference between local-inertial and shallow-water hydraulics:
 
 - `oblique_channel` (§2f): "SWE on the 5 m pixels is within 15 cm of the
@@ -103,7 +103,7 @@ with a deliberate change were re-recorded, and the previous values kept:
 | `cases/expected/v0.7.1/` | 0.8.0 | DEM sampled at pixel centres; SGS critical-flow limit |
 | `cases/expected/v0.8.16/` | 0.9.0 | SGS sources added after the flux update (`--source-order post`) |
 
-The values in force in 0.9.3 were recorded with: 0.4.1 (`point_spread`,
+The values in force in 0.9.6 were recorded with: 0.4.1 (`point_spread`,
 `point_spread_smoke`), 0.4.2 (`channel`), 0.8.0 (`planar_slope`), 0.8.1
 (`mesh_families_point_spread`, `_planar_slope`, `_channel`), 0.9.0 (every
 case with SGS runs: `planar_embankment`, `planar_wall`, `sgs_strip`,

@@ -205,6 +205,12 @@ json_(port, path) = JSON3.read(String(get_(port, path).body))
             end
             r = get_(port, "/viz/viewer-common/js/app.js")
             @test r.status == 200 && occursin("javascript", HTTP.header(r, "Content-Type"))
+            # boat mode (0.9.4): the model, the texture it references, the boat's modules
+            r = get_(port, "/viz/giro3d/models/boat-speed-a.glb")
+            @test r.status == 200 && HTTP.header(r, "Content-Type") == "model/gltf-binary"
+            @test get_(port, "/viz/giro3d/models/Textures/colormap.png").status == 200
+            @test get_(port, "/viz/giro3d/js/boat.js").status == 200
+            @test get_(port, "/viz/viewer-common/js/boat-physics.js").status == 200
             @test get_(port, "/").status == 200           # redirected to the viewer
             r = HTTP.get("http://127.0.0.1:$port/?basemap=osm"; redirect = false, status_exception = false)
             @test r.status == 302 && HTTP.header(r, "Location") == "/viz/cesium/index.html?basemap=osm"
@@ -466,6 +472,129 @@ json_(port, path) = JSON3.read(String(get_(port, path).body))
         finally
             VS.stop(vis)
         end
+    end
+
+    @testset "basemaps (basemaps.json, /api/basemaps)" begin
+        common_dir = joinpath(@__DIR__, "..", "visualisation", "viewer-common")
+        # the shipped files pass, the ready-made basemaps need no key, the examples name keys only
+        for f in ("basemaps.json", "basemaps.example.json")
+            bs, err = VS.validate_basemaps(JSON3.read(read(joinpath(common_dir, f), String)))
+            @test err === nothing
+            @test bs !== nothing && all(b -> !isempty(b["attribution"]), bs)
+            f == "basemaps.json" && @test all(b -> !haskey(b, "key"), bs)
+            f == "basemaps.example.json" && @test count(b -> haskey(b, "key"), bs) >= 8
+        end
+        xyz = Dict("id" => "my-map", "label" => " My map ", "kind" => "xyz",
+                   "url" => "https://tiles.example.org/{z}/{x}/{y}.png", "attribution" => "© Example")
+        b, err = VS.validate_basemap(xyz)
+        @test err === nothing && b["label"] == "My map" && b["projection"] == "EPSG:3857" &&
+              b["tileSize"] == 256 && b["minZoom"] == 0 && b["maxZoom"] == 19
+        @test VS.validate_basemap(merge(xyz, Dict("kind" => "terrarium")))[1]["heights"] == "geoid"
+        w = VS.validate_basemap(merge(xyz, Dict("kind" => "wms", "url" => "https://x.org/wms", "layers" => "a,b")))[1]
+        @test w["version"] == "1.3.0" && w["format"] == "image/png" && w["styles"] == ""
+        @test VS.validate_basemap(merge(xyz, Dict("url" => "https://x.org/{k}/{z}/{x}/{y}", "key" => "FLOODA5_K")))[1] === nothing
+        @test VS.validate_basemap(merge(xyz, Dict("url" => "https://x.org/{key}/{z}/{x}/{y}",
+                                                  "key" => "FLOODA5_K")))[1]["keyPlacement"] == "path"
+        bad = Any[Dict("id" => "Upper"), Dict("id" => "google3d"), Dict("id" => "terrain"), Dict("kind" => "arcgis"),
+                  Dict("colour" => "red"), Dict("layers" => "a"), Dict("heights" => "geoid"), Dict("label" => ""),
+                  Dict("attribution" => "  "), Dict("attributionUrl" => "javascript:x"),
+                  Dict("url" => "ftp://x.org/{z}/{x}/{y}"), Dict("url" => "/tiles/{z}/{x}/{y}.png"),
+                  Dict("url" => "https://x.org/{z}/{x}/{y}.png\"x"), Dict("url" => "https://x.org/{z}/{x}.png"),
+                  Dict("url" => "https://x.org/{z}/{x}/{y}/{bbox}"), Dict("url" => "https://{s}.x.org/{z}/{x}/{y}"),
+                  Dict("subdomains" => ["a"]), Dict("projection" => "EPSG:27700"), Dict("tileSize" => 300),
+                  Dict("maxZoom" => 25), Dict("maxZoom" => 2.5), Dict("minZoom" => 10, "maxZoom" => 5),
+                  Dict("bounds" => [10, 0, 5, 1]), Dict("bounds" => [0, 0, 1]),
+                  Dict("key" => "AWS_SECRET_ACCESS_KEY", "keyPlacement" => "query:k"),
+                  Dict("key" => "FLOODA5_X"), Dict("keyPlacement" => "query:k"),
+                  Dict("key" => "FLOODA5_X", "keyPlacement" => "query:a&b"), Dict("key" => "FLOODA5_X", "keyPlacement" => "path"),
+                  Dict("url" => "https://x.org/{key}/{z}/{x}/{y}"),
+                  Dict("kind" => "terrarium", "projection" => "EPSG:4326"),
+                  Dict("kind" => "wms", "url" => "https://x.org/wms"),
+                  Dict("kind" => "wms", "url" => "https://x.org/wms", "layers" => "a b"),
+                  Dict("kind" => "wmts", "url" => "https://x.org/{TileMatrix}/{TileRow}", "layer" => "l", "tileMatrixSet" => "s")]
+        for d in bad
+            @test VS.validate_basemap(merge(xyz, d))[1] === nothing
+        end
+        @test VS.validate_basemaps(Dict("flooda5_basemaps" => 1, "basemaps" => [xyz, xyz]))[1] === nothing
+        @test VS.validate_basemaps(Dict("flooda5_basemaps" => 1, "basemaps" => [], "x" => 1))[1] === nothing
+        @test VS.validate_basemaps(Dict("flooda5_basemaps" => 2, "basemaps" => []))[1] === nothing
+        @test VS.validate_basemaps(Dict("flooda5_basemaps" => 1, "basemaps" => []))[1] == Any[]
+
+        # Over HTTP: the key comes from the environment (a fake one), is put in
+        # the url, and never shows in basemaps.json, a static file or the log
+        fake_name = "FLOODA5_TEST_BASEMAP_KEY"
+        fake = "fake-" * string(rand(UInt64); base = 16)
+        missing_name = "FLOODA5_TEST_MISSING_KEY"
+        old = get(ENV, fake_name, nothing)
+        ENV[fake_name] = fake
+        delete!(ENV, missing_name)
+        viz = mktempdir()
+        common = joinpath(viz, "viewer-common")
+        mkpath(common)
+        bmf = joinpath(common, "basemaps.json")
+        keyed = Dict("id" => "keyed", "label" => "Keyed", "kind" => "xyz", "attribution" => "© K",
+                     "url" => "https://k.example.org/{z}/{x}/{y}.png?style=a",
+                     "key" => fake_name, "keyPlacement" => "query:apikey")
+        pathkey = Dict("id" => "pathkey", "label" => "Path key", "kind" => "terrain-rgb", "attribution" => "© P",
+                       "url" => "https://p.example.org/{key}/{z}/{x}/{y}.png", "key" => fake_name)
+        nokey = Dict("id" => "nokey", "label" => "No key", "kind" => "xyz", "attribution" => "© N",
+                     "url" => "https://n.example.org/{z}/{x}/{y}.png", "key" => missing_name, "keyPlacement" => "query:key")
+        logger = Test.TestLogger(min_level = Base.CoreLogging.Info)   # (HTTP.jl's own debug messages echo bodies)
+        port = free_port()
+        vis = Base.CoreLogging.with_logger(() -> VS.start(; port, viz_dir = viz), logger)
+        try
+            Base.CoreLogging.with_logger(logger) do
+                r = json_(port, "/api/basemaps")                   # absent: nothing offered, no error
+                @test r["flooda5_basemaps"] == 1 && isempty(r["basemaps"]) && !haskey(r, "error")
+                write(bmf, JSON3.write(Dict("flooda5_basemaps" => 1, "basemaps" => [xyz, keyed, pathkey, nokey])))
+                r = json_(port, "/api/basemaps")
+                @test !haskey(r, "error")
+                @test [b["id"] for b in r["basemaps"]] == ["my-map", "keyed", "pathkey", "nokey"]
+                byid = Dict(String(b["id"]) => b for b in r["basemaps"])
+                @test byid["my-map"]["available"] == true && byid["my-map"]["url"] == xyz["url"]
+                @test byid["keyed"]["available"] == true
+                @test byid["keyed"]["url"] == "https://k.example.org/{z}/{x}/{y}.png?style=a&apikey=$fake"
+                @test byid["keyed"]["key"] == fake_name && !haskey(byid["keyed"], "keyPlacement")
+                @test byid["pathkey"]["url"] == "https://p.example.org/$fake/{z}/{x}/{y}.png"
+                @test byid["nokey"]["available"] == false && occursin(missing_name, byid["nokey"]["reason"])
+                @test !occursin("key=", byid["nokey"]["url"])
+                # the served form passes the served-form checks
+                @test all(b -> VS.validate_basemap(b; served = true)[2] === nothing, r["basemaps"])
+                # the key is in the answer only: not in the file, and the files are not served
+                @test !occursin(fake, read(bmf, String))
+                write(joinpath(common, "basemaps.local.json"), "{}")
+                for f in ("basemaps.json", "basemaps.local.json")
+                    rr = get_(port, "/viz/viewer-common/$f")
+                    @test rr.status == 404 && !occursin(fake, String(rr.body))
+                end
+                # the user's basemaps.local.json: its own group by default; an id taken → left out, with an error
+                mine = Dict("id" => "mine", "label" => "Mine", "kind" => "xyz", "attribution" => "© me",
+                            "url" => "https://m.example.org/{z}/{x}/{y}.png")
+                write(joinpath(common, "basemaps.local.json"), JSON3.write(Dict("flooda5_basemaps" => 1, "basemaps" => [mine])))
+                r = json_(port, "/api/basemaps")
+                @test r["basemaps"][end]["id"] == "mine" && r["basemaps"][end]["group"] == "Your basemaps"
+                @test !haskey(r, "error")
+                write(joinpath(common, "basemaps.local.json"), JSON3.write(Dict("flooda5_basemaps" => 1, "basemaps" => [xyz])))
+                r = json_(port, "/api/basemaps")
+                @test length(r["basemaps"]) == 4 && occursin("basemaps.local.json", r["error"]) &&
+                      occursin("already defined", r["error"])
+                # invalid files: nothing of them offered, the error says why (never a key)
+                write(bmf, JSON3.write(Dict("flooda5_basemaps" => 1, "basemaps" => [merge(keyed, Dict("kind" => "nope"))])))
+                r = json_(port, "/api/basemaps")
+                @test !any(b -> b["id"] == "keyed", r["basemaps"]) && occursin("kind", r["error"])
+                write(bmf, "{ not json")
+                @test occursin("basemaps.json", json_(port, "/api/basemaps")["error"])
+                write(bmf, JSON3.write(Dict("flooda5_basemaps" => 1, "basemaps" => [xyz])) * " "^(70 * 1024))
+                @test occursin("64 KiB", json_(port, "/api/basemaps")["error"])
+            end
+        finally
+            VS.stop(vis)
+            old === nothing ? delete!(ENV, fake_name) : (ENV[fake_name] = old)
+        end
+        # nothing logged holds the key
+        logged = join((string(l.message, " ", l.kwargs) for l in logger.logs), "\n")
+        @test any(l -> occursin("basemaps", string(l.message)), logger.logs)   # (the warnings about the bad files)
+        @test !occursin(fake, logged)
     end
 
     @testset "viewer choice" begin

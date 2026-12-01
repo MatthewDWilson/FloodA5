@@ -1,6 +1,6 @@
 # FloodA5 — User Guide
 
-This guide is for running FloodA5 0.9.3: installation, the modelling
+This guide is for running FloodA5 0.9.6: installation, the modelling
 workflow, the choices that matter (mesh family, flow model, compute
 backend), a complete CLI reference, worked examples, visualisation, and
 reading and analysing the output. For the underlying physics see
@@ -127,7 +127,7 @@ julia --project=. FloodModel.jl --version
 julia --project=. FloodModel.jl --help
 ```
 
-The first prints `FloodA5 v0.9.3`, the second the full CLI reference. If
+The first prints `FloodA5 v0.9.6`, the second the full CLI reference. If
 either errors, check that `setup.jl` completed without fatal errors and that
 `python mesh/a5_bridge.py check` prints `pya5 OK`. The quickest end-to-end
 check is the smallest test case (§5.11):
@@ -1023,7 +1023,8 @@ also work **without a server** — e.g. the `visualisation/` directory on a
 static web host (the settings then come from
 `viewer-common/defaults.json`, the *About* text from
 `viewer-common/about.json`; there is no live view and no Cesium ion token,
-so the basemaps are OpenStreetMap and Giro3D's Terrarium terrain).
+so the basemaps are those of `basemaps.json` that need no key, unless the host's
+`config.json` has `basemap_keys`).
 Opening the 400 MB, 30 000-cell Carlisle run takes 3–8 s (h5wasm, about 4 MB, is
 loaded from jsDelivr the first time; for offline use copy `hdf5_hl.js` and
 `hdf5_util.js` from the h5wasm package's `dist/esm/` to
@@ -1055,7 +1056,9 @@ level: a geoid); Google tiles and Cesium World Terrain use heights above the
 WGS84 ellipsoid. The *vertical offset* is added to every model height to
 convert: there, the geoid height — between about −107 and +86 m worldwide
 (look it up for your area, e.g. with PROJ and the national geoid grid).
-Each basemap has its own offset, since their heights need not share a datum:
+Each basemap has its own offset, since their heights need not share a datum
+(since 0.9.5 it is kept per height source: the 3D tiles, or the terrain
+whatever the imagery over it):
 at Carlisle the Google tiles need +52.2 m, Cesium World Terrain about
 +52.9 m, Giro3D's Terrarium terrain (above mean sea level) about 0 m. The
 viewer uses, in order:
@@ -1064,7 +1067,7 @@ viewer uses, in order:
    with ellipsoidal heights (Google tiles, Cesium World Terrain);
 2. the value saved in this browser for this domain and basemap (set by hand
    or estimated before);
-3. on a flat basemap (OpenStreetMap, none): minus the 2nd percentile of the
+3. on flat terrain (any imagery, or none): minus the 2nd percentile of the
    bed elevations, so the model's lowest ground sits on the map;
 4. otherwise an estimate from the basemap, made when the basemap is first
    shown and then saved.
@@ -1090,10 +1093,97 @@ or a run that has finished, opens at the first frame. The pointer's latitude and
 longitude show at the bottom-right edge of the map, and the top bar gives the
 viewer's FloodA5 version.
 
-**Basemaps and the Cesium ion token.** Both viewers: *Google
-Photorealistic 3D*, *OpenStreetMap (flat)*, *None*. Terrain: *Cesium World
-Terrain + OSM* (CesiumJS; needs the token) or *Terrarium terrain + OSM*
-(Giro3D; AWS open elevation tiles, no key). *Google Photorealistic 3D* and
+**Boat mode** (Giro3D only, since 0.9.4; a test of what three.js makes
+possible). *Boat* (beside *Home view*; shown only by engines that offer it)
+puts a small boat on the water of the frame shown — at the wet cell with at
+least 0.5 m of water nearest the centre of the view — and a camera behind
+and above it at ground level:
+
+| Key / mouse | |
+|---|---|
+| W, ↑ / S, ↓ | throttle ahead / astern (top speed through still water 3 m/s) |
+| A, ← / D, → | steer to port / starboard |
+| drag | look around the boat (double-click: behind it again) |
+| wheel | camera distance (4–400 m) |
+| Esc (or *Boat* again) | leave: the camera and the globe controls as they were |
+| space | play / pause, as always (the arrows steer while the boat is out) |
+
+The boat floats at the height the water surface is drawn (the water level,
+or with *depth × exaggeration* the exaggerated surface; with *Smooth
+surface* the smooth one; while playing smoothly, the blend of two frames), pitched and rolled with the plane through the
+water under its bow, stern and sides, and drifts with the cell's velocity
+(`vel_u`, `vel_v`: the run must have them; blended like the depths) plus its own thrust — over two
+seconds it takes up the current's speed. It stays on cells that are wet
+(depth ≥ *Wet if depth ≥*) with the water drawn above the cell's bed (in a
+sub-grid channel the level can be below the cell's mean bed, the water hidden
+under the bed surface); at the edge of the water it stops, or slides along
+the bank, and the read-out says *aground*. Left dry by falling water it waits
+for the water, or can be poled into a wet neighbour. It works while the run
+plays (the flow changes with the frames) and when paused. The boat only
+reads the flow: nothing it does changes the run. The model is Kenney's
+*Watercraft Kit* speedboat (CC0, `visualisation/giro3d/models/`).
+Not yet: water hidden inside the hull, wakes, particles in the flow; the
+camera can end up behind trees and buildings of the 3D tiles.
+
+**Basemaps and terrain** (since 0.9.5). The *Basemap* menu chooses the
+imagery and *Terrain* the ground under it (3D tiles bring their own, so
+*Terrain* is off with them). Built in: *Google Photorealistic 3D*, *None*,
+flat terrain and, on CesiumJS, *Cesium World Terrain*. The others come from
+`visualisation/viewer-common/basemaps.json`; ready-made there are only
+worldwide sources that need no key and whose terms allow it:
+
+| Basemap | Kind | Source and terms |
+|---|---|---|
+| OpenStreetMap | imagery (xyz) | OSMF tile usage policy (operations.osmfoundation.org/policies/tiles); light use, attribution "© OpenStreetMap contributors" |
+| OpenTopoMap | imagery (xyz, to zoom 17) | opentopomap.org/about; CC-BY-SA, no mass downloads |
+| Sentinel-2 cloudless 2016 (EOX) | imagery (WMTS) | cloudless.eox.at: the 2016 mosaic is CC BY 4.0 (2018 onwards: non-commercial only, not included) |
+| Blue Marble relief (NASA GIBS) | imagery (WMS, to zoom 8) | NASA GIBS, no fees or constraints; acknowledgement requested |
+| Terrarium (AWS Open Data) | terrain | Mapzen/Tilezen terrain tiles (registry.opendata.aws/terrain-tiles), to zoom 15; attribution per source (tilezen/joerd attribution.md) |
+| Mapterhorn | terrain | mapterhorn.com: open Terrarium-encoded tiles (WebP, 512 px), commercial use allowed; to zoom 12 worldwide (finer regionally: raise `maxZoom` in your own entry) |
+
+Each viewer shows the attribution of what is on screen (CesiumJS in its
+credits, Giro3D in the credit line). Not ready-made, because they need an
+account or a key: Esri World Imagery (its terms assume an ArcGIS account;
+"Powered by Esri"), CARTO (a key since 2026), Stadia/Stamen (keyless only on
+localhost), MapTiler, Thunderforest, Mapbox, LINZ —
+`viewer-common/basemaps.example.json` has entries for them. The list of
+GeoLibre (github.com/opengeos/geolibre, MIT) was a starting point; the terms
+were checked at each provider (2026-11-27).
+
+*Adding a basemap.* Put your own entries in
+`visualisation/viewer-common/basemaps.local.json` (git-ignored; the same
+format, listed under *Your basemaps*), or edit `basemaps.json` to share them
+with the repository. The format and its checks are in DATA_FORMATS.md §6
+(basemap files): `kind` `xyz`, `wmts` or `wms` for imagery, `terrarium`,
+`terrain-rgb` or `quantized-mesh` for terrain (Giro3D has no
+quantized-mesh: there it is listed as unavailable), a `url` template, an
+`attribution` (required), and for a provider that needs a key the key's
+**name** — never its value:
+
+```json
+{ "flooda5_basemaps": 1,
+  "basemaps": [
+    { "id": "maptiler-satellite", "label": "MapTiler Satellite", "kind": "xyz",
+      "url": "https://api.maptiler.com/maps/satellite-v4/{z}/{x}/{y}.jpg", "tileSize": 512,
+      "key": "FLOODA5_MAPTILER_KEY", "keyPlacement": "query:key",
+      "attribution": "© MapTiler © OpenStreetMap contributors" } ] }
+```
+
+and the value in your key file (`"FLOODA5_MAPTILER_KEY": "…"` in
+`~/.flooda5/keys.json`, below) or the environment. The server reads both
+files on each page load, puts the key in the url it gives the viewer, and
+lists an entry whose key is not set as unavailable (hover over it for the
+key it needs). A file that fails a check is ignored, with the reason in the
+viewer's log. Like the ion token, a basemap key reaches the browser:
+restrict it to `http://localhost:*` (and your site) where the provider
+allows it. On a static host (no server) the viewer reads the two files
+itself and takes keys only from the host's own `viewer-common/config.json`
+(`"basemap_keys": {"FLOODA5_MAPTILER_KEY": "…"}`); every visitor gets those
+keys, so use keys restricted to that site. `?basemap=osm&terrain=mapterhorn`
+(or `?basemap=osm+mapterhorn`) opens a page with a basemap; the old names
+`osm`, `none`, `google3d` and `terrain` (terrain + OpenStreetMap) still work.
+
+**The Cesium ion token.** *Google Photorealistic 3D* and
 *Cesium World Terrain* need a (free) Cesium ion access token
 (ion.cesium.com → Access Tokens). Put it in a **keys file** (since 0.8.5):
 the same on every OS, read by every new run, never committed:
@@ -1393,3 +1483,5 @@ What changed for users, by version (details: `CHANGELOG.md`).
 | 0.9.0 | SGS adds sources after the flux update (`--source-order post`). | §4.3 |
 | 0.9.2 | Exact SGS tables from the pixels (`--sgs-sampling pixels`). | §4.3, §5.3 |
 | 0.9.3 | Globe viewers: smooth playback, shading without facets. | §6.2 |
+| 0.9.4 | Globe viewer (Giro3D): boat mode. | §6.2 |
+| 0.9.5 | Globe viewers: basemaps and terrain from `basemaps.json` and your own `basemaps.local.json`; keys by name. | §6.2 |

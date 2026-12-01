@@ -10,7 +10,7 @@ pentagonal grid the project started on, gives the model its name; it is one
 family among several.
 
 This document is the overview of the methods of the current version
-(0.9.3): what the model computes and with which numerical choices. It is
+(0.9.6): what the model computes and with which numerical choices. It is
 written to be cited from. The detail and the evidence behind each choice are
 in [HYDRAULICS.md](HYDRAULICS.md) (cited below by section number); the mesh
 families in [MESHES.md](MESHES.md); running the model in
