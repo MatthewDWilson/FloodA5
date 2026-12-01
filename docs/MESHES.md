@@ -1,14 +1,15 @@
-# FloodA5 — Meshes: the mesh contract and the mesh families
+# FloodA5 — Meshes: the mesh contract, the families, and how to choose and make a mesh
 
 FloodA5's solvers depend on the mesh only through per-cell and per-face
 geometry (areas, centres, face widths, normals, centre distances, vertex
 stencils) and the neighbour lists. Any polygon mesh that satisfies the
-contract below runs under every flow model and option. This document
-defines that contract, lists the families that produce it, and records
-what is known about each family's geometry. A5-specific behaviour (ID
-schemes, the dual sublattice, pya5 versions) is in `A5_QUIRKS.md`.
-
-Plan and status of the mesh-family work: `docs/notes/MeshFamilies_DGGS_Plan_2026-11.md`.
+contract below runs under every flow model and option, the sub-grid (SGS)
+tables included. This document defines that contract (§1), lists the
+families that produce it, says which to choose and how to make each (§2),
+records what is known about each family's geometry (§3, §4) and lists the
+tests (§5). What the solvers do with a mesh is in METHODS.md §1;
+A5-specific behaviour (ID schemes, pya5 versions, the resolution table) is
+in `A5_QUIRKS.md`.
 
 ## 1. The mesh contract
 
@@ -22,9 +23,9 @@ It is read by `A5Grid.load_mesh_geoparquet` (the model, `--meshload`) and by
 | `resolution` | int | The family's level (A5 resolution, DGGS level); 0 for Cartesian and the planar families. |
 | `center_lon`, `center_lat` | float | The cell centre the solver uses (degrees, WGS84). |
 | `geometry` | polygon | The cell: exterior ring of its **corner vertices only**, one straight side per face. |
-| `neighbours` | list of string | IDs of the cells that share a **side** (not only a corner). Required for every non-A5 mesh: without it the model finds faces by matching vertices (1 cm rounding), and building SGS tables falls back to pya5's `grid_disk`, which is A5-only — for any other mesh `build_sgs_tables!` refuses it (0.8.1). |
+| `neighbours` | list of string | IDs of the cells that share a **side** (not only a corner). Required for every non-A5 mesh: without it the model finds faces by matching vertices (1 cm rounding), and building SGS tables falls back to pya5's `grid_disk`, which is A5-only — for any other mesh `build_sgs_tables!` refuses it (0.8.1). Every FloodA5 generator writes it. |
 | `cell_area` | float | Informational. The model recomputes areas from the polygons (`A5Grid._polygon_area_m2`). |
-| `elevation`, SGS columns, … | | Added by DEM sampling (`--dem`) and SGS builds; see `DATA_FORMATS.md`. |
+| `elevation`, SGS columns, … | | Added by DEM sampling (`--dem`) and SGS builds; see `DATA_FORMATS.md` §1. A raster-aligned Cartesian mesh has `elevation` from its raster and `cell_size_m` (the pixel size). |
 
 Schema metadata `flooda5` (JSON) holds `a5_id_scheme` (the ID scheme, despite
 the name: `a5-v0`, `a5-v1`, `cartesian`, `polygon`, `h3`, `igeo7`, `isea3h`,
@@ -43,7 +44,8 @@ Geometric rules:
    FloodA5 finds faces by matching vertices after rounding; copies that differ
    by round-off can straddle a rounding boundary and drop the face. Generators
    snap vertices to one canonical copy (`mesh_families.write_mesh`,
-   `dggs_families.VertexSnapper`).
+   `dggs_families.VertexSnapper`); the raster-aligned Cartesian generator
+   transforms each pixel corner once and shares it between the cells.
 2. Two neighbouring cells share exactly one side (two vertices). No hanging
    nodes (T-junctions): a cell side split by a neighbour's vertex is not a face.
 3. Rings are simple polygons. Orientation is free (FloodA5 orients faces
@@ -52,26 +54,76 @@ Geometric rules:
 
 What FloodA5 does with a mesh on load (any family): faces from shared sides;
 geometry per face in an equirectangular projection about the face's
-mid-latitude (`A5Grid._edge_geometry`); boundary cells are those with an
-unshared polygon side, which get ghost edges for open/closed boundaries.
-One consequence on a sphere: Σ w·n̂ over a cell closes only to
-O(L/R · tan φ) (L the cell size, φ the latitude) — about 1e-5 for 40 m cells
-at 55° N, and exact at the equator.
+mid-latitude (`A5Grid._edge_geometry`); cell areas and the cell length
+4·area/perimeter used by the time step; boundary cells are those with an
+unshared polygon side, which get ghost edges for open/closed boundaries
+(METHODS.md §1.1, §6). Cells with a NaN elevation (outside the DEM, or a
+raster's nodata) are inert: their faces are walls. One consequence of the
+sphere: Σ w·n̂ over a cell closes only to O(L/R · tan φ) (L the cell size,
+φ the latitude) — about 1e-5 for 40 m cells at 55° N, and exact at the
+equator.
 
 ## 2. Families
 
 | Family | Generator | Cell | Interior valence | Equal-area | Refinement | ID scheme |
 |---|---|---|---|---|---|---|
-| A5 | `FloodModel.jl --meshgen AOI --meshres N` (pya5) | pentagon | 5 | yes | ×4 | `a5-v1` (`a5-v0`) |
-| Cartesian | `--meshgen-cartesian AOI --dx M`, or a raster (`dem.tif`) | square | 4 | no (lon/lat grid) / yes (projected raster) | — | `cartesian` |
-| hex, rotated Cartesian, Voronoi, import | `mesh/mesh_families.py` | planar polygon | 6 / 4 / mixed | locally | — | `polygon` |
-| H3 | `mesh/dggs_families.py h3` (h3) | hexagon | 6 | no | ×7 | `h3` |
-| IGEO7 (ISEA7H, Z7 index) | `mesh/dggs_families.py igeo7` (DGGAL) | hexagon | 6 | yes | ×7 | `igeo7` |
-| ISEA3H | `mesh/dggs_families.py isea3h` (DGGAL) | hexagon | 6 | yes | ×3 | `isea3h` |
-| HEALPix (nested) | `mesh/dggs_families.py healpix` (DGGAL) | quadrilateral | 4 | yes | ×4 | `healpix` |
-| rHEALPix | `mesh/dggs_families.py rhealpix` (DGGAL) | quadrilateral | 4 | yes | ×9 | `rhealpix` |
+| A5 | `FloodModel.jl --meshgen AOI --meshres N` (pya5), or `--meshgen-dggs AOI --dggs a5` | pentagon | 5 | yes | ×4 | `a5-v1` (`a5-v0`) |
+| Cartesian | `--meshgen-cartesian AOI --dx M` | square in metres at `--cartesian-lat-ref` (a lon/lat grid) | 4 | no | — | `cartesian` |
+| Raster-aligned Cartesian | `--meshgen-cartesian raster.tif` (`.tif`, `.tiff`, `.asc`) | one pixel, square in the raster's projected CRS | 4 | yes (in the raster's CRS) | — | `cartesian` |
+| hex, rotated Cartesian, Voronoi, import | `mesh/mesh_families.py` | planar polygon | 6 / 4 / mixed / any | locally | — | `polygon` |
+| H3 | `--meshgen-dggs AOI --dggs h3` (h3) | hexagon | 6 | no | ×7 | `h3` |
+| IGEO7 (ISEA7H, Z7 index) | `--dggs igeo7` (DGGAL) | hexagon | 6 | yes | ×7 | `igeo7` |
+| ISEA3H | `--dggs isea3h` (DGGAL) | hexagon | 6 | yes | ×3 | `isea3h` |
+| HEALPix (nested) | `--dggs healpix` (DGGAL) | quadrilateral | 4 | yes | ×4 | `healpix` |
+| rHEALPix | `--dggs rhealpix` (DGGAL) | quadrilateral | 4 | yes | ×9 | `rhealpix` |
 
-Generating a DGGS mesh in a run (0.8.1), like any other mesh:
+### Choosing a mesh
+
+What is known (TEST_CASES §8, eleven meshes at ≈ 22 m; HYDRAULICS §15.12,
+§15.16):
+
+- **On a real event the family matters little at matched cell size.** At the
+  Carlisle peak the default local-inertial model stores 0.92–0.97 of the 5 m
+  SWE benchmark, with level rms 0.25–0.30 m and CSI 0.82–0.85, on every
+  ≈ 22 m mesh; SGS stores 0.70–0.79 on every mesh. Choose the cell size
+  first: it matters more than the family.
+- **Channels about one cell wide** lose conveyance on every mesh, least
+  where the faces line up with the channel. The regular meshes (Cartesian,
+  rotated Cartesian, rHEALPix, IGEO7, hexagons) vary by 0.5–1.0 m with the
+  channel's orientation; A5 and HEALPix by 0.07–0.10 m, but at about the
+  Cartesian mean error. Resolve important channels with several cells, or
+  use SGS.
+- **Directional bias on a slope** (north/south volume asymmetry) is nil on
+  meshes mirror-symmetric about the flow (Cartesian, hexagons), ≤ 0.024 on
+  Voronoi meshes, 0.04–0.13 on the global grids, and largest on HEALPix at
+  mid and high latitudes (0.27 at 51° N), whose polar-region rhombi are 33°
+  non-orthogonal (§3).
+
+Which mesh for which job:
+
+| Job | Mesh |
+|---|---|
+| Comparison with a raster model (LISFLOOD-FP and others), or a DEM in a projected CRS used as it is | Raster-aligned Cartesian: the same cells and beds as the raster |
+| SGS with tables that store exactly what the DEM's pixels store | Raster-aligned Cartesian on whole k × k pixel blocks, `--sgs-sampling pixels` (below) |
+| Sensitivity to grid orientation | Raster-aligned Cartesian on a rotated DEM (`cases/scripts/rotate_dem.jl`), or `mesh_families.py rotcart` |
+| Large, multi-site or global work in one geographic index, equal-area cells anywhere | A global grid: A5, IGEO7, ISEA3H (finest choice of cell sizes, ×3 per level) or rHEALPix; HEALPix near the equator |
+| Irregular or user-made meshes (local refinement, imported polygons) | `mesh_families.py voronoi` or `import` |
+
+### Making a mesh
+
+Mesh generation should use `--threads 1` (Python bridges). `--mesh-only`
+saves the mesh and exits; with `--flow-model sgs` it first builds and saves
+the SGS tables. Elevations (`--dem`, METHODS.md §2.1) and SGS tables are
+written into the mesh file, so later runs `--meshload` it.
+
+**A5** (pya5):
+
+```bash
+julia --project=. --threads 1 FloodModel.jl --meshgen AOI.geojson --meshres 18 \
+      --dem dem.tif --meshout a5.parquet --mesh-only
+```
+
+**Other global grids** (0.8.1), like any other mesh:
 
 ```bash
 julia --project=. --threads 1 FloodModel.jl --meshgen-dggs AOI.geojson --dggs igeo7 --dx 25 \
@@ -96,11 +148,80 @@ its shared-side adjacency against the library's own neighbour list and
 refuses a mesh where they differ, or where two neighbours share other than
 two vertices.
 
-The planar families cover the AOI's bounding box; `mesh_families.py --clip`
-(with `--aoi`) keeps the cells that meet the AOI polygon instead, as the
-global grids do — for an AOI that is not a lon/lat box, such as a projected
-rectangle whose bounding box reaches past the DEM (cells without elevation
-are walls).
+**Cartesian on an AOI**: `--meshgen-cartesian AOI.geojson --dx 20`. Pure
+Julia. The grid covers the AOI's **bounding box** (it is not clipped to the
+polygon), with cells `--dx` metres square at `--cartesian-lat-ref` (default:
+the box's mid-latitude) and slightly off-square north and south of it.
+
+**Raster-aligned Cartesian** (`--meshgen-cartesian raster.tif`; `--dx` is
+ignored): one cell per pixel of a north-up raster (no rotation terms; pixels
+may be non-square), corners and centres transformed from the raster's CRS, so
+the cells are exact squares in that CRS, and the pixel values are the bed
+elevations — no `--dem` needed. For a coarser grid, average the DEM first:
+
+```bash
+julia --project=. cases/scripts/average_dem.jl dem5.tif dem20.tif 20   # GDAL average, grid snapped to multiples of 20 m
+julia --project=. --threads 1 FloodModel.jl --meshgen-cartesian dem20.tif --meshout cart20.parquet --mesh-only
+```
+
+The raster's nodata pixels become inert cells. To end the domain at the data
+instead (the sides they shared become boundary sides, open unless
+`--closed-boundaries`):
+
+```bash
+julia --project=. cases/scripts/drop_nodata_cells.jl cart20.parquet cart20_data.parquet
+```
+
+**Pixel blocks for exact SGS tables** (0.9.2). `cases/scripts/block_dem.jl`
+averages exact k × k blocks counted from the raster's own origin (pixels past
+the last whole block are dropped; unlike `average_dem.jl` nothing is
+resampled), so a raster-aligned mesh from it lines up with the fine DEM's
+pixels. With `--sgs-sampling pixels` the SGS tables are then the pixels
+themselves (HYDRAULICS §15.16); the mesh keeps the block means as its
+elevations, and `--dem` is used for the tables only:
+
+```bash
+julia --project=. cases/scripts/block_dem.jl dem5.tif dem25.tif 5
+julia --project=. --threads 1 FloodModel.jl --meshgen-cartesian dem25.tif --dem dem5.tif \
+      --flow-model sgs --sgs-sampling pixels --meshout blocks25_sgs.parquet --mesh-only
+```
+
+A mesh whose cells are not quadrilaterals with their corners on the DEM's
+pixel corners (to 1e-3 pixel) is refused.
+
+**A rotated grid** (a reference whose grid meets the channels at other
+angles): `cases/scripts/rotate_dem.jl IN.tif OUT.tif ANGLE_DEG [PIXEL_M]`
+resamples the DEM (bilinear) onto an oblique Mercator grid turned by
+ANGLE_DEG, north-up in its own CRS, so `--meshgen-cartesian OUT.tif` runs on
+it; drop its nodata margin with `drop_nodata_cells.jl`. Bilinear resampling
+smooths features one or two pixels wide: compare runs on OUT with each
+other, not with runs on IN.
+
+**Planar families** (`mesh/mesh_families.py`, in FloodA5's Python): regular
+hexagons (side `--dx`), rotated Cartesian (`--angle`), Voronoi cells of
+jittered lattice points (`--jitter`; `--lloyd N` relaxes them towards a
+centroidal tessellation; `--centre generator` makes every face orthogonal to
+its centre line, `centroid` does not), and `import` of any polygon
+GeoParquet/GeoJSON/GeoPackage (reprojected to EPSG:4326). They cover the AOI's
+bounding box (or `--bbox`) in a local plane; `--clip` (with `--aoi`) keeps the
+cells that meet the AOI polygon instead, as the global grids do — for an AOI
+that is not a lon/lat box, such as a projected rectangle whose bounding box
+reaches past the DEM. Elevations and SGS tables are then added by
+FloodModel.jl:
+
+```bash
+python mesh/mesh_families.py hex --aoi AOI.geojson --dx 15 --clip --out hex.parquet
+julia --project=. --threads 1 FloodModel.jl --meshload hex.parquet --dem dem.tif \
+      --meshout hex_dem.parquet --mesh-only                     # add --flow-model sgs for the tables
+```
+
+**SGS tables on any family** (0.8.1). Generate the mesh with `--flow-model
+sgs`, or load a mesh that has no elevations yet with `--meshload m.parquet
+--dem dem.tif --flow-model sgs --mesh-only --meshout m_sgs.parquet`, which
+samples the elevations and builds the tables in one pass. A loaded mesh that
+already has elevations refuses `--dem` (no silent overwrite), so start from
+the mesh as generated. The default tables sample a bilinear surface through
+the DEM's pixel centres on a working grid per cell (HYDRAULICS §9.1).
 
 ### Levels near flood-model cell sizes (at 54.9° N, −2.9° E)
 
@@ -117,7 +238,8 @@ Cell size = √(cell area) from the library, at the point:
 
 Families with large refinement ratios (H3, IGEO7 ×7; rHEALPix ×9) cannot
 match a target size closely: a comparison "at matched resolution" across
-families has to state the actual mean areas.
+families has to state the actual mean areas. The full A5 resolution table is
+A5_QUIRKS §5.
 
 ## 3. Geometry of each family at Carlisle
 
@@ -148,21 +270,43 @@ Reading the table:
   equal-area; the planar families are equal-area in their local plane, not
   on the sphere). FloodA5's areas are 0.3–0.5% below the libraries'
   ellipsoidal areas at this latitude, the same offset as against British
-  National Grid pixels (CHANGELOG, WP3 part 1): FloodA5 measures on a 6371 km
-  sphere.
+  National Grid pixels (0.38%, CHANGELOG 0.2.0): FloodA5 measures on a
+  6371 km sphere.
 - None of the DGGS is orthogonal in FloodA5's metric at 55° N, though every
   one has zero skew and exact centres (the faces are crossed at their
   midpoints by the centre line). Projection distortion makes the cells
   irregular: hexagons at 5–16°, HEALPix rhombi at 33°. HEALPix is in its
   polar region above 41.8° (authalic) latitude, where its cells are skewed
   rhombi; near the equator they are close to squares. Non-orthogonality is
-  what the diamond gradient (`--face-flux-method diamond`) corrects; A5's 20–37° is larger still.
+  what the diamond face gradient (`--face-flux-method diamond-wetdry`, the
+  standard-flow default) corrects; A5's 20–37° is larger still.
 - The face-direction moments show each family's preferred directions: H3
   and the planar hexagons six (m6 ≈ 1), rHEALPix four (m4 ≈ 1), HEALPix
   two pairs of skewed directions (m2 = 0.6). A5's are spread (m6 = 0.56),
   but A5 is not direction-free either (HYDRAULICS §15.12).
+- Cartesian grids (not in the table) are orthogonal, with zero skew and four
+  face directions; a lon/lat Cartesian grid's cells are square only at its
+  reference latitude, a raster-aligned grid's in the raster's CRS.
 
 ## 4. Family notes
+
+**A5** (pya5). Equal-area pentagons, five neighbours in the interior, three
+or four cells at a vertex, aperture 4 (60·4^(r−1) cells over the globe at
+resolution r). Cell IDs, the pya5 0.x/1.x ID schemes and their migration, and
+the resolution table: `A5_QUIRKS.md`.
+
+**Cartesian** (`mesh/CartesianGrid.jl`). Pure Julia. IDs are
+`(row << 32) | col` as 16 hex digits, row 0 the southernmost; adjacency is
+written from row/column arithmetic, not found geometrically. The AOI
+generator works in degrees (squares in metres at one latitude only); the
+raster-aligned generator works in the raster's CRS and is the one to use
+with a projected DEM.
+
+**Planar families** (`mesh/mesh_families.py`). Built in an equirectangular
+plane about the AOI centre (equal-area in that plane, not on the sphere).
+IDs are the 16-hex-digit row index. Adjacency comes from shared polygon
+sides (vertex pairs matched after rounding), so imported meshes must not
+have hanging nodes.
 
 **H3** (`h3` 4.x). Not equal-area: cell area varies by up to about 2× over the
 globe, smoothly. Aperture 7, so each level is rotated about 19° against the
@@ -184,10 +328,10 @@ levels (×3 area per level); orientation alternates between levels.
 
 **HEALPix** (DGGAL `HEALPix`, nested). Equal-area quadrilaterals on the WGS84
 authalic sphere: identical to `healpix-geo` with `ellipsoid="WGS84"` (corners
-agree to < 1e-9°, test X); `healpix-geo`'s default `"sphere"` places cells
-differently. Only the four side-sharing neighbours are faces; HEALPix's
-corner-only neighbours are not. Polar region above 41.8°: skewed rhombi
-(see §3).
+agree to < 1e-9°, `test/test_dggs_meshes.jl` X); `healpix-geo`'s default
+`"sphere"` places cells differently. Only the four side-sharing neighbours
+are faces; HEALPix's corner-only neighbours are not. Polar region above
+41.8°: skewed rhombi (see §3).
 
 **rHEALPix** (DGGAL). Equal-area quadrilaterals, aperture 9 (few usable
 levels: 52 m and 17 m around Carlisle), close to a north-aligned square
@@ -201,7 +345,10 @@ the runtime end up in the process. 0.0.6 (pinned in `setup.jl` and
 
 ## 5. Tests
 
-- `test/test_mesh_families.jl` — planar families, at the equator.
+- `test/test_mesh_families.jl` — planar families, at the equator (geometry
+  and closure, lake at rest under four solver options, mass conservation,
+  import round trip), and the raster-aligned Cartesian grid on a British
+  National Grid GeoTIFF (R).
 - `test/test_dggs_meshes.jl` — DGGS families near Carlisle: generator (level
   choice, vertex snapping, reproducibility), geometry and closure, lake at
   rest under four solver options, mass conservation, HEALPix against
@@ -211,6 +358,23 @@ the runtime end up in the process. 0.0.6 (pinned in `setup.jl` and
   (`FLOODA5_REQUIRE_DGGS=1`).
 - `test/test_sgs_general.jl` S8 — SGS tables and SGS flow on H3, IGEO7 and
   HEALPix meshes (slot order, one table per face, lake at rest, mass balance,
-  open-boundary drain).
+  open-boundary drain); S9 — `--meshload … --dem --flow-model sgs` builds the
+  tables.
+- `test/test_sgs_pixels.jl` — `block_dem.jl` blocks, exact pixel tables for
+  cells and faces, a mesh not aligned with the DEM refused.
+- `test/test_a5grid.jl` (A5Grid basics) and `test/test_pya5_compat.jl` (the
+  pya5 0.x/1.x ID schemes, run in CI against both).
 - `test/analysis/test_mesh_quality.jl` — `FA.mesh_quality` on meshes with
   known answers (squares, regular hexagons, 60° rhombi).
+- Benchmarks on eleven meshes (point spread, planar slope, channel,
+  Carlisle): TEST_CASES §8 and notebook `06_mesh_families.ipynb`.
+
+## 6. History
+
+| Version | Change | LEGACY.md |
+|---|---|---|
+| 0.2.0 | Cartesian and raster-aligned Cartesian grids, the planar families (`mesh_families.py`); the solvers on any number of neighbours | — |
+| 0.7.1 | DGGS families (`mesh/dggs_families.py`), this document, `FA.mesh_quality` | §G1 |
+| 0.8.1 | `--meshgen-dggs`; mesh metadata kept into the output; SGS tables on DGGS meshes and from `--meshload … --dem`; `mesh_families.py --clip` | — |
+| 0.8.2 | Benchmarks on eleven meshes (TEST_CASES §8, notebook 06) | — |
+| 0.9.2 | Pixel blocks for exact SGS tables (`block_dem.jl`, `--sgs-sampling pixels`), rotated DEMs (`rotate_dem.jl`), `drop_nodata_cells.jl` | — |

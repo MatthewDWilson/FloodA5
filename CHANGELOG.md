@@ -33,6 +33,60 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+## [0.9.6] — 2026-12-02
+
+The public documentation rewritten for the current version (branch `docs-current`;
+PATCH: documentation only, results unchanged; it describes 0.9.6, the model being
+that of 0.9.3 — 0.9.4 and 0.9.5 changed the viewer only).
+
+### Changed
+- **FloodA5 presented as a model for any mesh family** (A5 among the discrete
+  global grids, Cartesian including raster-aligned, the planar families), in
+  README.md and every document.
+- **Each document describes the current version in full** and earlier
+  formulations in a line or two with their versions. The full earlier text is in
+  the new **`docs/LEGACY.md`**, under IDs that name the document it came from
+  (§H… HYDRAULICS, §T… TEST_CASES, …). Section numbers that code and documents
+  cite are kept; sections that moved keep their number with a pointer.
+- **HYDRAULICS.md** opens with the current formulation of each engine and its
+  defaults under `--scheme recommended`. Standard flow (§1–§8), SGS (§9) and SWE
+  (§10, new) are each described in one place, with their evidence. §15 is an index
+  of the development record, whose full text is LEGACY.md §H15.1–§H15.16.
+- **METHODS.md** rewritten as a methods overview; **MESHES.md** gains "Choosing a
+  mesh" and recipes for every family (raster-aligned, pixel blocks, rotated
+  grids); **A5_QUIRKS.md** scoped to the A5 family.
+- **USER_GUIDE.md**:
+  - choosing a mesh family, a flow model and a backend;
+  - every option checked against the code;
+  - the numerical flags as advanced options under their scheme defaults;
+  - worked examples on the current defaults.
+- **TEST_CASES.md** leads with the registry (all 18 cases, their expected
+  failures); **ARCHITECTURE.md** maps the code as it is (run flow, all `FlowState`
+  fields, extension points for mesh families, formulations, CLI flags, output
+  and viewer variables, test cases); **DATA_FORMATS.md** and **GLOBE_VIEWERS.md**
+  brought up to date.
+
+### Fixed (documentation)
+- **Manning's n at a face:** the documents said the mean of the two cells' values.
+  Standard flow uses the smaller of the two; SGS uses the mean.
+- **A5:**
+  - A5 cells have four children, not five.
+  - The "dual sublattice" is not a two-colouring of the adjacency graph.
+  - A5 meshes keep every cell whose polygon intersects the AOI.
+- **Input formats** (DATA_FORMATS):
+  - The `.bdy` format is described as the reader parses it.
+  - Multi-polygon AOIs are accepted.
+  - `--closed-boundaries` overrides `--bc-file`.
+- **Carlisle event** (TEST_CASES): the hydrograph peaks are given correctly (the Eden at 55.5 h).
+- **Cozzolino et al. (2021)** cited in full (authors, title, volume, DOI), and the
+  HYDRAULICS §7.4 text checked against the paper: what it shows (§2.1, §2.2)
+  and what FloodA5 infers from it are stated separately.
+- **GLOBE_VIEWERS**: boat mode (0.9.4, Giro3D only) and the basemap and terrain
+  sources of 0.9.5 in the engine comparison.
+- Two citations of HYDRAULICS sections updated to the new numbering: the SGS
+  gradient-correction warning in `FloodModel.jl` and METHODS. The `point_spread`
+  cases now cite TEST_CASES §1.
+
 ## [0.9.5] — 2026-12-02
 
 Globe viewer: basemaps and terrain from a file (branch `wpv-basemaps`;

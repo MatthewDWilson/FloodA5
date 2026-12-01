@@ -49,7 +49,7 @@ Bump PATCH for pure bug fixes with no behaviour/CLI change, MINOR for new
 features, flags, or intentional behaviour changes, and reserve 1.0.0 for
 the first release considered validated against real-world data.
 """
-const FLOODA5_VERSION = "0.9.5"
+const FLOODA5_VERSION = "0.9.6"
 
 # Guard against double-include when FloodModel.jl is included from a test
 # harness that has already loaded A5Grid or stubbed the vis modules.
@@ -6048,7 +6048,7 @@ function main(args=String[])
             @warn "--gradient-correction on under --flow-model sgs applies the " *
                   "legacy WLSQ + V̂ correction (with --gradient-correction-alpha). " *
                   "This SGS path is NOT yet validated (dry-cell gradient " *
-                  "contamination is an open question — see HYDRAULICS.md §9.4)."
+                  "contamination is an open question — see HYDRAULICS.md §9.5)."
         end
         if face_flux_method in (:diamond, :diamond_wetdry)
             @warn "--face-flux-method diamond has no effect under --flow-model sgs " *

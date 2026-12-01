@@ -1,168 +1,206 @@
 # FloodA5 — Test Cases
 
-This document describes the test cases included in the repository. Each case
-serves a specific purpose in the validation and benchmarking of FloodA5.
-New cases will be added as the model is applied to additional domains.
+FloodA5's benchmarks, as of version 0.9.6: what each one tests, how to run it,
+and the results it records. They test the three flow models — standard flow
+(local-inertial, the default), SGS (sub-grid sampling) and the full
+shallow-water equations (SWE) — on several mesh families: Cartesian grids
+(including grids aligned with a DEM raster), A5 pentagons, and in §8 eleven
+families at matched cell size (rotated Cartesian, hexagons, centroidal and
+jittered Voronoi, H3, IGEO7, ISEA3H, HEALPix and rHEALPix besides). Many of
+them have analytic or exact answers; the Carlisle 2005 event (§3) is the
+real-world case, judged against a 5 m shallow-water benchmark.
+
+Every benchmark is a case in the test-case registry and runs with one
+command. Earlier benchmarks, run by hand with earlier schemes, are summarised
+in the history table below; their full text is in LEGACY.md (§T…).
 
 ## The test-case registry (`cases/`)
 
-The canonical cases are registered in `cases/registry/*.jl` and run with one
-command. Each case generates its own inputs (DEM, mesh, hydrograph), runs
-`FloodModel.jl` with explicit flags, computes its metrics with the analysis
-module (`analysis/`), and checks them: physical checks (mass conservation,
-the behaviour the case exists to show), then regression against the expected
-values in `cases/expected/<case>.toml`, which record the version and commit
-that produced them.
+The cases are registered in `cases/registry/*.jl` and run with
+`cases/run.jl`. Each case generates its own inputs (DEM, mesh, hydrograph),
+runs `FloodModel.jl` with every flag that matters given explicitly, computes
+its metrics with the analysis module (`analysis/`, `FA`), and checks them:
+physical checks first (mass conservation, the behaviour the case exists to
+show), then regression against the expected values in
+`cases/expected/<case>.toml`.
 
 ```bash
 FLOODA5_NO_VIS=1 julia --project=. cases/run.jl list              # cases, tiers, runs done
 FLOODA5_NO_VIS=1 julia --project=. cases/run.jl show CASE         # description and every command, to copy
+FLOODA5_NO_VIS=1 julia --project=. cases/run.jl prep CASE         # inputs only (DEMs, meshes)
 FLOODA5_NO_VIS=1 julia --project=. cases/run.jl run CASE -P 2 -T 4
 FLOODA5_NO_VIS=1 julia --project=. cases/run.jl check CASE        # analyse existing runs, check
 FLOODA5_NO_VIS=1 julia --project=. cases/run.jl baseline CASE     # record new expected values (after a deliberate change)
 ```
 
-Outputs go to `test/case_runs/<case>/` (git-ignored). A run is reused when its
-output records the same command line and completed; `--fresh` runs it again
-(e.g. after a code change). `run smoke` / `run standard` run a whole tier.
+`-P` is the number of runs in parallel, `-T` the threads per run. Outputs go
+to `test/case_runs/<case>/` (git-ignored; `$FLOODA5_CASES_DIR` moves it). A
+run is reused when its output records the same command line and completed;
+`--fresh` runs it again (e.g. after a code change). `run smoke`,
+`run standard` and `run full` run a whole tier. Notebooks in `notebooks/`
+draw the cases' results (01 planar cases, 02 channel, 03 Carlisle, 04
+`sgs_strip`, 06 mesh families).
 
-| Case | Tier | § | What it shows | Cost (16 cores) |
-|---|---|---|---|---|
-| `point_spread_smoke` | smoke (CI) | 1 | the runner end to end, 900 Cartesian cells | ~2 min |
-| `point_spread` | standard | 1, 5b | flat point source: A4/A6, sector ratio, circularity on A5 res 16/18 and Cartesian 25/12.5 m | ~8 min |
-| `planar_slope` | standard | 2b | N/S volume symmetry on a 0.1% plane, A5 res 16/18 and Cartesian 25 m | ~10 min |
-| `planar_embankment` | standard | 2a | SGS passes water through a sub-cell notch near its sill; standard only at the crest | ~6 min |
-| `planar_wall` | standard | 2d | a wall with no gap: no water may pass below the crest; SGS passes a wall narrower than a cell at once (8 runs; the two SGS thin-wall checks are expected failures until SGS is fixed) | ~20 min |
-| `sgs_pool` | standard | 2e | a pool at rest on rough 5 m ground: each 25 m model's level against the pixels' exact volume (SGS with pixel tables exact to 0.1 mm) | ~15 min |
-| `oblique_channel` | standard | 2f | a 15 m channel at 0°, 26.6° and 45° to the 5 m grid against the analytic normal depth (12 runs; 5 m SWE's orientation check an expected failure) | ~40 min |
-| `channel_constriction` | standard | 2g | an abrupt contraction and expansion aligned with the grid against 1-D answers: standard flow and SGS lose no head at the opening, SWE does | ~20 min |
-| `sgs_strip` | standard | 2c | SGS against analytic normal flow, storage and arrival on a 4 km strip with a sub-cell channel (16 runs; several SGS checks fail by design: expected failures until SGS is fixed) | ~40 min |
-| `channel` | standard | 7 | straight channel, 22/11 m cells, 0°/45°, A5/Cartesian, SWE/LI (16 runs) | ~15 min |
-| `channel_series` | full | 7 | the full 224-run channel series | hours |
-| `carlisle` | full | 3 | first 6 h with a 10 mm/h *test* rain (the §15.11 record), local-inertial vs SWE on A5 res 18 and Cartesian 20 m, plus SGS; no-rain runs for contrast | ~45 min |
-| `carlisle_peak` | full | 3 | the 6 h before the Eden peak (49.5–55.5 h), river inflow only: local-inertial vs SWE on A5 and Cartesian, plus SGS | ~1.5 h |
+### The cases
 
-The older run scripts that these cases replace are in `test/archive/` (see
-its README): they rely on the pre-0.3.0 defaults and no longer reproduce the
-numbers recorded with them.
+Tiers: `smoke` (seconds to minutes; runs in CI through `test/test_cases.jl`),
+`standard` (minutes), `full` (hours). Costs are wall time on a 16-core
+workstation with the commands shown in each section.
+
+| Case | Tier | § | Meshes | Flow models | What it tests | Runs | Cost |
+|---|---|---|---|---|---|---|---|
+| `point_spread_smoke` | smoke (CI) | 1 | Cartesian 50 m | standard | the runner end to end: a point source on 900 cells | 1 | ~2 min |
+| `point_spread` | standard | 1 | A5 res 16, 18; Cartesian 25, 12.5 m | standard | isotropy: a point source on a flat bed should spread as a circle | 4 | ~8 min |
+| `planar_slope` | standard | 2b | A5 res 16, 18; Cartesian 25 m | standard | directional bias: north/south symmetry of a plume on a 0.1% plane | 3 | ~10 min |
+| `planar_embankment` | standard | 2a | A5 res 18 | SGS, standard | a 4 m notch in an embankment: SGS passes water at the sill, standard flow only at the crest | 2 | ~6 min |
+| `sgs_strip` | standard | 2c | Cartesian 20 m and 2.5 m; A5 res 18 | SGS, standard, SWE | a sub-cell channel in a strip against analytic normal flow, storage and arrival | 16 | ~40 min |
+| `planar_wall` | standard | 2d | A5 res 18; Cartesian 20 m | SGS, standard | a wall with no gap, wider or narrower than a cell, holds water below its crest | 8 | ~20 min |
+| `sgs_pool` | standard | 2e | Cartesian 5 m and 25 m | SGS, standard | water at rest on rough ground against the pixels' exact volume | 4 | ~15 min |
+| `oblique_channel` | standard | 2f | Cartesian 5 m and 25 m, channel at 0°, 26.6°, 45° | standard, SWE, SGS | a channel at an angle to the grid against the analytic normal depth | 12 | ~40 min |
+| `channel_constriction` | standard | 2g | Cartesian 5 m and 25 m | standard, SWE, SGS | the head lost at an abrupt contraction and expansion, against 1-D answers | 4 | ~20 min |
+| `channel` | standard | 7 | A5 res 18, 19; Cartesian of equal cell area | standard, SWE | conveyance of a 20 m channel one or two cells wide, at 0° and 45° | 16 | ~15 min |
+| `channel_series` | full | 7 | A5 res 17–20; Cartesian of equal cell area | standard, SWE | the whole series: 4 resolutions × 7 orientations × 2 offsets | 224 | hours |
+| `mesh_families_point_spread` | standard | 8 | 11 families at ~22 m | standard | `point_spread` on every family | 11 | ~5 min |
+| `mesh_families_planar_slope` | standard | 8 | 11 families at ~22 m | standard | `planar_slope` on every family | 11 | ~10 min |
+| `mesh_families_channel` | standard | 8 | 11 families at ~22 m | standard, SWE | `channel` at 0–45° on every family: orientation dependence | 88 | ~45 min |
+| `carlisle` | full | 3 | A5 res 18; Cartesian 20 m (raster-aligned) | standard, SWE, SGS | the first 6 h of the 2005 event, with a 10 mm/h test rain | 7 | ~1 h |
+| `carlisle_peak` | full | 3 | A5 res 18; Cartesian 20 m | standard, SWE, SGS | the 6 h before the River Eden's peak, river inflow only | 6 | several hours (two SWE runs) |
+| `carlisle_peak_fine` | full | 3 | Cartesian 5 m (GPU) | standard, SWE | the 5 m benchmark; compares every `carlisle_peak` run with it | 2 | ~5 h on a GPU |
+| `mesh_families_carlisle` | full | 8 | 10 families at ~22 m (with `carlisle_peak`'s A5 and Cartesian runs) | standard, SGS | the Eden peak on every family against the 5 m runs | 20 | ~10 h |
+
+### Expected failures
+
+A check may state the correct behaviour that the model is known not to have
+yet; it is then marked as an expected failure (XFAIL, with its reason in the
+registry) and does not fail the case. In 0.9.6 there are three, all about the
+difference between local-inertial and shallow-water hydraulics:
+
+- `oblique_channel` (§2f): "SWE on the 5 m pixels is within 15 cm of the
+  analytic level at every angle". The staircase of an oblique channel's
+  rasterised banks costs SWE head (form drag at every step): a property of
+  the 5 m SWE reference, not of the coarse models.
+- `carlisle_peak_fine` (§3): SGS no further from the 5 m SWE benchmark than
+  standard flow on the same mesh. The gap is the hydraulics (SGS is
+  local-inertial on its tables), not the SGS geometry; closing it needs a
+  hydraulic formulation with momentum on the SGS geometry.
+- `carlisle_peak_fine` (§3): SGS no further from the 5 m standard-flow run
+  than standard flow on the same mesh. It fails in storage only, at 55.5 h,
+  by 0.01.
+
+Earlier expected failures (eight in `sgs_strip` and two in `planar_wall`
+until 0.7.0; SGS smoothness in `mesh_families_carlisle` until 0.9.0) pass
+since the fixes named in their sections.
+
+### Expected values and their versions
+
+Each `cases/expected/<case>.toml` records the metrics of every run and a
+`[meta]` table (version string, commit, platform, time). Results that moved
+with a deliberate change were re-recorded, and the previous values kept:
+
+| Directory | Values before | Change |
+|---|---|---|
+| `cases/expected/v0.6.0/` | 0.7.0 | SGS conveyance rework: one table per face, connectivity, positivity limiting |
+| `cases/expected/v0.7.1/` | 0.8.0 | DEM sampled at pixel centres; SGS critical-flow limit |
+| `cases/expected/v0.8.16/` | 0.9.0 | SGS sources added after the flux update (`--source-order post`) |
+
+The values in force in 0.9.6 were recorded with: 0.4.1 (`point_spread`,
+`point_spread_smoke`), 0.4.2 (`channel`), 0.8.0 (`planar_slope`), 0.8.1
+(`mesh_families_point_spread`, `_planar_slope`, `_channel`), 0.9.0 (every
+case with SGS runs: `planar_embankment`, `planar_wall`, `sgs_strip`,
+`carlisle`, `carlisle_peak`, `carlisle_peak_fine`, `mesh_families_carlisle`)
+and 0.9.2 (`sgs_pool`, `oblique_channel`, `channel_constriction`). Standard
+flow and SWE were unchanged (bit-identical) by 0.9.0. The `[meta]` version
+string can name the release before the one that recorded the values (they
+are recorded before the version is bumped); the commit and time identify the
+code. `channel_series` has no expected values yet.
+
+Besides the cases, the unit and regression suite (`bash ci/run_tests.sh .`,
+the same as CI) tests the mesh contract on every family
+(`test/test_mesh_families.jl`), SGS on general meshes
+(`test/test_sgs_general.jl`) and the runner's smoke tier
+(`test/test_cases.jl`); `docs/ARCHITECTURE.md` lists its files.
+
+### History
+
+| Version | Change | LEGACY.md § |
+|---|---|---|
+| before 0.1.0 (2026-06) | synthetic-DEM SGS notch test (`test/synthetic_dem/`) | T4 |
+| 0.1.x (2026-08/09) | point-spread correction study and Carlisle 5-day runs by hand, with the 0.1.x numerics | T1.1–T1.3, T3.1–T3.3 |
+| 2026-09, released in 0.2.0 | Cartesian backend validation (mesh audit, cardinal/diagonal isotropy, planar symmetry) | T5, T5.1–T5.4 |
+| 0.2.0 | planar mesh families (`mesh/mesh_families.py`) | T6 |
+| 0.3.2 | straight-channel series (§7), run by hand | — |
+| 0.4.2 | the test-case registry; its cases replace the old run scripts (`test/archive/`, pre-0.3.0 defaults) | — |
+| 0.4.4–0.5.1 | `carlisle_peak`; `sgs_strip` (SGS defects found) | T2.3, T3.4 |
+| 0.7.0 | SGS rework re-records the SGS cases; `planar_wall`, `carlisle_peak_fine` | T2.1, T2.4, T3.4 |
+| 0.8.0 | DEM sampled at pixel centres; SGS critical-flow limit; the 5 m SWE run becomes the Carlisle benchmark | T2.1, T2.4, T3.4 |
+| 0.8.1 | the benchmarks on eleven mesh families (§8) | — |
+| 0.9.0 | SGS source order: every SGS case re-recorded; SGS smooth on every mesh family | T8.1 |
+| 0.9.2 | `sgs_pool`, `oblique_channel`, `channel_constriction` | — |
 
 ---
 
-## 1. Square Domain (Directional-Bias Benchmarks)
+## 1. Square Domain: Point Spread on a Flat Bed
 
-**Location:** `test/square/`
-**Purpose:** Confirm that flood spreading from a point source on a flat domain
-is radially symmetric — i.e., that the pentagonal grid does not introduce
-directional bias — and provide the reference domain for the point-spread
-directional-bias correction benchmark described in `docs/HYDRAULICS.md` §7–§8.
+**Cases:** `point_spread`, `point_spread_smoke` (`cases/registry/point_spread.jl`);
+on every mesh family: `mesh_families_point_spread` (§8).
 
-### Domain
+**Question.** Water injected at one point of a flat, closed domain should
+spread as a circle. How far each mesh departs from that measures its
+directional bias.
 
-A 0.01349° × 0.01349° square (about 1.5 × 1.5 km) centred at 0°N, 0°E
-(`test/square/square_domain.geojson`; its "3x3 km" label is wrong). The domain
-straddles the null meridian and equator for a clean, unbiased test geometry.
-No DEM is used — all cells have zero elevation.
+**Domain.** A 0.01349° × 0.01349° square, about 1.5 × 1.5 km, centred at
+0°N, 0°E (`test/square/square_domain.geojson`; its "3x3 km" label is wrong).
+No DEM: every cell is at zero elevation. Closed boundaries.
 
-**Registry cases:** `point_spread` (A5 res 16/18, Cartesian 25/12.5 m; 10 m³/s
-for 1 h, closed, current default scheme) and `point_spread_smoke` (CI). The
-benchmark below documents the earlier correction study, under older schemes.
+**Runs.** `point_spread`: 10 m³/s injected at the centre for 1 h, standard
+flow with the default scheme, on A5 res 16 and 18 and on Cartesian grids of
+25 and 12.5 m. `point_spread_smoke`: 2 m³/s for 20 min on a 50 m Cartesian
+grid of 900 cells, run in CI through the runner (prepare, run, analyse,
+check).
 
-Also present: `test/square/square.bci` and `test/square/lisflood_square.par`, a
-LISFLOOD-FP-format configuration of the same domain for an external
-rectangular-grid comparison run (not automated as part of this repository's
-test suite — see "Comparison with rectangular grids" below).
+**Metrics** at the last frame: A4 and A6, the depth-weighted four- and
+six-fold angular harmonics about the source (0 for a circle); the
+cardinal/diagonal front-radius ratio at 1 cm; the circularity of the wet
+cells' hull (4π·area/perimeter², 1 for a circle); the coefficient of
+variation of the front radius over 8 bearings.
 
-### Point-spread circularity benchmark (`test/test_point_spread.jl`)
+**Results** (expected values, 0.4.1):
 
-This is an **HDF5-output analysis tool** — it does not run the model itself.
-Generate two comparison runs first, then point the script at both:
+| Mesh | wet cells | A4 | A6 | front ratio at 1 cm | circularity | radius CV |
+|---|---|---|---|---|---|---|
+| A5 res 16 | 126 | −0.011 | 0.0022 | 0.977 | 0.958 | 0.079 |
+| A5 res 18 | 1 447 | −0.0015 | 0.00003 | 0.999 | 0.990 | 0.028 |
+| Cartesian 25 m | 1 157 | 0.037 | 0 | 1.043 | 0.984 | 0.033 |
+| Cartesian 12.5 m | 4 257 | 0.021 | 0 | 1.015 | 0.995 | 0.014 |
+| *smoke:* Cartesian 50 m, 20 min | 57 | 0.20 | 0 | 1.061 | 0.927 | 0.072 |
 
-```bash
-# 1. Generate the mesh once, reused for both runs (resolution 14)
-julia --threads 1 --project=. FloodModel.jl \
-    --meshgen test/square/square_domain.geojson --meshres 14 \
-    --meshout test/square/square_mesh_res14.parquet \
-    --flow-model standard --mesh-only
+Every mesh spreads nearly circularly. The Cartesian grids have a four-fold
+term (the front reaches slightly further along the axes), which falls with
+refinement; A5 has neither a four- nor a six-fold term to speak of.
 
-# 2. Baseline run (uncorrected, legacy kernel — the current default)
-julia --threads auto --project=. FloodModel.jl \
-    --meshload test/square/square_mesh_res14.parquet \
-    --flow-model standard \
-    --injection-point 0.0,0.0,50.0 \
-    --gradient-correction off \
-    --sim-duration 3600 --dt-max 30 \
-    --output test/square/square_baseline.h5 --output-interval 45
+**Checks:** mass conserved (< 10⁻⁹ of the volume added); the stored volume
+is the volume injected (smoke); hull circularity > 0.9 and |A4| < 0.1 on
+every mesh.
 
-# 3. Corrected run (WLSQ + skewness correction)
-julia --threads auto --project=. FloodModel.jl \
-    --meshload test/square/square_mesh_res14.parquet \
-    --flow-model standard \
-    --injection-point 0.0,0.0,50.0 \
-    --gradient-correction on \
-    --sim-duration 3600 --dt-max 30 \
-    --output test/square/square_corrected.h5 --output-interval 45
-
-# 4. Compare
-julia --project=. test/test_point_spread.jl \
-    --baseline  test/square/square_baseline.h5 \
-    --corrected test/square/square_corrected.h5
-```
-
-The script computes, from the wet-cell centres at a matched output frame: a
-convex hull, Polsby–Popper circularity (`4π·area/perimeter²`, 1.0 = perfect
-circle), and a directional front-radius coefficient of variation (lower =
-more circular spreading). See `--help` in the script for the `--frame` and
-`--list-frames` options.
-
-**Recorded result** (resolution 16, 331 cells, matched frame): circularity
-0.938 → 0.980, front-radius CV 0.137 → 0.055, comparing
-`--gradient-correction off` to `on`. See `docs/HYDRAULICS.md` §7–§8 for the
-full picture, including that this is one of three tested corrections and none
-is the current default.
-
-### Expected results, uncorrected default configuration
-
-- Water propagates outward from the injection cell in all five principal
-  directions approximately equally, though with a measurable, non-zero
-  directional bias (this is the phenomenon the benchmark above quantifies).
-- Mass balance error (`mb_err` in logs) should be < 0.01% throughout.
-- No negative volumes or NaN values.
-
-### Comparison with rectangular grids
-
-This comparison now exists *inside* the repository — FloodA5 has its own
-Cartesian (4-connected, rectangular) mesh backend (`mesh/CartesianGrid.jl`,
-`cartesian-formulation` branch), so the same solver can be run on both grid
-types and compared directly; see §5 below for the procedure and results.
-(`test/square/square.bci` and `test/square/lisflood_square.par` remain
-available as a LISFLOOD-FP-format starting point for the separate, still
-pending comparison against LISFLOOD-FP *itself*.)
-
-**This section previously predicted** that a four-connected rectangular grid
-would produce a *diamond-shaped* flood front — the classic hop-counting
-argument that diagonal paths are ~1.41× longer than cardinal ones, so the
-front should reach further along the four cardinal axes than the four
-diagonals. **That prediction was tested and not borne out**: the measured
-anisotropy on FloodA5's own Cartesian backend is small (~3% in front radius)
-and goes the *opposite* way — the diagonal directions reach slightly
-*further*, not less far. The hop-counting argument models a routing/
-cellular-automaton scheme; a resolved finite-volume PDE solver exchanges
-flux continuously across every edge of every wet cell simultaneously, and
-diagonal cells fill via many overlapping short paths, not one zig-zag
-route. See §5 for the numbers, and for the further, still-open finding that
-this residual anisotropy does not shrink with grid refinement.
+The correction study that first used this domain (0.1.x, by hand, with
+`test/test_point_spread.jl`), its expected results and the comparison with
+rectangular grids are in LEGACY.md §T1.1–T1.3. `test/square/square.bci` and
+`lisflood_square.par` are a LISFLOOD-FP configuration of the same domain, for
+a comparison with LISFLOOD-FP itself that has not been made.
 
 ---
 
 ## 2. Planar Slope — Directional-Bias and SGS Test Domains
 
-**Terrain generator:** `test/planar_embankment/generate_planar_embankment_dem.py`
-(a west→east plane with an optional N–S embankment and a notch through it — `--notch-width 0`: none;
-writes `planar_embankment_dem.tif`, `_params.json` and `_aoi.geojson` into
-`--out`). The planar cases below are registry cases (`cases/registry/`): each
-generates its own DEM and meshes in `test/case_runs/<case>/`, so they cannot
-disturb each other or the legacy fixture in `test/planar_embankment/`
-(an `--emb-height 0` DEM still used by older run scripts).
+Synthetic terrain with known answers. The planar cases (2a, 2b, 2d) share a
+terrain generator, `test/planar_embankment/generate_planar_embankment_dem.py`:
+a west→east plane with an optional north–south embankment and a notch
+through it (`--notch-width 0`: none); it writes `planar_embankment_dem.tif`,
+`_params.json` and `_aoi.geojson` into `--out`. The other cases have their
+own generators in `cases/scripts/`. Every case generates its own DEM and
+meshes in `test/case_runs/<case>/`, so the cases cannot disturb each other
+(the fixture in `test/planar_embankment/`, an `--emb-height 0` DEM, is used
+only by older run scripts).
 
 ```bash
 FLOODA5_NO_VIS=1 julia --project=. cases/run.jl show planar_embankment   # the commands, to copy
@@ -187,53 +225,36 @@ upstream water surface reaches the crest it sees; SGS sees the notch and passes
 water at the sill level. Metrics per output time: the upstream WSE (the highest
 WSE of the *wet* cells along the embankment's upstream foot) and the volume
 stored east of the embankment; from them the time downstream water first
-exceeds 1 m³ and the upstream WSE then. Results (0.8.0; earlier SGS in
-italics):
+exceeds 1 m³ and the upstream WSE then. Results (0.9.0; the same to the
+digits shown since 0.8.0):
 
 | | first downstream water | upstream WSE then | WSE at 6 h | downstream at 6 h |
 |---|---|---|---|---|
-| SGS | 962 s | 5.26 m (sill 5.0) | 6.41 m | 114 900 m³ |
-| *SGS, 0.7.x (no critical-flow limit)* | *842 s* | *5.25 m* | *6.07 m* | *154 700 m³* |
-| *SGS, 0.6.0* | *1 082 s* | *5.23 m* | *6.22 m* | *39 000 m³* |
+| SGS | 962 s | 5.26 m (sill 5.0) | 6.41 m | 114 800 m³ |
 | standard | 16 442 s | 6.78 m (crest 7.0) | 7.00 m | 9 600 m³ |
 
 Standard's crest is the lowest cell-mean route across the embankment, 6.74 m:
-the notch lowers the means of the cells it crosses. Checks: mass balance and
-stored volume; standard passes no water until the upstream WSE reaches that
-crest, which lies within 0.5 m of the real one; SGS passes water while the
-upstream WSE is ≥ 0.5 m below the crest and within 0.5 m of the sill; SGS has
-more water downstream at every output time before standard overtops (129 of
-them). Until 0.6.0 SGS conveyed ≈ 3 m³/s through the notch at 1.1–1.2 m of
-head and its upstream level kept rising; in 0.7.x it passed ≈ 9.8 m³/s at
-≈ 1.07 m (5–6 h), more than critical flow through the notch (a 4 m
-rectangle: ≈ 7.5 m³/s at that head): the local-inertial face flux had no
-critical-flow limit. Since 0.8.0 SGS faces are limited to critical flow
-(`--sgs-critical`, HYDRAULICS §9.2, §15.14): 8.24 m³/s at 1.38 m of head
-between 5 and 6 h, and a further check holds it to the broad-crested-weir
-discharge 1.705·W·H^1.5 of the 4 m notch (+2%; 11.07 m³/s at that head;
-`q_down_5to6h`, `head_5to6h`).
+the notch lowers the means of the cells it crosses. Between 5 and 6 h SGS
+passes 8.25 m³/s through the notch at 1.38 m of head, within the
+broad-crested-weir discharge 1.705·W·H^1.5 of the 4 m notch (11.07 m³/s at
+that head): SGS faces are limited to critical flow (`--sgs-critical`,
+HYDRAULICS §9.2, §15.14).
 
-**Where the water crosses** (metrics only, added with `planar_wall`, §2d; the
-downstream volume alone does not separate the notch from a crossing
-elsewhere). Cells by polygon: the first row of cells entirely east of the
-embankment (24), cells wholly on its top, and cells straddling its east face;
-"at the notch" = centre within 50 m of the notch's centre line, "away" =
-polygon more than 100 m from it. SGS (0.6.0; the same holds in 0.7.0): at the first downstream water
-(1 082 s) four row cells hold water, y = 213–316 m (the notch is at
-248–252 m), none away from the notch; the wet stretch of the row then widens
-continuously from the notch (y = 180–403 m at 2 h, 143–417 m at 6 h; the
-first row cell more than 100 m away at 4 202 s, 3 of 13 at 6 h) with levels
-4.8–5.0 m, below the ground at the upstream foot (5.1 m): water spreading
-along the downstream toe. Of the 12 cells wholly on the embankment's top away
-from the notch none ever holds water. **Nothing crosses the 40 m embankment
-away from the notch**; the same in the standard run (first water in 5 row
-cells at y = 190–293 m). Downstream volume by band (`v_down_notch_band_*`,
-`v_down_off_notch_*`: cell centres within / beyond 50 m of the notch line) is
-dominated by that spreading: SGS 7 100 / 31 800 m³ at 6 h.
+Checks: mass balance and stored volume; standard passes no water until the
+upstream WSE reaches its cell-mean crest, which lies within 0.5 m of the real
+one; SGS passes water while the upstream WSE is ≥ 0.5 m below the crest and
+within 0.5 m of the sill; on the SGS mesh the lowest route through cell
+minima is set by the ground at the embankment's foot, not by the embankment;
+SGS passes no more than the weir discharge (+2%; `q_down_5to6h`,
+`head_5to6h`); SGS has more water downstream at every output time before
+standard overtops (129 of them).
 
-(Replaces `test_planar_embankment.jl`, which shared the `--emb-height 0` DEM,
-took the upstream WSE over dry cells and used a source too small to reach the
-notch.)
+The case also records where the water crosses (cells of the first row east
+of the embankment, and downstream volume within / beyond 50 m of the notch
+line, `v_down_notch_band_*`, `v_down_off_notch_*`): nothing crosses the 40 m
+embankment away from the notch. SGS results up to 0.7.x (no critical-flow
+limit; 0.6.0 before the conveyance rework) and the detailed crossing
+analysis: LEGACY.md §T2.1.
 
 ### 2b. North/south volume-symmetry benchmark (`planar_slope`)
 
@@ -242,7 +263,7 @@ The generator with `--emb-height 0 --emb-width 0` gives a pure 0.1% plane
 so any north/south asymmetry of a plume is a mesh/solver artefact. This is
 the primary acceptance test of the directional-bias work (`docs/HYDRAULICS.md`
 §7–§8, §15): the N/S volume split is an integrated quantity, far less noisy
-than per-cell velocity directions.
+than per-cell velocity directions. §8 runs it on eleven mesh families.
 
 The case injects 0.1 m³/s at x = 400 m on the centre line (the generator's
 injection point), closed boundaries, 72 000 s with Δt ≤ 2 s, standard flow and
@@ -250,7 +271,7 @@ the default scheme, on A5 res 16, 18 and a 25 m Cartesian grid (20–90 s of
 simulation per run). Metrics (`FA.planar_metrics` about the source cell) at 5,
 10, 15 and 20 h: `asym` = (V_N − V_S)/(V_N + V_S) excluding a ±37.5 m band,
 the lateral skew `A2`, the plume deflection, and flow-direction statistics at
-20 h. Results (0.4.1, 20 h):
+20 h. Results (0.8.0; the same to the digits shown since 0.4.1; 20 h):
 
 | | asym | deflection | mean flow direction |
 |---|---|---|---|
@@ -260,31 +281,28 @@ the lateral skew `A2`, the plume deflection, and flow-direction statistics at
 
 Checks: mass balance and stored volume; Cartesian symmetric to 10⁻³ (its grid
 is mirror-symmetric about the source row); A5 |asym| < 0.2 and deflection < 5°
-at every time (before WP1 the res-18 value was 0.87 with 14°); flow within 5°
-of downslope. The band is 37.5 m, not the historical 50 m: on the 25 m grid
-±50 m falls on cell centres, and rounding decides their side (asym −0.11 for a
-symmetric plume).
-
-**Historical results** (other source positions, older schemes): resolution 16,
-2 h, baseline `|asymmetry|` 0.25, 0.07 with gradient correction; res 18,
-72 000 s, baseline 0.866, `--face-flux-method diamond --momentum-model cell`
-~0.61 before WP0 (0.28 since); WP1's `diamond-wetdry` + vector friction +
-hybrid limiter + local CFL 0.05 (HYDRAULICS §15.1); the 0.3.0 default 0.19
-(§15.8). `test/test_planar_symmetry.jl` and `test/wp1_metrics.jl planar`
-compute the same metrics for arbitrary output files.
+at every time (before 0.2.0 the res-18 value was 0.87 with 14°); flow within 5°
+of downslope, with ≥ 90% of the moving cells within ±30° of it. The band is
+37.5 m, not the historical 50 m: on the 25 m grid ±50 m falls on cell
+centres, and rounding decides their side (asym −0.11 for a symmetric plume).
+`test/test_planar_symmetry.jl` and `test/wp1_metrics.jl planar` compute the
+same metrics for any output file. Results with older schemes and source
+positions: LEGACY.md §T2.2.
 
 ### 2c. SGS on a strip with known answers (`sgs_strip`)
 
-Written to answer whether SGS's large storage at Carlisle (26.7 Mm³ at the
-Eden peak against 10.5 SWE, 8.0 LI) is how storage is measured or lost
-conveyance. Notebook: `notebooks/04_sgs_strip.ipynb`.
+A sub-cell channel in a sloping strip, where normal flow, storage and
+arrival times are known analytically. (Written in 0.5.1 to ask whether SGS's
+large storage at Carlisle then was a matter of measurement or of lost
+conveyance; it found the conveyance defects that 0.7.0 fixed, LEGACY.md
+§T2.3.) Notebook: `notebooks/04_sgs_strip.ipynb`.
 
 ```bash
 FLOODA5_NO_VIS=1 julia --project=. cases/run.jl run sgs_strip -P 2     # ~40 min the first time
 ```
 
 **Terrain** (`cases/scripts/sgs_strip_dem.jl`, 0.5 m DEM with the analytic
-terrain at the pixel centres (since 0.8.0; at the corners before), EPSG:4326 in the
+terrain at the pixel centres, EPSG:4326 in the
 Cartesian generator's metric frame about 0°E 51°N; geometry and analytic
 hydraulics in `cases/scripts/sgs_strip_geometry.jl`): a strip 4000 m long
 and 60 m wide on a 0.1% slope, a 5 m × 1 m rectangular channel on its centre
@@ -299,8 +317,8 @@ the upstream end, 10-minute ramp. Meshes: Cartesian 20 m (3 rows; the channel
 a quarter of the middle row) with SGS tables or cell-mean beds; A5 res 18
 likewise (every cell the AOI touches: a ragged strip 95 m wide on average); a
 Cartesian 2.5 m reference. Runs (16): SGS (default, and `--sgs-conveyance
-lumped`), LI and SWE on 20 m; SGS and LI on A5; LI and SWE on 2.5 m; 8 h
-(2.5 m: 4 h).
+lumped`), standard flow (LI) and SWE on 20 m; SGS and LI on A5; LI and SWE on
+2.5 m; 8 h (2.5 m: 4 h).
 
 **Analytic answers** (level δ above the floodplain at uniform flow): 2-D
 (Σ strips h^(5/3), the fine-grid limit) −0.267 / +0.372 m with 3.57 /
@@ -313,9 +331,8 @@ true volume only where cells are partly wet (in bank: 2.2× here).
 `cases/scripts/sgs_strip_tables.jl` (a preparation step) compares the SGS
 tables with the terrain directly.
 
-Results (0.7.0, unchanged to the digits shown in 0.8.0; measuring reach
-x = 1000–2000 m, last frame; storage in m²/m; the 0.6.0 SGS values are in
-`cases/expected/v0.6.0/`):
+Results (0.9.0; the same to the digits shown since 0.7.0; measuring reach
+x = 1000–2000 m, last frame; storage in m²/m):
 
 | | 3 m³/s δ (m) | storage | 20 m³/s δ (m) | storage | dS/dt ÷ Q at 20 m³/s |
 |---|---|---|---|---|---|
@@ -327,29 +344,14 @@ x = 1000–2000 m, last frame; storage in m²/m; the 0.6.0 SGS values are in
 | SGS 20 m, `--sgs-conveyance lumped` | −0.271 | 3.55 | 0.399 | 28.91 | 0 |
 | LI A5 res 18 | 0.095 | 14.09 | 0.390 | 42.05 | 0 |
 | **SGS A5 res 18** | **−0.277** | **3.50** | **0.340** | **37.35** | 0 |
-| *SGS 20 m, 0.6.0* | *−0.001* | *5.05* | *4.75* | *106.7* | *0.75* |
-| *SGS A5 res 18, 0.6.0* | *0.173 (filling)* | *17.43* | *0.783* | *49.33* | *0.91* |
 
 (The 2-D analytic level for the A5 strip's own mean width, 95 m, is +0.290 m
 overbank; its ragged edges hold slack water in both A5 models.)
 
-**What the case found in 0.5.1** (and what 0.7.0 changed; HYDRAULICS §9):
-(1) storage is measured correctly — the tables hold the terrain's volume to
-0.3% (now: 0.3% Cartesian, 3% at worst on A5), and overbank SGS's water
-volume equals its volume above the cell-mean bed; (2) overbank, an SGS face's
-flow area stopped growing when the water rose above the cell's highest DEM
-sample (edge curves on the cell's own levels; the top value above them; the
-kernel averaged the two cells' A and R): at δ = 0.4 m faces carried 39%
-(channel) and 2.5% (floodplain) of their true flow area, and the 20 m tables
-at most 4.9 m³/s at the bed slope — now one table per face, on the face's own
-levels and continued above them (face areas within 1–2%, conveyance within
-3%; the tables carry 417 m³/s); (3) in bank, the legacy donor cap (V/(2N) per
-edge and step) made a channel cell hold 2N·Q·Δt before it passed Q — now
-positivity limiting. Getting the A5 strip right also needed a time-step limit
-from the faces for cells holding only a sliver of the channel (they
-oscillated and held the channel up by up to 0.5 m) and the flow-path geometry
-of partly wet cells (the channel zig-zags through A5 cells: 0.054 m high
-without it, 0.010 m low with it).
+SGS on the 20 m grid, with the channel a quarter of a cell, holds the 2-D
+level in and out of bank, as does SGS on A5 in bank. The SGS tables hold
+the terrain's volume to 0.3% on the Cartesian grid and 3% at worst on A5;
+face areas are within 1–2% and conveyance within 3% (HYDRAULICS §9).
 
 Checks: the 2.5 m references against the analytic levels (0.03 m, 3%) and
 in-bank arrival times (10%); the 20 m LI/SWE runs against the cell-mean
@@ -359,18 +361,18 @@ bed slope); SGS 20 m at the 2-D level within 0.03 m and 5% in and out of
 bank; the lumped runs at the lumped level; SGS arrival within 15% of the
 2.5 m reference; A5 SGS within 0.05 m in bank, and overbank no further from
 the 2-D answer for its width than A5 LI; the measurement identity; mass. All
-pass since 0.7.0 (eight were expected failures before).
+pass since 0.7.0 (eight were expected failures before: LEGACY.md §T2.3).
 
 ### 2d. A wall with no gap: is a barrier inside a cell a barrier? (`planar_wall`)
 
-SGS stores water with one hypsometric curve per cell (one level pool) and
-conveys it through each face with the DEM profile sampled **on the face
-line**; nothing between the faces is used. A wall that crosses the inside of
-a cell therefore lowers the cell's stored volume but cannot hold water back:
-water enters over the upstream faces, is stored at the cell's lowest ground
-(on a slope, the downstream side of the wall) and leaves through the
-downstream faces at natural ground (SGS conveyance fix plan §2.3; Phase 0,
-item 1). `planar_embankment` cannot show it, because water may use the notch.
+A wall across the flow, with no gap, must hold the water back until it
+overtops — also when the wall is narrower than a cell and crosses the cell's
+inside. Standard flow sees such a wall only as a ridge in the cell-mean
+beds. SGS sees it through connectivity (HYDRAULICS §9.3): a point of a face
+conveys only from the level at which it is connected, below the water, to
+the main basins of both cells, so the faces behind the wall are closed up to
+its crest. `planar_embankment` cannot show this, because water may use the
+notch.
 
 ```bash
 FLOODA5_NO_VIS=1 julia --project=. cases/run.jl run planar_wall -P 2     # ~20 min the first time
@@ -403,72 +405,45 @@ time (`cross_n_cells`, `cross_y_min/max`), against the foot cells holding
 water then (`touch_*`: the stretch of wall the water has reached), and the
 fraction of the row holding water through time (`row_wet_frac_*`).
 
-Results of the scheme up to 0.6.0 (`cases/run.jl run planar_wall -P 2`;
-0.7.0 below):
+**Results** (0.9.0; the same to the digits shown since 0.8.0):
 
-| run | downstream at 6 h | first downstream water | level at the wall then (crest) | upstream level at 6 h |
+| run | downstream at 6 h | first downstream water | upstream level then | upstream level at 6 h |
 |---|---|---|---|---|
-| SGS, A5, wide | 0 | never | — (8.00) | 6.57 m |
-| standard, A5, wide | 0 | never | — (8.00) | 7.06 m |
-| SGS, Cartesian, wide | 0 | never | — (8.00) | 6.64 m |
-| standard, Cartesian, wide | 0 | never | — (8.00) | 7.12 m |
-| **SGS, A5, thin** | **124 660 m³ (58.5%)** | **722 s** | 5.18 m (8.05) | 5.27 m |
-| standard, A5, thin | 180 756 m³ (84.9%) | 2 642 s | 5.44 m (8.05) | 5.61 m |
-| **SGS, Cartesian, thin** | **136 972 m³ (64.3%)** | **962 s** | 5.10 m (8.05) | 5.15 m |
-| standard, Cartesian, thin | 175 467 m³ (82.4%) | 3 842 s | 5.68 m (8.05) | 5.72 m |
+| SGS, A5, wide | 0 | never | — | 7.08 m |
+| standard, A5, wide | 0 | never | — | 7.06 m |
+| SGS, Cartesian, wide | 0 | never | — | 7.15 m |
+| standard, Cartesian, wide | 0 | never | — | 7.12 m |
+| **SGS, A5, thin** | **0** | **never** | — | **7.06 m** |
+| standard, A5, thin | 177 800 m³ (83.5%) | 2 882 s | 5.48 m (ridge 5.39) | 5.66 m |
+| **SGS, Cartesian, thin** | **0** | **never** | — | **7.14 m** |
+| standard, Cartesian, thin | 175 500 m³ (82.4%) | 3 842 s | 5.69 m (ridge 5.64) | 5.72 m |
 
-- **SGS passes the thin wall as soon as the water reaches it**, 2.9 m below
-  the crest and ≈ 0.1 m above the ground at its foot (5.06 m), on both meshes.
-  It crosses wherever the water touches the wall, not at particular cells: at
-  the first output with water downstream, 10 row cells hold water on A5
-  (y = 324–531 m; 13 foot cells hold water, y = 213–507 m — the plume has
-  drifted north on A5) and 7 on the Cartesian grid (y = 180–320 m; 9 foot
-  cells, y = 160–340 m, symmetric about the source row); within an hour 93%
-  (A5) and 100% (Cartesian) of the row holds water. The upstream level never
-  rises above 5.3 m: the wall is not there.
-- **The wide wall holds on both meshes and both models**: every route across
-  it passes a face that lies on the wall. (SGS reaches only 6.6 m at the wall
-  against 7.1 m in standard flow, because its conveyance defects, §2c, keep
-  water near the source: 5–8 m deep at x < 200 m. The wall is therefore
-  tested by SGS only up to that level.)
+(Level pool 7.16 m for the wide wall, 7.12 m for the thin one; crests 8.00
+and 8.05 m.)
+
+- **SGS holds both walls on both meshes**: the pond rises to within 0.08 m of
+  the level-pool level and nothing passes. The wall may be
+  moved by up to one cell (the faces that close are those of the cells it
+  crosses).
+- **The wide wall holds in every run**: every route across it passes a face
+  that lies on the wall.
 - **Standard flow overtops the thin wall early**, at the level of the ridge
   that the wall makes in the cell-mean beds (the lowest cell-mean route:
-  5.36 m on A5, 5.63 m Cartesian, against a crest of 8.05 m). That is the
-  known limit of cell-mean beds, not the SGS defect; the check for these two
-  runs says so (no water downstream until the upstream level reaches that
-  ridge).
-
-**0.7.0: SGS holds both walls.** With connectivity (HYDRAULICS §9.3) a
-point of a face conveys only from the level at which it is connected, below
-the water, to the main basins of both cells, so the faces behind the wall are
-closed up to its crest. No water passes either wall in any SGS run; the pond
-rises to 7.07 m (A5) and 7.14 m (Cartesian) against the 4 m wall and 7.08 /
-7.15 m against the 40 m wall (level pool 7.12 / 7.16 m, crests 8.05 / 8.00 m).
-The wall may be moved by up to one cell (the faces that close are those of
-the cells it crosses). 0.8.0 (DEM at pixel centres): the same, 7.06 / 7.14 m
-and 7.08 / 7.15 m; the thin wall's cell-mean ridge is 5.39 m on A5 (was 5.36)
-and 5.64 m Cartesian (5.63), and standard flow on A5 crosses it at 2 882 s
-with the water at 5.48 m.
+  5.39 m on A5, 5.64 m Cartesian, against a crest of 8.05 m). That is the
+  known limit of cell-mean beds that SGS exists to remove.
 
 Checks: mass balance and stored volume; the design (level-pool level ≥ 0.5 m
 below the crest; the upstream level stays below the crest and the level-pool
 level in every run); no water downstream (< 1 m³ at 6 h) for the four wide
-runs and the two SGS thin runs (expected failures until 0.7.0); the standard
-thin runs as above.
+runs and the two SGS thin runs; the standard thin runs see the wall as a
+ridge more than 1 m below its crest and pass no water until the upstream
+level reaches it. All pass since 0.7.0.
 
-**A wall on a face is a different test.** In a trial with the thin wall at
-x = 998–1002 m the Cartesian face at x = 1001.1 m lay on it, and the
-Cartesian SGS run held the water until the upstream level reached 6.31 m
-(16 442 s; 15 000 m³ downstream at 6 h), then passed it along the whole wall
-at once. 6.31 m is the lowest elevation of that face's profile as sampled
-up to 0.7.1: the DEM was sampled with pixel values placed at pixel corners
-rather than centres (`_affine_to_pixel` returns corner-based coordinates and
-`_bilinear` treated them as centre-based), so the profile was taken half a
-pixel (1 m) east of the face, on the ramp that interpolation makes of the
-wall's east side (8.0 → 4.99 m over one pixel). Sampled at the face itself
-it is 7.82 m. The half-pixel registration applied to every DEM sample (SGS
-tables, face profiles and cell-mean elevations); fixed in 0.8.0, with every
-case rerun.
+Until 0.6.0 SGS passed the thin wall as soon as the water reached it (58–64%
+of the inflow downstream at 6 h): it conveyed through each face with the DEM
+profile on the face line only, so a barrier inside a cell was not seen.
+Those results, the 0.7.0 fix, and a trial with the wall on a cell face that
+exposed the half-pixel DEM registration of ≤ 0.7.1: LEGACY.md §T2.4.
 
 ### 2e. A pool at rest on rough ground: is the volume right? (`sgs_pool`)
 
@@ -492,7 +467,7 @@ Standard flow on the 5 m pixels; on the 25 m grid SGS with tables from the
 pixels (`--sgs-sampling pixels`), SGS with the default bilinear tables, and
 standard flow on the block means. About a minute each.
 
-*Results* (level at rest − exact level for the run's stored volume):
+*Results* (0.9.2; level at rest − exact level for the run's stored volume):
 
 | run | level − exact | its own geometry − exact |
 |---|---|---|
@@ -508,6 +483,12 @@ default tables describe a bilinear surface through the pixel centres, which
 is smoother than the pixels, so they store slightly less at a given level
 (0.4% of the pool's volume here). Volume representation is not what
 separates SGS from the 5 m runs at Carlisle.
+
+Checks: the inflow point lies in the sink pixel; mass and stored volume;
+every run at rest (levels within 5 mm of each other and within 1 mm of its
+own geometry's level); the 5 m run at the exact level (±1 mm); SGS with
+pixel tables holding the pixels' volume exactly (±0.1 mm) and at the exact
+level (±1 mm); SGS with bilinear tables within 1 cm.
 
 ### 2f. A channel at an angle to the grid (`oblique_channel`)
 
@@ -526,7 +507,7 @@ sees those pixels.
 *Runs* per angle: standard flow and SWE on the 5 m pixels, SGS on the exact
 25 m blocks (pixel tables), standard flow on the block means.
 
-*Results* (mean level over the channel in s = 400–1000 m − analytic):
+*Results* (0.9.2; mean level over the channel in s = 400–1000 m − analytic, m):
 
 | run | 0° | 26.565° | 45° |
 |---|---|---|---|
@@ -543,8 +524,12 @@ and +0.095 m at 45°, standard flow +0.03 m. Aligned with the grid every model
 holds the analytic level. Oblique, the staircase of the rasterised banks
 costs SWE head — form drag at every step, which keeps its shape at any pixel
 size, so it falls only slowly with resolution — far more than it costs
-standard flow; SGS at 25 m is the least sensitive to the angle. The SWE
-check is an expected failure: a property of the 5 m reference.
+standard flow; SGS at 25 m is the least sensitive to the angle.
+
+Checks: at 0° the 5 m runs and SGS within 5 cm of the analytic level; SGS
+within 10 cm and 5 m standard flow within 15 cm at every angle; 5 m SWE
+within 15 cm at every angle, an **expected failure** (a property of the 5 m
+reference).
 
 ### 2g. An abrupt contraction and expansion (`channel_constriction`)
 
@@ -561,7 +546,9 @@ wide between walls, bed slope 0.0005, narrowing abruptly to 35 m for 25 m
 at s = 2000 m; a broad-crested sill at s = 3500 m, its crest set so that
 critical flow over it needs the normal flow's energy, holds the channel
 above it at normal depth (2.99 m for 300 m³/s, n = 0.03; Froude 0.29, about
-0.65 in the opening). 4 h.
+0.65 in the opening). 4 h. Runs: standard flow and SWE on the 5 m pixels,
+SGS on the exact 25 m blocks (pixel tables), standard flow on the block
+means.
 
 *Answers* (`cases/scripts/channel_constriction_1d.jl`), 1-D from each run's
 own level at s = 2600 m (so the control drops out): local-inertial
@@ -571,28 +558,37 @@ step-backwater coefficients for abrupt transitions (0.6 of the change in
 velocity head at the contraction, 0.8 at the expansion). For this design the
 four give +0.03, +0.06, +0.18 and about +0.45 m of afflux above normal.
 
-*Results* (mean level over s = 1500–1950 m − each answer):
+*Results* (0.9.2; mean level over s = 1500–1950 m − each answer, m):
 
 | run | local-inertial | lossless | Borda | abrupt |
 |---|---|---|---|---|
 | standard flow, 5 m | **+0.016** | −0.020 | −0.129 | −0.440 |
 | SGS 25 m (pixel tables) | **+0.022** | +0.003 | −0.096 | −0.386 |
 | SWE, 5 m | +0.339 | +0.329 | +0.238 | **−0.033** |
+| standard flow 25 m (block means) | +1.450 | +1.439 | +1.347 | +1.074 |
 
 Standard flow and SGS follow the local-inertial answer; SWE loses more than
 the Borda–Carnot head (flow separation at the opening's corners, a vena
 contracta) and close to what the engineering coefficients give for a
 sharp-cornered opening. So the head SWE loses at a constriction is physical,
-and a model without the convective term does not have it.
+and a model without the convective term does not have it. (On the 25 m block
+means the opening, 35 m wide, is not resolved: the level stands about 1.4 m
+above every answer.)
+
+Checks: 5 m standard flow and SGS within 5 cm of the local-inertial answer;
+5 m SWE between the Borda–Carnot head and the abrupt-transition
+coefficients (±5 cm).
 
 ---
 
 ## 3. Carlisle 2005 Flood Event
 
-**Location:** `test/carlisle/`  
-**Purpose:** Validate FloodA5 against a well-documented historical flood event
-using real LiDAR topography and measured river discharge hydrographs. The Carlisle
-2005 event is a standard benchmark for 2D flood models.
+**Location:** `test/carlisle/`
+**Purpose:** test FloodA5 on a well-documented historical flood with real
+LiDAR topography and measured river hydrographs, on several meshes and with
+every flow model, against a 5 m shallow-water benchmark. The Carlisle 2005
+event is a standard benchmark for 2-D flood models. Notebook:
+`notebooks/03_carlisle.ipynb`; physics discussion: HYDRAULICS §15.10–15.16.
 
 ### Domain
 
@@ -602,134 +598,171 @@ the Eden, Caldew, and Petteril rivers. Approximate extents:
 54.88°N–54.91°N, 2.96°W–2.89°W.
 
 **DEM:** `test/carlisle/Carlisle_LiDAR_5m_mean.tif` — 5 m resolution mean LiDAR,
-available in the repository (approximately 4.6 MB).
+in British National Grid, in the repository (about 4.6 MB).
 
 ### Boundary conditions
 
-Three upstream inflow points (Rivers Eden, Caldew, and Petteril) and one open
-outflow boundary segment are specified in LISFLOOD-FP format:
+Three upstream inflow points (Rivers Eden, Caldew and Petteril) and one open
+outflow boundary segment on the western edge, in LISFLOOD-FP format:
 
 - `test/carlisle/carlisle_wgs84.bci` — boundary condition entry file
   (WGS 84 decimal degree coordinates)
 - `test/carlisle/carlisle_wgs84.bdy` — companion hydrograph file
 
-The `.bdy` file contains 241 time steps at roughly 0.5-hour intervals covering the
-flood event, with peak flows at approximately hour 36.
+The `.bdy` file holds 241 values at 0.5 h intervals (0–120 h) per river. The
+Eden peaks at 1 273 m³/s at 55.5 h, the Caldew at about 249 m³/s at 38.5 h
+and the Petteril at about 83 m³/s at 44 h.
 
 The `carlisle.bci` and `carlisle.bdy` variants use British National Grid (EPSG:27700)
 projected coordinates and require `--bc-epsg 27700`.
 
-### Simulation setup
+### The cases
 
-**Resolution 18, standard solver:**
+Four registry cases (`cases/registry/carlisle.jl`, and
+`mesh_families_carlisle` in §8) run the event. All start with the river dry,
+open boundaries, and output every 15 or 30 min.
 
-```bash
-# Generate mesh (run once)
-julia --threads 1 --project=. FloodModel.jl \
-    --meshgen test/carlisle/Carlisle_domain.geojson --meshres 18 \
-    --dem test/carlisle/Carlisle_LiDAR_5m_mean.tif \
-    --meshout test/carlisle/carlisle_mesh18_standard.parquet \
-    --flow-model standard --mesh-only
+| Case | Window | Meshes | Runs |
+|---|---|---|---|
+| `carlisle` | 0–6 h, with a 10 mm/h test rain | A5 res 18; Cartesian 20 m | standard and SWE on each; SGS on A5; standard without rain on each |
+| `carlisle_peak` | 0–55.5 h, compared at 49.5, 52.5, 55.5 h; river inflow only | the same meshes | standard and SWE on each; SGS on A5, with and without the critical-flow limit |
+| `carlisle_peak_fine` | as `carlisle_peak` | Cartesian 5 m (582 012 cells, GPU) | standard (Float64) and SWE (Float32): **the benchmark** |
+| `mesh_families_carlisle` (§8) | as `carlisle_peak` | 10 more families at ~22 m | standard and SGS on each |
 
-# Simulate 5-day event
-julia --threads auto --project=. FloodModel.jl \
-    --meshload test/carlisle/carlisle_mesh18_standard.parquet \
-    --flow-model standard \
-    --inflow-bci test/carlisle/carlisle_wgs84.bci \
-    --manning-n 0.03 \
-    --sim-duration 432000 --dt-max 10 \
-    --output test/carlisle/carlisle_standard_res18.h5 \
-    --output-interval 3600
-```
-
-**Resolution 18, SGS solver:**
-
-```bash
-# Generate SGS mesh (run once — slower than standard due to SGS pre-processing)
-julia --threads 1 --project=. FloodModel.jl \
-    --meshgen test/carlisle/Carlisle_domain.geojson --meshres 18 \
-    --dem test/carlisle/Carlisle_LiDAR_5m_mean.tif \
-    --meshout test/carlisle/carlisle_mesh18_sgs.parquet \
-    --flow-model sgs --mesh-only
-
-# Simulate 5-day event
-julia --threads auto --project=. FloodModel.jl \
-    --meshload test/carlisle/carlisle_mesh18_sgs.parquet \
-    --flow-model sgs \
-    --inflow-bci test/carlisle/carlisle_wgs84.bci \
-    --manning-n 0.03 \
-    --sim-duration 432000 --dt-max 10 \
-    --output test/carlisle/carlisle_sgs_res18.h5 \
-    --output-interval 3600
-```
-
-Using projected BCI coordinates with `--bc-epsg`:
-
-```bash
-    --inflow-bci test/carlisle/carlisle.bci --bc-epsg 27700
-```
-
-### Resolution 20
-
-The FOSS4G 2026 paper also includes a resolution 20 (~31 m² cells) standard
-solver run for comparison. Mesh generation at this resolution takes several
-minutes and produces ~100,000+ cells:
-
-```bash
-julia --threads 1 --project=. FloodModel.jl \
-    --meshgen test/carlisle/Carlisle_domain.geojson --meshres 20 \
-    --dem test/carlisle/Carlisle_LiDAR_5m_mean.tif \
-    --meshout test/carlisle/carlisle_mesh20_standard.parquet \
-    --flow-model standard --mesh-only
-```
-
-### Expected results
-
-- Inundation of low-lying areas between the three rivers during and after peak flow.
-- Water leaves the domain through the open (western) boundary; `vol_removed` grows
-  monotonically after inundation onset.
-- Mass balance error (`mb_err`) < 0.1% throughout.
-- SGS run shows earlier and more extensive inundation compared to the standard solver
-  due to sub-cell channel routing, particularly in the narrow inter-levee channels.
-
-### Registry cases `carlisle` and `carlisle_peak`: against the SWE reference
-
-`cases/registry/carlisle.jl` (full tier) has two cases on the same meshes. Both
-start with the river dry.
-
-**`carlisle`: the first 6 h, with a test rain.** It runs the comparison of HYDRAULICS
-§15.10–15.11: the first 6 h with 10 mm/h rain, on A5 res 18 and on a 20 m
-Cartesian grid aligned with the LiDAR averaged to 20 m
-(`cases/scripts/average_dem.jl`: GDAL `-tr 20 20 -r average -tap`, then
-`--meshgen-cartesian dem20.tif`), each with the local-inertial default and
-`--flow-model swe`, plus SGS on A5. It builds its own meshes in
-`test/case_runs/carlisle/` (~7 min); the runs take ~50 min on CPU, one
-4-thread run at a time (SWE 21 and 17 min).
+The A5 mesh is res 18 (~22 m cells). The 20 m Cartesian grid is aligned with
+the LiDAR averaged to 20 m (`cases/scripts/average_dem.jl`: GDAL
+`-tr 20 20 -r average -tap`, then `--meshgen-cartesian dem20.tif`), so it
+takes the raster's pixels. The cases build their own meshes in
+`test/case_runs/carlisle/` (~7 min); `carlisle_peak` reuses them (run
+`cases/run.jl prep carlisle` first), and `carlisle_peak_fine` uses the 5 m
+mesh of the benchmark suite (`julia --project=. benchmarks/run.jl` builds
+it). To run the event over other windows by hand, take a case's commands
+(`cases/run.jl show carlisle_peak`) and change `--sim-duration`.
 
 ```bash
 FLOODA5_NO_VIS=1 julia --project=. cases/run.jl run carlisle -P 1 -T 4
-FLOODA5_NO_VIS=1 julia --project=. cases/run.jl show carlisle    # the commands, to copy
+FLOODA5_NO_VIS=1 julia --project=. cases/run.jl run carlisle_peak -P 2
+FLOODA5_NO_VIS=1 julia --project=. cases/run.jl run carlisle_peak_fine -P 2       # needs a CUDA GPU
 ```
 
-Results at 6 h (0.8.0; recorded values in brackets):
+### `carlisle_peak_fine`: the 5 m benchmark
+
+The `carlisle_peak` event on the 5 m Cartesian mesh (582 012 cells),
+standard flow (local-inertial; GPU Float64, 1 h 10 min) and SWE (GPU
+Float32, 3 h 51 min). **The 5 m SWE run is the benchmark** for the ~22 m
+models (decided 2026-11-23); it stores 8.38 Mm³ at 55.5 h, the 5 m
+local-inertial run 7.07 Mm³. The 5 m mesh takes the raster's pixels, so the
+DEM registration fix of 0.8.0 does not change it. The case's analysis
+compares every ~22 m run of `carlisle_peak` (run that first) with both 5 m
+runs at 49.5, 52.5 and 55.5 h (`_carl_fine_metrics`, entries `vs5:<job>`):
+5 m results aggregated onto each coarse cell; water level where at least
+half the cell is wet; CSI of the extent at 0.1 m; SGS wetted area from its
+tables.
+
+At 55.5 h (0.9.0; the same to the digits shown since 0.8.0; HYDRAULICS §15.14):
+
+| ~22 m model | vs 5 m SWE: storage | level median (rms) | CSI | vs 5 m LI: storage | level median (rms) | CSI |
+|---|---|---|---|---|---|---|
+| SWE, A5 | 1.26 | +0.39 (0.56) m | 0.81 | 1.49 | +0.82 (0.84) m | 0.78 |
+| SWE, Cartesian | 1.12 | +0.15 (0.29) m | 0.85 | 1.33 | +0.55 (0.58) m | 0.82 |
+| local-inertial, A5 | 0.94 | −0.18 (0.25) m | 0.85 | 1.12 | +0.24 (0.34) m | 0.84 |
+| local-inertial, Cartesian | 0.95 | −0.22 (0.29) m | 0.85 | 1.12 | +0.20 (0.32) m | 0.85 |
+| SGS, A5, no critical-flow limit | 0.71 | −0.49 (0.53) m | 0.77 | 0.84 | −0.14 (0.23) m | 0.81 |
+| **SGS, A5** | **0.74** | **−0.47 (0.52) m** | **0.81** | **0.87** | **−0.12 (0.16) m** | **0.85** |
+
+The ~22 m SWE runs store 12–26% more than 5 m SWE, so they are not
+references. SGS reproduces the fine local-inertial solution best (level and
+extent at all three times); but the local-inertial equations themselves store
+0.84 of SWE's volume at 5 m, and ~22 m local-inertial lands close to 5 m SWE
+through compensating errors (its smoothed beds store ~1.15× the 5 m
+local-inertial run: 1.12–1.17 over the window).
+
+Checks: mass; every ~22 m run compared; and the agreed SGS bar — SGS on A5
+no further from the benchmark than standard flow on the same mesh in
+storage, rms level and CSI at all three times — an **expected failure**: the
+gap is the hydraulics (local-inertial), not the SGS geometry (`sgs_pool`,
+§2e, shows the volumes are right; `channel_constriction`, §2g, shows the head
+that the local-inertial equations do not lose). Closing it needs a hydraulic
+formulation with momentum on the SGS geometry. Since 0.9.2 the same bar is
+checked against the 5 m standard-flow run, the like-for-like reference for
+SGS as it is: SGS is closer in level and extent at every time, and the check
+is an expected failure only in storage at 55.5 h, by 0.01 (|0.872 − 1|
+against |1.118 − 1|; the 5 m run's Petteril overtops into the city, a
+threshold that moves with the grid's alignment, HYDRAULICS §15.16).
+
+### `carlisle_peak`: the 6 h before the Eden's peak, river inflow only
+
+It simulates the event from t = 0 to the Eden's peak (1 273 m³/s at 55.5 h;
+the model has no start-time option) and compares the solvers on each mesh
+at 49.5, 52.5 and 55.5 h. It has no rain and outputs every 1800 s. Its runs
+are standard flow and SWE on each mesh, SGS on A5, and SGS without the
+critical-flow limit (`a5_sgs_nocrit`, `--sgs-critical off`: the 0.7.x
+hydraulics on the same tables). The two SWE runs over 55.5 h take several
+hours on CPU, at 6 threads each.
+
+Results in the window (0.9.0; the same to the digits shown since 0.8.0;
+49.5 / 52.5 / 55.5 h; each model against the ~22 m SWE run on its mesh):
+
+| run | storage at 55.5 h (Mm³) | ÷ SWE | rms Δh | CSI | bias | area > 0.1 m at 55.5 h (km²) |
+|---|---|---|---|---|---|---|
+| A5 SWE | 10.68 | | | | | 5.21 |
+| A5 local-inertial | 8.00 | 0.73 / 0.74 / 0.75 | 0.57–0.59 m | 0.86–0.88 | 0.87–0.89 | 4.63 |
+| Cartesian SWE | 9.36 | | | | | 4.91 |
+| Cartesian local-inertial | 7.92 | 0.86 / 0.86 / 0.85 | 0.29–0.34 m | 0.92–0.93 | 0.93–0.94 | 4.57 |
+| A5 SGS | 6.25 | 0.55 / 0.57 / 0.58 | 0.99–1.01 m* | 0.68–0.71* | 0.70–0.73* | 3.55* |
+| A5 SGS, no critical-flow limit | 5.99 | 0.53 / 0.55 / 0.56 | 1.00–1.03 m* | 0.64–0.67* | 0.66–0.69* | 3.36* |
+
+\* SGS against SWE: mean depth V/A for CSI and bias (wet ≥ 0.1 m), water level
+where both are wet for rms Δh (`_carl_sgs_compare`): an SGS depth is measured
+from the cell's lowest ground, so its depth field is not comparable with a
+cell-mean model's.
+
+Against its own mesh's SWE run, standard flow near the peak stores less
+(in the first 6 h with the test rain it stores more):
+
+- **It conveys more.** Its water is faster where the reference is ≥ 3 m deep:
+  1.34× on A5 and 1.15× on Cartesian at 55.5 h. It lets more water out and stands
+  0.3–0.6 m lower over the floodplain.
+- **It is insensitive to the mesh.** The two local-inertial runs store 8.00 and
+  7.92 Mm³; the two references differ by 14%.
+- **SGS conveys more than local-inertial.** It stores 0.58 of the ~22 m SWE
+  run (0.56 without the critical-flow limit) where local-inertial stores
+  0.75. The ~22 m SWE run is not a sound reference (above): the SGS bar is
+  checked against the 5 m benchmark in `carlisle_peak_fine`.
+
+Checks: mass; volume added = the hydrographs' integral (157.63 Mm³; < 10⁻⁵);
+near the peak standard flow stores less than SWE on both meshes; extent
+against SWE at 0.1 m with CSI ≥ 0.80 and bias in [0.80, 1.00], rms Δh ≤
+0.65 m (A5) and ≤ 0.45 m (Cartesian); the two standard-flow runs store
+within 5% of each other at 55.5 h.
+
+Output frames drift late of their nominal times (by up to ~110 s at 55 h, because
+each write is scheduled from the previous one), so frames are matched within
+300 s.
+
+### `carlisle`: the first 6 h, with a test rain
+
+It runs the comparison of HYDRAULICS §15.10–15.11: the first 6 h with
+10 mm/h rain, on both meshes, each with standard flow and `--flow-model swe`,
+plus SGS on A5. The runs take ~50 min on CPU, one 4-thread run at a time
+(SWE 21 and 17 min).
+
+Results at 6 h (0.9.0; recorded values in brackets where they differ in the
+digits shown; the A5 values have held since 0.8.0):
 
 | run | storage (Mm³) | vs SWE: storage | rms Δh | CSI | bias | arrival (s) |
 |---|---|---|---|---|---|---|
-| A5 SWE | 2.641 (2.641) | | | | | 6 676 (6 676) |
+| A5 SWE | 2.641 | | | | | 6 676 |
 | A5 local-inertial | 3.297 | 1.248 (1.25) | 0.28 m | 0.61 | 1.06 | 9 647 |
-| Cartesian SWE | 2.331 (2.331) | | | | | 5 727 (5 736) |
+| Cartesian SWE | 2.331 | | | | | 5 727 (5 736) |
 | Cartesian local-inertial | 2.302 | 0.988 (0.99) | 0.13 m | 0.69 | 0.85 | 5 989 |
-| A5 SGS | 1.775 (1.775) | | | | | 3 570 |
+| A5 SGS | 1.776 (1.775) | | | | | 3 572 |
 
-The A5 values moved in 0.8.0 with the DEM sampled at pixel centres (0.4.1–0.7.1:
-A5 SWE 2.690 Mm³ and 6 688 s, local-inertial 3.369, SGS 1.755); the Cartesian
-mesh takes the raster's pixels and its runs are bit-identical.
-
-(§15.11's 3.363 and 2.297 Mm³ are the log's last step line, ~100 s before
-6 h.) The checks: SWE storage and arrival within 1% and 2% of the record,
-local-inertial/SWE ratios within ±0.05, the A5 ratio above the Cartesian one
-by > 0.15, CSI ≥ 0.55 and rms Δh ≤ 0.35 m, SGS within 2% of its record, mass
-balance. (SGS until 0.6.0: 4.300 Mm³, arrival 7 717 s — conveyance held back.)
+Arrival is the time 50 000 m³ has left the domain. The checks: SWE storage
+and arrival within 1% and 2% of the record, local-inertial/SWE ratios within
+±0.05, the A5 ratio above the Cartesian one by > 0.15, CSI ≥ 0.55 and rms
+Δh ≤ 0.35 m, SGS within 2% of its record, mass balance. Values before 0.8.0
+(DEM registration) and SGS before 0.7.0: LEGACY.md §T3.4.
 
 **The rain is a test forcing.** The 10 mm/h uniform rain comes from the damping
 series (HYDRAULICS §15.6–15.11); it is not the 2005 event's rain. It puts 60 mm
@@ -741,323 +774,72 @@ with rain and 1.19 km² without on A5, and 2.32 against 0.95 km² on Cartesian
 (check: without rain < 60% of with rain). The 6 h maps of this case show mostly
 rain-on-grid, not river flooding.
 
-**`carlisle_peak`: the 6 h before the Eden's peak, river inflow only.** It
-simulates the event from t = 0 to the Eden's peak (1 273 m³/s at 55.5 h; the
-model has no start-time option) and compares the solvers at 49.5, 52.5 and
-55.5 h. It has no rain, outputs every 1800 s, and reuses the `carlisle` meshes
-(run `cases/run.jl prep carlisle` first). Its runs are the same five —
-local-inertial and SWE on each mesh, and SGS on A5 — and SGS without the
-critical-flow limit (`a5_sgs_nocrit`, `--sgs-critical off`: the 0.7.x
-hydraulics on the same tables). The two SWE runs over 55.5 h
-take several hours on CPU, at 6 threads each.
-
-Results in the window (0.8.0; 49.5 / 52.5 / 55.5 h):
-
-| run | storage at 55.5 h (Mm³) | ÷ SWE | rms Δh | CSI | bias | area > 0.1 m at 55.5 h (km²) |
-|---|---|---|---|---|---|---|
-| A5 SWE | 10.68 | | | | | 5.21 |
-| A5 local-inertial | 8.00 | 0.73 / 0.74 / 0.75 | 0.57–0.59 m | 0.86–0.88 | 0.87–0.89 | 4.63 |
-| Cartesian SWE | 9.36 | | | | | 4.91 |
-| Cartesian local-inertial | 7.92 | 0.86 / 0.86 / 0.85 | 0.29–0.34 m | 0.92–0.93 | 0.93–0.94 | 4.57 |
-| A5 SGS | 6.25 | 0.55 / 0.57 / 0.58 | 0.99–1.02 m* | 0.68–0.71* | 0.70–0.73* | 3.55* |
-| A5 SGS, no critical-flow limit | 5.98 | 0.53 / 0.55 / 0.56 | 1.00–1.03 m* | 0.64–0.67* | 0.66–0.69* | 3.36* |
-| *A5 SGS (0.7.x)* | *5.94* | *0.52 / 0.55 / 0.57* | *0.97–0.99 m* | *0.61–0.67* | *0.63–0.69* | |
-| *A5 SGS (0.6.0)* | *26.67* | | | | | |
-
-(0.4.4–0.7.1, before the DEM registration fix: A5 SWE 10.51 Mm³, A5
-local-inertial 8.01, 0.74–0.76; the Cartesian runs are bit-identical.)
-
-\* SGS against SWE: mean depth V/A for CSI and bias (wet ≥ 0.1 m), water level
-where both are wet for rms Δh (`_carl_sgs_compare`): an SGS depth is measured
-from the cell's lowest ground, so its depth field is not comparable with a
-cell-mean model's.
-
-**Near the peak the local-inertial default stores less than the reference.** In
-the first 6 h with the test rain it stores more. Near the peak:
-
-- **It conveys more.** Its water is faster where the reference is ≥ 3 m deep:
-  1.34× on A5 and 1.15× on Cartesian at 55.5 h. It lets more water out and stands
-  0.3–0.6 m lower over the floodplain.
-- **It is insensitive to the mesh.** The two local-inertial runs store 8.00 and
-  7.92 Mm³; the two references differ by 14%.
-- **SGS conveys more than local-inertial.** Until 0.6.0 it held the Eden
-  back by metres (26.7 Mm³; the conveyance defects of §2c). It stores 0.58 of
-  the 22 m SWE run (0.56 without the critical-flow limit of 0.8.0) where
-  local-inertial stores 0.75. The 22 m SWE run is not a sound reference
-  (below): since 0.8.0 the SGS bar is checked against the 5 m SWE benchmark in
-  `carlisle_peak_fine` (until 0.7.1 it was an expected failure here).
-
-Output frames drift late of their nominal times (by up to ~110 s at 55 h, because
-each write is scheduled from the previous one), so frames are matched within
-300 s. `notebooks/03_carlisle.ipynb` analyses both cases.
-
-**`carlisle_peak_fine`: the 5 m benchmark (GPU).** The `carlisle_peak` event on
-the benchmark suite's 5 m Cartesian mesh (582 012 cells; `julia --project=.
-benchmarks/run.jl` builds it), local-inertial (GPU Float64, 1 h 10 min) and
-SWE (GPU Float32, 3 h 51 min). Not part of `carlisle_peak`, which must run
-on a CPU. **The 5 m SWE run is the benchmark** for the 22 m models (decided
-2026-11-23; it replaces the 22 m SWE runs). The 5 m mesh takes the raster's
-pixels, so the DEM registration fix of 0.8.0 does not change it. The case's
-analysis compares every 22 m run of `carlisle_peak` (run that first) with
-both 5 m runs at 49.5, 52.5 and 55.5 h (`_carl_fine_metrics`, entries
-`vs5:<job>`).
-
-```bash
-FLOODA5_NO_VIS=1 julia --project=. cases/run.jl run carlisle_peak_fine -P 2
-```
-
-Compared on the 22 m cells (5 m results aggregated onto each coarse cell;
-water level where at least half the cell is wet; CSI of the extent at 0.1 m;
-SGS wetted area from its tables), at 55.5 h (0.8.0; HYDRAULICS §15.14):
-
-| 22 m model | vs 5 m SWE: storage | level median (rms) | CSI | vs 5 m LI: storage | level median (rms) | CSI |
-|---|---|---|---|---|---|---|
-| SWE, A5 | 1.26 | +0.39 (0.56) m | 0.81 | 1.49 | +0.82 (0.84) m | 0.78 |
-| SWE, Cartesian | 1.12 | +0.15 (0.29) m | 0.85 | 1.33 | +0.55 (0.58) m | 0.82 |
-| local-inertial, A5 | 0.94 | −0.18 (0.25) m | 0.85 | 1.12 | +0.24 (0.34) m | 0.84 |
-| local-inertial, Cartesian | 0.95 | −0.22 (0.29) m | 0.85 | 1.12 | +0.20 (0.32) m | 0.85 |
-| SGS, A5, no critical-flow limit | 0.71 | −0.49 (0.53) m | 0.77 | 0.84 | −0.14 (0.23) m | 0.81 |
-| **SGS, A5** | **0.74** | **−0.47 (0.52) m** | **0.81** | **0.87** | **−0.12 (0.16) m** | **0.85** |
-
-The 22 m SWE runs store 12–26% more than 5 m SWE, so they are not
-references. SGS reproduces the fine local-inertial solution best (level and
-extent at all three times); but the local-inertial equations themselves store
-0.84 of SWE's volume at 5 m, and 22 m local-inertial lands close to 5 m SWE
-through compensating errors (its smoothed beds store ~1.15× the 5 m
-local-inertial run). Checks: mass; every 22 m run compared; and the agreed
-SGS bar — no further from 5 m SWE than local-inertial on the same mesh in
-storage, rms level and CSI at all three times — an **expected failure**: the
-gap is the hydraulics (local-inertial), not the SGS geometry. Closing it
-needs a hydraulic formulation with momentum on the SGS geometry.
+A5 results are sensitive to round-off in the bed: a regenerated A5 mesh that
+differed from the recorded one by ≤ 3·10⁻⁹ m in elevation moved the
+local-inertial storage by 2·10⁻⁴ (rms Δh 1.5 cm). The expected values hold
+for the mesh they were recorded with; re-record after regenerating it on
+another machine.
 
 ### Validation data
 
 Observed flood outlines for the Carlisle 2005 event are available from the UK
 Environment Agency and academic publications. Quantitative comparison (F2 score,
-hit rate, false alarm ratio) against the observed outline is planned for a future
-release.
+hit rate, false alarm ratio) against the observed outline is planned; the
+cases compare models with each other and with the 5 m benchmark.
 
-### Performance notes
-
-| Configuration | Approx. run time (reference hardware) |
-|---|---|
-| Res 18 standard, 5 days | ~10–15 min |
-| Res 18 SGS, 5 days | ~20–30 min |
-| Res 20 standard, 5 days | ~60–90 min |
-
-Times are approximate and depend heavily on CPU core count and clock speed. Use
-`julia --threads auto` to exploit all available cores. GPU acceleration does not
-currently affect simulation speed (only SGS pre-processing).
+The manual 5-day runs of 0.1.x (commands, the resolution-20 run of the FOSS4G
+2026 paper, qualitative expected results and run times): LEGACY.md
+§T3.1–T3.3.
 
 ---
 
 ## 4. Synthetic DEM SGS Validation
 
-**Location:** `test/synthetic_dem/`  
-**Purpose:** Verify that the SGS solver correctly detects and routes water through
-a sub-cell topographic feature (a notch in an embankment) that is invisible to the
-standard solver. This is the core scientific validation of the SGS approach.
-
-### Domain
-
-A synthetic 4 km × 2 km domain with:
-- A parabolic bowl upstream basin
-- A Gaussian embankment ridge (crest ~1.5 m, σ = 300 m)
-- A notch in the embankment centred at mid-domain (width 300 m, sill 0.705 m)
-- 88 A5 cells at resolution 14 (~12.6 ha each)
-
-The notch is deliberately narrower than a resolution-14 cell diameter (~355 m),
-making it invisible to the standard solver (which uses mean cell elevation) but
-detectable by the SGS solver (which pre-computes the minimum elevation along each
-shared cell boundary).
-
-### Running the validation
-
-```bash
-julia --threads 1 --project=. test/synthetic_dem/test_sgs_synthetic.jl
-```
-
-### Tests
-
-| Test | Description | Pass criterion |
-|---|---|---|
-| T0 | Mesh sanity | Both meshes load with cells on both sides of the embankment |
-| T1 | No downstream flow before notch sill | 30 min at 50 mm/hr leaves downstream cells dry |
-| T2 | Downstream flow after sill exceeded | Sustained injection drives flow through notch |
-| T3 | SGS routes more water than standard | SGS downstream volume > standard at same injection history |
-| T4 | Mass balance | < 0.01% error for both solvers over 600 steps |
-
-### Key result
-
-At 5,700 injection steps (identical injection history), the SGS solver routed
-approximately 900,000 m³ downstream versus 160,000 m³ for the standard solver —
-roughly 5× more. The standard solver's mean cell elevation across the embankment
-face is above the notch sill, requiring upstream WSE to reach ~1.1 m before flow.
-The SGS solver detects the sub-cell channel and routes water at WSE ~0.71 m (just
-above the 0.705 m notch sill).
-
-With the R-A (Manning hydraulic radius) SGS flux kernel, the ratio increases further
-to approximately 14× at the same step count, reflecting the improved friction
-representation for concentrated channel flow.
-
-The synthetic DEM can be regenerated:
-
-```bash
-python test/synthetic_dem/generate_synthetic_dem.py
-```
-
-Parameters are stored in `test/synthetic_dem/synthetic_dem_params.json`.
+Superseded by `planar_embankment` (§2a) and `planar_wall` (§2d). A 4 × 2 km
+synthetic basin with a 300 m notch in an embankment on 88 A5 res-14 cells
+(`test/synthetic_dem/`, 2026-06, before versioning; not in CI): full text in
+LEGACY.md §T4.
 
 ---
 
-## 5. Cartesian Backend Validation (`cartesian-formulation` branch)
+## 5. Cartesian Backend Validation
 
-**Purpose:** validate the new Cartesian mesh backend (`mesh/CartesianGrid.jl`)
-and — using it as a provably-orthogonal reference grid — investigate whether
-the solver's flux/momentum code carries a directional bias that is
-independent of grid geometry. Full account, including every bug found along
-the way: the project's internal development history (available on request).
+Superseded: Cartesian grids are part of `point_spread` (§1), `planar_slope`
+(§2b) and nearly every other case, under the current scheme. The validation
+of the Cartesian backend as first written (2026-09, released in 0.2.0, with
+the 0.1.x numerics): LEGACY.md §T5.
 
-### 5a. Mesh correctness (`test/audit_cartesian_geometry.jl`)
-
-Checks adjacency (per-cell neighbour count, symmetry, and geometric
-correctness of every adjacency pair) directly from `mesh.adjacency`, and
-edge-geometry orthogonality (`cos_theta`, `skew_x`, `skew_y`) via the real
-production `_build_edge_list`. No simulation.
-
-```powershell
-julia --project=. test\audit_cartesian_geometry.jl <mesh.parquet>
-```
-
-**Result (run, confirmed):** PASS at both 16 cells and 12,800 cells —
-`cos_theta` exactly `1.0`, `skew` exactly `0.0` on every edge, zero
-adjacency errors, valence distribution (2/3/4 at corners/edges/interior)
-exactly as predicted for a rectangular grid.
-
-### 5b. Flat-terrain point-spread / cardinal-vs-diagonal isotropy
-
-Uses `test/square/square_domain.geojson` (a genuinely square 3×3 km AOI
-centred on 0°N, 0°E, chosen specifically to remove any domain-shape
-confound), no DEM (flat), centred point injection, closed boundaries.
-
-```powershell
-# Generate mesh (no DEM)
-julia --project=. FloodModel.jl `
-    --meshgen-cartesian test\square\square_domain.geojson --dx 25 `
-    --meshout test\square\square_cartesian_dx25_flat.parquet --mesh-only
-
-# Run (7200 s at a 60 s output interval gives frame 121 = t 7200 s)
-julia --project=. --threads auto FloodModel.jl `
-    --meshload test\square\square_cartesian_dx25_flat.parquet `
-    --flow-model standard --injection-point 0.0,0.0,10.0 --closed-boundaries `
-    --sim-duration 7200 --dt-max 2 `
-    --output test\square\square_cartesian_dx25_flat_run.h5 --output-interval 60
-
-# Analyse (sectors centred ON the 8 compass bearings, unlike test_point_spread.jl)
-julia --project=. test\test_octagonal_anisotropy.jl `
-    --input test\square\square_cartesian_dx25_flat_run.h5 `
-    --frame 121 --source-lon 0.0 --source-lat 0.0
-```
-
-**Result (run, confirmed), default `--momentum-model edge`:**
-
-| dx | n_wet (t=7200 s) | Cardinal/diagonal front-radius ratio | Deviation from 1.0 |
-|---|---|---|---|
-| 25 m | 2,557 | 0.9728 | 0.0272 |
-| 12.5 m | 9,513 | 0.9662 | 0.0338 |
-
-A ratio below 1.0 means *diagonal* directions reach further. **The deviation
-grew by ~24% when the grid spacing was halved** — ordinary discretisation
-truncation error would be expected to *shrink* by roughly 4×. This rules out
-truncation error and matches the diagnostic signature A5's own bias showed
-in the project's internal Phase A diagnostics. Leading hypothesis (untested
-at time of writing): the per-edge momentum representation — see
-`HYDRAULICS.md` §14 for the mechanism and the exact next test
-(`--momentum-model cell` on the same mesh).
-
-### 5c. Sloped-DEM planar symmetry (re-using §2b's fixture)
-
-The `planar_slope` case (§2b) includes this run: with the 0.3.0 default its
-asymmetry is ~10⁻⁵ (about the source cell). Historically: the same
-`test/planar_embankment/` fixture as §2b, with a Cartesian mesh
-(`--meshgen-cartesian ... --dx 25 --dem ...`) in place of the A5 mesh.
-On this exactly-orthogonal grid `--gradient-correction on` and `off` are
-mathematically identical (the correction term is zero), so
-`test_planar_symmetry.jl`'s baseline-vs-corrected comparison is not a real
-before/after here — pass the same output file as both, and read the
-reported `|asymmetry|` itself. Use `--sweep` rather than a single `--frame`
-to see its trajectory over the run.
-
-**Result (run, confirmed):** `|asymmetry|` decreased smoothly from 0.2356
-(t=6,002 s) to 0.0575 (t=72,000 s); baseline and "corrected" were bit-for-bit
-identical at every sampled frame (36,000 steps — a clean confirmation that
-the correction term really is exactly inert on an orthogonal grid).
-
-### 5d. Boundary-proximity check (`test/check_boundary_proximity.jl`)
-
-Reports, per frame, how close the wetted region's edge is to each of the
-four domain boundaries (N/S/E/W separately), to rule closed-wall effects
-in or out as a contaminant of any asymmetry measurement.
-
-```powershell
-julia --project=. test\check_boundary_proximity.jl --input <run.h5> --sweep 20
-```
-
-**Result (run, confirmed) for §5c's run:** the northern and southern
-boundary distances shrank from ~975–1000 m to ~500–525 m over 20 simulated
-hours but never approached zero — the front never got close to either wall,
-ruling out boundary contamination for that test. (The west distance stays
-pinned near 150 m for the whole run — the source sits near that edge and
-water flows east — which is expected, not a finding.)
+- **5a.** Mesh correctness, `test/audit_cartesian_geometry.jl`: LEGACY.md §T5.1.
+- **5b.** Flat-terrain point spread, cardinal against diagonal: LEGACY.md
+  §T5.2. Its registry form is `point_spread_smoke` and `point_spread`'s
+  Cartesian runs (§1).
+- **5c.** Sloped-DEM planar symmetry on a Cartesian grid: LEGACY.md §T5.3;
+  now `planar_slope`'s Cartesian run (§2b).
+- **5d.** Boundary-proximity check, `test/check_boundary_proximity.jl`:
+  LEGACY.md §T5.4.
 
 ---
 
-## 6. Mesh Families (WP3, 2026-10)
+## 6. Mesh Families
 
-The "arbitrary polygon" claim needs more than A5 and Cartesian meshes
-(`FloodA5_Review_and_ForwardPlan_2026-10.md` §6.1). `mesh/mesh_families.py`
-writes FloodA5 GeoParquet meshes that load with `--meshload`:
-
-```bash
-python mesh/mesh_families.py hex     --aoi test/square/square_domain.geojson --dx 25 --out hex25.parquet
-python mesh/mesh_families.py rotcart --aoi test/square/square_domain.geojson --dx 25 --angle 30 --out rot25.parquet
-python mesh/mesh_families.py voronoi --aoi test/square/square_domain.geojson --dx 25 --jitter 0.3 --lloyd 5 --out cvt25.parquet
-python mesh/mesh_families.py voronoi --aoi test/square/square_domain.geojson --dx 25 --jitter 0.45 --centre centroid --out vor25.parquet
-python mesh/mesh_families.py import  --input any_polygons.gpkg --out imported.parquet
-```
-
-| Family | Valence | Faces orthogonal to centre line? |
-|---|---|---|
-| `hex` | 6 | yes |
-| `rotcart` | 4 | yes (a non-axis-aligned orthogonal grid) |
-| `voronoi` (generator centres) | mixed, mostly 5–7 | yes (Voronoi property) |
-| `voronoi --centre centroid` | mixed | no — a general non-orthogonal polygon mesh |
-| `import` | any | depends on the input |
-
-Generic meshes use the ID scheme `polygon` (row-index IDs). Adjacency is built
-from shared polygon edges, so meshes with hanging nodes are not supported.
-SGS works on them (tables per neighbour slot, `test/test_sgs_general.jl`);
-from the command line, `--meshload mesh.parquet --dem dem.tif --flow-model sgs
---meshout mesh_sgs.parquet --mesh-only` builds the tables (0.8.1). The
-discrete global grids (H3, IGEO7, ISEA3H, HEALPix, rHEALPix) are in
-`docs/MESHES.md`; §8 runs the benchmarks on all the families.
-
-A Cartesian grid aligned with a raster in its own projected CRS (for
-LISFLOOD-FP comparisons) comes from `--meshgen-cartesian dem.tif` (or `.asc`),
-which also takes the bed elevation from the raster.
-
-Tier 0 on every family is `test/test_mesh_families.jl` (in CI).
+The mesh families, their generators (`--meshgen`, `--meshgen-cartesian`,
+`--meshgen-dggs`, `mesh/mesh_families.py`) and the mesh contract they share
+are documented in `docs/MESHES.md`; §8 runs the benchmarks on eleven of
+them. Tier 0 on every family is `test/test_mesh_families.jl` (in CI). This
+section's first account of the planar families (0.2.0–0.8.1): LEGACY.md §T6.
 
 ---
 
-## 7. Straight-Channel Representation Series (0.3.2, 2026-11)
+## 7. Straight-Channel Representation Series
 
 A straight 20 m rectangular channel at 7 orientations and 2 cross-channel
 offsets on A5 meshes (res 17–20, cells 44–5.6 m) and on Cartesian grids of
 the same cell area, run with the full SWE solver and the local-inertial
-default. It measures how much conveyance each mesh loses as the channel
-narrows to one cell or less, and how that depends on orientation. Design,
-results and conclusions are in `HYDRAULICS.md` §15.12.
+default (introduced in 0.3.2). It measures how much conveyance each mesh
+loses as the channel narrows to one cell or less, and how that depends on
+orientation. Design, results and conclusions are in `HYDRAULICS.md` §15.12;
+§8 runs the 22 m part on eleven mesh families. Notebook:
+`notebooks/02_channel.ipynb`.
 
 ### Domain
 
@@ -1067,7 +849,8 @@ A 2 km square at 51° N, 0° E with an analytic bed:
 - a 0.1% slope along the channel, steepening to 2% near the outflow as a
   hydraulic control.
 
-Every edge is open. The inflow is 20 m³/s, constant. The in-bank normal depth is 0.97 m.
+Every edge is open. The inflow is 20 m³/s, constant. Manning n = 0.03, 3 h
+to a steady state. The in-bank normal depth is 0.97 m.
 
 ### Running the series
 
@@ -1082,11 +865,33 @@ FLOODA5_NO_VIS=1 julia --project=. cases/run.jl run channel_series -P 2 -T 4
 FLOODA5_NO_VIS=1 julia --project=. cases/run.jl show channel   # the commands, to copy
 ```
 
-Metrics: FA's channel metrics per run and, under `series`, the rms and
-spread of Δη over the orientations (the table in HYDRAULICS §15.12). Checks:
-Δη falls with resolution, the runs are steady, local-inertial is within a
-margin of SWE, SWE stays in bank (details in each case's `show`). By hand, as
-recorded:
+Metrics per run (FA's channel metrics): Δη `deta`, the mean in-channel
+stage error against normal flow; `spill`, wet floodplain per metre of reach;
+`unsteady`; `outflow`, the fraction of the inflow leaving over the last
+900 s. Under `series`, the rms and spread of Δη over the orientations (the
+table in HYDRAULICS §15.12).
+
+`channel` results (expected values, 0.4.2; Δη in m):
+
+| Mesh, cells | solver | 0° | 45° |
+|---|---|---|---|
+| A5 res 18, 22 m | local-inertial / SWE | 1.06 / 1.05 | 1.00 / 1.02 |
+| A5 res 19, 11 m | local-inertial / SWE | 0.50 / 0.71 | 0.34 / 0.50 |
+| Cartesian 22 m | local-inertial / SWE | 0.74 / 0.70 | 1.29 / 1.02 |
+| Cartesian 11 m | local-inertial / SWE | 0.12 / 0.07 | 0.50 / 0.51 |
+
+Only local-inertial on the 22 m Cartesian grid at 45° leaves the channel
+(32 m of wet floodplain per metre of reach). Checks (`channel`): mass;
+steady at 3 h (outflow within 2% at 11 m, 15% at 22 m); Δη falls by
+≥ 0.2 m from 22 to 11 m for every mesh, angle and solver; local-inertial
+|Δη| ≤ SWE |Δη| + 0.15 m at 11 m; SWE stays in bank (spill ≤ 10 m) and
+nothing spills at 11 m. `channel_series` checks the same properties on
+§15.12's table (rms Δη ≤ 0.2 m at 5.6 m cells; local-inertial within
+0.05 m of SWE at 11 and 5.6 m); its checks are provisional, derived from the
+series recorded by hand (0.3.0), and it has no expected values until it has
+been run in full.
+
+By hand, as the series was recorded:
 
 ```bash
 # 1. Meshes (112 GeoParquet files, about 0.5 GB), inflow file, manifest and job list
@@ -1121,11 +926,13 @@ of them (above).
 
 ---
 
-## 8. The Benchmarks on Every Mesh Family (0.8.1)
+## 8. The Benchmarks on Every Mesh Family
 
-Four registry cases (`cases/registry/mesh_families.jl`) run the point-spread,
-planar-slope, straight-channel and Carlisle benchmarks on eleven meshes at
-matched mean cell area, √area ≈ 22.2 m (A5 res 18):
+Four registry cases (`cases/registry/mesh_families.jl`, added in 0.8.1) run
+the point-spread, planar-slope, straight-channel and Carlisle benchmarks on
+eleven meshes at matched mean cell area, √area ≈ 22.2 m (A5 res 18). The
+families and their geometry are described in `docs/MESHES.md`; notebook
+`notebooks/06_mesh_families.ipynb` draws all of this.
 
 | Mesh | Generator | Cells (√ mean area) |
 |---|---|---|
@@ -1152,8 +959,9 @@ FLOODA5_NO_VIS=1 julia --project=. cases/run.jl run mesh_families_channel -P 3 -
 FLOODA5_NO_VIS=1 julia --project=. cases/run.jl run mesh_families_carlisle -P 3 -T 4       # ~10 h (full tier)
 ```
 
-The numbers below were recorded with the branch of 0.8.1 (the expected values
-in `cases/expected/mesh_families_*.toml`). A5 and Cartesian reproduce the
+The point-spread, planar-slope and channel numbers below are the expected
+values recorded with 0.8.1; the Carlisle numbers were recorded with 0.9.0
+(`cases/expected/mesh_families_*.toml`). A5 and Cartesian reproduce the
 `point_spread` (A5 res 18) and `channel` expected values bit for bit.
 
 ### `mesh_families_point_spread`: isotropy on a flat bed
@@ -1181,6 +989,7 @@ directions: the four-direction meshes have a four-fold term (Cartesian,
 rHEALPix, and HEALPix, whose equatorial cells are near-squares turned 45°:
 A4 < 0), the hexagonal ones a weaker six-fold term, and A5, with its spread
 face directions, neither. HEALPix has the least round front (CV 0.061).
+Checks: mass, stored volume, circularity > 0.9 on every mesh.
 
 ### `mesh_families_planar_slope`: directional bias on a slope
 
@@ -1246,37 +1055,38 @@ does best overall, helped by its 25% smaller cells. SWE and local-inertial
 agree on all of this (both columns), so it is the meshes, not the
 local-inertial scheme. Water leaves the channel in few runs: local-inertial
 on Cartesian at 45° (32 m of wet floodplain per metre of reach) and on HEALPix
-at 15–45° (10–12 m; SWE 3.5 m at 30–45°).
+at 15–45° (10–12 m; SWE 3.5 m at 30–45°). Checks: mass, the jobs match the
+generator's, near steady at 3 h (outflow within 15%).
 
 ### `mesh_families_carlisle`: a real event on every mesh
 
 `carlisle_peak` (the Eden peak, 55.5 h, inflows only) on every family,
 local-inertial and SGS (tables from the 5 m DEM), A5 from `carlisle_peak`
-itself; Cartesian at 22.2 m (0.8.2; `carlisle_peak`'s is 20 m and
+itself; Cartesian at 22.2 m (added in 0.8.2; `carlisle_peak`'s is 20 m and
 local-inertial only). The planar meshes keep the cells meeting the domain
 polygon (`--clip`). Every run, with `carlisle_peak`'s A5 and 20 m Cartesian
 runs, is compared on its own cells with `carlisle_peak_fine`'s 5 m runs
 (HYDRAULICS §15.14). Needs those two cases run first; 20 runs, about 10 h on
-3 × 4 threads. Notebook `06_mesh_families.ipynb` draws all of this. At 55.5 h,
-against the 5 m SWE benchmark (storage ratio, rms water-level difference,
-CSI at 0.1 m); "rms vs 5 m LI" is SGS against the 5 m local-inertial run,
-which SGS approximates; "extrema" is the fraction of fully wet cells that are
-local water-level extrema (`FA.noise_metrics`; a checkerboard).
+3 × 4 threads. At 55.5 h, against the 5 m SWE benchmark (storage ratio, rms
+water-level difference, CSI at 0.1 m); "rms vs 5 m LI" is SGS against the
+5 m local-inertial run, which SGS approximates; "extrema" is the fraction of
+fully wet cells that are local water-level extrema (`FA.noise_metrics`; a
+checkerboard).
 
-| Mesh (√ mean area) | LI storage | LI rms (m) | LI CSI | SGS storage | SGS rms (m) | SGS CSI | SGS rms vs 5 m LI | SGS extrema (before 0.9.0) |
+| Mesh (√ mean area) | LI storage | LI rms (m) | LI CSI | SGS storage | SGS rms (m) | SGS CSI | SGS rms vs 5 m LI | SGS extrema |
 |---|---|---|---|---|---|---|---|---|
-| cart (22.2 m) | 0.935 | 0.274 | 0.849 | 0.740 | 0.482 | 0.883 | 0.127 | 0.007 (0.41) |
+| cart (22.2 m) | 0.935 | 0.274 | 0.849 | 0.740 | 0.482 | 0.883 | 0.127 | 0.007 |
 | cart (20.0 m, `carlisle_peak`) | 0.946 | 0.289 | 0.853 | – | – | – | – | – |
-| rotcart (22.2 m) | 0.953 | 0.291 | 0.845 | 0.748 | 0.519 | 0.819 | 0.238 | 0.016 (0.42) |
-| hex (22.2 m) | 0.920 | 0.265 | 0.841 | 0.786 | 0.461 | 0.875 | 0.116 | 0.005 (0.08) |
-| voronoi (22.2 m) | 0.929 | 0.275 | 0.840 | 0.752 | 0.536 | 0.843 | 0.200 | 0.005 (0.14) |
-| voronoi_jit (22.2 m) | 0.970 | 0.268 | 0.831 | 0.756 | 0.529 | 0.843 | 0.200 | 0.008 (0.008) |
-| a5 (22.2 m) | 0.943 | 0.254 | 0.848 | 0.735 | 0.515 | 0.813 | 0.155 | 0.005 (0.009) |
-| h3 (16.4 m) | 0.868 | 0.283 | 0.877 | 0.716 | 0.509 | 0.816 | 0.221 | 0.004 (0.18) |
-| igeo7 (22.9 m) | 0.943 | 0.269 | 0.832 | 0.718 | 0.561 | 0.800 | 0.269 | 0.005 (0.17) |
-| isea3h (23.2 m) | 0.915 | 0.277 | 0.833 | 0.703 | 0.545 | 0.799 | 0.230 | 0.006 (0.006) |
-| healpix (24.8 m) | 0.995 | 0.300 | 0.823 | 0.766 | 0.436 | 0.826 | 0.244 | 0.012 (0.23) |
-| rhealpix (17.3 m) | 0.939 | 0.261 | 0.874 | 0.763 | 0.500 | 0.851 | 0.182 | 0.004 (0.36) |
+| rotcart (22.2 m) | 0.953 | 0.291 | 0.845 | 0.748 | 0.519 | 0.819 | 0.238 | 0.016 |
+| hex (22.2 m) | 0.920 | 0.265 | 0.841 | 0.786 | 0.461 | 0.875 | 0.116 | 0.005 |
+| voronoi (22.2 m) | 0.929 | 0.275 | 0.840 | 0.752 | 0.536 | 0.843 | 0.200 | 0.005 |
+| voronoi_jit (22.2 m) | 0.970 | 0.268 | 0.831 | 0.756 | 0.529 | 0.843 | 0.200 | 0.008 |
+| a5 (22.2 m) | 0.943 | 0.254 | 0.848 | 0.735 | 0.515 | 0.813 | 0.155 | 0.005 |
+| h3 (16.4 m) | 0.868 | 0.283 | 0.877 | 0.716 | 0.509 | 0.816 | 0.221 | 0.004 |
+| igeo7 (22.9 m) | 0.943 | 0.269 | 0.832 | 0.718 | 0.561 | 0.800 | 0.269 | 0.005 |
+| isea3h (23.2 m) | 0.915 | 0.277 | 0.833 | 0.703 | 0.545 | 0.799 | 0.230 | 0.006 |
+| healpix (24.8 m) | 0.995 | 0.300 | 0.823 | 0.766 | 0.436 | 0.826 | 0.244 | 0.012 |
+| rhealpix (17.3 m) | 0.939 | 0.261 | 0.874 | 0.763 | 0.500 | 0.851 | 0.182 | 0.004 |
 
 Local-inertial: on a real event the mesh family matters little at matched
 cell size — storage 0.92–0.97 of the benchmark's, level rms 0.25–0.30 m, CSI
@@ -1287,17 +1097,17 @@ of them are smooth (extrema ≤ 0.008, storage rising throughout).
 SGS stores 0.70–0.79 of the benchmark's volume on every mesh, with levels
 0.44–0.56 m rms from it (§15.14: it is local-inertial on the 5 m geometry),
 and stays within 0.12–0.27 m rms of the 5 m local-inertial run, which it
-approximates. Until 0.9.0 SGS checkerboarded on most meshes, the Cartesian
-grid included (extrema in brackets; 36–42% of the wet cells on rHEALPix and
-the plain and rotated Cartesian grids, with the stored volume oscillating
-on the rising limb and maximum depths of 11 m): the sources were added
-before the face fluxes were computed, so the Eden's inflow cell, lifted
-≈ 2.4 m a step, and the adaptive Δt drove each other (HYDRAULICS §15.15).
-The noise had raised the levels on the Cartesian grids (storage 1.06 and
-0.96 then). With the sources added after the flux update (`--source-order
-post`, the SGS default) every mesh is smooth (extrema ≤ 0.016, storage
-rising throughout; the check is no longer an expected failure). Notebook 06
-§8 maps it per mesh and is the re-check after SGS changes (`RERUN_SGS = true`).
+approximates. It is smooth on every mesh (extrema ≤ 0.016, storage rising
+throughout) since 0.9.0, when the sources moved after the flux update
+(`--source-order post`, the SGS default; HYDRAULICS §15.15). Before that it
+checkerboarded on most meshes, the Cartesian grid included: LEGACY.md §T8.1.
+Notebook 06 §8 maps it per mesh and is the re-check after SGS changes
+(`RERUN_SGS = true`).
+
+Checks: mass; volume added = the hydrographs' integral (< 2·10⁻⁵); every
+family compared with the 5 m runs at the three times; local-inertial and SGS
+smooth on every mesh (storage never falls on the rising limb, 40–55.5 h, and
+< 5% of the wet cells are local level extrema at 55.5 h).
 
 ---
 
@@ -1318,7 +1128,9 @@ Add a case to the registry: a file `cases/registry/<name>.jl` that calls
    `analysis/` as pure functions, not to the case file.
 4. **Checks**: the behaviour the case exists to show, as physical checks
    with stated reasons; mass conservation (`mass_balance_rel`, from the
-   run's summary).
+   run's summary). A check of correct behaviour that the model is known to
+   fail is marked `xfail = "reason"`; never use it to hide an unexplained
+   failure.
 5. **Expected values**: `cases/run.jl baseline <name>` once the checks pass
    on runs you trust; commit the TOML.
 6. **Documentation**: a section here (purpose, domain, what to expect,
@@ -1327,4 +1139,3 @@ Add a case to the registry: a file `cases/registry/<name>.jl` that calls
 Helpers in a registry file share one module: prefix them with the case's
 abbreviation. A `smoke` case runs in CI (`test/test_cases.jl`), so it must
 take seconds and need no Python.
-

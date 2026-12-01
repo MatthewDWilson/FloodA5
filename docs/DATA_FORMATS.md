@@ -1,21 +1,36 @@
 # FloodA5 — Data Formats
 
-This document specifies all file formats used by FloodA5: GeoParquet mesh schema,
-HDF5 simulation output, hydrograph input formats, and the CesiumJS binary wire
-protocol.
+The files FloodA5 reads and writes, as of version 0.9.6: the GeoParquet mesh
+file (§1), the HDF5 simulation output (§2), the hydrograph and boundary
+inputs (§3–§5), and the protocol and configuration of the web globe viewers
+(§6–§7). Earlier layouts are listed at the end of each section, with the
+full detail in `LEGACY.md` §D.
 
 ---
 
 ## 1. GeoParquet Mesh File
 
-Produced by `--meshout` — via `mesh/a5_bridge.py` for A5 meshes (`--meshgen`),
-or via the pure-Julia generator `mesh/CartesianGrid.jl` for Cartesian meshes
-(`--meshgen-cartesian`, `cartesian-formulation` branch; the final GeoParquet
-*write* still goes through the same existing Python-side serialiser in both
-cases — "no Python bridge" for the Cartesian backend means no Python is needed
-to *generate* the geometry, not that file I/O avoids Python). Loaded by
-`--meshload`, which doesn't distinguish between backends — everything
-downstream of load is identical. Extension: `.parquet`.
+One file format for every mesh family — A5, the other discrete global grids
+(H3, IGEO7, ISEA3H, HEALPix, rHEALPix), Cartesian grids (including grids
+aligned cell for cell with a DEM raster) and the planar families (hexagons,
+rotated Cartesian, Voronoi, imported polygons). The rules a mesh must follow
+— shared vertices, one side per face, the `neighbours` column — are the
+mesh contract, `MESHES.md` §1; this section lists the columns. Extension
+`.parquet`, one row per cell.
+
+| Written by | Family |
+|---|---|
+| `--meshgen AOI --meshres N` (pya5 through `mesh/a5_bridge.py`) | A5 |
+| `--meshgen-dggs AOI --dggs FAMILY (--meshres N \| --dx M)` (`mesh/dggs_families.py`; `a5` goes to the A5 generator) | H3, IGEO7, ISEA3H, HEALPix, rHEALPix, A5 |
+| `--meshgen-cartesian AOI --dx M`, `--meshgen-cartesian raster.tif` (`mesh/CartesianGrid.jl`, pure Julia geometry) | Cartesian; raster-aligned Cartesian |
+| `python mesh/mesh_families.py hex\|rotcart\|voronoi\|import …` | planar families |
+
+The model saves a mesh with `--meshout FILE.parquet`, and re-saves that file
+after DEM sampling (`--dem`) and after building SGS tables; every save goes
+through the same Python serialiser (`mesh_to_geoparquet` in
+`mesh/a5_bridge.py`, geopandas) and writes a WGS 84 `.prj` file beside the
+`.parquet`. `--meshload FILE.parquet` reads any family; everything after
+loading is the same for all of them.
 
 ### Geometry column
 
@@ -23,46 +38,59 @@ downstream of load is identical. Extension: `.parquet`.
 |---|---|
 | Column name | `geometry` |
 | Encoding | WKB via geopandas |
-| CRS | EPSG:4326 (WGS 84, longitude/latitude) |
-| Shape | A5: pentagon polygon — 5 vertices + closing repeat (6 coordinate pairs). Cartesian: square polygon — 4 vertices + closing repeat (5 coordinate pairs), counter-clockwise. |
+| CRS | EPSG:4326 (WGS 84, longitude/latitude) — for every family, including raster-aligned Cartesian meshes (their corners are transformed from the raster's CRS) |
+| Shape | Exterior ring of the cell's corner vertices, closed (first vertex repeated). A5: pentagons (5 + 1 coordinate pairs); Cartesian: squares (4 + 1, counter-clockwise); hexagons, Voronoi cells and DGGS cells: as many corners as the cell has. Orientation is free (`MESHES.md` §1). |
 
 ### Required scalar columns
 
 | Column | dtype | Description |
 |---|---|---|
-| `cell_id` | string | 16-character zero-padded hex ID. A5: the real A5 cell ID, e.g. `08a2a1072b59ffff`. Cartesian: same *shape* but a different meaning — `(row << 32) \| col`, hex-encoded, so e.g. row 40 col 6 is `0000002800000006`; trivially invertible, not a real A5 cell. The loader normalises both identically (see `A5_QUIRKS.md` §2); a non-hex ID from some future backend would also pass through unmodified rather than failing, since the normalisation falls back to the raw string. |
-| `center_lon` | float64 | Cell centre longitude (degrees) |
+| `cell_id` | string | 16-character zero-padded hex ID. A5: the A5 cell ID, e.g. `08a2a1072b59ffff`. Other DGGS: the family's 64-bit cell index. Cartesian: `(row << 32) \| col`, so row 40 col 6 is `0000002800000006`. Planar families: the row index. The loader normalises hex IDs to 16 digits (`A5_QUIRKS.md` §2); a non-hex ID passes through unchanged. |
+| `center_lon` | float64 | Cell centre longitude (degrees): the centre the solver uses |
 | `center_lat` | float64 | Cell centre latitude (degrees) |
-| `resolution` | int32 | A5 resolution level. `0` for Cartesian meshes (the concept doesn't apply — see the `cell_size_m` static column below for the actual cell size; `.resolution` is only ever read for display/logging, never branched on) |
+| `resolution` | int32 | A5 resolution or DGGS level; `0` for Cartesian and planar meshes. Only displayed and logged, never branched on. |
 
-### Static variable columns (added by FloodA5)
+### Adjacency column
 
-| Column | dtype | Added by | Description |
-|---|---|---|---|
-| `elevation` | float64 | `--dem` | Mean cell bed elevation (m). `NaN` if outside DEM extent. |
-| `dem_registration` | float64 | `--dem` (0.8.0) | 1: the elevations were sampled at the DEM's pixel centres (GDAL pixel-is-area), or are the raster's own pixels (raster-aligned Cartesian meshes). Absent: sampled before 0.8.0 — half a pixel east and south of their positions (`mesh/A5Grid.jl` `_bilinear`); a warning is printed on `--meshload` |
-| `sgs_cell_area` | float64 | SGS build | Geodetic plan area of cell polygon (m²) |
-| `sgs_z_min` | float64 | SGS build | Lowest ground of the cell: over its working grid and the profiles of its sides (m) |
-| `sgs_z_max` | float64 | SGS build | Highest ground of the cell, likewise (m) |
-| `sgs_n_bins` | float64 | SGS build | Number of hypsometric levels (same for all cells) |
-| `sgs_layout` | float64 | SGS build | Table layout: **4** since 0.8.0 (DEM sampled at pixel centres; `sgs_face_C`). Layouts 1–3 (≤ 0.7.1) are refused: rebuild the tables |
-| `sgs_connectivity` | float64 | SGS build | 1: face activation levels from connectivity (`--sgs-connectivity on`, the default); 0: off |
-| `sgs_n_grid` | float64 | SGS build | Working-grid points used for the cell |
-| `cell_size_m` | float64 | Cartesian generator | Nominal cell edge length (m) used to generate the mesh — present only on Cartesian meshes. Constant across all cells in a given mesh, stored per-cell for consistency with how every other per-cell scalar is stored. |
+| Column | dtype | Description |
+|---|---|---|
+| `neighbours` | list of string | IDs of the cells that share a side with this one. Variable length: a boundary cell has a shorter list (no empty placeholders). Written by every generator and required for every non-A5 mesh (`MESHES.md` §1). Without it the model finds faces by matching polygon vertices, and an SGS build falls back to pya5's `grid_disk` (A5 only). IDs are normalised as `cell_id`. |
 
-### SGS array columns (layout 4, since 0.8.0; 3 in 0.7.x without `sgs_face_C`)
+### Static variable columns
 
-Stored as Apache Arrow list columns, one 1-D array per row (cell). `n_bins`:
-hypsometric levels (default 100). `n_slots`: the longest neighbour list of
-the mesh (5 on A5, 4 on Cartesian, 6 on hex…); slot k of a cell is the k-th
-entry of its neighbour list, and its boundary sides take the slots without a
-mesh neighbour, in polygon-side order. `NF` = 64 levels per face table.
-Built by `build_sgs_tables!` (`mesh/A5Grid.jl`); formulation in
-`HYDRAULICS.md` §9.
+One float64 value per cell; `NaN` where not defined.
+
+| Column | Added by | Description |
+|---|---|---|
+| `cell_area` | DGGS and planar generators | Plan area (m²). Informational: the model computes areas from the polygons (or takes `sgs_cell_area`). |
+| `cell_size_m` | Cartesian generator | Cell edge length used to generate the mesh (m); for a raster-aligned mesh, the pixel size in the raster's CRS units. |
+| `elevation` | `--dem` (or the raster, raster-aligned meshes) | Cell bed elevation (m); `NaN` outside the DEM. |
+| `dem_registration` | `--dem` (0.8.0) | 1: the elevations were sampled at the DEM's pixel centres, or are the raster's own pixels. A mesh with elevations but no such column was sampled half a pixel off (before 0.8.0): a warning is printed on `--meshload` — `LEGACY.md` §D2. |
+| `friction` | a mesh supplied with it, or `--friction RASTER` (sampled when the flow model is set up) | Manning's n per cell; used where finite and positive, else `--manning-n`. |
+| `sgs_cell_area` | SGS build | Geodetic plan area of the cell polygon (m²) |
+| `sgs_z_min` | SGS build | Lowest ground of the cell, over its working grid and the profiles of its sides (m); the depth datum of SGS runs |
+| `sgs_z_max` | SGS build | Highest ground of the cell, likewise (m) |
+| `sgs_n_bins` | SGS build | Number of hypsometric levels (same for all cells) |
+| `sgs_layout` | SGS build | Table layout: **4** (since 0.8.0). Older layouts are refused: rebuild the tables (`LEGACY.md` §D1) |
+| `sgs_connectivity` | SGS build | 1: face activation levels from connectivity (`--sgs-connectivity on`, the default); 0: off |
+| `sgs_n_grid` | SGS build | Working-grid points used for the cell |
+| `sgs_sampling` | SGS build (0.9.2) | 0: tables sampled from a bilinear surface through the DEM's pixel centres (`--sgs-sampling bilinear`, the default); 1: from the DEM's pixels themselves (`--sgs-sampling pixels`, Cartesian meshes of whole pixel blocks only). Absent in tables built before 0.9.2 (bilinear). |
+
+### SGS array columns (layout 4)
+
+Stored as Apache Arrow list columns, one 1-D array per row (cell). Built by
+`build_sgs_tables!` (`mesh/A5Grid.jl`); the formulation is in
+`HYDRAULICS.md` §9. `n_bins`: hypsometric levels (`--sgs-bins`, default
+100; with pixel sampling raised to the pixels per block + 2 if smaller).
+`n_slots`: the longest neighbour list of the mesh (5 on A5, 4 on Cartesian,
+6 on hexagons…); slot k of a cell is the k-th entry of its neighbour list,
+and its boundary sides take the slots without a mesh neighbour, in
+polygon-side order. `NF` = 64 levels per face table
+(`A5Grid.SGS_FACE_LEVELS`).
 
 | Column | Length | Description |
 |---|---|---|
-| `sgs_elev_bins` | n_bins | Levels of the cell's curves (m), uniform from `sgs_z_min` to `sgs_z_max` |
+| `sgs_elev_bins` | n_bins | Levels of the cell's curves (m). Bilinear sampling: uniform from `sgs_z_min` to `sgs_z_max`. Pixel sampling: every pixel elevation of the block (the volume is linear between them), filled out to `n_bins` |
 | `sgs_vol_curve` | n_bins | Stored volume at each level (m³), level pool over the whole cell |
 | `sgs_area_curve` | n_bins | Wetted plan area at each level (m²) |
 | `sgs_wet_cx`, `sgs_wet_cy` | n_bins | Centroid of the wetted area at each level, m east / north of the cell centre (of the ground connected to the cell's main basin) |
@@ -71,7 +99,7 @@ Built by `build_sgs_tables!` (`mesh/A5Grid.jl`); formulation in
 | `sgs_face_A` | NF × n_slots | Flow area of the face (m²) at level `sill + zr·((k−1)/(NF−1))²`, k = 1…NF; flat, level fastest |
 | `sgs_face_P` | NF × n_slots | Wetted width of the face (m), same layout |
 | `sgs_face_K` | NF × n_slots | Conveyance integral Σ dx·h^(5/3) of the face (m^(8/3)), same layout |
-| `sgs_face_C` | NF × n_slots | Critical integral Σ dx·h^(3/2) of the face (m^(5/2)), same layout (0.8.0; `--sgs-critical`, HYDRAULICS §9.2) |
+| `sgs_face_C` | NF × n_slots | Critical integral Σ dx·h^(3/2) of the face (m^(5/2)), same layout (`--sgs-critical`, `HYDRAULICS.md` §9.2) |
 | `sgs_face_raise` | n_slots | Sill minus the lowest point of the face's profile (m): what connectivity added (0 with `--sgs-connectivity off`) |
 
 The two cells of a face hold the same table. Above the top level the lookup
@@ -79,33 +107,24 @@ The two cells of a face hold the same table. Above the top level the lookup
 `P·(d + c)^(5/3)` with `c = (K[NF]/P[NF])^(3/5)`; C likewise as
 `P·(d + c)^(3/2)` with `c = (C[NF]/P[NF])^(2/3)` (`A5Grid.face_crit`).
 
-Until 0.6.0 (layout 2) the face geometry was two per-cell columns,
-`sgs_edge_area_curve` and `sgs_edge_perim_curve`, on the cell's own levels;
-they are no longer written or read.
+### Mesh metadata
 
-### Cell-ID scheme metadata (WP-M1)
+The Parquet schema metadata carries a `flooda5` key with a JSON object:
 
-The Parquet schema metadata carries a `flooda5` key with a JSON object, e.g.
-`{"a5_id_scheme": "a5-v1", "pya5_version": "1.0.0"}` (plus `migrated_from` /
-`migrated_by` after `mesh/migrate_mesh_ids.py`). `a5_id_scheme` is `a5-v0`
-(pya5 0.x cell IDs), `a5-v1` (pya5 1.x), `cartesian`, `polygon` (the planar
-families of `mesh/mesh_families.py`) or a DGGS family (`h3`, `igeo7`, `isea3h`,
-`healpix`, `rhealpix`). Generated meshes add `mesh_family` and family keys —
-for DGGS meshes `dggs_library`, `dggs_level`, `dggs_refinement_ratio`,
-`dggs_equal_area`, `dggs_system`, `dggs_interior_valence` and, with a target
-size, `target_dx_m` (`docs/MESHES.md` §1). Since 0.8.1 FloodA5 keeps these keys
-when it re-saves a mesh (after DEM sampling, SGS tables) and writes them to
-the output's `/mesh` attributes. Files without the key were written before
-WP-M1 by pya5 0.7.x (or by other software): they are taken as `cartesian` if
-every cell has resolution 0, else `a5-v0`, with a warning. The same cell has
-different IDs in the two A5 schemes, so FloodA5 refuses to load a mesh of the
-other scheme — see `A5_QUIRKS.md` §11.
-
-### Adjacency column
-
-| Column | dtype | Description |
+| Key | Present | Meaning |
 |---|---|---|
-| `neighbours` | list of string | Neighbour cell IDs (edge-sharing adjacency, up to 5 on A5 or 4 on Cartesian — i.e. up to the mesh's own `max_neighbours`). Variable-length — boundary cells with fewer neighbours than the mesh's maximum simply have a shorter list, rather than a fixed 5-slot layout with empty placeholders. Cell ID normalisation (16-char zero-padded hex) is applied on load; see `A5_QUIRKS.md` §2. |
+| `a5_id_scheme` | always | The cell-ID scheme (despite the name, for every family): `a5-v1` (A5, pya5 1.x), `cartesian`, `polygon` (planar families), or the DGGS family (`h3`, `igeo7`, `isea3h`, `healpix`, `rhealpix`). `a5-v0` marks A5 meshes of pya5 0.x, which FloodA5 refuses with pya5 1.x — `LEGACY.md` §D3 |
+| `pya5_version` | always | The pya5 installed when the file was written (rewritten on every save) |
+| `mesh_family` | meshes of `mesh/dggs_families.py` and `mesh/mesh_families.py` | `h3`, `igeo7`, `isea3h`, `healpix`, `rhealpix`; `hex`, `rotcart`, `voronoi`, `import` |
+| `dggs_library`, `dggs_level`, `dggs_refinement_ratio`, `dggs_equal_area`, `dggs_system`, `dggs_interior_valence` | DGGS meshes other than A5 | The generating library, level, refinement ratio, equal-area flag, grid system and interior valence (`MESHES.md` §2) |
+| `target_dx_m` | the same, generated with `--dx` | The requested cell size (m) |
+| `dx_m`, `angle_deg`, `jitter`, `lloyd`, `seed`, `centre`, `clip`; `source` | planar families (as generated); `import` | The generator's parameters; the imported file's name |
+
+Since 0.8.1 FloodA5 keeps these keys when it re-saves a mesh (after DEM
+sampling, SGS tables) and writes them to the output's `/mesh` attributes
+(§2). A file without the `flooda5` key is taken as `cartesian` if every cell
+has resolution 0, else as `a5-v0`, with a warning — a DGGS mesh stripped of
+its metadata would be misread.
 
 ### Reading in Python
 
@@ -114,7 +133,7 @@ import geopandas as gpd
 import pyarrow.parquet as pq
 
 # Geometry and scalar columns
-gdf = gpd.read_file("mesh.parquet")
+gdf = gpd.read_parquet("mesh.parquet")
 
 # All columns including array columns
 tbl = pq.read_table("mesh.parquet")
@@ -124,23 +143,37 @@ sgs_vol = tbl["sgs_vol_curve"].to_pylist()   # list of lists (one per cell)
 ### Reading in Julia
 
 ```julia
-mesh = A5Grid.load_mesh_geoparquet("mesh.parquet")
+mesh = A5Grid.load_mesh_geoparquet("mesh.parquet")   # the model's loader (uses FloodA5's Python)
 # mesh.static_vars["elevation"]          → Vector{Float64}
 # mesh.array_vars["sgs_vol_curve"]       → Matrix{Float64} (n_bins × n_cells)
+
+g = FA.load_mesh_parquet("mesh.parquet")     # analysis module: pure Julia (GDAL), no list columns
+t = FA.load_sgs_tables("mesh.parquet")       # the SGS volume/area tables
 ```
+
+### History
+
+| Version | Change | LEGACY.md |
+|---|---|---|
+| ≤ 0.7.1 | SGS table layouts 1–3 (per-cell edge curves; face tables without `sgs_face_C`); refused since 0.8.0 | §D1 |
+| ≤ 0.7.1 | Elevations sampled half a pixel off; no `dem_registration` column | §D2 |
+| 0.2.0 | Cell-ID scheme recorded in the metadata (`a5-v0` → `a5-v1` with pya5 1.x; migration) | §D3 |
+| 0.8.1 | Mesh metadata kept through re-saves and written to the output | — |
+| 0.9.2 | `sgs_sampling` (pixel tables) | — |
 
 ---
 
 ## 2. HDF5 Simulation Output
 
-Written by `--output`. Extension: `.h5` or `.hdf5`. Since 0.4.0 the file is
-**format 2**: it records everything needed to reproduce the run
+Written by `--output`. Extension: `.h5` or `.hdf5`. The file is **format 2**
+(since 0.4.0): it records everything needed to reproduce the run
 (`--rerun FILE.h5`) and to replay or analyse it without the original mesh
-file. The writer and the reader live in one module, `io/FloodA5Output.jl`;
-read files through it (`FO.read_frame`, `FO.read_var`, …, below) rather than
-by dataset path, so scripts keep working across format versions. Files from
-FloodA5 ≤ 0.3.x (format 1, `/frames/NNNNNN` groups, no run record or
-geometry) are still readable through the same functions.
+file. The writer and the reader live in one module, `io/FloodA5Output.jl`
+(`FO` in `FloodModel.jl`); read files through it (`FO.read_frame`,
+`FO.read_var`, `FO.read_series`, `FO.frame_times`, `FO.run_info`, …, below)
+rather than by dataset path, so scripts keep working across format versions.
+Files of FloodA5 ≤ 0.3.x (format 1) are read by the same functions
+(`LEGACY.md` §D4).
 
 ```
 /                 attrs: format = "FloodA5 output", format_version = 2,
@@ -148,6 +181,7 @@ geometry) are still readable through the same functions.
 /run              the run record
 /mesh             static mesh data, including the mesh file itself
 /results          the time series: one dataset per variable
+/statistics       statistics over the run (since 0.8.13)
 /summary          attrs written when the run ends (absent if it did not finish)
 ```
 
@@ -156,7 +190,7 @@ geometry) are still readable through the same functions.
 | Item | Kind | Description |
 |---|---|---|
 | `argv` | dataset, JSON array | The command line, as given (empty for runs not started from the CLI) |
-| `options` | dataset, JSON object | Every option after the `--scheme` defaults are applied (flow model, scheme, limiter, Courant number, η filter, open boundary, sources, …) |
+| `options` | dataset, JSON object | Every option after the `--scheme` defaults are applied (flow model, scheme, limiter, Courant number, η filter, open boundary, source order, …) |
 | `git_commit`, `git_dirty` | attrs | Code version; `git_dirty` = uncommitted changes to tracked files |
 | `git_diff` | dataset, text | The uncommitted patch (only when `git_dirty`) |
 | `project`, `manifest` | datasets, text | `Project.toml` and `Manifest.toml` of the active environment (exact package versions) |
@@ -170,7 +204,7 @@ used from it (cell elevations, SGS tables).
 
 | Dataset | Shape (C order) | dtype | Description |
 |---|---|---|---|
-| `cell_ids` | (n_cells,) | string | Cell IDs. Group attr `id_scheme` (`a5-v0`, `a5-v1`, `cartesian`, `polygon` or a DGGS family); since 0.8.1 also the mesh file's other metadata as group attributes (`mesh_family`, `dggs_level`, …; booleans as 0/1) — `FO.mesh_info` |
+| `cell_ids` | (n_cells,) | string | Cell IDs. Group attr `id_scheme` (§1); since 0.8.1 also the mesh file's other metadata as group attributes (`mesh_family`, `dggs_level`, …; booleans as 0/1) — `FO.mesh_info` |
 | `center_lons`, `center_lats` | (n_cells,) | float64 | Cell centre (degrees) |
 | `elevations` | (n_cells,) | float64 | Bed elevation (m); `NaN` if not sampled |
 | _static variables_ | (n_cells,) | float64 | The mesh's other per-cell scalars, e.g. `friction`, `sgs_z_min` |
@@ -183,29 +217,29 @@ used from it (cell elevations, SGS tables).
 
 All cell arrays are in the **mesh file's cell order** (the simulation may
 reorder cells internally, `--cell-order spatial`; output is written back in
-file order). `--embed-mesh geometry` leaves out `source/parquet` — for
-sweeps on one large SGS mesh, where the copy would dominate the file — and
-`--rerun` then uses the original mesh file after checking its checksum.
+file order). Datasets with indices carry an attribute `start_index` = 0.
+`--embed-mesh geometry` leaves out `source/parquet` — for sweeps on one
+large SGS mesh, where the copy would dominate the file — and `--rerun` then
+uses the original mesh file after checking its checksum.
 
 ### `/results` — time series
 
 | Dataset | Shape (C order) | dtype | Description |
 |---|---|---|---|
 | `t` | (n_frames,) | float64 | Simulation time (s) |
-| `water_depth` | (n_frames, n_cells) | float64 | Depth above local bed (m) |
-| `volume` | (n_frames, n_cells) | float64 | Stored water volume (m³) — primary state variable |
-| `saturation` | (n_frames, n_cells) | float64 | Wetted fraction 0–1 (SGS: meaningful; standard: binary) |
-| `velocity` | (n_frames, n_cells) | float64 | Velocity magnitude (m/s): WLSQ cell-vector reconstruction of face discharges divided by depth (since WP0, 2026-10; earlier files were not in m/s) |
+| `water_depth` | (n_frames, n_cells) | float64 | Depth above the cell's depth datum (m): the cell elevation, or `sgs_z_min` for SGS runs |
+| `volume` | (n_frames, n_cells) | float64 | Stored water volume (m³) — the primary state variable |
+| `saturation` | (n_frames, n_cells) | float64 | Wetted fraction 0–1 (SGS: wetted area over cell area, from the hypsometric curve; other flow models: 1 where the depth exceeds 0.1 mm, else 0) |
+| `velocity` | (n_frames, n_cells) | float64 | Speed (m/s): the WLSQ cell-vector reconstruction of the face discharges divided by the depth |
 | `vel_u`, `vel_v` | (n_frames, n_cells) | float64 | Eastward / northward velocity (m/s) |
-| `flux_Q` | (n_frames, n_edges) | float64 | Flux per edge (m³/s), SGS runs with the R-A kernel only (`HYDRAULICS.md` §9.3); frames before its first non-zero value read as 0 |
+| `flux_Q` | (n_frames, n_edges) | float64 | Discharge per edge (m³/s), SGS runs only (the SGS solver's face discharges, `HYDRAULICS.md` §9); frames before its first non-zero value read as 0 |
 
-In Julia the shapes read transposed: `(n_cells, n_frames)`. Datasets grow
-by one frame per output time; chunks are one frame × up to 4096 cells,
-deflate level 4. A whole frame is one contiguous read, and a cell's time
-series one small read per frame. Against format 1 on existing runs
-(`test/bench_output_format.jl`): time series 2–30× and whole-variable reads
-3–6× faster; files within 3% of the size, or several times smaller with many
-frames; writing 4–11% slower (tens of ms per frame).
+The variables are described for display in `io/variables.toml`
+(`FO.variable_docs()`; the viewers' *About* tab). In Julia the shapes read
+transposed: `(n_cells, n_frames)`. Datasets grow by one frame per output
+time (`--output-interval`, default 60 s); chunks are one frame × up to 4096
+cells, deflate level 4. A whole frame is one contiguous read, and a cell's
+time series one small read per frame.
 
 ### `/statistics` (since 0.8.13)
 
@@ -222,18 +256,18 @@ definitions are `analysis/hazard.jl`'s (`run_statistics`,
 cadence the values equal those derived from the frames bit for bit. Attrs:
 `cadence` (`output`: at the output frames, the default; `step`; `interval`),
 `interval_s`, `flood_depth` (m), `n_states` (states added), `t_last` (s),
-`flooda5_version` (`FA.write_run_statistics!`, which adds them to an
-earlier file from its frames, writes `added_by` instead). Read with
-`FO.read_statistics(f)` → `(stats, attrs)` or `nothing`; `run_info`
-includes the attrs as `statistics`.
+`flooda5_version`. `FA.write_run_statistics!(path)` adds them to a file
+written before 0.8.13, from its frames (attr `added_by` instead of
+`flooda5_version`). Read with `FO.read_statistics(f)` → `(stats, attrs)` or
+`nothing`; `run_info` includes the attrs as `statistics`.
 
 ### `/summary`
 
 Attrs `completed`, `n_frames`, `n_steps`, `wall_simulation_s`,
 `wall_first5_steps_s` (since 0.6.0: device set-up and the first five steps —
-on a GPU mostly kernel compilation), `wall_since_start_s`, `vol_added_m3`, `vol_removed_m3`, `vol_domain_m3`,
-`mass_balance_error_m3`, `vol_applied_m3`, `conservation_error_m3`,
-`finished_utc`.
+on a GPU mostly kernel compilation), `wall_since_start_s`, `vol_added_m3`,
+`vol_removed_m3`, `vol_domain_m3`, `mass_balance_error_m3`,
+`vol_applied_m3`, `conservation_error_m3`, `finished_utc`.
 
 - `vol_added_m3`: the exact time integral of the inputs (rainfall,
   hydrographs, point sources); `vol_applied_m3`: what the time stepping
@@ -243,7 +277,6 @@ on a GPU mostly kernel compilation), `wall_since_start_s`, `vol_added_m3`, `vol_
 - `conservation_error_m3` = applied − in domain − removed: conservation
   alone (round-off). `mass_balance_error_m3` = added − in domain − removed,
   as in the run log, includes the time-integration difference.
-- Before 0.4.2 the volume attrs and the mass-balance error were written as 0.
 
 ### Reading in Julia
 
@@ -258,9 +291,12 @@ k     = FO.frame_at("sim.h5", 3600.0)                      # frame nearest t = 1
 cells = FO.cell_table("sim.h5")                            # ids, lon, lat, elevation
 polys = FO.cell_polygons("sim.h5")                         # 2 × n_vertices per cell
 info  = FO.run_info("sim.h5")                              # argv, options, git, inputs, summary
+st    = FO.read_statistics("sim.h5")                       # (stats, attrs) or nothing
 ```
 
-Every function also takes an open `HDF5.File`. Indices are 1-based.
+Every function also takes an open `HDF5.File`. Indices are 1-based. For
+analysis (metrics, comparisons, hazard), load a run with `FA.load_run`
+(`analysis/`).
 
 ### Reproducing a run
 
@@ -270,11 +306,13 @@ julia --project=. FloodModel.jl --rerun sim.h5 --output b.h5 --backend gpu
 ```
 
 The recorded command line is run again with the embedded mesh
-(`--meshload`) and the embedded input files; mesh-generation flags are
-dropped, and any flag given with `--rerun` replaces the recorded one. With
-the same code (commit) and backend the frames are bit-identical
-(`test/test_output_format.jl` O2–O4); a warning is printed when the code
-differs from the recorded commit.
+(`--meshload`) and the embedded input files; mesh-generation flags and the
+viewer are dropped, and the recorded flow model and scheme are given
+explicitly when the command line had left them to the defaults (so a
+changed default does not change the rerun). Any flag given with `--rerun`
+replaces the recorded one. With the same code (commit) and backend the
+frames are bit-identical (`test/test_output_format.jl` O2–O4); a warning is
+printed when the code differs from the recorded commit.
 
 ### Reading in Python
 
@@ -294,6 +332,7 @@ with h5py.File("sim.h5") as f:
     poly0  = np.column_stack([plon[offs[0]:offs[1]], plat[offs[0]:offs[1]]])
     argv   = json.loads(f["run/argv"][()])
     opts   = json.loads(f["run/options"][()])
+    hmax   = f["statistics/max_water_depth"][:] if "statistics" in f else None
 ```
 
 With xarray:
@@ -308,24 +347,32 @@ with h5py.File("sim.h5") as f:
                 "lat": ("cell", f["mesh/center_lats"][:])})
 ```
 
-### Format 1 (FloodA5 ≤ 0.3.x)
+### History
 
-`/mesh` with `cell_ids`, `elevations`, `center_lons`, `center_lats` (and
-static variables); one group per output time, `/frames/000001/`, …, each
-holding `t` and the per-cell variables above as `(n_cells,)` datasets
-(`flux_Q` only in frames where it was non-zero). No run record, geometry or
-summary. `io/FloodA5Output.jl` reads it; re-run such runs with 0.4.0 to get
-a format-2 file.
+| Version | Change | LEGACY.md |
+|---|---|---|
+| ≤ 0.3.x | Format 1: one `/frames/NNNNNN` group per output time; no run record, geometry or summary. Still readable through `FO` | §D4 |
+| 0.2.0 | `velocity`, `vel_u`, `vel_v` in m/s (before: s⁻¹) | §D5 |
+| 0.4.0 | Format 2, `--rerun` | §D4 |
+| 0.4.2 | `/summary` volume attributes filled in (before: 0) | §D5 |
+| 0.6.0 | `/run` attr `precision`; `/summary` attr `wall_first5_steps_s` | — |
+| 0.8.1 | Mesh metadata as `/mesh` attributes | — |
+| 0.8.13 | `/statistics` | — |
+| 0.9.0 | `options` include `source_order` | — |
 
 ---
 
 ## 3. Hydrograph Input Formats
 
+A hydrograph is interpolated linearly between its knots and held at its
+first and last values outside them (`boundaryinputs/sources.jl`).
+
 ### 3.1 Two-column CSV
 
-The simplest format for `--inflow-point`. Two columns: simulation time in seconds
-and discharge in m³/s. An optional header row is auto-detected (if the first row
-is non-numeric, it is skipped).
+The simplest format for `--inflow-point LAT,LON,FILE[,LABEL]`. Two columns:
+simulation time in seconds and discharge in m³/s. Delimiter: commas and/or
+whitespace. A first row that is not numeric is taken as a header and
+skipped; lines starting with `#` or `!` and blank lines are ignored.
 
 ```
 t_s,Q_m3s
@@ -342,56 +389,58 @@ Plain (no header):
 3600 5.2
 ```
 
-Delimiter: comma or whitespace, auto-detected.
-
 ### 3.2 LISFLOOD-FP `.bdy` file
 
-One or more named time series in a single file. Each series begins with a name line,
-followed by a count, a time unit, and then paired rows of time and discharge. Time
-units are `seconds`, `hours`, or `days`; FloodA5 converts all to seconds on read.
-Comments (lines beginning `#` or `!`) and blank lines are ignored.
+One or more named time series in one file, as in the LISFLOOD-FP manual
+(§3.2.5; `boundaryinputs/timeseries_io.jl`, `LisfloodBDYReader`):
+
+- Line 1 is a free-text header (comment) and is skipped.
+- Each series: a line with its name; a line with the number of rows and
+  the time unit (`seconds`, `minutes`, `hours` or `days`; singular forms
+  and `mins` too); then one row per time step, **value first, then time**
+  (discharge in m³/s, time in the declared unit). FloodA5 converts times
+  to seconds.
+- Lines starting with `#` or `!` and blank lines are ignored.
 
 ```
-UPSTREAM_GAUGE
-241
-hours
-0.0    0.0
-1.0    5.2
-2.0    18.1
+Carlisle test case: 2005 flood event
+main
+241    hours
+100.843    0
+113.665    0.5
+125.169    1
 ...
-
-TRIBUTARY
-48
-hours
-0.0    0.0
-1.0    0.8
+cummersdale
+241    hours
 ...
 ```
 
-When multiple series are present in a `.bdy` file, use the LABEL argument to
-`--inflow-point` to select the desired series by name. `--inflow-bci` with `QVAR`
-entries references series by name automatically.
+(`test/carlisle/carlisle.bdy`.) With `--inflow-point`, LABEL selects a
+series by name (default: the file name's stem; if no series has that name,
+the first series is used, with a warning). `--inflow-bci` `QVAR` entries
+name their series.
 
 ### 3.3 LISFLOOD-FP `.bci` file
 
-Specifies boundary condition entries for the domain. FloodA5 supports `P`-type
-(point source) entries and `FREE` entries. Column layout:
+Boundary condition entries for `--inflow-bci FILE`, one per line,
+whitespace-separated (`parse_bci_file`); lines starting with `#`, `!` or
+`//` are comments.
 
 | Col | Description |
 |---|---|
-| 1 | Entry type: `P` (point source), `N/E/S/W` (unsupported — see below), `F` (unsupported) |
-| 2 | Longitude (or easting if `--bc-epsg` is set) |
+| 1 | Entry type: `P` (point), or `N`/`E`/`S`/`W`/`F` (recognised, not supported — below) |
+| 2 | Longitude (or easting with `--bc-epsg CODE`) |
 | 3 | Latitude (or northing) |
-| 4 | BC code: `QVAR`, `QFIX`, `FREE`, or `HFIX`/`HVAR` (see below) |
-| 5 | For `QVAR`: series name in the companion `.bdy` file. For `QFIX`: discharge in m³/s. |
+| 4 | BC code: `QVAR`, `QFIX`, `FREE`; `HFIX`/`HVAR` recognised, not implemented |
+| 5 | `QVAR`: series name in the companion `.bdy` file. `QFIX`: discharge in m³/s. |
 
-**`HFIX`/`HVAR` (fixed/time-varying water surface elevation — tide-style
-boundary) entries are recognised by the parser but not yet implemented.**
-They are logged with a warning and skipped rather than silently ignored or
-misapplied. This is planned future work (see the roadmap in the top-level
-`README.md`).
+What each `P` entry does, at the cell nearest to its point:
 
-Example:
+- `QVAR`: an inflow hydrograph from the named `.bdy` series.
+- `QFIX`: a constant inflow (m³/s).
+- `FREE`: the nearest boundary side becomes open (`ZeroGradient`, §4).
+- `HFIX`/`HVAR` (fixed / time-varying water level — tide-style
+  boundaries): logged with a warning and skipped; not implemented.
 
 ```
 P   -2.8957   54.9090   QVAR   main
@@ -399,26 +448,40 @@ P   -2.9372   54.8838   QVAR   cummersdale
 P   -2.9146   54.8843   QFIX   1.5
 ```
 
-FloodA5 looks for a `.bdy` file with the same name stem as the `.bci` file in the
-same directory. Use `--inflow-bdy` to specify a different path.
+FloodA5 reads the `.bdy` file with the `.bci` file's name stem in the same
+directory (`.bdy` or `.BDY`); `--inflow-bdy FILE` names another. A `.bci`
+with only `QFIX` entries needs no `.bdy`.
 
-`N`, `E`, `S`, `W` (cardinal edge boundaries) are not supported, because FloodA5
-domains can be arbitrary polygons with no axis-aligned boundaries. A helpful warning
-is logged if these are encountered, directing the user to use `--bc-file` (GeoJSON)
-instead.
+`N`, `E`, `S`, `W` (cardinal edge boundaries) are not supported, because
+FloodA5 domains can be any polygon, with no axis-aligned edges; a warning
+points to `--bc-file` (§4). `F` (LISFLOOD-FP's internal sub-grid channel
+boundary) has no equivalent and is skipped with a warning.
 
 ---
 
 ## 4. GeoJSON Boundary Condition File (`--bc-file`)
 
-A GeoJSON `FeatureCollection` where each feature is a `LineString` or `Polygon`
-that marks a boundary segment. Boundary cells whose centres fall within 1.5× the
-cell diameter of each feature geometry are assigned the specified BC type.
+A GeoJSON `FeatureCollection` (or a single `Feature`) in EPSG:4326
+longitude/latitude. Each feature's geometry (`LineString`, `Polygon`, or
+their `Multi…` forms; a polygon's outer ring only) marks a stretch of the
+domain boundary, and its `bc_type` sets the type of every boundary side
+whose cell centre lies within 1.5× the cell diameter (2√(area/π)) of the
+geometry (`load_bc_file`, `boundaryinputs/boundary_conditions.jl`).
 
 | Property | Value | Description |
 |---|---|---|
-| `bc_type` | `Closed`, `ZeroGradient`, or `Critical` | BC type to apply to matched cells |
+| `bc_type` (or `BCType`) | `Closed`, `ZeroGradient` (also `FREE`), `Critical` | BC type of the matched boundary sides |
 | `label` | any string (optional) | Used in log output for traceability |
+
+- `Closed`: no flow through the side.
+- `ZeroGradient`: open (free outflow); how the ghost cell is set is
+  `--open-boundary` (`normal`, normal depth from the bed slope, under
+  `--scheme recommended`; `HYDRAULICS.md`).
+- `Critical`: free outfall at critical depth (the ghost level is the sill
+  plus ⅔ of the cell's water above it, `_ghost_wse`; the SWE solver keeps
+  the outflow at least at critical speed).
+- `FixedWSE` / `HFIX`, `FixedQ`: parsed, not implemented — the feature is
+  skipped with a warning. An unknown `bc_type` is skipped with a warning.
 
 ```json
 {
@@ -450,15 +513,20 @@ cell diameter of each feature geometry are assigned the specified BC type.
 }
 ```
 
-Cells not matched by any feature use the default BC type (`ZeroGradient` unless
-`--closed-boundaries` is set).
+Boundary sides not matched by any feature keep the default, `ZeroGradient`
+(open). `--closed-boundaries` closes every boundary side, after and over
+`--bc-file`.
 
 ---
 
 ## 5. AOI GeoJSON Input
 
-Used with `--meshgen`. Must be a valid GeoJSON `Feature` or `FeatureCollection`
-with a `Polygon` geometry in EPSG:4326.
+The area of interest for mesh generation: `--meshgen`, `--meshgen-dggs`,
+`--meshgen-cartesian` and `mesh/mesh_families.py --aoi`. A GeoJSON
+`Feature`, a `FeatureCollection` (its polygons are combined) or a bare
+`Polygon` / `MultiPolygon` geometry, in EPSG:4326: coordinates are
+`[longitude, latitude]` in decimal degrees, rings closed (first and last
+pair identical).
 
 ```json
 {
@@ -477,24 +545,26 @@ with a `Polygon` geometry in EPSG:4326.
 }
 ```
 
-The polygon must be closed (first and last coordinate pair identical). Coordinates
-are `[longitude, latitude]` in decimal degrees (GeoJSON convention). Multi-polygon
-AOIs are not currently supported.
+A5 and the other discrete global grids keep every cell that intersects the
+AOI; a Cartesian mesh covers the AOI's bounding box; the planar families
+cover the bounding box, or with `--clip` keep the cells that intersect the
+AOI (`MESHES.md` §2). An AOI must not cross the antimeridian or contain a
+pole (`MESHES.md` §1).
 
 ---
 
-## 6. Web viewer protocol (version 2, since 0.8.3)
+## 6. Web viewer protocol (version 2)
 
 `visualisation/VisualisationServer.jl` serves the globe viewers — CesiumJS
 (`visualisation/cesium/`) and Giro3D (`visualisation/giro3d/`), which share
-`visualisation/viewer-common/` (0.8.4) — over HTTP and a WebSocket, for a
-running simulation (`--vis cesium|giro3d`) or a recorded one
-(`visualisation/web_replay.jl`). The
-protocol does not depend on the rendering engine: a binary mesh once, then one
-variable of one frame at a time, as raw Float32, on demand. The server listens
-on 127.0.0.1 and refuses requests whose `Host` header is not `localhost`,
-`127.0.0.1` or `[::1]` (403). Version 1 (GeoJSON mesh, `/frames/count`, …,
-≤ 0.8.2) is gone.
+`visualisation/viewer-common/` (`GLOBE_VIEWERS.md`) — over HTTP and a
+WebSocket, for a running simulation (`--vis cesium|giro3d`) or a recorded
+one (`visualisation/web_replay.jl`, or `FloodModel.jl --replay RUN.h5 --vis
+cesium|giro3d`); usage in `USER_GUIDE.md` §6.2. The protocol does not depend
+on the rendering engine: a binary mesh once, then one variable of one frame
+at a time, as raw Float32, on demand. The server listens on 127.0.0.1 and
+refuses requests whose `Host` header is not `localhost`, `127.0.0.1` or
+`[::1]` (403). Only `GET` and `HEAD` are served.
 
 ### HTTP endpoints
 
@@ -502,26 +572,27 @@ on 127.0.0.1 and refuses requests whose `Host` header is not `localhost`,
 |---|---|---|
 | `GET /` | 302 | → `/viz/{viewer}/index.html` (query kept), `viewer` = the server's (`cesium` default, `giro3d`) |
 | `GET /viz/{dir}/{path}` | file | Viewer files; `dir` is `cesium`, `giro3d` or `viewer-common` (`..`, hidden files, `config.json`, `keys.json`, `palettes.json`, `basemaps.json` and `basemaps.local.json` refused) |
-| `GET /api/config` | JSON | `{protocol, cesium_url, ion_token, google_key, …}` — §7 |
-| `GET /api/info` | JSON | `{protocol, viewer, mode: "live"\|"replay", complete, frames, vars, derived, stats, mesh_ready, n_cells, label, flow_model, …}` (`derived`, `stats`: the hazard variables and statistics the run supports, since 0.8.9) |
+| `GET /api/config` | JSON | The viewer configuration — §7 |
+| `GET /api/info` | JSON | `{protocol, viewer, mode: "live"\|"replay", complete, frames, vars, derived, stats, mesh_ready, n_cells, label, flow_model, flooda5_version, …}` (`derived`, `stats`: the hazard variables and statistics the run supports; a replay adds `source`, `id_scheme`) |
 | `GET /api/mesh` | binary | The mesh (below); 204 until it is set |
 | `GET /api/frames` | JSON | `{complete, frames: [{id, t}, …]}` in time order |
-| `GET /api/frames/{id}/{var}` | binary | Float32 LE, `n_cells` values in mesh order; 404 if absent. `var` may be a hazard variable (since 0.8.9), with the hazard parameters in the query — below |
-| `GET /api/ranges?wet=0.05` | JSON | Colour ranges over the run (since 0.8.6): `{wet, frames, of, complete, vars: {var: {p02, p98, min, max, n}}}` — below; hazard variables too (with the hazard parameters, since 0.8.9) |
-| `GET /api/stats/{name}` | binary | A statistic over the run (since 0.8.9), Float32 LE in mesh order, with the hazard parameters in the query; 404 if the run lacks its inputs — below |
-| `GET /api/cell/{i}?frame={id}` | JSON | Cell `i` (0-based): `{id, lon, lat, elevation, base, values: {var: v}}` |
-| `GET /api/series/{i}?var=V` | JSON | Cell `i` (0-based) over the frames kept (since 0.8.8; `var` default `water_depth`; hazard variables since 0.8.9, with the hazard parameters in the query as for frames; not the statistics): `{index, id, var, frames: [id], t: [s], values: [v or null]}`; 404 if the cell or variable is absent |
-| `GET /api/run` | JSON | The run record (since 0.8.7; `{}` until set) — below |
-| `GET /api/about` | JSON | Variable descriptions (since 0.8.7): `io/variables.toml` as JSON, `{variables: {name: {label, unit, definition, notes?, viewer?, references?}}, topics: {name: {title, text}}}` |
-| `GET /api/palettes` | JSON | A group's shared palettes (since 0.8.11): `viewer-common/palettes.json` after the checks below, `{flooda5_palettes: 1, palettes: [...], error?}`; `palettes` is empty when the file is absent or fails (then `error` says why) |
-| `GET /api/basemaps` | JSON | Basemaps and terrain (since 0.9.5): the entries of `viewer-common/basemaps.json` and `basemaps.local.json` after the checks below, keys put in, `{flooda5_basemaps: 1, basemaps: [...], error?}` — basemap files, below |
+| `GET /api/frames/{id}/{var}` | binary | Float32 LE, `n_cells` values in mesh order; 404 if absent. `var` may be a hazard variable, with the hazard parameters in the query — below |
+| `GET /api/ranges?wet=0.05` | JSON | Colour ranges over the run: `{wet, frames, of, complete, vars: {var: {p02, p98, min, max, n}}}` — below; hazard variables too (with the hazard parameters) |
+| `GET /api/stats/{name}` | binary | A statistic over the run, Float32 LE in mesh order, with the hazard parameters in the query; 404 if the run lacks its inputs — below |
+| `GET /api/cell/{i}?frame={id}` | JSON | Cell `i` (0-based): `{index, id, lon, lat, elevation, base, frame, values: {var: v}}` (`values`: the frame variables and the hazard variables at `frame`, same query parameters) |
+| `GET /api/series/{i}?var=V` | JSON | Cell `i` (0-based) over the frames kept (`var` default `water_depth`; hazard variables with the hazard parameters in the query, as for frames; not the statistics): `{index, id, var, frames: [id], t: [s], values: [v or null]}`; 404 if the cell or variable is absent |
+| `GET /api/run` | JSON | The run record (`{}` until set) — below |
+| `GET /api/about` | JSON | Variable descriptions: `io/variables.toml` as JSON, `{variables: {name: {label, unit, definition, notes?, viewer?, references?}}, topics: {name: {title, text}}}` |
+| `GET /api/palettes` | JSON | A group's shared palettes: `viewer-common/palettes.json` after the checks below, `{flooda5_palettes: 1, palettes: [...], error?}`; `palettes` is empty when the file is absent or fails (then `error` says why) |
+| `GET /api/basemaps` | JSON | Basemaps and terrain: the entries of `viewer-common/basemaps.json` and `basemaps.local.json` after the checks below, keys put in, `{flooda5_basemaps: 1, basemaps: [...], error?}` — basemap files, below |
 | `WS /api/live` | JSON messages | Notifications (below) |
 
 Frame variables use the output file's names: `water_depth`, `velocity`,
 `vel_u`, `vel_v`, `saturation` (a replay serves those present in the file).
-Water level = `base + water_depth`. Frame ids are stable; live frames thinned
-by the memory budget disappear from `/api/frames` (a `reindex` message says
-so). Non-finite values in JSON are `null`.
+Water level = `base + water_depth`. Frame ids are stable: a replay's are
+the frame numbers (1-based); live frames thinned by the memory budget
+disappear from `/api/frames` (a `reindex` message says so). Non-finite
+values in JSON are `null`.
 
 `/api/ranges` (`VisualisationServer.run_ranges`): for each frame variable and
 `level` (`base + water_depth`), the 2nd and 98th percentiles, minimum,
@@ -531,26 +602,24 @@ cells are subsampled evenly beyond 4 million values. A live run's ranges
 cover the frames so far (`complete` false). Cached until the mesh or the
 frames change.
 
-Hazard variables and statistics (since 0.8.9; `analysis/hazard.jl`, the
-same functions as `FloodA5Analysis`). Derived from `water_depth` and
-`velocity` (both needed): `depth_velocity`, `hazard_rating` (Defra
-FD2321), `hazard_class_arr` (ARR H1–H6 as 1–6; 0 dry) and `hazard_degree`
-(Chen et al. 2019). Statistics (`run_statistics`, over every replay frame
-or the live frames kept): `max_water_depth`, `max_velocity`,
+Hazard variables and statistics (`analysis/hazard.jl`, the same functions
+as `FloodA5Analysis`). Derived from `water_depth` and `velocity` (both
+needed): `depth_velocity`, `hazard_rating` (Defra FD2321),
+`hazard_class_arr` (ARR H1–H6 as 1–6; 0 dry) and `hazard_degree` (Chen et
+al. 2019). Statistics (`run_statistics`, over every replay frame or the
+live frames kept): `max_water_depth`, `max_velocity`,
 `max_depth_velocity`, `max_hazard_rating`, `max_hazard_degree`,
 `max_hazard_class_arr`, `time_max_water_depth` (s; the first frame with the
-maximum depth, NaN if never wet; since 0.8.12), `time_first_flooded` (s; NaN
-if never) and `flood_duration` (s); without velocity only the four depth
-statistics. The
-query parameters (`hazard_params`; missing or invalid ones take the
+maximum depth, NaN if never wet), `time_first_flooded` (s; NaN if never)
+and `flood_duration` (s); without velocity only the four depth statistics.
+The query parameters (`hazard_params`; missing or invalid ones take the
 defaults, numbers are clamped): `landuse` (`fd2320` default, `pasture`,
 `woodland`, `urban`, `none`), `mass` (kg, 75.1), `height` (m, 1.77),
 `theta` (°, 75), `alpha` (3.064), `beta` (0.303), `flood_depth` (m, 0.1).
 Statistics are computed once per parameter set and set of frames; a replay
-whose file has `/statistics` (§2, 0.8.13) serves those that depend on no
-hazard parameter — and the time of first flooding and the duration when
-`flood_depth` is the file's — from the file instead. `/api/cell`
-adds the hazard variables at `frame` (same query parameters).
+whose file has `/statistics` (§2) serves those that depend on no hazard
+parameter — and the time of first flooding and the duration when
+`flood_depth` is the file's — from the file instead.
 
 `/api/run` (`VisualisationServer.set_run!`, the viewer's *Run* tab):
 `FloodA5Output.run_record` — `run_info` (§2: version, git, environment,
@@ -562,8 +631,9 @@ numbers are strings (`"Inf"`). A replay adds `file` and `label`; a live run
 builds it from the record its output file gets (`output`: that file's path;
 inputs without checksums).
 
-**The same API in the browser** (local files, since 0.8.10). A viewer page
-can open an output file from the user's computer itself
+### The same API in the browser
+
+A viewer page can open an output file from the user's computer itself
 (`viewer-common/js/local/`): h5wasm (HDF5 in WebAssembly) in a module
 worker reads the file through Emscripten's WORKERFS — in place, a frame or a
 cell's series at a time, never uploaded — and `localrun.js` answers
@@ -572,30 +642,34 @@ cell's series at a time, never uploaded — and `localrun.js` answers
 the same file (a JavaScript port of `web_replay.jl`, `encode_mesh`,
 `run_ranges`, `run_record` and `analysis/hazard.jl`; `/api/info` adds
 `local: true`, and `label`, `source` and the run record's `file` are the
-file's name). `test/test_vis_local.jl` and
-`viewer-common/test/local.test.js` check the two against each other on the
+file's name). Change the two together: `test/test_vis_local.jl` and
+`viewer-common/test/local.test.js` check them against each other on the
 fixture `viewer-common/test/fixtures/local_run.json` (from
-`test/vis_local_fixture.jl`): binary answers equal to the last bit
+`test/vis_local_fixture.jl --write`): binary answers equal to the last bit
 (`hazard_degree` within 10⁻⁶: `Math.pow` vs Julia's `^`), JSON equal, the
-mesh byte for byte. Without a server (a static web host) `/api/config`
-falls back to `viewer-common/defaults.json`, `/api/about` to
-`viewer-common/about.json` (generated from `io/variables.toml` by
-`viewer-common/tools/make_about.jl`) and `/api/palettes` to
-`viewer-common/palettes.json` (0.8.15); there is no WebSocket. Since 0.8.15
-the file can also be on a web server (`?file=URL`, or a link in the *Open*
-panel): a range request for its first bytes decides how it is read — 206:
-in 64 KiB blocks fetched on demand (`js/local/rangefile.js` `RangeCache`;
-synchronous range requests in the worker, adjacent blocks in one request,
-at most 256 MiB cached), the size from `Content-Range` or a HEAD request's
-`Content-Length`; 200: the whole file, downloaded into the worker's memory.
-`/api/info` then has `source` = the URL and `remote` = {url, ranged, size}.
-### Palette files (since 0.8.11)
+mesh byte for byte.
+
+Without a server (the pages on a static web host) `/api/config` falls back
+to `viewer-common/defaults.json`, `/api/about` to `viewer-common/about.json`
+(generated from `io/variables.toml` by `viewer-common/tools/make_about.jl`;
+regenerate it after editing the TOML) and `/api/palettes` to
+`viewer-common/palettes.json`; there is no WebSocket.
+
+The file can also be on a web server (`?file=URL`, absolute or relative to
+the page, or a link in the *Open* panel): a range request for its first
+bytes decides how it is read — 206: in 64 KiB blocks fetched on demand
+(`js/local/rangefile.js` `RangeCache`; synchronous range requests in the
+worker, adjacent blocks in one request, at most 256 MiB cached), the size
+from `Content-Range` or a HEAD request's `Content-Length`; 200: the whole
+file, downloaded into the worker's memory. `/api/info` then has `source` =
+the URL and `remote` = `{url, ranged, size}`.
+
+### Palette files
 
 One JSON format for the palettes a user exports from the viewer's editor
-(and imports), and for a group's shared `palettes.json`
-(`visualisation/viewer-common/palettes.json`, beside `config.json`; in the
-repository since 0.8.15 — it was git-ignored, with a template
-`palettes.example.json`, before):
+(and imports), and for a group's shared palettes,
+`visualisation/viewer-common/palettes.json` (beside `config.json`; in the
+repository):
 
 ```json
 {
@@ -645,7 +719,7 @@ url, reference, source, licence, copyright, licence_text, maps: {name:
 All twenty have 256 entries in ColorSchemes.jl (no resampling); values are
 rounded to 8 bits.
 
-### Basemap files (since 0.9.5)
+### Basemap files
 
 The basemaps and terrain the viewers offer, beyond each engine's built-ins
 (Google Photorealistic 3D tiles; *None*; flat terrain; Cesium World Terrain
@@ -736,10 +810,12 @@ Little-endian; every section 4-byte aligned.
 | … | Float32 × n_cells | `elevation` (m; NaN where unknown) |
 | … | Float32 × n_cells | `base`: depth datum (m) — `sgs_z_min` for SGS runs, else the elevation |
 
-Cell order: a live run's simulation order (the frames use the same order);
-a replay's file order. The fixture `visualisation/viewer-common/test/fixtures/mesh_small.bin`
-is written by `test/test_vis_server.jl` (`FLOODA5_UPDATE_FIXTURES=1`) and decoded
-by the JavaScript tests, so both sides follow this table.
+Offsets from the origin in Float32 keep vertices to about 1 mm over a few
+tens of kilometres. Cell order: a live run's simulation order (the frames
+use the same order); a replay's file order. The fixture
+`visualisation/viewer-common/test/fixtures/mesh_small.bin` is written by
+`test/test_vis_server.jl` (`FLOODA5_UPDATE_FIXTURES=1`) and decoded by the
+JavaScript tests, so both sides follow this table.
 
 ### WebSocket messages
 
@@ -753,43 +829,64 @@ by the JavaScript tests, so both sides follow this table.
 
 Messages carry no data: the client fetches what it displays.
 
+### History
+
+| Version | Change | LEGACY.md |
+|---|---|---|
+| ≤ 0.8.2 | Protocol version 1: GeoJSON mesh, `/mesh`, `/frames/count`, `WS /live`; CesiumJS only | §D6 |
+| 0.8.3 | Protocol version 2 (this section); 0.8.4 the Giro3D viewer on the same protocol | — |
+| 0.8.6 | `/api/ranges` | — |
+| 0.8.7 | `/api/run`, `/api/about` | — |
+| 0.8.8 | `/api/series` | — |
+| 0.8.9 | Hazard variables, `/api/stats` (0.8.12: `time_max_water_depth`) | — |
+| 0.8.10 | Local files read in the browser | — |
+| 0.8.11 | Palette files, `/api/palettes` | — |
+| 0.8.13 | Replays serve the file's `/statistics` | — |
+| 0.8.15 | `?file=URL` (range requests); `palettes.json` in the repository (before: git-ignored, template `palettes.example.json`) | — |
+| 0.9.5 | Basemap files (`basemaps.json`, `basemaps.local.json`), `/api/basemaps`; configuration `default_terrain`, `basemap_keys`, and `default_basemap` as `imagery+terrain` | — |
+
 ---
 
 ## 7. Web viewer configuration
 
-`GET /api/config` merges, in order: `visualisation/viewer-common/config.json`
+`GET /api/config` merges, in order: the defaults
+(`visualisation/viewer-common/defaults.json`, which the viewer also reads
+when there is no server), `visualisation/viewer-common/config.json`
 (optional, git-ignored; template `config.example.json`), the server's own
-settings (e.g. `web_replay.jl --offset`), then the keys (environment or key
-file, below), `FLOODA5_CESIUM_URL`, `FLOODA5_CHARTJS_URL` and
-`FLOODA5_H5WASM_URL`. The defaults of the library URLs are in
-`visualisation/viewer-common/defaults.json` (since 0.8.10), which the viewer
-also reads when there is no server.
+settings (e.g. `web_replay.jl --offset`, `--autoplay`), then the keys
+(environment or key file, below), `FLOODA5_CESIUM_URL`,
+`FLOODA5_CHARTJS_URL` and `FLOODA5_H5WASM_URL`.
 
 | Key | Environment / key file | Default | Description |
 |---|---|---|---|
+| `protocol` | — | 2 | The server's protocol version (§6); the viewer logs a warning if it differs from its own |
+| `version` | — | the repository's `VERSION` file | The FloodA5 version shown after the logo (since 0.9.1); a static host may put `version` in `defaults.json` |
 | `ion_token` (`cesium_ion_token` in config.json) | `FLOODA5_CESIUM_ION_TOKEN` | `""` | Cesium ion token: Google Photorealistic 3D Tiles, Cesium World Terrain |
 | `google_key` | `FLOODA5_GOOGLE_TILES_KEY` | `""` | Google Map Tiles API key (the other route to the Google tiles) |
 | `cesium_url` | `FLOODA5_CESIUM_URL` | the CesiumJS 1.147 release on cesium.com | Base URL of a CesiumJS build (`…/Build/Cesium/`; a local copy for offline use) |
-| `chartjs_url` | `FLOODA5_CHARTJS_URL` | Chart.js 4.5.1 from jsDelivr (`…/chart.js@4.5.1/+esm`) | The Chart.js ES module for the time-series plots (since 0.8.8; an ES module or the UMD build, e.g. a local copy for offline use) |
-| `h5wasm_url` | `FLOODA5_H5WASM_URL` | h5wasm 0.10.3 from jsDelivr (`…/h5wasm@0.10.3/dist/esm/hdf5_hl.js`) | The h5wasm ES module the viewer reads local files with (since 0.8.10; `hdf5_util.js` must sit beside it — for offline use, a copy in `viewer-common/vendor/`, git-ignored, as `/viz/viewer-common/vendor/hdf5_hl.js`) |
-| `no_data` | — | `false` | The server has no run: the viewer opens with a prompt to open a file (`web_replay.jl` without a file, since 0.8.10) |
-| `default_basemap` | — | `google3d` with a token, else `osm` | `google3d`, `none` or an imagery id of basemaps.json, optionally with `+terrain` (`osm+mapterhorn`); `terrain` (terrain + OpenStreetMap, as before 0.9.5) still works (the page's `?basemap=` overrides) |
-| `default_terrain` | — | `flat` | A terrain id (`flat`, `cesium-world-terrain`, or one of basemaps.json) under the default basemap (since 0.9.5; the page's `?terrain=` overrides) |
-| `basemap_keys` | — | none | **Static hosts only** (since 0.9.5): `{"FLOODA5_…": "key"}` for the basemaps that need keys, read from the host's `viewer-common/config.json` when there is no server (with `default_basemap` and `default_terrain`; nothing else of it). These keys reach every visitor's browser: use keys restricted to the site's address (referrer or origin) where the provider allows it. The local server ignores it: it takes keys from the key files |
-| `vertical_offset` | — | none | Offset (m) from model heights to ellipsoidal heights, used on basemaps with ellipsoidal heights (`web_replay.jl --offset`); without it the viewer estimates one per basemap and remembers it (USER_GUIDE §6.2) |
+| `chartjs_url` | `FLOODA5_CHARTJS_URL` | Chart.js 4.5.1 from jsDelivr (`…/chart.js@4.5.1/+esm`) | The Chart.js ES module for the time-series plots (an ES module or the UMD build, e.g. a local copy for offline use) |
+| `h5wasm_url` | `FLOODA5_H5WASM_URL` | h5wasm 0.10.3 from jsDelivr (`…/h5wasm@0.10.3/dist/esm/hdf5_hl.js`) | The h5wasm ES module the viewer reads local files with (`hdf5_util.js` must sit beside it — for offline use, a copy in `viewer-common/vendor/`, git-ignored, as `/viz/viewer-common/vendor/hdf5_hl.js`) |
+| `no_data` | — | `false` | The server has no run: the viewer opens with a prompt to open a file (`web_replay.jl` without a file) |
+| `default_basemap` | — | `google3d` with a token or key, else `osm` | `google3d`, `none` or an imagery id of basemaps.json, optionally with `+terrain` (`osm+mapterhorn`); `terrain` (terrain + OpenStreetMap, the form before 0.9.5) still works (the page's `?basemap=` overrides) |
+| `default_terrain` | — | `flat` | A terrain id (`flat`, `cesium-world-terrain`, or one of basemaps.json) under the default basemap (the page's `?terrain=` overrides) |
+| `basemap_keys` | — | none | **Static hosts only**: `{"FLOODA5_…": "key"}` for the basemaps that need keys, read from the host's `viewer-common/config.json` when there is no server (with `default_basemap` and `default_terrain`; nothing else of it). These keys reach every visitor's browser: use keys restricted to the site's address (referrer or origin) where the provider allows it. The local server ignores it: it takes keys from the key files |
+| `vertical_offset` | — | none | Offset (m) from model heights to ellipsoidal heights, used on basemaps with ellipsoidal heights (`web_replay.jl --offset`); without it the viewer estimates one per basemap and remembers it (`USER_GUIDE.md` §6.2) |
 | `autoplay` | — | `false` | Start playing a replay when the page opens (`web_replay.jl --autoplay`; the page's `?autoplay=1` overrides) |
 
-The two keys are looked up (`io/FloodA5Keys.jl`, since 0.8.5) in the
-environment variable of that name, then in JSON key files: the file named by
+The page's own query parameters: `?basemap=`, `?autoplay=` and `?file=URL`
+(§6).
+
+The two keys are looked up (`io/FloodA5Keys.jl`) in the environment
+variable of that name, then in JSON key files: the file named by
 `FLOODA5_KEYS`, `keys.json` in the repository root, `~/.flooda5/keys.json`
 (template `keys.example.json`; `keys.json` is git-ignored and never served).
 
-`visualisation/viewer-common/palettes.json` (since 0.8.11; in the
-repository since 0.8.15): a group's shared palettes, offered by
-`/api/palettes` (§6, palette files); the server does not serve it as a
-file, a static host does (the viewer then reads it directly).
+`visualisation/viewer-common/palettes.json`: a group's shared palettes,
+offered by `/api/palettes` (§6, palette files); the server does not serve
+it as a file, a static host does (the viewer then reads it directly).
 
 Server tuning (environment only): `FLOODA5_VIS_INTERVAL` (s of wall-clock
 time between kept live frames, default 1), `FLOODA5_VIS_BUDGET_MB` (memory
-for live frames, default 1024), `FLOODA5_VIS_LINGER` (stop serving this many
-seconds after a run instead of waiting for Ctrl-C).
+for live frames, default 1024; beyond it every second frame is dropped,
+keeping the first and the last), `FLOODA5_VIS_LINGER` (stop serving this
+many seconds after a run instead of waiting for Ctrl-C).

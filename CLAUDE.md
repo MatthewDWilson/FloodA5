@@ -12,7 +12,7 @@ A5 pentagonal DGGS (plus a Cartesian backend). The core is a flat script,
 Physics plan of record: `projectinstructions/FloodA5_Review_and_ForwardPlan_2026-10.md`
 (work packages WP0–WP7). Branch per work package (CI runs on `main`, `wp*` and
 `maint-*` pushes); every merged PR bumps the version and is tagged
-(`VERSIONING.md`). Status (2026-12-02): 0.9.5 — the default engine is
+(`VERSIONING.md`). Status (2026-12-02): 0.9.6 — the default engine is
 `--flow-model standard` (SGS opt-in; `swe` a full option). Before: WP0–WP5, the SWE engine, the
 Δt-consistent 0.3.0 scheme, CPU/GPU backends, the channel series, output
 format 2 (0.4.0). The **consolidation** phase
@@ -104,6 +104,9 @@ drawn surface, blend included; never changes the flow), three.js and camera in
 0.9.5: basemaps and terrain from `viewer-common/basemaps.json` (+ git-ignored
 `basemaps.local.json`; checks in `js/basemaps.js` and `viewer_basemaps.jl`,
 `/api/basemaps` puts in keys named `FLOODA5_*` — never values in the files).
+0.9.6: the public docs rewritten current-first and multi-mesh; earlier
+formulations and the HYDRAULICS §15 record in full in `docs/LEGACY.md`
+(convention under "Conventions" below).
 Next and open findings: `projectinstructions/PROJECT_STATE.md`
 "Pending Work → Current plan". Physics results: `docs/HYDRAULICS.md` §15
 (§15.11 the 0.3.0 defaults, §15.12 channel series, §15.13–15.16 SGS). SGS meshes
@@ -210,3 +213,11 @@ without `_orient_collinear!`-style signs.
 - Every behaviour change needs a test in `test/` that CI runs (`ci/run_tests.sh`).
 - Report numbers with the run command that produced them; compare at matched
   simulation times.
+- Public docs (README, `docs/*.md`) describe the current version only; FloodA5
+  is presented as a multi-mesh model (A5 is one family). When a formulation,
+  default or layout is superseded, move its full description to
+  `docs/LEGACY.md` under an ID with its document's letter (H HYDRAULICS,
+  M METHODS, G MESHES, Q A5_QUIRKS, U USER_GUIDE, A ARCHITECTURE, T TEST_CASES,
+  D DATA_FORMATS, V GLOBE_VIEWERS, R README; e.g. §H15.4), keep one line with
+  its versions and `LEGACY.md §…` in the document, and keep cited section
+  numbers stable (code cites e.g. HYDRAULICS §15.12, TEST_CASES §2c).

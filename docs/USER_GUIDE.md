@@ -1,8 +1,29 @@
 # FloodA5 — User Guide
 
-This guide covers installation, the standard modelling workflow, a complete CLI
-reference, and post-processing options. For the underlying physics see
-[METHODS.md](METHODS.md); for file format details see [DATA_FORMATS.md](DATA_FORMATS.md).
+This guide is for running FloodA5 0.9.6: installation, the modelling
+workflow, the choices that matter (mesh family, flow model, compute
+backend), a complete CLI reference, worked examples, visualisation, and
+reading and analysing the output. For the underlying physics see
+[METHODS.md](METHODS.md) and [HYDRAULICS.md](HYDRAULICS.md); for the meshes
+[MESHES.md](MESHES.md); for file formats [DATA_FORMATS.md](DATA_FORMATS.md);
+for the test cases [TEST_CASES.md](TEST_CASES.md).
+
+FloodA5 is a 2-D flood inundation model that runs on unstructured polygon
+meshes of any family: discrete global grids (A5 — where the project started,
+hence the name — H3, IGEO7, ISEA3H, HEALPix, rHEALPix) and planar meshes
+(Cartesian grids, including grids aligned cell-for-cell with a DEM raster,
+hexagons, Voronoi meshes, rotated Cartesian grids, or your own polygons).
+Every flow model and option works on every family.
+
+**The recommended path in one paragraph.** Build a mesh once (any family)
+with the DEM sampled into it and save it; then run the default flow model,
+`--flow-model standard` (local-inertial, with the `--scheme recommended`
+numerical options), on CPU threads or, for meshes of roughly 10⁵ cells and
+more, on an NVIDIA GPU (`--backend gpu`). Write an output file (`--output`):
+it records the whole run, can be re-run bit for bit, replayed in the viewers
+and analysed. Choose `--flow-model sgs` (sub-grid) or `--flow-model swe`
+(full shallow-water equations) for the cases in §2.2. You do not need to set
+any of the advanced numerical flags (§4.3a).
 
 ---
 
@@ -13,35 +34,38 @@ reference, and post-processing options. For the underlying physics see
 **Julia 1.12 or later.** Download from [julialang.org](https://julialang.org/downloads/).
 Install the binary for your platform; no compilation is required.
 
-**Python 3.10 or later.** The Python packages required by the A5 library are
-installed automatically by the setup script (see §1.2). If you manage Python
-environments manually, the required packages are:
+**Python 3.10 or later** for mesh generation (A5 and the other discrete
+global grids, the planar mesh families) and coordinate handling. The setup
+script (§1.2) installs the packages into the Python that Julia's PyCall uses:
 
 ```
-pya5  geopandas  pyarrow  shapely  numpy
+pya5  geopandas  pyarrow  shapely  numpy  h3  dggal==0.0.6  ecrt==0.0.6  healpix-geo
 ```
 
-FloodA5 works with pya5 0.7.3 and 1.x. pya5 1.0 changed the cell-ID encoding, so
-a mesh written with 0.7.x is refused under 1.x until you migrate it, using the
-Python that has pya5 1.x:
+(`h3` and `dggal` generate the H3, IGEO7, ISEA3H, HEALPix and rHEALPix
+meshes; `healpix-geo` is used only by the tests.) FloodA5 uses PyCall's
+Python (by default Julia's own Conda.jl Python, `~/.julia/conda/3`), not any
+other conda environment; `julia setup.jl --python PATH` switches it.
+
+**pya5 versions (A5 meshes only).** FloodA5 works with pya5 0.7.3 and 1.x.
+pya5 1.0 changed the cell-ID encoding, so an A5 mesh written with 0.7.x is
+refused under 1.x until you migrate it, using the Python that has pya5 1.x:
 
 ```bash
 python mesh/migrate_mesh_ids.py test/carlisle/carlisle_mesh18_standard.parquet test/carlisle/carlisle_mesh18_standard_a5v1.parquet
 ```
 
-The migrated mesh gives bit-identical results. See `A5_QUIRKS.md` §11.
+The migrated mesh gives bit-identical results (`A5_QUIRKS.md` §11). To
+upgrade an existing installation, `julia setup.jl --upgrade` installs pya5
+1.x (re-running `setup.jl` without it does not upgrade an installed pya5)
+and lists meshes under `test/` that still use 0.x IDs; `julia setup.jl
+--migrate-meshes` migrates them in place, keeping each original as
+`*_a5v0.parquet`. `--pya5 "pya5==0.7.3"` rolls back.
 
-To upgrade an existing installation, `julia setup.jl --upgrade` installs pya5 1.x
-into PyCall's Python (re-running `setup.jl` without it does not upgrade an
-installed pya5) and lists meshes under `test/` that still use 0.x IDs;
-`julia setup.jl --migrate-meshes` migrates them in place, keeping each original
-as `*_a5v0.parquet`. `--pya5 "pya5==0.7.3"` rolls back. FloodA5 uses PyCall's
-Python (by default Julia's own Conda.jl Python, `~/.julia/conda/3`), not any
-other conda environment; `julia setup.jl --python PATH` switches it.
-
-**CUDA (optional).** An NVIDIA CUDA GPU accelerates the point-in-polygon DEM
-sampling step. FloodA5 falls back to multi-threaded CPU automatically if no
-functional GPU is detected.
+**CUDA (optional).** An NVIDIA GPU with CUDA.jl runs the simulation's time
+steps (`--backend gpu`, every flow model; §2.3) and speeds up the
+point-in-polygon step of DEM sampling. Without a functional GPU, FloodA5 uses
+CPU threads.
 
 ### 1.2 Setup
 
@@ -54,18 +78,27 @@ julia setup.jl
 ```
 
 The setup script:
-1. Activates the Julia project environment and installs all Julia packages.
-2. Installs Python packages into PyCall's bundled Conda Python.
+1. Activates the Julia project environment and installs all Julia packages
+   (`Pkg.instantiate`), then the optional CUDA, GLMakie and BenchmarkTools.
+2. Installs the Python packages above into PyCall's Python.
 3. Runs a smoke test of the Python bridge (`mesh/a5_bridge.py`).
 4. Checks for a functional CUDA GPU and reports whether GPU acceleration is available.
 
 If any step fails, the script reports the error and continues. Failures in the
-optional GPU step do not prevent the model from running.
+optional GPU step do not prevent the model from running. Options:
+`julia setup.jl --help` (and the header of `setup.jl`).
+
+**Two environments.** Run everything from the repository root with
+`--project=.` (the full stack: GLMakie, CUDA, …). `--project=ci` is a minimal
+headless environment that loads much faster (`julia --project=ci -e 'using
+Pkg; Pkg.instantiate()'`); use it with `FLOODA5_NO_VIS=1`, which stubs out
+GLMakie (the web globe viewers still work). The GPU backend and the GLMakie
+viewer need the full environment.
 
 ### 1.3 Platform notes
 
-FloodA5 is developed and tested on Windows. Linux and macOS are expected to work
-but have received limited testing.
+FloodA5 is developed and tested on Windows; the continuous-integration tests
+run on Linux. macOS is expected to work but has received limited testing.
 
 **Linux / macOS:** The `.CondaPkg/` directory in the repository is a Windows artefact
 from the CondaPkg.jl package manager. It can be safely ignored. The setup script
@@ -80,66 +113,124 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 # then re-run julia setup.jl
 ```
 
-**macOS Apple Silicon:** CUDA is not available. All PIP sampling runs on CPU threads,
-which is slower but fully functional.
+**macOS Apple Silicon:** CUDA is not available. Time steps and DEM sampling
+run on CPU threads.
+
+**Windows:** the Conda Python needs its `Library\bin` directory on `PATH`,
+so call the Python mesh scripts from Julia (or with that directory on
+`PATH`) rather than directly from Git Bash.
 
 ### 1.4 Verify the installation
 
 ```bash
-julia --threads auto FloodModel.jl --help
+julia --project=. FloodModel.jl --version
+julia --project=. FloodModel.jl --help
 ```
 
-This should print the full CLI reference. If it errors, check that `setup.jl`
-completed without fatal errors and that `python mesh/a5_bridge.py check` prints
-`pya5 OK`.
+The first prints `FloodA5 v0.9.6`, the second the full CLI reference. If
+either errors, check that `setup.jl` completed without fatal errors and that
+`python mesh/a5_bridge.py check` prints `pya5 OK`. The quickest end-to-end
+check is the smallest test case (§5.11):
+
+```bash
+julia --project=. cases/run.jl run point_spread_smoke
+julia --project=. cases/run.jl check point_spread_smoke
+```
 
 ---
 
 ## 2. Workflow Overview
 
-A typical FloodA5 run follows three stages:
+A typical FloodA5 run has three stages:
 
 ```
-1. MESH GENERATION    AOI GeoJSON + resolution  →  .parquet mesh file
-2. DEM SAMPLING       GeoTIFF DEM               →  elevation + SGS tables in mesh
-3. SIMULATION         sources + BCs + duration  →  .h5 output + live viewer
+1. MESH GENERATION    AOI GeoJSON (or a raster) + cell size  →  .parquet mesh file
+2. DEM SAMPLING       GeoTIFF DEM  →  cell elevations (+ SGS tables for --flow-model sgs)
+3. SIMULATION         sources + BCs + duration  →  .h5 output (+ live viewer)
 ```
 
-Stages 1 and 2 are the most time-consuming and produce a reusable `.parquet` file.
-Stage 3 can be re-run with different sources, roughness, or duration without
-regenerating the mesh.
+Stages 1 and 2 produce a reusable `.parquet` mesh; run them once, with
+`--mesh-only`. Stage 3 can be re-run with different sources, roughness,
+flow model (standard or SWE on any mesh with elevations; SGS needs the
+tables) or duration without regenerating the mesh.
 
 ```bash
-# Stage 1+2: generate mesh, sample DEM, build SGS tables (save to disk)
-julia --threads auto FloodModel.jl \
-    --meshgen my_aoi.geojson --meshres 14 \
-    --dem my_dem.tif \
-    --meshout my_mesh.parquet --mesh-only
+# Stages 1+2: generate the mesh, sample the DEM, save (any family; §2.1)
+julia --project=. --threads 1 FloodModel.jl \
+    --meshgen-dggs my_aoi.geojson --dggs a5 --dx 20 \
+    --dem my_dem.tif --meshout my_mesh.parquet --mesh-only
 
-# Stage 3: run simulation, reload mesh from disk
-julia --threads auto FloodModel.jl \
+# Stage 3: simulate on the saved mesh (default: standard flow, CPU threads)
+julia --project=. --threads auto FloodModel.jl \
     --meshload my_mesh.parquet \
     --rainfall 30 --sim-duration 7200 \
-    --output my_sim.h5 --vis
+    --output my_sim.h5 --output-interval 300
 ```
 
-> **Thread count for mesh generation:** the recommended default is
-> `--threads 1` for mesh generation (stages 1+2, i.e. any run using
-> `--meshgen`). This is a conservative recommendation, not an absolute
-> requirement: two specific crashes previously traced to threaded calls
-> into the Python/GDAL bridge (`PyCall`'s garbage-collector finaliser firing
-> on a non-main thread) have been fixed, and `--threads auto` mesh
-> generation — including DEM sampling — has since run successfully.
-> However, DEM sampling still makes coordinate-transform calls into the
-> same Python/GDAL bridge from inside a threaded loop, the general pattern
-> behind those crashes, and the failure mode was intermittent and
-> mesh-size-dependent rather than immediate, so a clean run is encouraging
-> but not a guarantee at every mesh size or resolution. **If mesh
-> generation crashes with a low-level fault (typically reported as
-> `EXCEPTION_ACCESS_VIOLATION` or similar) rather than a normal Julia
-> error, retry with `--threads 1`** — this has always resolved it.
-> Simulation runs (stage 3, `--meshload`) are unaffected either way and are
-> always safe with `--threads auto`.
+**Threads.** Simulations use `--threads auto`. For mesh generation
+`--threads 1` is the recommended default: DEM sampling calls the
+Python/GDAL bridge from a threaded loop, and if mesh generation crashes with
+a low-level fault (e.g. `EXCEPTION_ACCESS_VIOLATION`) rather than a Julia
+error, `--threads 1` has always resolved it (background: `LEGACY.md §U2`).
+
+### 2.1 Choosing a mesh family
+
+All solvers depend on the mesh only through its cell and face geometry and
+its neighbour lists (the mesh contract, `MESHES.md` §1), so the families are
+interchangeable from `--meshload` onward. What differs is the cell shape,
+whether cells are equal in area, how the mesh covers the area of interest,
+and how features such as channels line up with the faces.
+
+| Family | Generate with | Cells | Covers |
+|---|---|---|---|
+| A5 | `--meshgen AOI --meshres N` (or `--meshgen-dggs AOI --dggs a5`) | pentagons, equal area, ×4 per level | cells meeting the AOI polygon |
+| H3, IGEO7, ISEA3H, HEALPix, rHEALPix | `--meshgen-dggs AOI --dggs FAMILY (--meshres N \| --dx M)` | hexagons (H3, IGEO7, ISEA3H) or quadrilaterals (HEALPix, rHEALPix); all but H3 equal area | cells meeting the AOI polygon |
+| Cartesian (lon/lat) | `--meshgen-cartesian AOI --dx M` | squares of ≈ M metres | the AOI's bounding box |
+| Cartesian, raster-aligned | `--meshgen-cartesian raster.tif` | one cell per pixel, in the raster's projected CRS; the raster is the bed | the raster |
+| Hexagons, rotated Cartesian, Voronoi (centroidal or jittered), imported polygons | `python mesh/mesh_families.py hex\|rotcart\|voronoi\|import …`, then `--meshload` | planar polygons | the bounding box, or the AOI with `--clip` |
+| Your own | any GeoParquet that meets `MESHES.md` §1 | any simple polygons sharing whole sides | — |
+
+Guidance:
+
+- **Discrete global grids** (A5 and the `--meshgen-dggs` families) give
+  globally consistent cell IDs and, except H3, equal-area cells. Their
+  levels are discrete (×3 to ×9 in area per level), so a target cell size is
+  matched only roughly: `--dx M` picks the level whose mean cell area is
+  nearest M², and the log line and the mesh metadata give the level chosen.
+  `python mesh/dggs_families.py FAMILY --aoi FILE --list-levels` lists the
+  cell size of every level over your AOI; `MESHES.md` §2 lists the levels
+  near flood-model sizes (A5 level 18 ≈ 22 m at Carlisle).
+- **Raster-aligned Cartesian** meshes reproduce a raster model's grid
+  exactly, for comparisons with raster models such as LISFLOOD-FP and for
+  SGS tables built from the pixels themselves (`--sgs-sampling pixels`,
+  §5.3). To model on a coarser grid of exact pixel blocks, make a block-mean
+  raster first: `julia --project=. cases/scripts/block_dem.jl dem.tif dem25.tif 5`.
+- **Planar families** are for comparisons and for meshes of your own
+  making; `mesh_families.py import` turns any polygon GeoParquet/GeoJSON into
+  a FloodA5 mesh.
+- Channels narrower than a cell are represented differently on different
+  families (`HYDRAULICS.md` §15.12); the same benchmarks have been run on
+  eleven families at about 22 m (`TEST_CASES.md` §8,
+  `notebooks/06_mesh_families.ipynb`), which is the place to compare them.
+
+### 2.2 Choosing a flow model
+
+| `--flow-model` | What it solves | Use it for |
+|---|---|---|
+| `standard` (default) | Local-inertial equations (Bates et al. 2010) on cell-mean elevations, with the `--scheme recommended` numerical options | Most flood-inundation modelling. Fast. The closest local-inertial configuration to the full shallow-water reference on A5 and Cartesian meshes, and resolution-convergent (`HYDRAULICS.md` §15.10–15.11). |
+| `sgs` (opt-in) | Local-inertial hydraulics on sub-grid geometry: each cell's volume–level table and one conveyance table per face, built from the DEM | Cells much larger than the DEM's pixels, where storage and conveyance inside a cell matter (partly wet cells, sub-cell channels, walls inside cells). Its geometry is exact (it stores what the pixels store); with local-inertial hydraulics it matches fine-grid standard flow closely, but at the Carlisle peak it stores 0.70–0.79 of the 5 m full-SWE benchmark: the head lost at constrictions needs momentum terms it does not have yet (`HYDRAULICS.md` §15.13–15.16). Needs a mesh built with `--flow-model sgs`. |
+| `swe` | Full shallow-water equations: HLLC fluxes, hydrostatic reconstruction, MUSCL + SSP-RK2 (second order), cell-mean elevations | Flows where inertia and advection matter — dam breaks, rapidly varying or supercritical flow, flow around obstacles, head losses at constrictions — and as the reference for the local-inertial engines (`HYDRAULICS.md` §15.10). Typically 5–10× the time steps of `standard`. |
+
+The default changed from `sgs` to `standard` in 0.5.0 (see §10).
+
+### 2.3 Choosing a backend and precision
+
+| Option | When |
+|---|---|
+| `--backend cpu` (default) | CPU threads (`julia --threads auto`). The Float64 reference; thread-deterministic. |
+| `--backend gpu` | An NVIDIA GPU through CUDA.jl (full environment, `--project=.`), every flow model. The state stays on the GPU and is copied back for output and log lines; results agree with the CPU to round-off. In a continuous run the GPU overtakes the CPU at about 10⁵ cells (`ARCHITECTURE.md` §6a; `benchmarks/`, `notebooks/05_performance.ipynb`). Standard flow on a GPU needs edge momentum and the local CFL rule — the defaults. |
+| `--precision float32` | With `--backend gpu`, for `standard` and `swe` (not `sgs`): fluxes and momentum in single precision, volumes and mass totals in double, so mass is conserved as in Float64 and depths agree with it to about 10⁻⁶ m over short runs. About twice the Float64 rate on GPUs with slow double-precision arithmetic, from about 10⁶ cells (standard) and 2.5·10⁵ cells (SWE) (`ARCHITECTURE.md` §6a). Output files stay Float64. |
+| `--backend ka-cpu` | The GPU code path on the CPU, for testing. |
 
 ---
 
@@ -147,9 +238,12 @@ julia --threads auto FloodModel.jl \
 
 ### 3.1 Area of interest (AOI)
 
-The AOI must be a GeoJSON file containing a single polygon in EPSG:4326
-(decimal degrees, longitude before latitude). Multi-polygon AOIs are not
-currently supported; use the outer ring only.
+The AOI is a GeoJSON `Feature`, `FeatureCollection` or bare geometry with
+`Polygon` or `MultiPolygon` geometry in EPSG:4326 (decimal degrees,
+`[longitude, latitude]` — GeoJSON convention); a collection of several
+features is taken as their union. Rings must be closed (first and last
+coordinate pair identical). The AOI must not cross the antimeridian or
+contain a pole (`MESHES.md` §1).
 
 ```json
 {
@@ -168,23 +262,32 @@ currently supported; use the outer ring only.
 }
 ```
 
-The polygon should be closed (first and last coordinate pair identical). Coordinates
-are `[longitude, latitude]` — GeoJSON convention.
+A5 and the other discrete global grids keep every cell that intersects the
+AOI polygon. `--meshgen-cartesian` and `mesh_families.py` cover the AOI's
+bounding box (`mesh_families.py --clip` keeps the cells that meet the
+polygon instead). A raster-aligned Cartesian mesh takes a raster in place of
+the AOI.
 
-An example AOI centred at 0°N, 0°E is provided at `examples/example_aoi.geojson`.
+Two AOIs come with the repository: `test/square/square_domain.geojson`, a
+1.5 km square centred at 0° N, 0° E (the flat test cases), and
+`examples/example_aoi.geojson`, a 0.25° × 0.15° box over the Thames at Oxford.
 
 ### 3.2 DEM
 
 FloodA5 accepts any GDAL-readable raster format (GeoTIFF recommended). The DEM can
 be in any projected or geographic CRS — FloodA5 reprojects sample coordinates into
-the DEM's native CRS automatically using ArchGDAL.
+the DEM's native CRS automatically using ArchGDAL. Elevations are sampled
+with the DEM's values at its pixel centres (since 0.8.0; a mesh sampled
+earlier loads with a warning — regenerate it).
 
-For SGS, a DEM with a resolution of 1–5 m gives the best results at resolution
-levels 14–18. Coarser DEMs (10–30 m) are adequate for the standard solver or at
-resolution levels 10–12.
+The DEM should be finer than the cells: `--dem-method mean` (the default)
+averages 256 points per cell. For `--flow-model sgs` the DEM is what the
+sub-grid tables are built from, so SGS adds information only where the
+pixels are much smaller than the cells (the Carlisle cases use a 5 m DEM
+under 22–25 m cells).
 
 Cells whose centres fall outside the DEM extent receive `NaN` elevation. These cells
-are hydraulically inert (no flux). Use `--dem-strict` to treat out-of-bounds cells
+are hydraulically inert (walls: no flux). Use `--dem-strict` to treat out-of-bounds cells
 as an error if this is not acceptable.
 
 ### 3.3 Friction raster
@@ -197,136 +300,180 @@ value (default 0.03 s/m^(1/3)).
 ### 3.4 Hydrograph files
 
 Time-varying inflows are specified as two-column CSV files (`t_s, Q_m3s`) or
-LISFLOOD-FP `.bdy` files. See §5.4 and [DATA_FORMATS.md](DATA_FORMATS.md) for format details.
+LISFLOOD-FP `.bdy` files, placed with `--inflow-point` or through a
+LISFLOOD-FP `.bci` file. See §4.4, §5.6–5.7 and [DATA_FORMATS.md](DATA_FORMATS.md) §3.
+
+### 3.5 Boundary conditions
+
+By default every boundary cell is open (`ZeroGradient`): under the default
+scheme a free outflow at normal depth (`--open-boundary normal`), outflow
+only. `--closed-boundaries` makes them all walls; a GeoJSON `--bc-file`
+assigns `Closed`, `ZeroGradient` or `Critical` to boundary segments (§4.5,
+DATA_FORMATS.md §4). Boundary cells are those with a polygon side that no
+neighbour shares.
 
 ---
 
 ## 4. CLI Reference
 
-All arguments are named flags; position does not matter.
+All arguments are named flags; position does not matter. Run from the
+repository root: `julia --project=. --threads auto FloodModel.jl [flags]`.
+`--help` prints the reference, `--version` the version.
 
 ### 4.1 Mesh options
 
+Exactly one of `--meshgen`, `--meshgen-cartesian`, `--meshgen-dggs` and
+`--meshload`.
+
 | Flag | Description |
 |---|---|
-| `--meshgen FILE` | GeoJSON AOI file. Triggers A5 pentagon mesh generation via the Python bridge. |
-| `--meshres N` | A5 resolution level. Required with `--meshgen`. |
-| `--meshgen-cartesian FILE` | GeoJSON AOI file. Triggers Cartesian (4-connected, rectangular) mesh generation — pure Julia, no Python bridge (`mesh/CartesianGrid.jl`, `cartesian-formulation` branch). Covers the AOI's **bounding box**, not its polygon shape. Requires `--dx`. Mutually exclusive with `--meshgen`/`--meshload`. |
-| `--dx METRES` | Cartesian cell size. Required with `--meshgen-cartesian`. |
-| `--cartesian-lat-ref DEG` | Reference latitude for the `--dx` metres→degrees conversion (default: the AOI bounding box's own mid-latitude). Cells are exactly square in true metres only at this latitude, so a domain with large north–south extent shows ordinary equirectangular distortion away from it. Only meaningful with `--meshgen-cartesian`. |
-| `--meshgen-dggs FILE` | GeoJSON AOI file. Generates a mesh of the discrete global grid named by `--dggs`: every cell that intersects the AOI (`mesh/DGGSGrid.jl` over `mesh/dggs_families.py`; `docs/MESHES.md`). Requires `--dggs` and one of `--meshres` or `--dx`. Use `--threads 1` for mesh generation. |
-| `--dggs FAMILY` | `h3`, `igeo7`, `isea3h`, `healpix`, `rhealpix` (libraries `h3` and DGGAL, installed by `setup.jl`), or `a5` (the same as `--meshgen`). With `--meshres N` the grid's level N; with `--dx M` the level whose mean cell area is nearest M² — the levels are discrete (×3 to ×9 in area), so the cells are only roughly M across: the log line and the mesh file's metadata give the level. `python mesh/dggs_families.py FAMILY --aoi FILE --list-levels` lists the cell size of every level over an AOI. |
-| `--meshout FILE` | Save generated mesh (any family) to `.parquet` (recommended) or `.geojson` (`--meshgen-dggs`: `.parquet` only). Omit to keep in memory only. |
-| `--meshload FILE` | Load a previously saved GeoParquet mesh (any family — A5, Cartesian, the planar families of `mesh/mesh_families.py` and the DGGS meshes are interchangeable from this point in the pipeline onward), skipping generation. The mesh's metadata (family, DGGS level, …) is kept when the mesh is re-saved and is written to the output (`/mesh` attributes). |
-| `--mesh-only` | Generate (or load) and save the mesh, then exit without simulating. Implied when no water source is provided. |
+| `--meshgen FILE` | GeoJSON AOI. Generates an A5 (pentagon) mesh through pya5: every cell that intersects the AOI. Requires `--meshres`. |
+| `--meshres N` | The grid's level: required with `--meshgen` (A5 resolution; `A5_QUIRKS.md` §5), or one of `--meshres`/`--dx` with `--meshgen-dggs`. |
+| `--meshgen-dggs FILE` | GeoJSON AOI. Generates a mesh of the discrete global grid named by `--dggs`: every cell that intersects the AOI (`mesh/DGGSGrid.jl` over `mesh/dggs_families.py`; `MESHES.md`). Requires `--dggs` and exactly one of `--meshres` or `--dx`. |
+| `--dggs FAMILY` | `h3`, `igeo7`, `isea3h`, `healpix`, `rhealpix` (libraries h3 and DGGAL, installed by `setup.jl`), or `a5` (the `--meshgen` generator). With `--meshres N` the grid's level N; with `--dx M` the level whose mean cell area is nearest M² — the levels are discrete (×3 to ×9 in area), so the cells are only roughly M across: the log line and the mesh file's metadata give the level. `python mesh/dggs_families.py FAMILY --aoi FILE --list-levels` lists the cell size of every level over an AOI. |
+| `--meshgen-cartesian FILE` | Cartesian (4-connected, square-cell) mesh, pure Julia (`mesh/CartesianGrid.jl`). Given a GeoJSON AOI: a lon/lat grid over the AOI's **bounding box** (not its polygon), cell size `--dx`. Given a raster (`.tif`, `.tiff`, `.asc`): one cell per pixel, aligned cell-for-cell with the raster in its own (projected) CRS, with the raster as bed elevation; `--dx` is ignored and no `--dem` is needed. Rotated rasters are refused. |
+| `--dx METRES` | Cell size: required with `--meshgen-cartesian` on an AOI; with `--meshgen-dggs`, the target cell size (see `--dggs`). |
+| `--cartesian-lat-ref DEG` | Reference latitude for the `--dx` metres→degrees conversion of a lon/lat Cartesian grid (default: the AOI bounding box's mid-latitude). Cells are exactly square in metres only at this latitude. Only with `--meshgen-cartesian`. |
+| `--meshout FILE` | Save the mesh to `.parquet` (GeoParquet, recommended) or `.geojson` (`--meshgen-dggs`: `.parquet` only). With `--meshload`, a mesh that the run changes (DEM sampled, SGS tables built) is saved here — or, without `--meshout`, back into the loaded file. |
+| `--meshload FILE` | Load a saved GeoParquet mesh of any family — A5, Cartesian, DGGS, the planar families of `mesh/mesh_families.py`, or your own (`MESHES.md` §1). The mesh's metadata (family, DGGS level, …) is kept when it is re-saved and is written to the output (`/mesh` attributes). |
+| `--mesh-only` | Generate (or load), sample the DEM, build SGS tables if `--flow-model sgs`, save, and exit without simulating. |
+
+Planar families are generated outside `FloodModel.jl`, with FloodA5's Python:
+
+```bash
+python mesh/mesh_families.py hex     --aoi AOI.geojson --dx 25 --clip --out hex.parquet
+python mesh/mesh_families.py voronoi --aoi AOI.geojson --dx 25 --jitter 0.3 --lloyd 5 --seed 1 --out vor.parquet
+python mesh/mesh_families.py rotcart --aoi AOI.geojson --dx 25 --angle 30 --out rot.parquet
+python mesh/mesh_families.py import  --input polygons.gpkg --out mine.parquet
+```
+
+`--lloyd N` relaxes the Voronoi cells towards a centroidal tessellation
+(`--lloyd 0`: jittered); `--centre centroid` uses polygon centroids as cell
+centres (a non-orthogonal mesh). Then add the DEM with `--meshload … --dem`
+(§5.2). Details: the header of `mesh/mesh_families.py`, `MESHES.md` §2.
 
 ### 4.2 DEM options
 
 | Flag | Default | Description |
 |---|---|---|
-| `--dem FILE` | — | GeoTIFF elevation file. Samples DEM and bakes elevation into the mesh parquet. On `--meshload`, errors if elevation is already in the parquet to prevent silent overwrites. |
-| `--dem-strict` | off | Error if any sample point falls outside the DEM extent. Default: assign NaN and continue with a warning. |
-| `--dem-method mean\|centroid` | `mean` | Sampling method. `mean`: arithmetic mean of Halton-distributed points (better physics). `centroid`: single sample at cell centre (fast). |
+| `--dem FILE` | — | GDAL-readable elevation raster. Samples it onto the mesh and stores the elevations in the mesh file. On `--meshload`, an error if the mesh already has elevations (no silent overwrites); exception: with `--flow-model sgs --sgs-sampling pixels` the mesh keeps its elevations and `--dem` is used for the SGS tables only. |
+| `--dem-strict` | off | Error if any cell falls outside the DEM extent. Default: assign NaN and continue with a warning. |
+| `--dem-method mean\|centroid` | `mean` | `mean`: arithmetic mean of Halton-distributed points within the cell polygon. `centroid`: one bilinear sample at the cell centre (fast). |
 | `--dem-samples N` | 256 | Halton candidate points per cell for `mean` sampling. |
 | `--dem-seed N` | 0 | Halton sequence offset. Use different values for independent Monte Carlo uncertainty estimates. |
 
-### 4.3 Flow model options
+### 4.3 Flow model, time step and backend
 
 | Flag | Default | Description |
 |---|---|---|
-| `--flow-model standard\|swe\|sgs` | `standard` (since 0.5.0; `sgs` before) | Hydraulic engine. `standard`: local-inertial on the mean cell elevation with the `--scheme` corrections. `swe`: the full shallow-water equations on the mean cell elevation (HLLC). It keeps inertia and advection: choose it where they matter (dam breaks, rapidly varying or supercritical flow, obstacles) or as the reference for the local-inertial engines (`HYDRAULICS.md` §15.10). It typically takes 5–10× the time steps, and the local-inertial scheme options do not apply to it. `sgs`: sub-grid hypsometric local-inertial (R-A kernel), opt-in. It needs a mesh built with `--flow-model sgs`, and its behaviour at high stage is under investigation. |
-| `--swe-order 1\|2` | 2 | `swe` only: first order (Euler) or second order (MUSCL, Barth–Jespersen limiter, SSP-RK2). |
-| `--backend cpu\|gpu\|ka-cpu` | `cpu` | (WP5) Where the time steps run. `cpu`: CPU threads. `gpu`: an NVIDIA GPU through CUDA.jl (full project environment); every flow model, with edge momentum and `--cfl-mode local` (the defaults); the state stays on the GPU and is copied back for output and log lines. Results agree with `cpu` to round-off (`ARCHITECTURE.md` §6a). `ka-cpu`: the GPU code path on the CPU, for testing. |
-| `--precision float64\|float32` | `float64` | (0.6.0) Working precision of the time steps. `float32` needs `--backend gpu` (or `ka-cpu`) and `--flow-model standard` or `swe`: fluxes and momentum in single precision, cell volumes and the mass totals in double, water levels relative to a local datum — so mass is conserved as in a `float64` run, and depths agree with it to about 10⁻⁶ m over short runs (long runs drift apart as any two `float64` runs with different round-off do; `ARCHITECTURE.md` §6a). About twice the `float64` speed on GPUs whose double-precision arithmetic is slow. Output files stay Float64. Not available for `sgs`. |
-| `--swe-viscosity C_E` | 0 | `swe` only: eddy viscosity ν_t = C_E·h·u* (u* the friction velocity; typical river values C_E ≈ 0.1–0.6). |
-| `--sgs-bins N` | 100 | Elevation bins for SGS hypsometric curves. |
-| `--sgs-samples N` | 1600 | Working-grid points per cell (its bounding box) for the SGS tables; the grid is never coarser than the DEM's pixels allow, nor finer than a pixel. (Until 0.7.0: 512 Halton points.) |
-| `--sgs-connectivity on\|off` | `on` | (Mesh generation) A point of a face conveys only from the level at which it is connected to the main basins of both cells, so a barrier inside a cell closes the faces behind it up to its crest. |
-| `--sgs-sampling bilinear\|pixels` | `bilinear` | (Mesh generation; 0.9.2) `bilinear`: the tables sample a bilinear surface through the DEM's pixel centres. `pixels`: for a Cartesian mesh whose cells are whole blocks of the DEM's pixels (`--meshgen-cartesian` on a block average of the DEM, `cases/scripts/block_dem.jl`), the tables are the pixels themselves — a cell stores exactly what its pixels store at each level, and a face's bed is, per pixel pair across it, the higher of the two. The mesh keeps its block-mean elevation; any other mesh is refused (HYDRAULICS §15.16). |
+| `--flow-model standard\|sgs\|swe` | `standard` | The hydraulic engine (§2.2). |
+| `--scheme recommended\|v0.2\|legacy` | `recommended` | The set of numerical options of the local-inertial engines (§4.3a). Leave it at the default. |
+| `--backend cpu\|gpu\|ka-cpu` | `cpu` | Where the time steps run (§2.3). |
+| `--precision float64\|float32` | `float64` | Working precision of the time steps; `float32` needs `--backend gpu` (or `ka-cpu`) and `standard` or `swe` (§2.3). |
 | `--manning-n N` | 0.03 | Global Manning's roughness coefficient (s/m^(1/3)). |
-| `--friction FILE` | — | GeoTIFF friction raster. Per-cell Manning's n sampled at cell centres; overrides `--manning-n` where the raster is finite. |
+| `--friction FILE` | — | Friction raster: per-cell Manning's n sampled at cell centres; overrides `--manning-n` where the raster is finite. |
 | `--sim-duration S` | 3600 | Simulation duration in seconds. |
-| `--dt-max S` | 60 | Maximum adaptive timestep in seconds. Reduce to 10–30 s for high-resolution (level 18+) or steep-terrain runs. |
+| `--dt-max S` | 60 | Upper bound of the adaptive time step (s). The step itself follows from the CFL rule; the test cases use `--dt-max 10` (Carlisle) and `--dt-max 2` (small planar domains). |
+| `--courant C` | 0.7 (`sgs`: 0.5) | Courant number of the adaptive time step, in (0, 1]. SGS defaults to 0.5: at 0.7 its water surface in deep, fast channel flow breaks into cell-scale oscillations (0.7.0). |
+| `--source-order pre\|post` | `pre` (`sgs`: `post`) | When rainfall and point sources enter a step: before the face fluxes are computed (`pre`) or after the step's flux update (`post`), so that a large inflow into a small cell does not lift the level its faces see by Q·Δt/area (`HYDRAULICS.md` §15.15). Volumes and mass balance are the same either way. `swe`: `pre` only. |
+| `--cell-order spatial\|file` | `spatial` | Order of the cells in memory during the run: along a Morton curve (faster) or the mesh file's order. Results agree to round-off (`HYDRAULICS.md` §15.5); output is in the file's order either way. |
 
-### 4.3a Directional-bias correction options (standard flow only)
-
-**These flags are designed for, and validated only with, `--flow-model standard`.**
-Under `--flow-model sgs`, `--face-flux-method diamond`
-and `--momentum-model cell` are ignored (a startup warning is printed).
-`--gradient-correction on`, `--gradient-correction-alpha` and
-`--q-centre-theta` **do** affect `step_sgs!` (it applies the legacy WLSQ + V̂
-correction), but that SGS path is not yet validated — a warning is printed.
-(Earlier versions of this guide, and the startup warning, wrongly described
-gradient correction as a no-op under SGS; corrected in WP0, 2026-10.)
-
-All defaults below are the **legacy, uncorrected Bates (2010) behaviour** —
-nothing in this table changes the default simulation output. They exist for
-A/B comparison while the directional-bias correction work
-(`flow-direction-fixes` and `directional-bias-reformulation` branches) is
-validated on more test domains (see §8 of `HYDRAULICS.md` for the current
-recommendation and open items).
+**SGS options.** The first four act when the SGS tables are built (mesh
+generation, or `--meshload … --dem` with `--flow-model sgs` on a mesh without
+elevations); the last three
+at run time.
 
 | Flag | Default | Description |
 |---|---|---|
-| `--q-centre-mode legacy\|oriented\|consistent` | `legacy` (`consistent` under `--scheme recommended` and `v0.2`, standard flow; no effect at θ = 1) | (WP2c) How Q-centring uses its collinear partner faces. `legacy`: as stored — on A5 about two partners in three are oriented against the edge, which makes Q-centring a dt-dependent resistance (lower conveyance; `HYDRAULICS.md` §15.4). `oriented`: signs corrected, but pentagon partners are not parallel (deflects the flow). `consistent`: signs corrected and each partner mapped onto the edge normal — exact for uniform flow. All three are identical on Cartesian grids. |
-| `--courant C` | `0.7` | Courant number of the adaptive timestep, in (0, 1]. |
-| `--source-order pre\|post` | `post` with `--flow-model sgs`, otherwise `pre` (SWE: `pre` only) | (0.9.0) When rainfall and point sources (inflows, injections) enter a step. `pre`: before the face fluxes are computed. `post`: after the step's flux update, so that a large inflow into a small cell does not lift the level its faces see by Q·Δt/area — with `pre` that lift moves with the adaptive Δt, and on SGS the two drove the inflow cell into a checkerboard that spread over the mesh (`HYDRAULICS.md` §15.15). Volumes and mass balance are the same either way. |
-| `--cell-order spatial\|file` | `spatial` | (WP4) Order of the cells in memory during the simulation. `spatial` sorts them along a Morton curve (1.4–1.7× faster steps); `file` keeps the mesh file's order. Results agree to round-off (but see `HYDRAULICS.md` §15.5 for the standard solver); HDF5 output is in the file's order either way. Ignored with legacy Q-centring, which depends on the order. |
-| `--q-centre-theta N` | `0.9` (`1` under `--scheme recommended`) | Spatial momentum-smoothing parameter θ for the Q-centred scheme (checkerboard suppression), range `[0.0, 1.0]`. `0.9` is the LISFLOOD-FP standard (light smoothing); `1.0` disables the scheme (pure Bates semi-implicit momentum — may reveal period-2 checkerboarding on fine/irregular meshes). |
-| `--gradient-correction on\|off` | `off` | Enables the WLSQ non-orthogonal gradient correction in place of the legacy `cos θ`-only scaling. When `on`, the driving-head term is constructed by `--face-flux-method` below. Must be given an explicit `on`/`off` value (a bare flag is an error, to avoid accidentally swallowing the next argument). |
-| `--gradient-correction-alpha N` | `1.0` | Only applies when `--gradient-correction on --face-flux-method legacy`. Scales the tangential (non-orthogonal) correction term. `1.0` = full over-relaxed correction; `0.0` = orthogonal-only correction (direct WSE-difference term alone, no tangential term). **`0.0` is the empirically more stable interim setting** found during real-mesh testing (see `HYDRAULICS.md` §8) — `1.0` gives a larger correction but has been observed to overshoot into a mirrored bias under sustained ponding. Has no effect with `--face-flux-method diamond`. |
-| `--face-flux-method legacy\|diamond\|diamond-wetdry` | `legacy` | Only applies when `--gradient-correction on`. Selects how the corrected driving head is constructed. `legacy`: cell-centred WLSQ gradient, averaged onto the face, then skewness-corrected. `diamond`: face-local reconstruction built directly from the two adjacent cell centres and the edge's own two shared vertices, with no cell-averaged-then-shared gradient. Proven exact for linear fields; falls back to `legacy` automatically on any individual edge whose diamond geometry is degenerate (rare, confined to AOI-boundary vertices — see `HYDRAULICS.md` §7). |
-| `--momentum-model edge\|cell` | `edge` | Selects how previous-timestep momentum (`q_prev`) is represented. `edge`: one independent scalar per cell face (5 on A5, 4 on the Cartesian backend — see `--meshgen-cartesian` above) — the original Bates representation, derived for a rectangular grid where this is exact by construction. `cell`: a single 2D discharge vector per cell, reconstructed each step from all of that cell's face fluxes by WLSQ (Perot-style), then projected onto each face normal. Empirically the stronger of the two correction levers tested to date on A5 (see `HYDRAULICS.md` §7.3); as of this writing it is also the untested next step in diagnosing a separate, mesh-independent directional bias found on the Cartesian backend — see `HYDRAULICS.md` §14. |
+| `--sgs-bins N` | 100 | Elevation bins of each cell's volume–level table. |
+| `--sgs-samples N` | 1600 | Working-grid points per cell (its bounding box) for the tables; the grid is never coarser than the DEM's pixels allow, nor finer than a pixel. |
+| `--sgs-connectivity on\|off` | `on` | A point of a face conveys only from the level at which it is connected, below the water, to the main basins of both cells: a barrier inside a cell closes the faces behind it up to its crest (or the sill of a gap through it). `off`: every face point conveys from its own elevation. |
+| `--sgs-sampling bilinear\|pixels` | `bilinear` | `bilinear`: the tables sample a bilinear surface through the DEM's pixel centres. `pixels`: for a Cartesian mesh whose cells are whole blocks of the DEM's pixels (a raster-aligned mesh from a block-mean raster, `cases/scripts/block_dem.jl`), the tables are the pixels themselves — a cell stores exactly what its pixels store at each level, and a face's bed is, per pixel pair across it, the higher of the two. The mesh keeps its block-mean elevation. Any other mesh is refused (`HYDRAULICS.md` §15.16). |
+| `--sgs-conveyance 2d\|lumped` | `2d` | How a face turns its DEM profile into conveyance. `2d`: K = Σ h^(5/3) over the profile — each strip of the face carries its own Manning flow. `lumped`: one hydraulic radius A/P for the whole face (kept for comparison). |
+| `--sgs-path on\|off` | `on` | The slope across a face is taken over the distance between the wetted areas of the two cells, and the face's flow area projected on that direction, so a channel crossing cells obliquely keeps its own length and width. `off`: centre-to-centre distance and the face's full cut. |
+| `--sgs-critical on\|off` | `on` | No face passes more than critical flow: each strip of the face at its own critical depth below the upstream cell's level (a weir or notch passes at most its weir discharge; outflow boundaries too). `off`: the local-inertial flux alone. |
 
-| `--friction-model component\|vector` | `component` | Discharge magnitude in the friction term and the Froude limiter (WP1). `component`: the face-normal discharge only (Bates 2010 / LISFLOOD-FP ACC), which makes face conductance depend on face orientation — a directional bias that grid refinement cannot remove. `vector`: the full magnitude √(q_n² + q_t²), with q_t from the reconstructed cell vectors; rotationally consistent. Standard and SGS solvers. See `HYDRAULICS.md` §15. |
-| `--momentum-model blend` | — | (WP2) θ·q_face + (1−θ)·(projection of the averaged cell vector), θ from `--q-centre-theta`; θ = 1 is edge momentum without smoothing, θ = 0 is `cell`. **Checkerboards on the Carlisle DEM at θ = 0.9** (as does `cell`); experimental. |
-| `--limiter legacy\|positivity\|hybrid` | `legacy` | (WP2) `positivity`: one positivity-preserving scale factor per donor cell in place of the per-edge volume limiter and donor cap — **not stable on its own** on real terrain. `hybrid`: keeps the per-edge volume limiter and replaces only the per-edge donor cap; as smooth as `legacy`. |
-| `--cfl-mode legacy\|local` | `legacy` | (WP2) `local`: dt = 0.7·min over wet cells of ℓ/√(g h), ℓ = 4·area/perimeter, instead of √(min area) with the 99th-percentile depth. About 25% more steps on Carlisle; removes the early rain-on-slopes noise. |
-| `--boundary-limiter legacy\|positivity` | `legacy` | (D1b) `positivity`: open-boundary outflow is limited only by what the boundary cell holds, not by the 1/Δt volume limiter and donor cap. |
-| `--open-boundary normal\|legacy` | `legacy` | (0.3.0) Open (zero-gradient) boundaries. `normal`: a free outflow at normal depth — the ghost cell continues the bed slope from the inward neighbour at the boundary cell's depth. `legacy`: before 0.3.0, the water-level slope from the most outward neighbour (along the edge), which held water back at outlets (`HYDRAULICS.md` §15.11). |
-| `--eta-filter C_S` | `0` | (D4, standard flow) Conservative free-surface high-pass filter: water exchanged across wet faces in proportion to the jump in the residual of a local planar fit, at a rate C_s·√(gh)/ℓ that does not depend on Δt (`HYDRAULICS.md` §15.8). |
-| `--momentum-damping C_M` | `0` | (D6′, standard flow; needs the diamond face gradient, edge momentum and vector friction) Exactly divergence-free damping of the circulating part of the face discharges, an eddy viscosity ν = C_m·V·ℓ at each mesh vertex (`HYDRAULICS.md` §15.9). |
-| `--momentum-damping-scale wave\|flow` | `wave` | V = √(gh) (`wave`) or the local speed \|u\| (`flow`). |
+**SWE options.**
 
-`--face-flux-method diamond-wetdry` (WP2) is `diamond` with the two-point face
-gradient wherever an edge's vertex stencil includes a dry cell.
-
-**Defaults (0.3.0): `--scheme recommended`.** Any of
-`--gradient-correction`, `--face-flux-method`, `--friction-model`,
-`--limiter`, `--cfl-mode`, `--momentum-model`, `--q-centre-mode`,
-`--q-centre-theta`, `--boundary-limiter`, `--eta-filter`, `--momentum-damping`
-and `--momentum-damping-scale` that you do not give takes the scheme's value
-for the flow model; explicit flags always win. `--scheme v0.2` restores the
-0.2.x default and `--scheme legacy` the pre-2026-10 behaviour, both exactly.
-
-| Flow model | `--scheme recommended` (default) | `--scheme v0.2` |
+| Flag | Default | Description |
 |---|---|---|
-| standard | `--gradient-correction on --face-flux-method diamond-wetdry --friction-model vector --limiter positivity --boundary-limiter positivity --cfl-mode local --q-centre-theta 1 --eta-filter 0.05 --open-boundary normal` | `--gradient-correction on --face-flux-method diamond-wetdry --friction-model vector --limiter hybrid --cfl-mode local --q-centre-mode consistent` |
-| sgs | `--friction-model vector --cfl-mode local --q-centre-theta 1 --open-boundary normal` | `--friction-model vector --cfl-mode local --q-centre-theta 1` |
+| `--swe-order 1\|2` | 2 | Second order (MUSCL reconstruction, Barth–Jespersen limiter, SSP-RK2) or first order (Euler). |
+| `--swe-viscosity C_E` | 0 | Eddy viscosity ν_t = C_E·h·u* (u* the friction velocity from Manning); 0 = off. Typical river values C_E ≈ 0.1–0.6. |
 
-`--momentum-damping` is off in every scheme. See `HYDRAULICS.md` §15.11 for
-the evidence. The defaults listed in the
-table above for the individual flags are their `--scheme legacy` values.
+SWE's open boundaries are transmissive for outflow and a wall where the flow
+points inwards; the `--scheme` options of §4.3a do not apply to it.
+
+### 4.3a Advanced numerical options
+
+**Most users never set these.** Each flag below that you do not give takes
+its value from `--scheme` for the flow model you run (`scheme_options` in
+`FloodModel.jl`); a flag you give always wins. The default,
+`--scheme recommended` (since 0.3.0), gives:
+
+- **standard** — gradient correction on with the `diamond-wetdry` face
+  gradient; vector friction; positivity limiter, also at open boundaries;
+  local CFL rule; edge momentum without Q-centring (θ = 1); η filter
+  C_s = 0.05; open boundaries at normal depth; no momentum damping. The
+  evidence: `HYDRAULICS.md` §15.10–15.11.
+- **sgs** — vector friction; positivity limiter, also at open boundaries;
+  local CFL rule; edge momentum without Q-centring; open boundaries at normal
+  depth; no gradient correction, no η filter. SGS's own options
+  (`--sgs-conveyance 2d`, `--sgs-path on`, `--sgs-critical on`, Courant 0.5,
+  sources after the flux update) are in §4.3.
+- **swe** — none of these options applies.
+
+| Flag | Values | `recommended`: standard | `recommended`: sgs | What it sets |
+|---|---|---|---|---|
+| `--gradient-correction` | `on\|off` (a value is required) | `on` | `off` | Non-orthogonal correction of the face-normal water-surface gradient (weighted least squares), instead of the two-point difference scaled by cos θ. |
+| `--face-flux-method` | `legacy\|diamond\|diamond-wetdry` | `diamond-wetdry` | (does not apply) | How the corrected gradient is built: `diamond`, a face-local reconstruction from the two cell centres and the face's two vertices (exact for linear fields); `diamond-wetdry`, the same with the two-point gradient where the stencil includes a dry cell; `legacy`, a cell-centred gradient averaged onto the face. |
+| `--gradient-correction-alpha` | 0–1 | 1.0 (no effect) | 1.0 (no effect) | Weight of the tangential term, only with `--face-flux-method legacy`. |
+| `--friction-model` | `component\|vector` | `vector` | `vector` | Discharge magnitude in the friction term and Froude limiter: the full √(q_n² + q_t²) (`vector`, rotationally consistent) or the face-normal component only (`component`, Bates 2010 / LISFLOOD-FP, orientation-dependent). |
+| `--limiter` | `legacy\|positivity\|hybrid` | `positivity` | `positivity` | Wet–dry / overdraft limiting: one scale factor per donor cell, s = min(1, V / total outflow) (`positivity`); per-edge volume limiter and donor cap (`legacy`); the volume limiter with positivity scaling (`hybrid`). |
+| `--boundary-limiter` | `legacy\|positivity` | `positivity` | `positivity` | Open-boundary outflow limited only by what the boundary cell holds (`positivity`), or also by the 1/Δt volume limiter and donor cap (`legacy`). |
+| `--cfl-mode` | `legacy\|local` | `local` | `local` | Time step C·min over wet cells of ℓ/√(g h), ℓ = 4·area/perimeter (`local`), or from the smallest cell area and the 99th-percentile depth (`legacy`). The GPU backend needs `local`. |
+| `--momentum-model` | `edge\|cell\|blend` | `edge` | `edge` | Stored momentum per face (`edge`), a reconstructed vector per cell (`cell`), or a blend of the two weighted by θ (`blend`). `cell`/`blend`: standard flow on the CPU only. |
+| `--q-centre-theta` | 0–1 | 1 (off) | 1 (off) | Q-centring weight θ (LISFLOOD-FP uses 0.9); 1 disables it. |
+| `--q-centre-mode` | `legacy\|oriented\|consistent` | `consistent` (no effect at θ = 1) | `legacy` (no effect at θ = 1) | How Q-centring uses its collinear partner faces, where θ < 1 (`HYDRAULICS.md` §15.4). |
+| `--eta-filter` | C_s ≥ 0 | 0.05 | 0 | Conservative free-surface filter against cell-scale noise, at a rate C_s·√(g h)/ℓ independent of Δt; standard flow (`HYDRAULICS.md` §15.8). |
+| `--open-boundary` | `normal\|legacy` | `normal` | `normal` | Open boundaries as a free outflow at normal depth (bed slope from the inward neighbour), or the water slope from the most outward neighbour (`legacy`, which held water back at outlets). |
+| `--momentum-damping` | C_m ≥ 0 | 0 | 0 | Divergence-free damping of circulating face discharges, an eddy viscosity ν = C_m·V·ℓ at each vertex; standard flow with the diamond gradient. Reduces velocity noise in deep channels at some cost in conveyance; moves results away from the SWE reference (`HYDRAULICS.md` §15.9–15.10). |
+| `--momentum-damping-scale` | `wave\|flow` | `wave` | `wave` | V = √(g h) or the local speed \|u\|. |
+| `--limiter-stats` | flag | off | off | Diagnostic: record how often each limiter and switch binds, by depth band (hourly log line, end-of-run table). Results unchanged. |
+
+Under `--flow-model sgs`, `--gradient-correction on` applies an older,
+unvalidated cell-centred correction (a warning is printed), and
+`--face-flux-method diamond*` and `--momentum-model cell|blend` have no
+effect (warnings).
+
+**Earlier schemes.** `--scheme v0.2` reproduces the 0.2.x default exactly
+(standard: hybrid limiter, consistent Q-centring at θ = 0.9, no η filter,
+legacy open boundaries; it stored 60–80% more on the Carlisle test and did
+not converge with resolution, `HYDRAULICS.md` §15.11). `--scheme legacy`
+reproduces the 0.1.x behaviour, before the 2026-10 corrections (component friction,
+legacy limiter and CFL, unoriented Q-centring at θ = 0.9, which on A5 acts
+as a Δt-dependent resistance, §15.4). The option-by-option description
+written while these flags were research options: `LEGACY.md §U4.3a`.
 
 ### 4.4 Water source options
 
-All source flags are repeatable. Multiple sources are summed; sources targeting
-the same cell are summed before flux routing.
+`--injection-point`, `--rainpoint` and `--inflow-point` are repeatable;
+sources in the same cell are summed. Point sources go to the cell whose
+centre is nearest the given point.
 
 | Flag | Description |
 |---|---|
-| `--rainfall R` | Uniform rainfall rate in mm/hr applied to every cell. |
-| `--rainpoint LAT,LON,RATE` | Localised rainfall at the nearest cell (mm/hr). Unlike `--rainfall`, applies to one cell only. Useful for point-source validation. |
+| `--rainfall R` | Uniform rainfall rate in mm/hr applied to every cell (default 0). |
+| `--rainpoint LAT,LON,RATE` | Localised rainfall at the nearest cell (mm/hr), applied to that cell's area only. Useful for point-source tests. |
 | `--injection-point LAT,LON,RATE` | Constant volumetric injection at the nearest cell. RATE in m³/s. |
 | `--inflow-point LAT,LON,FILE[,LABEL]` | Time-varying hydrograph at the nearest cell. FILE is a two-column CSV (`t_s, Q_m3s`) or a LISFLOOD-FP `.bdy` file. LABEL selects a named series from a multi-series `.bdy` file; defaults to the filename stem. |
-| `--inflow-bci FILE` | Load inflow configuration from a LISFLOOD-FP `.bci` file. `QVAR` entries reference a companion `.bdy` time-series file (same directory, same stem as the `.bci` by default). `QFIX` entries create constant injection points. `FREE` entries set open outflow at that boundary cell. |
+| `--inflow-bci FILE` | Inflows from a LISFLOOD-FP `.bci` file. `QVAR` entries reference a companion `.bdy` time-series file (same directory, same stem as the `.bci` by default). `QFIX` entries create constant injection points. `FREE` entries set open outflow at that boundary cell. `N`/`E`/`S`/`W` and `F` entries are not supported (logged). If given more than once, only the last is used. |
 | `--inflow-bdy FILE` | Explicit path to the `.bdy` file for `QVAR` entries in `--inflow-bci`. Use when the `.bdy` and `.bci` files have different names or are in different directories. |
 
 ### 4.5 Boundary condition options
 
 | Flag | Default | Description |
 |---|---|---|
-| `--bc-file FILE` | — | GeoJSON file assigning BC types to boundary segments. Each feature must have a `"bc_type"` property: `Closed`, `ZeroGradient`, or `Critical`. Boundary cells within 1.5× the cell diameter of each feature are assigned the specified type. |
+| `--bc-file FILE` | — | GeoJSON file assigning BC types to boundary segments. Each feature must have a `"bc_type"` property: `Closed`, `ZeroGradient`, or `Critical`. Boundary cells within 1.5× the cell diameter of each feature are assigned the specified type. Cells not covered stay `ZeroGradient` (open). |
 | `--closed-boundaries` | off | Treat all domain-edge cells as closed walls (no outflow). Overrides `--bc-file`. Useful for mass-balance benchmarking. |
 | `--bc-epsg CODE` | WGS 84 | Treat coordinates in `--inflow-bci` files as projected (easting/northing) in the given EPSG code, converting to longitude/latitude internally. Example: `--bc-epsg 27700` for British National Grid. |
 
@@ -334,70 +481,170 @@ the same cell are summed before flux routing.
 
 | Flag | Default | Description |
 |---|---|---|
-| `--output FILE` | off | Write HDF5 simulation output (`.h5` / `.hdf5`). Since 0.4.0 (format 2) the file also records the version, git commit, command line, resolved options, input files and the mesh, so the run can be reproduced with `--rerun` and replayed or analysed without the mesh file ([DATA_FORMATS.md](DATA_FORMATS.md) §2). |
+| `--output FILE` | off | Write HDF5 simulation output (`.h5` / `.hdf5`, format 2). The file also records the version, git commit, command line, resolved options, input files and the mesh, so the run can be reproduced with `--rerun` and replayed or analysed without the mesh file ([DATA_FORMATS.md](DATA_FORMATS.md) §2). |
 | `--output-interval S` | 60 | Seconds of simulation time between output snapshots. |
-| `--stats-interval S` | (the snapshots) | (0.8.13) Statistics over the run in the output (`/statistics`): maximum depth and its time, maximum speed and D·V, the ARR hazard class, time of first flooding and duration of flooding, gathered every S seconds of simulation time (0 = every step). By default at the output snapshots, at no extra cost; a shorter interval catches peaks between snapshots, at the cost of computing cell speeds (and, on a GPU, copying the state to the host) that often. The globe viewers read them instead of deriving them from the frames. |
-| `--flood-depth M` | 0.1 | (0.8.13) Flooded threshold (m) of the time of first flooding and the duration in `/statistics`. |
+| `--stats-interval S` | (the snapshots) | Statistics over the run in the output (`/statistics`): maximum depth and its time, maximum speed and D·V, the ARR hazard class, time of first flooding and duration of flooding, gathered every S seconds of simulation time (0 = every step). By default at the output snapshots, at no extra cost; a shorter interval catches peaks between snapshots, at the cost of computing cell speeds (and, on a GPU, copying the state to the host) that often. The globe viewers read them instead of deriving them from the frames. |
+| `--flood-depth M` | 0.1 | Flooded threshold (m) of the time of first flooding and the duration in `/statistics`. |
 | `--embed-mesh full\|geometry` | `full` | `full`: store a copy of the mesh file (GeoParquet) in the output. `geometry`: store only the cell polygons, neighbours and the mesh file's checksum — for sweeps on one large SGS mesh, whose tables would otherwise dominate every output (Carlisle res-18 SGS: 179 MB). `--rerun` then needs the original mesh file, unchanged. |
 | `--rerun FILE.h5` | — | Run again exactly the simulation recorded in `FILE.h5`, from its embedded mesh and input files (output `FILE_rerun.h5` unless `--output` is given). Any other flag given with it replaces the recorded one, e.g. `--rerun a.h5 --backend gpu`. With the same code and backend the frames are bit-identical; a warning is printed if the code differs from the recorded commit. |
+
+The log prints a line per output snapshot (step, time, Δt, wet cells,
+maximum depth, domain volume, volume removed, `mb_err` in m³) and, at the
+end, a timing report and the mass balance (volume added, removed, in the
+domain, and the error in m³ and as a percentage of the volume added).
 
 ### 4.7 Visualisation options
 
 | Flag | Default | Description |
 |---|---|---|
-| `--vis [MODE]` | off | Enable live visualisation. Modes: `makie` (GLMakie window; also a bare `--vis`, since 0.8.3), `cesium` and `giro3d` (web globe viewers, §6.2). |
-| `--vis-port PORT` | 8080 | HTTP port for the globe viewer's server. Ignored for `--vis makie`. |
+| `--vis [MODE]` | off | Live visualisation. `makie` (the GLMakie window; also a bare `--vis`), `cesium` or `giro3d` (the web globe viewers, §6.2). |
+| `--vis-port PORT` | 8080 | HTTP port of the globe viewers' server. Ignored for `--vis makie`. |
+| `--replay FILE.h5` | — | Replay a recorded run instead of simulating: in the GLMakie window (options `--fps N`, `--var depth\|saturation\|volume\|velocity\|ring`, `--from T`, `--paused`, `--png OUT.png`, `--mesh FILE.parquet` for format-1 files), or with `--vis cesium\|giro3d [--vis-port P]` in a globe viewer (also `--offset M`, `--autoplay`, `--open`). §6.1, §6.2. |
 
 ---
 
 ## 5. Worked Examples
 
-### 5.1 Minimal run — standard solver, no DEM
+All commands run from the repository root. File names such as `my_aoi.geojson`
+and `my_dem.tif` stand for your own inputs.
 
-The fastest way to check that the installation works:
+### 5.1 First run: a point source on a flat square
+
+The quickest check that everything works — no DEM, a 50 m Cartesian grid
+over the 1.5 km test square, 2 m³/s injected at its centre with closed
+boundaries (the `point_spread_smoke` test case):
 
 ```bash
-# Generate a small flat mesh (no DEM — all elevations zero)
-julia --threads 1 FloodModel.jl \
-    --meshgen examples/example_aoi.geojson --meshres 14 \
-    --meshout test_mesh.parquet --flow-model standard --mesh-only
+# mesh (no DEM: flat, all elevations zero)
+julia --project=. --threads 1 FloodModel.jl \
+    --meshgen-cartesian test/square/square_domain.geojson --dx 50 \
+    --meshout square_dx50.parquet --mesh-only
 
-# Inject water at the mesh centre and watch it spread
-julia --threads auto FloodModel.jl \
-    --meshload test_mesh.parquet \
-    --flow-model standard \
-    --rainpoint 0.0,0.0,50.0 \
-    --sim-duration 3600 \
-    --vis makie
+# run, watching it in the GLMakie window
+julia --project=. --threads auto FloodModel.jl \
+    --meshload square_dx50.parquet \
+    --injection-point 0.0,0.0,2.0 --closed-boundaries \
+    --sim-duration 1200 --dt-max 10 --output-interval 300 \
+    --output square.h5 --vis
 ```
 
-### 5.2 SGS run with a DEM
+The same on A5 pentagons: `--meshgen test/square/square_domain.geojson
+--meshres 16` in place of `--meshgen-cartesian … --dx 50`. At the end the
+log's mass-balance error is at round-off (the test case checks < 10⁻⁹ of the
+volume added) and the domain holds 2 m³/s × 1200 s = 2400 m³.
+
+### 5.2 A domain with a DEM: standard flow on any mesh family
+
+Build the mesh once with the DEM sampled into it, then run (standard flow
+and the recommended scheme are the defaults; nothing else to set):
 
 ```bash
-# Stage 1+2: mesh generation with DEM and SGS tables (run once; takes a few minutes)
-julia --threads 1 FloodModel.jl \
-    --meshgen my_aoi.geojson --meshres 14 \
-    --dem my_dem.tif \
-    --meshout my_mesh_sgs.parquet --mesh-only
+# A5 at ~22 m (level 18; or --meshgen my_aoi.geojson --meshres 18)
+julia --project=. --threads 1 FloodModel.jl --meshgen-dggs my_aoi.geojson --dggs a5 --dx 22 \
+    --dem my_dem.tif --meshout a5.parquet --mesh-only
 
-# Stage 3: simulation (fast to re-run with different parameters)
-julia --threads auto FloodModel.jl \
-    --meshload my_mesh_sgs.parquet \
-    --rainfall 30 \
-    --sim-duration 7200 \
-    --output my_sim.h5 --output-interval 300 \
-    --vis
+# another discrete global grid: IGEO7 hexagons at the level nearest 25 m
+julia --project=. --threads 1 FloodModel.jl --meshgen-dggs my_aoi.geojson --dggs igeo7 --dx 25 \
+    --dem my_dem.tif --meshout igeo7.parquet --mesh-only
+
+# Cartesian 20 m over the AOI's bounding box
+julia --project=. --threads 1 FloodModel.jl --meshgen-cartesian my_aoi.geojson --dx 20 \
+    --dem my_dem.tif --meshout cart20.parquet --mesh-only
+
+# Cartesian aligned with a (projected) raster: one cell per pixel, the raster is the bed
+julia --project=. cases/scripts/block_dem.jl my_dem.tif my_dem_20m.tif 4    # e.g. 5 m → 20 m blocks
+julia --project=. --threads 1 FloodModel.jl --meshgen-cartesian my_dem_20m.tif \
+    --meshout cart20_aligned.parquet --mesh-only
+
+# a planar family: hexagons from mesh_families.py, then the DEM
+python mesh/mesh_families.py hex --aoi my_aoi.geojson --dx 15 --clip --out hex_raw.parquet
+julia --project=. --threads 1 FloodModel.jl --meshload hex_raw.parquet \
+    --dem my_dem.tif --meshout hex.parquet --mesh-only
+
+# the simulation is the same on any of them
+julia --project=. --threads auto FloodModel.jl --meshload a5.parquet \
+    --rainfall 30 --sim-duration 7200 \
+    --output a5_rain.h5 --output-interval 300
 ```
 
-### 5.3 Upstream hydrograph via LISFLOOD-FP files
+(For hexagons `--dx` is the side: `--dx 15` gives cells of 585 m², the area
+of a 24 m square. The mesh-family cases choose each family's parameters for
+equal mean cell area, `cases/registry/mesh_families.jl`.)
+
+### 5.3 SGS (sub-grid) run
+
+SGS needs its tables in the mesh, built with `--flow-model sgs` at mesh
+generation (or when a mesh without elevations, such as a raw
+`mesh_families.py` mesh, is loaded with `--dem`). A mesh with
+tables also runs standard flow and SWE (the tables are then ignored).
 
 ```bash
-julia --threads auto FloodModel.jl \
-    --meshload my_mesh_sgs.parquet \
+# mesh + elevations + SGS tables (any family; this is A5 level 18)
+julia --project=. --threads 1 FloodModel.jl \
+    --meshgen my_aoi.geojson --meshres 18 \
+    --dem my_dem.tif --flow-model sgs \
+    --meshout a5_sgs.parquet --mesh-only
+
+# run (Courant 0.5 and sources after the flux update are SGS's defaults)
+julia --project=. --threads auto FloodModel.jl \
+    --meshload a5_sgs.parquet --flow-model sgs \
+    --rainfall 30 --sim-duration 7200 \
+    --output a5_sgs.h5 --output-interval 300
+```
+
+Exact tables from the pixels, on a Cartesian mesh of whole pixel blocks
+(`--sgs-sampling pixels`; the mesh keeps its block-mean bed, the fine DEM
+gives the tables):
+
+```bash
+julia --project=. cases/scripts/block_dem.jl dem5.tif dem25.tif 5
+julia --project=. --threads 1 FloodModel.jl --meshgen-cartesian dem25.tif --dem dem5.tif \
+    --flow-model sgs --sgs-sampling pixels --meshout m25_sgs_px.parquet --mesh-only
+```
+
+SGS meshes built before 0.8.0 (table layout < 4) are refused: rebuild them.
+
+### 5.4 Full shallow-water (SWE) run
+
+The same mesh as standard flow; no tables needed:
+
+```bash
+julia --project=. --threads auto FloodModel.jl \
+    --meshload a5.parquet --flow-model swe \
+    --rainfall 30 --sim-duration 7200 \
+    --output a5_swe.h5 --output-interval 300
+```
+
+Compare it with a standard-flow run at matched times with
+`FA.compare` (§7) or `FP.difference_map` / `FP.extent_map` (§6.5).
+
+### 5.5 GPU run and Float32
+
+```bash
+julia --project=. FloodModel.jl \
+    --meshload cart5.parquet --backend gpu \
+    --inflow-bci my_domain.bci --sim-duration 21600 --dt-max 10 \
+    --output gpu.h5 --output-interval 900
+
+# single precision on the GPU (standard or swe)
+julia --project=. FloodModel.jl --meshload cart5.parquet --flow-model swe \
+    --backend gpu --precision float32 \
+    --inflow-bci my_domain.bci --sim-duration 21600 --dt-max 10 --output swe32.h5
+```
+
+The GPU pays off from about 10⁵ cells (§2.3). The benchmark suite measures
+your machine: `julia --project=. benchmarks/run.jl` (results in
+`benchmarks/results/`, figures in `notebooks/05_performance.ipynb`).
+
+### 5.6 Upstream hydrograph via LISFLOOD-FP files
+
+```bash
+julia --project=. --threads auto FloodModel.jl \
+    --meshload my_mesh.parquet \
     --inflow-bci my_domain.bci \
     --sim-duration 432000 \
     --dt-max 30 \
-    --output event_sgs.h5 --output-interval 3600
+    --output event.h5 --output-interval 3600
 ```
 
 If the `.bci` file uses projected coordinates (e.g. British National Grid):
@@ -406,11 +653,11 @@ If the `.bci` file uses projected coordinates (e.g. British National Grid):
     --inflow-bci my_domain.bci --bc-epsg 27700
 ```
 
-### 5.4 Two-column CSV hydrograph
+### 5.7 Two-column CSV hydrograph
 
 ```bash
-julia --threads auto FloodModel.jl \
-    --meshload my_mesh_sgs.parquet \
+julia --project=. --threads auto FloodModel.jl \
+    --meshload my_mesh.parquet \
     --inflow-point -43.386,172.648,river_inflow.csv,Upstream \
     --sim-duration 86400 \
     --output daily_sim.h5
@@ -426,34 +673,67 @@ t_s,Q_m3s
 10800,42.7
 ```
 
-### 5.5 Closed-boundary mass balance check
+### 5.8 Closed-boundary mass balance check
 
 Use `--closed-boundaries` to verify that no volume is lost during a simulation —
 useful when validating a new domain or DEM.
 
 ```bash
-julia --threads auto FloodModel.jl \
-    --meshload my_mesh_sgs.parquet \
+julia --project=. --threads auto FloodModel.jl \
+    --meshload my_mesh.parquet \
     --rainfall 50 --sim-duration 3600 \
     --closed-boundaries \
     --output closed_test.h5
 ```
 
-Check the `mb_err` column in the log: it should be < 0.01% of domain volume
-throughout.
+The `mb_err` column of the log lines (m³) and the end-of-run mass-balance
+error (m³ and % of the volume added) should stay at round-off level.
 
-### 5.6 Custom friction raster
+### 5.9 Custom friction raster
 
 ```bash
-julia --threads auto FloodModel.jl \
-    --meshload my_mesh_sgs.parquet \
+julia --project=. --threads auto FloodModel.jl \
+    --meshload my_mesh.parquet \
     --friction land_cover_manning.tif \
     --rainfall 30 --sim-duration 7200 \
     --output friction_test.h5
 ```
 
-The friction raster should contain Manning's n values in the same CRS as the DEM.
-Cells outside the raster extent use the global `--manning-n` value.
+The friction raster should contain Manning's n values. Cells outside the
+raster extent, or where it is NaN, use the global `--manning-n` value.
+
+### 5.10 Reproduce, replay and view a run
+
+```bash
+# run again exactly what a file records (here on the GPU instead)
+julia --project=. FloodModel.jl --rerun a5_rain.h5 --backend gpu --output a5_rain_gpu.h5
+
+# replay in the GLMakie window, or in a globe viewer in the browser
+julia --project=. --threads auto FloodModel.jl --replay a5_rain.h5
+julia --project=. visualisation/web_replay.jl a5_rain.h5 --viewer giro3d --open
+
+# the command that produced a file
+julia --project=. -e 'include("io/FloodA5Output.jl"); println(FloodA5Output.run_info("a5_rain.h5")["argv"])'
+```
+
+### 5.11 Test cases
+
+The test-case registry runs the project's benchmarks end to end — it
+prepares their inputs, runs the simulations, analyses them and checks the
+results (`TEST_CASES.md`):
+
+```bash
+julia --project=. cases/run.jl list                       # every case, its tier and status
+julia --project=. cases/run.jl show channel               # what a case runs (the exact commands)
+julia --project=. cases/run.jl run channel -P 2           # prepare and run (2 runs in parallel)
+julia --project=. cases/run.jl check channel              # analyse and check against the expected values
+julia --project=. cases/run.jl run smoke                  # a whole tier: smoke, standard, full
+```
+
+Inputs and outputs go to `test/case_runs/<case>/`; completed runs are reused
+(`--fresh` re-runs them). The `carlisle*` cases need the Carlisle data in
+`test/carlisle/`. The notebooks in `notebooks/` are worked accounts of the
+cases, run through the same registry.
 
 ---
 
@@ -462,17 +742,16 @@ Cells outside the raster extent use the global `--manning-n` value.
 ### 6.1 GLMakie viewer (`--vis makie` or `--vis`)
 
 A native desktop window — no browser, no Cesium ion token, no configuration
-required. A bare `--vis` gives this viewer (since 0.8.3; before, it gave the
-CesiumJS one).
+required. Needs the full environment (`--project=.`, `FLOODA5_NO_VIS` unset).
 
-- Pentagon polygons coloured by selected variable
+- Mesh cells (any family) coloured by the selected variable
 - Dropdown: depth · saturation · volume · velocity
 - Colorbar with auto-scaling
 - Diagnostics sidebar: step, time, wet cells, max depth, mass balance error
 
 ```bash
-julia --threads auto FloodModel.jl \
-    --meshload my_mesh_sgs.parquet \
+julia --project=. --threads auto FloodModel.jl \
+    --meshload my_mesh.parquet \
     --rainfall 30 --sim-duration 3600 \
     --vis makie
 ```
@@ -513,10 +792,11 @@ they carry no mesh geometry). In Julia: `rd = FloodA5Replay.open_replay("sim.h5"
 
 A web viewer on a 3D globe: the water surface is drawn at its height, so
 with Google Photorealistic 3D Tiles flooded buildings stand out of the water.
-It follows a running simulation live, or replays an output file. There are
-two, with the same controls and behaviour on two rendering engines —
-**CesiumJS 1.147** and **Giro3D 2.0.7** (three.js) — while we compare them
-(docs/GLOBE_VIEWERS.md). The server always offers both:
+It follows a running simulation live, or replays an output file, or opens
+output files in the browser with no server run at all. There are two, with
+the same controls and behaviour on two rendering engines —
+**CesiumJS 1.147** and **Giro3D 2.0.7** (three.js); how to choose between
+them: docs/GLOBE_VIEWERS.md. The server always offers both:
 `/viz/cesium/index.html` and `/viz/giro3d/index.html`; `--vis` picks the one
 `/` opens. Open the printed URL (default `http://localhost:8080`) in a
 browser with WebGL 2 (any current Chrome, Edge or Firefox).
@@ -554,7 +834,7 @@ and an opacity (below 1 the bed is translucent).
 default; faded out where cells are smaller than about 8 pixels). Hover over
 a cell for its depth, level, bed and id.
 
-*Smooth surface* (0.8.14; off by default) joins the cells at their corners:
+*Smooth surface* (off by default) joins the cells at their corners:
 each corner at the mean level of the wet cells sharing it, each cell's
 centre at its own level, so the surface follows the water slope instead of
 stepping from cell to cell. Colours blend across the cells (not with
@@ -569,18 +849,18 @@ then rebuilds the surface once, about 1 s); a frame then costs about
 that size, nothing noticeable for the 30 000-cell A5 mesh. Both choices
 are remembered in the browser.
 
-*Shading* (0.9.2, under *Smooth surface* and under the bed's *Smooth*; on by
+*Shading* (under *Smooth surface* and under the bed's *Smooth*; on by
 default) shades the smooth surface by its slope. The slope is worked out
 at each vertex (the area-weighted mean of the triangles that meet there),
-then blended across each triangle, so the triangle fans no longer show as
-facets (0.8.14 shaded each triangle by its own slope). For *depth ×
+then blended across each triangle, so the triangle fans do not show as
+facets (since 0.9.3; 0.8.14 shaded each triangle by its own slope). For *depth ×
 exaggeration* the shading slope is the bed's plus the exaggerated slope of
 level minus bed, which is exact unless the depth datum differs from the bed
 (SGS). On the 5 m mesh the corners and slopes cost about 35 ms of CPU per
 frame.
 
-*Smooth playback* (0.9.2, the *smooth* box beside the playback speed; on by
-default) plays continuously between output frames. The two frames either
+*Smooth playback* (the *smooth* box beside the playback speed; on by
+default; 0.9.3) plays continuously between output frames. The two frames either
 side of the playback time are blended on the GPU. Depths blend linearly,
 so a cell turns wet when its blended depth reaches *Wet if depth ≥*. That
 is its crossing time, and fronts advance cell by cell instead of a thin
@@ -599,16 +879,14 @@ therefore drawn slightly nearer the camera than it is — up to 1.5 % of its
 distance, from 800 m away (nothing closer, so close views keep exact
 occlusion) — so that shallow water is not hidden in large triangles. Terrain
 basemaps (Cesium World Terrain, Terrarium) are coarse at middle distances
-too, so there the shift comes in from 30 m and is full from 600 m (0.8.15;
-before, water disappeared when zooming in to a few hundred metres).
+too, so there the shift comes in from 30 m and is full from 600 m.
 An offset estimate beyond ±120 m (no geoid height is) means the basemap was
 too coarse at that view — e.g. switching basemap while zoomed out to the
-whole globe — and is neither used nor saved (0.8.15): zoom in to the domain
+whole globe — and is neither used nor saved: zoom in to the domain
 and press *Estimate*.
 
 The Giro3D viewer draws a sky near the ground (pale blue at the horizon to
-deeper blue overhead) and the atmosphere's halo around the globe from space
-(0.8.15; it was black).
+deeper blue overhead) and the atmosphere's halo around the globe from space.
 
 **Colours.** Colour by water depth, water level, speed or (SGS) wetted
 fraction. The range is, by default, fixed for the whole run: the 2nd to
@@ -648,7 +926,7 @@ that fails any check is refused as a whole. Editing a palette that is in
 use recolours the map when it is saved.
 
 A group can share palettes: `visualisation/viewer-common/palettes.json`
-(in the repository since 0.8.15, with two palettes to start from; edit it
+(in the repository, with two palettes to start from; edit it
 and commit it). The server checks it on each page load (same rules, at most
 256 KiB) and offers its palettes as the read-only *Shared* group
 (`/api/palettes`); a file that fails is ignored, with a warning in the
@@ -665,7 +943,7 @@ height is toppled (0–1; 1 = swept off their feet). The viewer's server
 computes them from each frame's depth and speed with the same code as
 `FloodA5Analysis` (`analysis/hazard.jl`: `FA.hazard_rating`,
 `FA.hazard_degree`, …). *Parameters* (in the Layers tab, kept in the
-browser; since 0.8.12 only those of the layer shown and of the plot's
+browser; only those of the layer shown and of the plot's
 variable appear) set the land use for the debris factor (hazard rating) —
 one for the whole run:
 *any* (FD2320's precautionary 0.5 / 1, the default), *pasture/arable*,
@@ -684,22 +962,21 @@ ARR curves' D·V limits); HR 0.75 / 1.25 / 2.0 (FD2320: low, danger for
 some, for most, for all). The legend then lists the classes; the breaks can
 be edited (*Reset* restores them) and are remembered in the browser.
 
-**Statistics over the run** (since 0.8.9). *Maximum depth*, *maximum speed*,
-the maximum of each hazard variable, the *time of maximum depth* (0.8.12),
+**Statistics over the run.** *Maximum depth*, *maximum speed*,
+the maximum of each hazard variable, the *time of maximum depth*,
 the *time of first flooding* and the
 *duration of flooding* (depth ≥ the flooded threshold) are maps over the
 whole run: while one is shown the time slider and playback are off, and the
 water is drawn at each cell's maximum depth (cells never flooded are left
-out). They are computed from the output frames (a live run: from the frames
-the server keeps, recomputed as frames arrive), so at frame resolution —
-peaks between frames are missed. Since 0.8.13 the model gathers them while
-it runs and writes them to the output (`--stats-interval`, `--flood-depth`):
-the viewers then read the maximum depth and its time, maximum speed and D·V,
-the ARR class and (at the file's flooded threshold) the time of first
-flooding and the duration instead of computing them — the first statistic
-of a replay no longer takes seconds — and, with `--stats-interval` shorter
-than the output interval, at a finer time resolution. The *Run* tab says how
-they were gathered. For a file written earlier,
+out). The model gathers the main ones while it runs and writes them to the
+output (`/statistics`; `--stats-interval`, `--flood-depth`): the viewers
+read the maximum depth and its time, maximum speed and D·V, the ARR class
+and (at the file's flooded threshold) the time of first flooding and the
+duration from there — at the `--stats-interval` resolution, which can be
+finer than the output frames. The others (and all of them for a file
+without `/statistics`, or a live run) are computed from the output frames,
+so at frame resolution — peaks between frames are missed. The *Run* tab
+says how they were gathered. For a file written before 0.8.13,
 `FA.write_run_statistics!("run.h5")` adds them from its frames once (it
 changes the file). In Julia: `FA.statistics_maps(run; params)`
 (`FA.run_statistics` over arrays; `FA.StatsAccumulator` frame by frame). With SGS the depth is that of the
@@ -811,10 +1088,10 @@ waiting for Ctrl-C (scripted runs).
 
 **Controls.** Timeline slider; first / previous / play / next / last
 (keys: space, ←, →); playback speed in frames per second or simulation time
-per second, including *real time (1:1)* (0.9.1); *LIVE* follows the newest frame while the run goes on. A replay,
+per second, including *real time (1:1)*; *LIVE* follows the newest frame while the run goes on. A replay,
 or a run that has finished, opens at the first frame. The pointer's latitude and
 longitude show at the bottom-right edge of the map, and the top bar gives the
-viewer's FloodA5 version (0.9.1).
+viewer's FloodA5 version.
 
 **Boat mode** (Giro3D only, since 0.9.4; a test of what three.js makes
 possible). *Boat* (beside *Home view*; shown only by engines that offer it)
@@ -933,7 +1210,7 @@ Scope the token to `assets:read` and restrict its allowed URLs to
 `http://localhost:*` in the ion dashboard. A Google Map Tiles API key
 (`FLOODA5_GOOGLE_TILES_KEY`) is the other route to the Google tiles.
 Without either, the viewer uses OpenStreetMap on a flat globe. Google's
-terms: the Google Maps logo (both viewers; Giro3D since 0.8.16, the official
+terms: the Google Maps logo (both viewers; the official
 outlined logo from Google's attribution assets, `viewer-common/img/`) and the
 data attributions are shown; Google tiles must not be combined with
 Bing imagery (the viewers use none).
@@ -956,16 +1233,23 @@ format-1 files need it (`--animate --mesh mesh.parquet`,
 `FloodViewer.jl mesh.parquet sim.h5`).
 
 ```bash
-# Map at final frame, time series for a specific cell
+# Map at final frame, time series for a specific cell (its cell_id)
 julia --project=. visualisation/view_h5_output.jl sim.h5 \
     --cell 6345ddac19800000
 
 # Map snapshot at t=7200s, volume variable
 julia --project=. visualisation/view_h5_output.jl sim.h5 \
     --time 7200 --var volume
+```
 
-# Find a cell ID from coordinates
-julia -e 'using .A5Grid; println(lonlat_to_cell(-2.895, 54.909, 18))'
+To find the cell at a point (any mesh family; the cell where a point source
+at that location goes):
+
+```julia
+include("analysis/FloodA5Analysis.jl"); const FA = FloodA5Analysis
+run = FA.load_run("sim.h5")
+i = FA.source_cell(run.mesh, -2.895, 54.909)      # index, in the file's cell order
+run.mesh.ids[i]                                    # its cell_id
 ```
 
 ### 6.4 Publication figures
@@ -1027,7 +1311,7 @@ FP.cellmap(li.mesh; outline = true, cells = FP.cells_within(li, -2.912, 54.898, 
 - Line plots style runs by mesh and solver when that identifies them (A5
   blue, Cartesian orange; local-inertial solid, SWE dashed, SGS dotted),
   otherwise by series colour (`style = :series`).
-- Captions (since 0.8.7): under each figure, one line per run (label, flow
+- Captions: under each figure, one line per run (label, flow
   model, mesh, FloodA5 version and commit, from the file's run record) and
   the variable's definition (`io/variables.toml`, as the globe viewers'
   *About* tab). `caption = false` leaves them out of one figure (for
@@ -1061,6 +1345,7 @@ ref = FA.load_run("swe.h5"); run = FA.load_run("li.h5")
 FA.compare(ref, run)                      # storage ratio, rms Δh, CSI, bias at the last common time
 k = FA.frame_at(run, 3600.0)              # frame nearest t = 1 h
 FA.wse(run, k)                            # water surface (SGS-aware)
+FA.statistics_maps(run)                   # maxima, time of first flooding, duration, hazard maxima
 # files from FloodA5 ≤ 0.3.x: pass the mesh for areas, polygons and neighbours
 old = FA.load_run("old.h5"; parquet = "mesh.parquet")
 ```
@@ -1087,8 +1372,8 @@ print(depths[-1].max())   # maximum depth in the final frame
 ```
 
 See [DATA_FORMATS.md](DATA_FORMATS.md) §2 for the complete HDF5 schema (run
-record, cell polygons, embedded mesh, format 1) and §1 for the GeoParquet
-columns.
+record, cell polygons, embedded mesh, statistics, format 1) and §1 for the
+GeoParquet columns.
 
 ---
 
@@ -1096,28 +1381,28 @@ columns.
 
 **Mesh generation** is the slowest stage and only needs to be run once per
 domain/resolution/DEM combination. Always save the mesh with `--meshout` and
-use `--meshload` for subsequent runs.
+use `--meshload` for subsequent runs. Building SGS tables adds to it (a
+working grid of `--sgs-samples` points per cell, and a table per face).
 
-**SGS pre-processing** at resolution 14 with the default 512 Halton samples takes
-~5 s for a 2,900-cell domain. At resolution 18 (~30,000 cells) this scales to
-several minutes. GPU acceleration (CUDA) reduces this roughly 10× for large domains.
+**Time step.** The adaptive step follows the local CFL rule (Courant 0.7,
+SGS 0.5) over the wet cells, so it shrinks with cell size and depth;
+`--dt-max` only caps it. Full SWE takes typically 5–10× as many steps as
+standard flow.
 
-**Simulation timestep** is set by the wave-speed CFL criterion and `--dt-max`.
-A smaller `--dt-max` gives smoother output and better stability at the cost of
-more steps. Typical values:
+**Threads.** `julia --threads auto` for simulations: each time step is
+multi-threaded, cells are kept in spatial (Morton) order (`--cell-order
+spatial`, the default), and dry areas cost little on the CPU. Results are
+independent of the thread count. For mesh generation use `--threads 1`
+(§2).
 
-| Resolution | Recommended `--dt-max` |
-|---|---|
-| 14 | 60 s |
-| 16 | 30 s |
-| 18 | 10 s |
-| 20 | 5 s |
+**GPU.** `--backend gpu` from about 10⁵ cells; `--precision float32` doubles
+the GPU rate from about 10⁶ cells (standard) and 2.5·10⁵ (SWE)
+(`ARCHITECTURE.md` §6a). On the GPU dry cells are still visited, so a mostly
+dry domain moves the crossover upward. Measure your own machine with
+`benchmarks/run.jl` (§5.5).
 
-**Multi-threading** helps most in the SGS table lookups and edge flux loops.
-Use `julia --threads auto` to exploit all available cores during simulation.
-For mesh generation, `--threads 1` is the recommended default — see the
-callout in §2 for the full explanation and the fallback if you use
-`--threads auto` and hit a crash.
+Notes written for earlier versions (SGS table timings before 0.7.0, a
+`--dt-max` table by A5 level): `LEGACY.md §U8`.
 
 ---
 
@@ -1127,7 +1412,7 @@ callout in §2 for the full explanation and the fallback if you use
 package installation step without errors. Manually verify:
 
 ```bash
-julia -e "using PyCall; pyimport(\"a5\")"
+julia --project=. -e "using PyCall; pyimport(\"a5\")"
 ```
 
 If this fails, try installing pya5 manually into PyCall's Python:
@@ -1137,21 +1422,66 @@ using PyCall
 run(`$(PyCall.python) -m pip install pya5`)
 ```
 
-**Zero edges in mesh.** The mesh was likely generated with a single A5 sublattice
-(a known issue with older `pya5` versions). Regenerate the mesh with the current
-`a5_bridge.py`. Check `mesh_summary(mesh)` — a well-formed mesh should have
-approximately `2.5 × n_cells` edges.
+**An A5 mesh is refused (`a5-v0` ID scheme).** It was written with pya5
+0.x and you have 1.x: migrate it (§1.1, `julia setup.jl --migrate-meshes`).
 
-**Simulation exits immediately with no output.** No water source was provided.
-Add `--rainfall`, `--rainpoint`, `--injection-point`, or `--inflow-bci` to the run.
+**Zero edges in an A5 mesh.** The mesh was likely generated with a single A5
+sublattice (a known issue with older `pya5` versions; `A5_QUIRKS.md` §1).
+Regenerate the mesh with the current `a5_bridge.py`. Check
+`mesh_summary(mesh)` — a well-formed A5 mesh has approximately
+`2.5 × n_cells` edges.
+
+**"Mesh … has no SGS hypsometric tables, but --flow-model sgs was
+requested."** The mesh was built without `--flow-model sgs`. Rebuild it with
+`--flow-model sgs --mesh-only` (§5.3). (`--meshload … --dem dem.tif
+--flow-model sgs` adds tables only to a mesh without elevations, such as a
+raw `mesh_families.py` mesh: `--dem` does not overwrite elevations.) An SGS
+mesh from before 0.8.0 (table layout < 4) is refused: rebuild it.
+
+**"The loaded mesh already contains elevation data."** `--dem` on
+`--meshload` does not overwrite elevations; generate the mesh again with
+the new DEM.
+
+**The run simulates an empty domain.** With open boundaries (the default)
+a run without any water source still runs to `--sim-duration`. Add
+`--rainfall`, `--rainpoint`, `--injection-point`, `--inflow-point` or
+`--inflow-bci`, or use `--mesh-only` when you only want the mesh. (With
+`--closed-boundaries` and no source the run stops after loading the mesh;
+the entry this replaces: `LEGACY.md §U9`.)
+
+**`--backend gpu needs CUDA.jl`.** Use the full environment
+(`--project=.`), and check `julia setup.jl`'s GPU step (or `nvidia-smi`).
+`--precision float32` needs a device backend and `standard` or `swe`;
+standard flow on a GPU needs `--momentum-model edge` and `--cfl-mode
+local` (the defaults).
 
 **`DomainError` or NaN in output.** Usually caused by very large initial fluxes
 on a steep DEM. Reduce `--dt-max` (try `--dt-max 5`) and check that the DEM
 covers the full AOI extent (`--dem-strict` will report cells outside the DEM).
 
 **Mesh generation crashes with a low-level fault (e.g.
-`EXCEPTION_ACCESS_VIOLATION`), rather than a normal Julia error.** This is a
-known interaction between Julia's garbage collector and the Python/GDAL
-bridge (`PyCall`) when a coordinate-transform call happens on a non-main
-thread. Retry with `--threads 1` — see the callout in §2 for what's
-actually going on and why `--threads auto` sometimes works fine anyway.
+`EXCEPTION_ACCESS_VIOLATION`), rather than a normal Julia error.** Retry
+with `--threads 1` (§2; background `LEGACY.md §U2`).
+
+---
+
+## 10. History of the defaults
+
+What changed for users, by version (details: `CHANGELOG.md`).
+
+| Version | Change | Where |
+|---|---|---|
+| 0.3.0 | `--scheme recommended` becomes the default: the Δt-consistent local-inertial scheme (positivity limiter, no Q-centring, η filter 0.05), open boundaries at normal depth. `--scheme v0.2` keeps the 0.2.x default. | §4.3a; `LEGACY.md §U4.3a` |
+| 0.4.0 | Output format 2: self-describing HDF5 with the run record; `--rerun`. | §4.6 |
+| 0.5.0 | Default flow model `standard` (was `sgs`): examples written before then build and run SGS without saying so. | §2.2; `LEGACY.md §U5` |
+| 0.6.0 | `--precision float32` on the GPU (standard, SWE). | §2.3 |
+| 0.7.0 | SGS reworked (one conveyance table per face, 2-D conveyance, positivity limiting, Courant 0.5, `--sgs-samples` 1600 working-grid points instead of 512 Halton points); older SGS meshes refused. | §4.3; `LEGACY.md §U8` |
+| 0.8.0 | DEM sampled at pixel centres (was half a pixel off); SGS critical-flow limit (`--sgs-critical`); SGS table layout 4. | §3.2, §4.3 |
+| 0.8.1 | Discrete global grid meshes (`--meshgen-dggs`); SGS tables for loaded meshes from `--dem`. | §2.1, §4.1 |
+| 0.8.3 | A bare `--vis` opens GLMakie (was the CesiumJS viewer); globe viewers rebuilt (CesiumJS, then Giro3D in 0.8.4). | §6 |
+| 0.8.13 | Statistics over the run in the output (`--stats-interval`, `--flood-depth`). | §4.6 |
+| 0.9.0 | SGS adds sources after the flux update (`--source-order post`). | §4.3 |
+| 0.9.2 | Exact SGS tables from the pixels (`--sgs-sampling pixels`). | §4.3, §5.3 |
+| 0.9.3 | Globe viewers: smooth playback, shading without facets. | §6.2 |
+| 0.9.4 | Globe viewer (Giro3D): boat mode. | §6.2 |
+| 0.9.5 | Globe viewers: basemaps and terrain from `basemaps.json` and your own `basemaps.local.json`; keys by name. | §6.2 |
