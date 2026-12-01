@@ -4,7 +4,7 @@
 //
 // Basemaps: Google Photorealistic 3D Tiles (a Tiles3D entity with the Cesium
 // ion or Google auth plugin of 3d-tiles-renderer), or imagery and terrain
-// from basemaps.json (0.9.3; layers.js) on a Giro3D Globe.
+// from basemaps.json (0.9.5; layers.js) on a Giro3D Globe.
 
 import * as THREE from 'three';
 import Instance from '@giro3d/giro3d/core/Instance.js';
@@ -106,7 +106,7 @@ export class Giro3DEngine {
     requestAnimationFrame(loop);
   }
 
-  // Basemaps (0.9.3): imagery from basemaps.json (or the Google 3D tiles) on
+  // Basemaps (0.9.5): imagery from basemaps.json (or the Google 3D tiles) on
   // terrain from basemaps.json (Terrarium, Terrain-RGB) or flat.
   setCatalog(entries) { this.catalog = new Map(entries.map(e => [e.id, e])); }
 
@@ -128,7 +128,7 @@ export class Giro3DEngine {
 
   defaultBasemap(cfg) { return cfg.ion_token || cfg.google_key ? 'google3d' : 'osm'; }
 
-  /** The terrain of the old 'terrain' basemap (Terrarium + OSM, before 0.9.3). */
+  /** The terrain of the old 'terrain' basemap (Terrarium + OSM, before 0.9.5). */
   defaultTerrain() { return 'terrarium'; }
 
   photoreal(name) { return parseSelection(name).imagery === 'google3d'; }

@@ -1,4 +1,4 @@
-// layers.js — CesiumJS providers for the entries of basemaps.json (0.9.3;
+// layers.js — CesiumJS providers for the entries of basemaps.json (0.9.5;
 // viewer-common/js/basemaps.js): imagery (xyz → UrlTemplateImageryProvider,
 // wmts → WebMapTileServiceImageryProvider, wms → WebMapServiceImageryProvider)
 // and terrain (quantized-mesh → CesiumTerrainProvider; Terrarium and

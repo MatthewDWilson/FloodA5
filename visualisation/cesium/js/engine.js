@@ -55,7 +55,7 @@ export class CesiumEngine {
 
   _google() { return !!(this.cfg.ion_token || this.cfg.google_key); }
 
-  // Basemaps (0.9.3): imagery from basemaps.json (or the Google 3D tiles) on
+  // Basemaps (0.9.5): imagery from basemaps.json (or the Google 3D tiles) on
   // terrain from basemaps.json (or Cesium World Terrain, or flat).
   setCatalog(entries) { this.catalog = new Map(entries.map(e => [e.id, e])); }
 
@@ -78,7 +78,7 @@ export class CesiumEngine {
 
   defaultBasemap(cfg) { return cfg.ion_token || cfg.google_key ? 'google3d' : 'osm'; }
 
-  /** The terrain of the old 'terrain' basemap (terrain + OSM, before 0.9.3). */
+  /** The terrain of the old 'terrain' basemap (terrain + OSM, before 0.9.5). */
   defaultTerrain(cfg) { return cfg.ion_token ? 'cesium-world-terrain' : 'terrarium'; }
 
   photoreal(name) { return parseSelection(name).imagery === 'google3d'; }

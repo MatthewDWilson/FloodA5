@@ -1,4 +1,4 @@
-// layers.js — Giro3D layers for the entries of basemaps.json (0.9.3;
+// layers.js — Giro3D layers for the entries of basemaps.json (0.9.5;
 // viewer-common/js/basemaps.js): OpenLayers sources (XYZ, WMTS, TileWMS) in
 // a ColorLayer for imagery, and an ElevationLayer for Terrarium (our format,
 // terrarium.js) or Terrain-RGB (Giro3D's MapboxTerrainFormat) tiles. Giro3D
@@ -17,9 +17,9 @@ import { TerrariumFormat } from './terrarium.js';
 import { expandSubdomains, tileGrid, projectedBounds, placeholders } from '../../viewer-common/js/basemaps.js';
 
 function grids(e) {
-  const g = tileGrid(e), extent = projectedBounds(e);
+  const g = tileGrid(e), extent = projectedBounds(e) || g.extent;   // (Giro3D needs the grid's extent)
   const opts = { origin: g.origin, resolutions: g.resolutions, tileSize: g.tileSize, minZoom: e.minZoom,
-                 ...(extent ? { extent } : {}) };
+                 extent };
   return { g, opts };
 }
 

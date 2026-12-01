@@ -33,6 +33,59 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+## [0.9.5] — 2026-12-02
+
+Globe viewer: basemaps and terrain from a file (branch `wpv-basemaps`;
+PATCH: viewer only, results unchanged;
+`projectinstructions/FloodA5_GlobeViewer_Plan_Stage2_2026-11.md` E).
+
+- **`viewer-common/basemaps.json`** (both engines): imagery (`xyz`, `wmts`,
+  `wms`) and terrain (`terrarium`, `terrain-rgb`, `quantized-mesh`) as
+  entries with a url template, tile grid (`EPSG:3857` or `EPSG:4326`, 256 or
+  512 px), zooms, bounds, a required attribution and, for providers that
+  need one, the *name* of a key (`FLOODA5_*`, looked up like the ion token
+  by `io/FloodA5Keys.jl`) with its placement (`{key}` in the path or
+  `query:<param>`). Strict checks in the browser (`js/basemaps.js`) and the
+  server (`visualisation/viewer_basemaps.jl`, same rules; unknown fields
+  refused, 64 entries, 64 KiB). Your own entries go in the git-ignored
+  `basemaps.local.json` beside it (*Your basemaps*);
+  `basemaps.example.json` shows keyed providers (MapTiler raster,
+  Terrain-RGB and quantized-mesh, Thunderforest, Mapbox, CARTO, Stadia,
+  LINZ, Esri) and a WMS. DATA_FORMATS §6 (basemap files), USER_GUIDE §6.2.
+- Ready-made, keyless and worldwide, terms checked at each provider
+  (2026-11-27; GeoLibre's list, MIT, as a starting point): OpenStreetMap,
+  OpenTopoMap, EOX Sentinel-2 cloudless 2016 (CC BY 4.0; WMTS), NASA GIBS
+  Blue Marble (WMS), Terrarium (AWS) and Mapterhorn terrain. Left out as
+  defaults: Esri World Imagery (an ArcGIS account by its terms), CARTO (a
+  key since 2026), Stadia (keyless only on localhost), EOX 2018+
+  (non-commercial).
+- **`GET /api/basemaps`**: both files after the checks, each key put into
+  its url on the server (`basemaps.json` stays key-free; neither file is
+  served as a static file; key values are never logged); an entry whose key
+  is not set comes back `available: false` with the key's name as the
+  reason. Without a server the viewer reads the files itself, with keys only
+  from the host's `config.json` `basemap_keys` (they reach every visitor:
+  referrer-restricted keys).
+- **Menus**: *Basemap* (imagery; Google 3D tiles and *None* built in) and
+  *Terrain* (flat, Cesium World Terrain on CesiumJS, the file's terrain),
+  grouped; unavailable entries disabled with the reason as a tooltip.
+  `?basemap=osm&terrain=mapterhorn` or `?basemap=osm+mapterhorn`;
+  `default_terrain` in config.json; the old names (`osm`, `none`,
+  `google3d`, `terrain` = terrain + OSM) still work.
+- **Engines**: CesiumJS — `UrlTemplateImageryProvider`,
+  `WebMapTileServiceImageryProvider`, `WebMapServiceImageryProvider`,
+  `CesiumTerrainProvider` (quantized-mesh) and a heightmap provider of its
+  own for Terrarium and Terrain-RGB tiles (`cesium/js/layers.js`); Giro3D —
+  OpenLayers `XYZ`, `WMTS`, `TileWMS` sources in a `ColorLayer`, an
+  `ElevationLayer` with our Terrarium format or Giro3D's
+  `MapboxTerrainFormat` (`giro3d/js/layers.js`); quantized-mesh is listed
+  as unavailable on Giro3D. Attributions: CesiumJS's credits; Giro3D's
+  credit line from the entries.
+- The vertical offset is kept per height source (the 3D tiles, or the
+  terrain, whatever the imagery): offsets saved before for `terrain`, `osm`
+  and `none` are estimated again once. The depth-bias range follows the
+  height datum as before (terrain vs tiles/flat).
+
 ## [0.9.4] — 2026-12-02
 
 Globe viewer: boat mode on Giro3D (branch `wpv-boat`; PATCH: viewer only,

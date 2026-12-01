@@ -78,7 +78,7 @@ export async function sampleTerrarium(points, z = 14) {
 
 /**
  * Elevations (m) at points [{lon, lat}] from the tiles of a Terrarium or
- * Terrain-RGB entry of basemaps.json (0.9.3) at zoom min(14, maxZoom) (NaN on failure).
+ * Terrain-RGB entry of basemaps.json (0.9.5) at zoom min(14, maxZoom) (NaN on failure).
  */
 export async function sampleTerrainTiles(points, e) {
   const z = Math.min(14, e.maxZoom), decodeRgb = terrainDecoder(e.kind);

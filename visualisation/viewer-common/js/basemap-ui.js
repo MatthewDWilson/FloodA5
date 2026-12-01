@@ -1,4 +1,4 @@
-// basemap-ui.js — the basemap and terrain menus of the globe viewer (0.9.3):
+// basemap-ui.js — the basemap and terrain menus of the globe viewer (0.9.5):
 // loading the basemaps (the server's /api/basemaps, or without a server
 // basemaps.json and basemaps.local.json beside this directory, with keys
 // from the host's config.json `basemap_keys`), the grouped menus with
@@ -85,7 +85,7 @@ const firstUsable = groups => groups.flatMap(g => g.items).find(i => i.available
 
 /**
  * A selection the engine can show: `name` ('osm', 'osm+mapterhorn',
- * 'google3d', or 'terrain' — terrain + OpenStreetMap before 0.9.3 — with
+ * 'google3d', or 'terrain' — terrain + OpenStreetMap before 0.9.5 — with
  * `terrain` added if given), parts that are unavailable replaced by
  * OpenStreetMap (else the first available imagery) and flat terrain.
  */

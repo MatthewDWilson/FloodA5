@@ -1,4 +1,4 @@
-// basemaps.js — basemaps and terrain from basemaps.json (0.9.3): the strict
+// basemaps.js — basemaps and terrain from basemaps.json (0.9.5): the strict
 // checks of a basemap file (the server's VisualisationServer.validate_basemaps
 // applies the same rules), key placement, the URLs and tile grids the engine
 // adapters need, the grouped menus, attributions, and the selection names
@@ -32,7 +32,7 @@ export const TERRAIN_KINDS = ['terrarium', 'terrain-rgb', 'quantized-mesh'];
 export const KINDS = [...IMAGERY_KINDS, ...TERRAIN_KINDS];
 export const PROJECTIONS = ['EPSG:3857', 'EPSG:4326'];
 
-/** Ids the engines use for their built-ins (and 'terrain', the name of terrain + OSM before 0.9.3). */
+/** Ids the engines use for their built-ins (and 'terrain', the name of terrain + OSM before 0.9.5). */
 export const RESERVED_IDS = ['google3d', 'none', 'flat', 'terrain', 'cesium-world-terrain'];
 
 const COMMON = ['id', 'label', 'kind', 'url', 'attribution', 'attributionUrl', 'group', 'key', 'keyPlacement',

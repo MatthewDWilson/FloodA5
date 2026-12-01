@@ -514,7 +514,7 @@ on 127.0.0.1 and refuses requests whose `Host` header is not `localhost`,
 | `GET /api/run` | JSON | The run record (since 0.8.7; `{}` until set) — below |
 | `GET /api/about` | JSON | Variable descriptions (since 0.8.7): `io/variables.toml` as JSON, `{variables: {name: {label, unit, definition, notes?, viewer?, references?}}, topics: {name: {title, text}}}` |
 | `GET /api/palettes` | JSON | A group's shared palettes (since 0.8.11): `viewer-common/palettes.json` after the checks below, `{flooda5_palettes: 1, palettes: [...], error?}`; `palettes` is empty when the file is absent or fails (then `error` says why) |
-| `GET /api/basemaps` | JSON | Basemaps and terrain (since 0.9.4): the entries of `viewer-common/basemaps.json` and `basemaps.local.json` after the checks below, keys put in, `{flooda5_basemaps: 1, basemaps: [...], error?}` — basemap files, below |
+| `GET /api/basemaps` | JSON | Basemaps and terrain (since 0.9.5): the entries of `viewer-common/basemaps.json` and `basemaps.local.json` after the checks below, keys put in, `{flooda5_basemaps: 1, basemaps: [...], error?}` — basemap files, below |
 | `WS /api/live` | JSON messages | Notifications (below) |
 
 Frame variables use the output file's names: `water_depth`, `velocity`,
@@ -645,7 +645,7 @@ url, reference, source, licence, copyright, licence_text, maps: {name:
 All twenty have 256 entries in ColorSchemes.jl (no resampling); values are
 rounded to 8 bits.
 
-### Basemap files (since 0.9.4)
+### Basemap files (since 0.9.5)
 
 The basemaps and terrain the viewers offer, beyond each engine's built-ins
 (Google Photorealistic 3D tiles; *None*; flat terrain; Cesium World Terrain
@@ -773,9 +773,9 @@ also reads when there is no server.
 | `chartjs_url` | `FLOODA5_CHARTJS_URL` | Chart.js 4.5.1 from jsDelivr (`…/chart.js@4.5.1/+esm`) | The Chart.js ES module for the time-series plots (since 0.8.8; an ES module or the UMD build, e.g. a local copy for offline use) |
 | `h5wasm_url` | `FLOODA5_H5WASM_URL` | h5wasm 0.10.3 from jsDelivr (`…/h5wasm@0.10.3/dist/esm/hdf5_hl.js`) | The h5wasm ES module the viewer reads local files with (since 0.8.10; `hdf5_util.js` must sit beside it — for offline use, a copy in `viewer-common/vendor/`, git-ignored, as `/viz/viewer-common/vendor/hdf5_hl.js`) |
 | `no_data` | — | `false` | The server has no run: the viewer opens with a prompt to open a file (`web_replay.jl` without a file, since 0.8.10) |
-| `default_basemap` | — | `google3d` with a token, else `osm` | `google3d`, `none` or an imagery id of basemaps.json, optionally with `+terrain` (`osm+mapterhorn`); `terrain` (terrain + OpenStreetMap, as before 0.9.4) still works (the page's `?basemap=` overrides) |
-| `default_terrain` | — | `flat` | A terrain id (`flat`, `cesium-world-terrain`, or one of basemaps.json) under the default basemap (since 0.9.4; the page's `?terrain=` overrides) |
-| `basemap_keys` | — | none | **Static hosts only** (since 0.9.4): `{"FLOODA5_…": "key"}` for the basemaps that need keys, read from the host's `viewer-common/config.json` when there is no server (with `default_basemap` and `default_terrain`; nothing else of it). These keys reach every visitor's browser: use keys restricted to the site's address (referrer or origin) where the provider allows it. The local server ignores it: it takes keys from the key files |
+| `default_basemap` | — | `google3d` with a token, else `osm` | `google3d`, `none` or an imagery id of basemaps.json, optionally with `+terrain` (`osm+mapterhorn`); `terrain` (terrain + OpenStreetMap, as before 0.9.5) still works (the page's `?basemap=` overrides) |
+| `default_terrain` | — | `flat` | A terrain id (`flat`, `cesium-world-terrain`, or one of basemaps.json) under the default basemap (since 0.9.5; the page's `?terrain=` overrides) |
+| `basemap_keys` | — | none | **Static hosts only** (since 0.9.5): `{"FLOODA5_…": "key"}` for the basemaps that need keys, read from the host's `viewer-common/config.json` when there is no server (with `default_basemap` and `default_terrain`; nothing else of it). These keys reach every visitor's browser: use keys restricted to the site's address (referrer or origin) where the provider allows it. The local server ignores it: it takes keys from the key files |
 | `vertical_offset` | — | none | Offset (m) from model heights to ellipsoidal heights, used on basemaps with ellipsoidal heights (`web_replay.jl --offset`); without it the viewer estimates one per basemap and remembers it (USER_GUIDE §6.2) |
 | `autoplay` | — | `false` | Start playing a replay when the page opens (`web_replay.jl --autoplay`; the page's `?autoplay=1` overrides) |
 

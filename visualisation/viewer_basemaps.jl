@@ -1,4 +1,4 @@
-# viewer_basemaps.jl — basemaps and terrain for the globe viewers (0.9.3):
+# viewer_basemaps.jl — basemaps and terrain for the globe viewers (0.9.5):
 # the checks of a basemap file and `/api/basemaps`. Included in
 # VisualisationServer (uses its `_js_length`, `_is_number`, `_keys_only`,
 # `flooda5_key`, `HTTP`, `JSON3`). The viewer applies the same rules
@@ -10,7 +10,7 @@ const BASEMAP_LIMITS = (max_entries = 64, max_bytes = 64 * 1024, max_label = 60,
 const BASEMAP_IMAGERY = ("xyz", "wmts", "wms")
 const BASEMAP_TERRAIN = ("terrarium", "terrain-rgb", "quantized-mesh")
 const BASEMAP_KINDS = (BASEMAP_IMAGERY..., BASEMAP_TERRAIN...)
-"Ids of the engines' built-in basemaps (and `terrain`, terrain + OSM before 0.9.3)."
+"Ids of the engines' built-in basemaps (and `terrain`, terrain + OSM before 0.9.5)."
 const BASEMAP_RESERVED = ("google3d", "none", "flat", "terrain", "cesium-world-terrain")
 const _BM_COMMON = ("id", "label", "kind", "url", "attribution", "attributionUrl", "group", "key", "keyPlacement",
                     "minZoom", "maxZoom", "bounds")

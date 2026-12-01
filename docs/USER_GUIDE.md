@@ -780,7 +780,7 @@ WGS84 ellipsoid. The *vertical offset* is added to every model height to
 convert: there, the geoid height — between about −107 and +86 m worldwide
 (look it up for your area, e.g. with PROJ and the national geoid grid).
 Each basemap has its own offset, since their heights need not share a datum
-(since 0.9.4 it is kept per height source: the 3D tiles, or the terrain
+(since 0.9.5 it is kept per height source: the 3D tiles, or the terrain
 whatever the imagery over it):
 at Carlisle the Google tiles need +52.2 m, Cesium World Terrain about
 +52.9 m, Giro3D's Terrarium terrain (above mean sea level) about 0 m. The

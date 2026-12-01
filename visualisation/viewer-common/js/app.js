@@ -413,7 +413,7 @@ export function startViewer(engine) {
 
   function offsetKey(name = app.basemap) {
     const m = app.mesh;
-    // per height source (0.9.3): imagery over the same terrain shares the offset
+    // per height source (0.9.5): imagery over the same terrain shares the offset
     const src = name ? heightSource(name, id => engine.builtinDatum(id)) : '';
     return `flooda5.offset.${src}.${m.originLon.toFixed(4)},${m.originLat.toFixed(4)}`;
   }

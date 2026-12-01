@@ -846,7 +846,7 @@ function shared_palettes(dir::AbstractString)
     return out
 end
 
-# Basemaps and terrain (0.9.3): validate_basemaps, shared_basemaps (/api/basemaps)
+# Basemaps and terrain (0.9.5): validate_basemaps, shared_basemaps (/api/basemaps)
 include(joinpath(@__DIR__, "viewer_basemaps.jl"))
 
 # ---------------------------------------------------------------------------
