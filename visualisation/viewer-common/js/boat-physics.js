@@ -82,9 +82,20 @@ export function fanWeights(mesh, c, lon, lat) {
 
 /** Level of cell c as the shader draws it (no offset); NaN where it has none. */
 export function cellLevel(view, c) {
-  const d = view.depth[c];
+  const d = depthOf(view, c);
   if (view.mode === 1) return bedOf(view, c) + d * (view.exag ?? 1);
   return view.mesh.base[c] + d;
+}
+
+/**
+ * Depth of cell c as drawn: during smooth playback (interp.js) the shader
+ * blends two frames linearly, view.blend = {w (the second frame's weight),
+ * depth (the second frame's), values (its corner values, smooth surface)}.
+ */
+export function depthOf(view, c) {
+  const d = view.depth ? view.depth[c] : NaN, b = view.blend;
+  if (!b || !(b.w > 0) || !b.depth) return d;
+  return b.w >= 1 ? b.depth[c] : d + (b.depth[c] - d) * b.w;
 }
 
 /** The bed of cell c (the elevation; the depth datum where that is missing). */
@@ -98,6 +109,7 @@ export function bedOf(view, c) {
  *   view = {mesh, locator (geometry.js CellLocator), depth (the frame's),
  *           wet (threshold, m), mode (0|1), exag, offset,
  *           smooth: {corners (cornerIndex), values (cornerValues' data)} | null,
+ *           blend: {w, depth, values} | null (smooth playback: depthOf),
  *           aboveBed: bool}
  * @returns {{cell, depth, wet, level}} | null outside the mesh. Wet: depth ≥
  *   the threshold and, with aboveBed, the water drawn above the cell's bed
@@ -108,7 +120,7 @@ export function bedOf(view, c) {
 export function waterLevelAt(view, lon, lat) {
   const c = view.locator.find(lon, lat);
   if (c < 0) return null;
-  const d = view.depth ? view.depth[c] : NaN;
+  const d = depthOf(view, c);
   const wet = d >= view.wet && !(view.aboveBed && view.mode !== 1 && view.mesh.base[c] + d < bedOf(view, c));
   const off = view.offset || 0;
   if (!wet) return { cell: c, depth: Number.isFinite(d) ? d : 0, wet: false, level: bedOf(view, c) + off };
@@ -119,16 +131,25 @@ export function waterLevelAt(view, lon, lat) {
     if (f) {
       const vc = sm.corners.vertexCorner;
       const ka = vc[f.a + c + 1], kb = vc[f.b + c + 1];      // (buildSurface: ring vertex v of cell c is v + c + 1)
-      const la = cornerLevel(view, sm.values, ka), lb = cornerLevel(view, sm.values, kb);
+      const b = view.blend && view.blend.w > 0 ? view.blend : null;
+      const la = cornerLevel(view, sm.values, ka, b), lb = cornerLevel(view, sm.values, kb, b);
       if (Number.isFinite(la) && Number.isFinite(lb)) level = f.w[0] * level + f.w[1] * la + f.w[2] * lb;
     }
   }
   return { cell: c, depth: d, wet: true, level: level + off };
 }
 
-function cornerLevel(view, values, k) {
+function cornerLevel(view, values, k, blend) {
   if (!(k >= 0)) return NaN;
-  return view.mode === 1 ? values[4 * k + 1] + values[4 * k + 2] * (view.exag ?? 1) : values[4 * k];
+  const one = v => (view.mode === 1 ? v[4 * k + 1] + v[4 * k + 2] * (view.exag ?? 1) : v[4 * k]);
+  const a = one(values);
+  if (!blend || !blend.values) return a;
+  if (blend.w >= 1) return one(blend.values);
+  // as the shader (surface.js fa5Pick): blended where both frames have wet cells at the corner, else the wet one's
+  const wetAt = v => v[4 * k] !== 0 || v[4 * k + 1] !== 0 || v[4 * k + 2] !== 0 || v[4 * k + 3] !== 0;
+  const wetA = wetAt(values), wetB = wetAt(blend.values);
+  if (wetA === wetB) return a + (one(blend.values) - a) * blend.w;
+  return wetA ? a : one(blend.values);
 }
 
 /** The hull's sample points as east/north offsets (m): centre, bow, stern, port, starboard. */

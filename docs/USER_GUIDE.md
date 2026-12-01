@@ -830,9 +830,9 @@ and above it at ground level:
 
 The boat floats at the height the water surface is drawn (the water level,
 or with *depth × exaggeration* the exaggerated surface; with *Smooth
-surface* the smooth one), pitched and rolled with the plane through the
+surface* the smooth one; while playing smoothly, the blend of two frames), pitched and rolled with the plane through the
 water under its bow, stern and sides, and drifts with the cell's velocity
-(`vel_u`, `vel_v`: the run must have them) plus its own thrust — over two
+(`vel_u`, `vel_v`: the run must have them; blended like the depths) plus its own thrust — over two
 seconds it takes up the current's speed. It stays on cells that are wet
 (depth ≥ *Wet if depth ≥*) with the water drawn above the cell's bed (in a
 sub-grid channel the level can be below the cell's mean bed, the water hidden

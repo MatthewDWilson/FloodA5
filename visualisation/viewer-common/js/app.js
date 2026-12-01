@@ -1903,6 +1903,9 @@ export function startViewer(engine) {
   // on the frame shown through this read-only view; it never changes the data.
   // -------------------------------------------------------------------------
 
+  /** The texture slot of the depths shown (app.depth): frame i in slot i mod 2, a statistic in slot 0. */
+  const shownSlot = () => (app.slotData[1] && app.slotData[1].depth === app.depth ? 1 : 0);
+
   const boatView = {
     get mesh() { return app.mesh; },
     get locator() { return app.locator; },
@@ -1912,9 +1915,21 @@ export function startViewer(engine) {
     get wet() { return Math.max(+$('min-depth').value || 0, 0); },
     get mode() { return +$('display-mode').value === 1 ? 1 : 0; },
     get exag() { return +$('exag').value; },
-    get smooth() { return app.smooth.water && app.corners && app.cornerBuf ? { corners: app.corners, values: app.cornerBuf } : null; },
+    get smooth() {
+      const v = app.cornerBuf[shownSlot()];
+      return app.smooth.water && app.corners && v ? { corners: app.corners, values: v } : null;
+    },
     get frameId() { return isStatic(app.varName) || app.current < 0 ? null : app.frames.at(app.current)?.id ?? null; },
-    frameVar: name => { const id = boatView.frameId; return id === null ? Promise.resolve(null) : getVar(id, name); },
+    // smooth playback: the blend's second frame and its weight, as the shader draws them (null: one frame)
+    get blend() {
+      const it = app.interp;
+      if (!(it.i0 >= 0 && it.w > 0) || isStatic(app.varName)) return null;
+      const s = slotOf(it.i0 + 1), d = app.slotData[s];
+      if (!d || d.i !== it.i0 + 1) return null;
+      return { w: it.w, depth: d.depth, values: app.smooth.water ? app.cornerBuf[s] : null,
+               frameId: app.frames.at(it.i0 + 1)?.id ?? null };
+    },
+    frameVar: (name, id = boatView.frameId) => (id === null || id === undefined ? Promise.resolve(null) : getVar(id, name)),
     centre: () => { const r = engine.canvas.getBoundingClientRect(); return engine.pickLonLat(r.width / 2, r.height / 2); },
     exit: () => setBoat(false),
     log,
@@ -1997,7 +2012,6 @@ export function startViewer(engine) {
     vars: () => availableVars(),
     setDepthBias: f => app.water?.setStyle({ depthBias: f }),
     play: () => startPlay(),
-    stop: () => stopPlay(),
     boat: {                    // boat mode (engines with capabilities.boat)
       start: () => setBoat(true),
       stop: () => setBoat(false),

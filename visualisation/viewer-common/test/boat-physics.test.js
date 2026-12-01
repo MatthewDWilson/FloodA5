@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { CellLocator, cellCentres, cornerIndex, cornerValues } from '../js/geometry.js';
 import {
   BOAT_DEFAULTS, metresPerDegree, offsetLonLat, headingVector, headingOf, fanWeights, waterLevelAt,
-  hullPoints, fitPlane, sampleHull, attitude, relax, newBoat, stepBoat, wrapAngle, startCell,
+  depthOf, hullPoints, fitPlane, sampleHull, attitude, relax, newBoat, stepBoat, wrapAngle, startCell,
 } from '../js/boat-physics.js';
 
 // A parsed-mesh-like grid of nx × ny cells, d degrees apart (as in geometry.test.js)
@@ -225,4 +225,27 @@ test('startCell: nearest deep enough wet cell, else nearest wet, else deepest', 
   assert.equal(startCell(depth, centres, 0.05, NaN, NaN), 4);
   assert.equal(startCell(depth, centres, 0.05, 0.9, 0, 0.5, i => i !== 2), 4);
   assert.equal(startCell(new Float32Array(5), centres, 0.05, 0, 0), -1);
+});
+
+test('smooth playback: the boat follows the blend of two frames as the shader draws it', () => {
+  const m = gridMesh(3, 3);
+  const d0 = new Float32Array(m.nCells).fill(1), d1 = new Float32Array(m.nCells).fill(2);
+  d0[0] = 0; d1[0] = 0.5;                         // cell 0 dry in the first frame, wet in the second
+  const c = centreOf(m, 1, 1), c0 = centreOf(m, 0, 0);
+  const v = view(m, d0, { blend: { w: 0.25, depth: d1 } });
+  close(depthOf(v, 4), 1.25, 1e-6);
+  close(waterLevelAt(v, c.lon, c.lat).level, 9 + 1.25, 1e-6);
+  assert.equal(waterLevelAt(v, c0.lon, c0.lat).wet, true, 'blended depth 0.125 ≥ 0.05');
+  assert.equal(waterLevelAt({ ...v, blend: { w: 0.05, depth: d1 } }, c0.lon, c0.lat).wet, false);
+  assert.equal(depthOf({ ...v, blend: null }, 4), 1);
+  close(depthOf({ ...v, blend: { w: 1, depth: d1 } }, 4), 2, 0);
+  // smooth surface: corner values blended where both frames are wet there, else the wet frame's
+  const ci = cornerIndex(m);
+  const v0 = cornerValues(ci, d0, m.base, m.elevation, null, 0.05).data;
+  const v1 = cornerValues(ci, d1, m.base, m.elevation, null, 0.05).data;
+  const sv = { ...v, smooth: { corners: ci, values: v0 }, blend: { w: 0.5, depth: d1, values: v1 } };
+  const sw = { lon: c.lon - 0.49 * m.d, lat: c.lat - 0.49 * m.d };    // corner of cells 0, 1, 3, 4: wet in both (10 and 10.625)
+  close(waterLevelAt(sv, sw.lon, sw.lat).level, 0.02 * 10.5 + 0.98 * 10.3125, 1e-4);
+  const out = { lon: c0.lon - 0.49 * m.d, lat: c0.lat - 0.49 * m.d };  // cell 0's outer corner: dry, then 9.5: the wet frame's
+  close(waterLevelAt(sv, out.lon, out.lat).level, 0.02 * 9.25 + 0.98 * 9.5, 1e-4);
 });

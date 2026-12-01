@@ -33,6 +33,44 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+## [0.9.5] — 2026-12-02
+
+Globe viewer: boat mode on Giro3D (branch `wpv-boat`; PATCH: viewer only,
+results unchanged; `projectinstructions/FloodA5_GlobeViewer_Plan_Stage2_2026-11.md`
+F1–F2, the test of what three.js makes possible, for the engine decision G).
+Provisional number (0.9.4 is `wpv-basemaps`); renumbered at merge if needed.
+
+- **Engine capabilities.** An engine may declare `capabilities` (`{boat: true}`
+  in Giro3D; none in CesiumJS) and the UI offers a feature only where it is
+  declared: the *Boat* button beside *Home view*.
+- **Boat mode** (Giro3D): a low-poly speedboat (Kenney *Watercraft Kit*, CC0,
+  `visualisation/giro3d/models/` with its licence and a README) on the water
+  of the frame shown, starting at the wet cell nearest the view centre with
+  ≥ 0.5 m of water drawn above the bed. Each animation frame it samples the
+  water surface under its centre, bow, stern and sides — the heights the
+  water shader draws: water level or exaggerated depth, the smooth surface's
+  fans, the blend of two frames during smooth playback — and takes heave
+  from a plane fitted to them, pitch and roll from its slopes (smoothed,
+  ±15°). It drifts with the cell velocity (`vel_u`, `vel_v` of the frame
+  shown, blended during smooth playback; it takes up the current's speed
+  over 2 s) plus thrust and helm (W/S, A/D or the arrows: the arrows do not
+  step frames while the boat is out). It stays in wet cells whose water is
+  drawn above the bed and grounds (or slides along the bank) at the edge.
+  It works while playing and paused, and only reads the flow.
+- **Ground-level camera** on the EPSG:4978 globe: up is the geodetic normal
+  each frame, yaw relative to local east-north-up, behind and above the
+  boat; drag to look around, the wheel for the distance; Esc restores the
+  camera and the globe controls (Giro3D's FirstPersonControls assume a flat
+  z-up map). A read-out shows speed, current, depth, heading, *aground*.
+- Shared, engine-independent physics in `viewer-common/js/boat-physics.js`
+  (water sampling, plane fit, drift integration, grounding; 16 unit tests in
+  `test/boat-physics.test.js`); three.js, camera and keys in
+  `giro3d/js/boat.js`; scripting: `__flooda5api.boat.{start, stop, state,
+  input, camera}`. `test_vis_server.jl` checks the model is served.
+- Not yet (F3): water hidden inside the hull, wakes and foam, particles; the
+  camera does not avoid 3D-tile trees and buildings; the hull's centre alone
+  decides grounding (the bow can overhang a bank).
+
 ## [0.9.3] — 2026-11-29
 
 Globe viewer: smooth playback and shading without facets (branch

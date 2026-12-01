@@ -86,7 +86,9 @@ export class BoatMode {
     this.p = { ...BOAT_DEFAULTS, ...params };
     this.keys = new Set();
     this.cam = { dist: 16, pitch: 16 * DEG, yawOffset: 0, yaw: 0 };
-    this.flow = { id: null, u: null, v: null, pending: null, missing: false };
+    this.flows = new Map();      // frame id → {u, v} (vel_u, vel_v; null: none), or 'pending'
+    this.lastFlow = null;        // the latest frame's velocity: used while the next one loads
+    this.missing = false;
     this.fps = { ema: 0, n: 0, t0: 0 };
     this.smooth = { level: NaN, pitch: 0, roll: 0 };
     this.hull = null;
@@ -109,9 +111,10 @@ export class BoatMode {
     const { east, north } = enu(lon, lat);
     const dir = new THREE.Vector3(); camera.getWorldDirection(dir);
     let heading = headingOf(dir.dot(east), dir.dot(north));
-    await this._updateFlow();
-    if (this.flow.u && this.flow.id === v.frameId) {
-      const u = this.flow.u[cell], w = this.flow.v[cell];
+    await this._fetchFlow(v.frameId);
+    const f0 = this.flows.get(v.frameId);
+    if (f0 && f0.u) {
+      const u = f0.u[cell], w = f0.v[cell];
       if (Math.hypot(u, w) > 0.05) heading = headingOf(u, w);
     }
     this.boat = newBoat(lon, lat, heading);
@@ -160,7 +163,8 @@ export class BoatMode {
       lon: b.lon, lat: b.lat, heading: b.heading / DEG, ve: b.ve, vn: b.vn, speed: Math.hypot(b.ve, b.vn),
       grounded: b.grounded, afloat: h?.afloat ?? null, cell: h?.cell ?? null, depth: h?.depth ?? null,
       level: this.smooth.level, pitch: this.smooth.pitch / DEG, roll: this.smooth.roll / DEG,
-      current: this._currentAt(b.lon, b.lat), flowFrame: this.flow.id, frame: this.view.frameId,
+      current: this._currentAt(b.lon, b.lat), flowFrame: this.lastFlow?.id ?? null, frame: this.view.frameId,
+      blend: this.view.blend ? Math.round(this.view.blend.w * 1000) / 1000 : 0,
       fps: Math.round(this.fps.ema * 10) / 10, camera: { dist: this.cam.dist, pitch: this.cam.pitch / DEG },
     };
   }
@@ -177,37 +181,41 @@ export class BoatMode {
 
   // -------------------------------------------------------------------------
 
-  /** The frame's velocity (vel_u, vel_v), fetched when the frame shown changes. */
-  async _updateFlow() {
-    const id = this.view.frameId;
-    if (id === this.flow.id || id === this.flow.pending) return;
-    this.flow.pending = id;
+  /** Frame id's velocity (vel_u, vel_v) into this.flows (a few frames kept). */
+  async _fetchFlow(id) {
+    if (id === null || id === undefined || this.flows.has(id)) return;
+    this.flows.set(id, 'pending');
     try {
-      const [u, v] = await Promise.all([this.view.frameVar('vel_u'), this.view.frameVar('vel_v')]);
-      if (this.flow.pending !== id) return;            // superseded
+      const [u, v] = await Promise.all([this.view.frameVar('vel_u', id), this.view.frameVar('vel_v', id)]);
       if (!u || !v) {
-        if (!this.flow.missing) this.view.log?.('Boat mode: this run has no velocity (vel_u, vel_v): no drift.', 'warn');
-        this.flow.missing = true;
+        if (!this.missing) this.view.log?.('Boat mode: this run has no velocity (vel_u, vel_v): no drift.', 'warn');
+        this.missing = true;
       }
-      Object.assign(this.flow, { id, u, v });
+      this.flows.set(id, { id, u, v });
+      while (this.flows.size > 4) this.flows.delete(this.flows.keys().next().value);
     } catch (e) {
+      this.flows.delete(id);
       this.view.log?.(`Boat mode: velocity of frame ${id}: ${e.message || e}`, 'warn');
-    } finally {
-      if (this.flow.pending === id) this.flow.pending = null;
     }
   }
 
+  /** The current at a point: the cell's velocity in the frame shown — blended like the depths during smooth playback. */
   _currentAt(lon, lat) {
-    const f = this.flow;
-    if (!f.u || !f.v) return null;
-    const c = this.view.locator.find(lon, lat);
-    return c < 0 ? null : [f.u[c], f.v[c]];
+    const v = this.view, f0 = this.flows.get(v.frameId);
+    if (f0 && f0 !== 'pending') this.lastFlow = f0;
+    const f = this.lastFlow;
+    if (!f || !f.u || !f.v) return null;
+    const c = v.locator.find(lon, lat);
+    if (c < 0) return null;
+    const bl = v.blend, f1 = bl && f === f0 ? this.flows.get(bl.frameId) : null;
+    if (!f1 || f1 === 'pending' || !f1.u || !f1.v) return [f.u[c], f.v[c]];
+    return [f.u[c] + (f1.u[c] - f.u[c]) * bl.w, f.v[c] + (f1.v[c] - f.v[c]) * bl.w];
   }
 
   _sampleView() {
     const v = this.view;
     return { mesh: v.mesh, locator: v.locator, depth: v.depth, wet: v.wet, mode: v.mode, exag: v.exag,
-             offset: v.offset, smooth: v.smooth, aboveBed: true };     // (afloat only where the water is drawn above the bed)
+             offset: v.offset, smooth: v.smooth, blend: v.blend, aboveBed: true };     // (afloat only where the water is drawn above the bed)
   }
 
   _input() {
@@ -223,7 +231,8 @@ export class BoatMode {
     if (dt > 0) this.fps.ema = this.fps.ema ? this.fps.ema + (1 / dt - this.fps.ema) * 0.05 : 1 / dt;
     const v = this.view;
     if (!v.depth || !v.mesh) return;
-    if (v.frameId !== this.flow.id) this._updateFlow();
+    this._fetchFlow(v.frameId);
+    if (v.blend) this._fetchFlow(v.blend.frameId);
     const sv = this._sampleView();
     const env = {
       isWet: (lon, lat) => { const s = waterLevelAt(sv, lon, lat); return !!(s && s.wet); },
