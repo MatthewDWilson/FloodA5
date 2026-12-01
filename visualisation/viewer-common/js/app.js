@@ -23,6 +23,8 @@
 //   tilesLoaded() → bool
 //   credits() → html (or '' when the engine shows its own)
 //   webgl2 → bool
+//   capabilities → {boat: bool, …}         optional features (absent: none); with boat:
+//     startBoat(view), stopBoat(), boatState()   boat mode (giro3d/js/boat.js; view: boatView below)
 //
 // window.__flooda5 exposes the viewer's state and window.__flooda5api a small
 // scripting interface (viewer-common/tools/smoke.mjs, the browser console).
@@ -302,6 +304,7 @@ export function startViewer(engine) {
     if (!r.ok) throw new Error(`/api/mesh: HTTP ${r.status}`);
     const t0 = performance.now();
     const mesh = parseMesh(await r.arrayBuffer());
+    if (app.boat) await setBoat(false);
     app.water?.destroy(); app.bed?.destroy();
     app.water = app.bed = null;
     app.cache.clear(); app.cellIds.clear();
@@ -1887,10 +1890,50 @@ export function startViewer(engine) {
     window.addEventListener('keydown', e => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement ||
           e.target.closest?.('.palette-menu, .palette-editor, .legend, .tabs, #plot, .ctx-menu, .open-prompt')) return;
+      if (app.boat && e.key.startsWith('Arrow')) return;          // (boat mode: the arrows steer)
       if (e.key === ' ') { e.preventDefault(); app.playing ? stopPlay() : startPlay(); }
       else if (e.key === 'ArrowRight') { stopPlay(); step(1); }
       else if (e.key === 'ArrowLeft') { stopPlay(); step(-1); }
     });
+    $('boat-btn').onclick = () => setBoat(!app.boat);
+  }
+
+  // -------------------------------------------------------------------------
+  // Boat mode (0.9.5): an engine capability (Giro3D). The engine drives a boat
+  // on the frame shown through this read-only view; it never changes the data.
+  // -------------------------------------------------------------------------
+
+  const boatView = {
+    get mesh() { return app.mesh; },
+    get locator() { return app.locator; },
+    get centres() { return app.centres; },
+    get depth() { return app.depth; },
+    get offset() { return app.offset; },
+    get wet() { return Math.max(+$('min-depth').value || 0, 0); },
+    get mode() { return +$('display-mode').value === 1 ? 1 : 0; },
+    get exag() { return +$('exag').value; },
+    get smooth() { return app.smooth.water && app.corners && app.cornerBuf ? { corners: app.corners, values: app.cornerBuf } : null; },
+    get frameId() { return isStatic(app.varName) || app.current < 0 ? null : app.frames.at(app.current)?.id ?? null; },
+    frameVar: name => { const id = boatView.frameId; return id === null ? Promise.resolve(null) : getVar(id, name); },
+    centre: () => { const r = engine.canvas.getBoundingClientRect(); return engine.pickLonLat(r.width / 2, r.height / 2); },
+    exit: () => setBoat(false),
+    log,
+  };
+
+  async function setBoat(on) {
+    on = !!on && !!engine.capabilities?.boat;
+    if (on && !app.depth) { log('Boat mode: show a frame first.', 'warn'); on = false; }
+    try {
+      if (on) await engine.startBoat(boatView); else engine.stopBoat?.();
+    } catch (e) {
+      log(`Boat mode: ${e.message || e}`, 'err');
+      engine.stopBoat?.(); on = false;
+    }
+    app.boat = on; status.boat = on;
+    $('boat-btn').classList.toggle('active', on);
+    $('boat-btn').setAttribute('aria-pressed', String(on));
+    if (document.activeElement === $('boat-btn')) $('boat-btn').blur();     // (space would press it again)
+    return on;
   }
 
   // -------------------------------------------------------------------------
@@ -1954,6 +1997,14 @@ export function startViewer(engine) {
     vars: () => availableVars(),
     setDepthBias: f => app.water?.setStyle({ depthBias: f }),
     play: () => startPlay(),
+    stop: () => stopPlay(),
+    boat: {                    // boat mode (engines with capabilities.boat)
+      start: () => setBoat(true),
+      stop: () => setBoat(false),
+      state: () => engine.boatState?.() ?? null,
+      input: inp => engine.boat?.setInput(inp),         // {throttle, steer}, or null for the keys
+      camera: c => engine.boat?.setCamera(c || {}),      // {dist, pitch, yaw}
+    },
     tilesLoaded: () => engine.tilesLoaded(),
     wetCell: () => {           // the deepest cell, for pointing the camera
       if (!app.depth) return null;
@@ -2000,6 +2051,7 @@ export function startViewer(engine) {
                            onPick: (target, id) => (target === 'bed' ? setBedPalette(id) : setPalette(id)) });
       await engine.init($('viewer'), app.cfg, log);
       status.webgl2 = engine.webgl2;
+      $('boat-btn').hidden = !engine.capabilities?.boat;
       status.engine = engine.name;          // with its version, once loaded
       $('engine-label').textContent = engine.name;
       log(engine.name);

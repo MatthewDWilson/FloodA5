@@ -43,7 +43,27 @@ export class Giro3DEngine {
     this.layers = [];
     this.basemap = null;
     this.webgl2 = null;
+    this.capabilities = { boat: true };        // boat mode (0.9.5, ./boat.js): Giro3D only
+    this.boat = null;
   }
+
+  /** Boat mode on (view: app.js boatView); the module is loaded when first used. */
+  async startBoat(view) {
+    if (this.boat) return;
+    const { BoatMode } = await import('./boat.js');
+    const b = new BoatMode(this, view);
+    await b.start();
+    this.boat = b;
+  }
+
+  /** Boat mode off: the camera and the globe controls as they were. */
+  stopBoat() {
+    const b = this.boat;
+    this.boat = null;
+    b?.stop();
+  }
+
+  boatState() { return this.boat ? this.boat.state() : null; }
 
   async init(container, cfg, log) {
     this.cfg = cfg; this.log = log;
