@@ -1088,7 +1088,8 @@ waiting for Ctrl-C (scripted runs).
 
 **Controls.** Timeline slider; first / previous / play / next / last
 (keys: space, ←, →); playback speed in frames per second or simulation time
-per second, including *real time (1:1)*; *LIVE* follows the newest frame while the run goes on. A replay,
+per second (default 1 h/s; up to 24 h/s), including *real time (1:1)*, where
+the time shown ticks like a clock; *LIVE* follows the newest frame while the run goes on. A replay,
 or a run that has finished, opens at the first frame. The pointer's latitude and
 longitude show at the bottom-right edge of the map, and the top bar gives the
 viewer's FloodA5 version.
