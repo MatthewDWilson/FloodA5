@@ -3,8 +3,8 @@
 // build step through the import map in ../index.html.
 //
 // Basemaps: Google Photorealistic 3D Tiles (a Tiles3D entity with the Cesium
-// ion or Google auth plugin of 3d-tiles-renderer), Terrarium terrain + OSM on
-// a Giro3D Globe, OSM, none.
+// ion or Google auth plugin of 3d-tiles-renderer), or imagery and terrain
+// from basemaps.json (0.9.3; layers.js) on a Giro3D Globe.
 
 import * as THREE from 'three';
 import Instance from '@giro3d/giro3d/core/Instance.js';
@@ -13,15 +13,12 @@ import Ellipsoid from '@giro3d/giro3d/core/geographic/Ellipsoid.js';
 import Globe from '@giro3d/giro3d/entities/Globe.js';
 import Atmosphere from '@giro3d/giro3d/entities/Atmosphere.js';
 import Tiles3D from '@giro3d/giro3d/entities/Tiles3D.js';
-import ColorLayer from '@giro3d/giro3d/core/layer/ColorLayer.js';
-import ElevationLayer from '@giro3d/giro3d/core/layer/ElevationLayer.js';
-import TiledImageSource from '@giro3d/giro3d/sources/TiledImageSource.js';
 import GlobeControls from '@giro3d/giro3d/controls/GlobeControls.js';
-import OSM from 'ol/source/OSM.js';
-import XYZ from 'ol/source/XYZ.js';
 import { CesiumIonAuthPlugin, GoogleCloudAuthPlugin } from '3d-tiles-renderer/core/plugins';
-import { TerrariumFormat, TERRARIUM_URL, TERRARIUM_MAX_ZOOM, sampleTerrarium } from './terrarium.js';
+import { sampleTerrainTiles } from './terrarium.js';
+import { colorLayer, elevationLayer } from './layers.js';
 import { SurfaceMesh } from './water.js';
+import { parseSelection, selectionName, selectionDatum, attributionHtml } from '../../viewer-common/js/basemaps.js';
 import { ecefToGeodetic, WGS84_A, WGS84_B } from '../../viewer-common/js/geometry.js';
 
 /** The official Google Maps logo with a dark outline (Google's attribution assets: viewer-common/img). */
@@ -109,68 +106,71 @@ export class Giro3DEngine {
     requestAnimationFrame(loop);
   }
 
-  basemaps(cfg) {
+  // Basemaps (0.9.3): imagery from basemaps.json (or the Google 3D tiles) on
+  // terrain from basemaps.json (Terrarium, Terrain-RGB) or flat.
+  setCatalog(entries) { this.catalog = new Map(entries.map(e => [e.id, e])); }
+
+  builtins(cfg) {
     const google = !!(cfg.ion_token || cfg.google_key);
     return [
-      { value: 'google3d', label: 'Google Photorealistic 3D', available: google },
-      { value: 'terrain', label: 'Terrarium terrain + OSM', available: true },
-      { value: 'osm', label: 'OpenStreetMap (flat)', available: true },
-      { value: 'none', label: 'None', available: true },
+      { role: 'imagery', value: 'google3d', label: 'Google Photorealistic 3D', available: google, group: '3D tiles',
+        reason: google ? '' : 'needs a Cesium ion token (FLOODA5_CESIUM_ION_TOKEN) or a Google key (FLOODA5_GOOGLE_TILES_KEY)' },
+      { role: 'imagery', value: 'none', label: 'None', group: 'Built-in' },
+      { role: 'terrain', value: 'flat', label: 'None (flat)', group: 'Built-in' },
     ];
   }
 
+  support(e) {
+    return e.kind === 'quantized-mesh' ? 'Giro3D cannot read quantized-mesh terrain (the CesiumJS viewer can)' : '';
+  }
+
+  builtinDatum(id) { return id === 'google3d' ? 'ellipsoid' : undefined; }
+
   defaultBasemap(cfg) { return cfg.ion_token || cfg.google_key ? 'google3d' : 'osm'; }
 
-  photoreal(name) { return name === 'google3d'; }
+  /** The terrain of the old 'terrain' basemap (Terrarium + OSM, before 0.9.3). */
+  defaultTerrain() { return 'terrarium'; }
+
+  photoreal(name) { return parseSelection(name).imagery === 'google3d'; }
 
   /**
    * The height reference of a basemap: 'ellipsoid' (Google tiles: heights
-   * above WGS84), 'geoid' (Terrarium: heights above mean sea level, drawn as
-   * if above the ellipsoid) or 'flat'.
+   * above WGS84), 'geoid' (Terrarium, Terrain-RGB: heights above mean sea
+   * level, drawn as if above the ellipsoid) or 'flat'.
    */
-  heightDatum(name) { return name === 'google3d' ? 'ellipsoid' : name === 'terrain' ? 'geoid' : 'flat'; }
+  heightDatum(name) { return selectionDatum(name, [...(this.catalog?.values() || [])], id => this.builtinDatum(id)); }
 
   async setBasemap(name) {
     const inst = this.instance, cfg = this.cfg;
-    if (name === 'google3d' && !(cfg.ion_token || cfg.google_key)) name = 'osm';
+    let { imagery, terrain } = parseSelection(name);
+    const entry = id => { const e = this.catalog?.get(id); return e && e.available !== false && !this.support(e) ? e : null; };
+    if (imagery === 'google3d' && !(cfg.ion_token || cfg.google_key)) imagery = 'osm';
+    if (imagery !== 'google3d' && imagery !== 'none' && !entry(imagery)) imagery = entry('osm') ? 'osm' : 'none';
+    if (imagery === 'google3d' || (terrain !== 'flat' && !entry(terrain))) terrain = 'flat';
     if (this.tiles) { inst.remove(this.tiles); this.tiles = null; }
     for (const l of this.layers) this.globe.removeLayer(l, { disposeLayer: true });
     this.layers = [];
-    this.globe.visible = name !== 'google3d';
-    if (name === 'google3d') {
+    this.globe.visible = imagery !== 'google3d';
+    if (imagery === 'google3d') {
       const tiles = new Tiles3D({ enableFetchPlugin: false });
       tiles.tiles.registerPlugin(cfg.google_key
         ? new GoogleCloudAuthPlugin({ apiToken: cfg.google_key, autoRefreshToken: true })
         : new CesiumIonAuthPlugin({ apiToken: cfg.ion_token, assetId: GOOGLE_ION_ASSET, autoRefreshToken: true }));
       await inst.add(tiles);
       this.tiles = tiles;
-    } else if (name === 'terrain') {
-      await this._addLayer(new ElevationLayer({
-        // full resolution: coarser terrain smooths river channels away, and
-        // the depth test then hides the water in them
-        name: 'terrarium', resolutionFactor: 1,
-        source: new TiledImageSource({
-          retries: 1, format: new TerrariumFormat(),
-          source: new XYZ({ url: TERRARIUM_URL, projection: 'EPSG:3857', crossOrigin: 'anonymous',
-                            maxZoom: TERRARIUM_MAX_ZOOM }),
-        }),
-      }));
-      await this._addLayer(this._osm());
-    } else if (name === 'osm') {
-      await this._addLayer(this._osm());
+    } else {
+      if (terrain !== 'flat') await this._addLayer(elevationLayer(entry(terrain)));
+      if (imagery !== 'none') await this._addLayer(colorLayer(entry(imagery)));
     }
-    this.basemap = name;
+    this.basemap = selectionName({ imagery, terrain });
+    this.shown = { imagery: entry(imagery), terrain: entry(terrain) };
     inst.notifyChange();
-    return name;
+    return this.basemap;
   }
 
   async _addLayer(layer) {
     await this.globe.addLayer(layer);
     this.layers.push(layer);
-  }
-
-  _osm() {
-    return new ColorLayer({ name: 'osm', source: new TiledImageSource({ source: new OSM() }) });
   }
 
   credits() {
@@ -190,10 +190,8 @@ export class Giro3DEngine {
                  (data.size ? ` ${escapeHtml(Array.from(data).sort().join(', '))}` : ''));
       if (!this.cfg.google_key) parts.push('Data via <a href="https://cesium.com/ion" target="_blank" rel="noopener">Cesium ion</a>');
     }
-    if (this.basemap === 'osm' || this.basemap === 'terrain') {
-      parts.push('© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors');
-    }
-    if (this.basemap === 'terrain') parts.push('Terrain: Mapzen / Tilezen (AWS Open Data)');
+    // the attributions of basemaps.json (escaped text, linked to attributionUrl)
+    for (const e of [this.shown?.imagery, this.shown?.terrain]) if (e) parts.push(attributionHtml(e));
     return parts.join(' · ');
   }
 
@@ -287,7 +285,7 @@ export class Giro3DEngine {
    * camera back.
    */
   async sampleBasemapHeights(points) {
-    if (this.basemap === 'terrain') return sampleTerrarium(points);
+    if (this.shown?.terrain) return sampleTerrainTiles(points, this.shown.terrain);
     const out = new Float64Array(points.length).fill(NaN);
     if (!this.tiles || !points.length) return out;
     const cam = this.instance.view.camera;

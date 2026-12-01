@@ -746,7 +746,8 @@ also work **without a server** — e.g. the `visualisation/` directory on a
 static web host (the settings then come from
 `viewer-common/defaults.json`, the *About* text from
 `viewer-common/about.json`; there is no live view and no Cesium ion token,
-so the basemaps are OpenStreetMap and Giro3D's Terrarium terrain).
+so the basemaps are those of `basemaps.json` that need no key, unless the host's
+`config.json` has `basemap_keys`).
 Opening the 400 MB, 30 000-cell Carlisle run takes 3–8 s (h5wasm, about 4 MB, is
 loaded from jsDelivr the first time; for offline use copy `hdf5_hl.js` and
 `hdf5_util.js` from the h5wasm package's `dist/esm/` to
@@ -778,7 +779,9 @@ level: a geoid); Google tiles and Cesium World Terrain use heights above the
 WGS84 ellipsoid. The *vertical offset* is added to every model height to
 convert: there, the geoid height — between about −107 and +86 m worldwide
 (look it up for your area, e.g. with PROJ and the national geoid grid).
-Each basemap has its own offset, since their heights need not share a datum:
+Each basemap has its own offset, since their heights need not share a datum
+(since 0.9.4 it is kept per height source: the 3D tiles, or the terrain
+whatever the imagery over it):
 at Carlisle the Google tiles need +52.2 m, Cesium World Terrain about
 +52.9 m, Giro3D's Terrarium terrain (above mean sea level) about 0 m. The
 viewer uses, in order:
@@ -787,7 +790,7 @@ viewer uses, in order:
    with ellipsoidal heights (Google tiles, Cesium World Terrain);
 2. the value saved in this browser for this domain and basemap (set by hand
    or estimated before);
-3. on a flat basemap (OpenStreetMap, none): minus the 2nd percentile of the
+3. on flat terrain (any imagery, or none): minus the 2nd percentile of the
    bed elevations, so the model's lowest ground sits on the map;
 4. otherwise an estimate from the basemap, made when the basemap is first
    shown and then saved.
@@ -845,10 +848,65 @@ reads the flow: nothing it does changes the run. The model is Kenney's
 Not yet: water hidden inside the hull, wakes, particles in the flow; the
 camera can end up behind trees and buildings of the 3D tiles.
 
-**Basemaps and the Cesium ion token.** Both viewers: *Google
-Photorealistic 3D*, *OpenStreetMap (flat)*, *None*. Terrain: *Cesium World
-Terrain + OSM* (CesiumJS; needs the token) or *Terrarium terrain + OSM*
-(Giro3D; AWS open elevation tiles, no key). *Google Photorealistic 3D* and
+**Basemaps and terrain** (since 0.9.5). The *Basemap* menu chooses the
+imagery and *Terrain* the ground under it (3D tiles bring their own, so
+*Terrain* is off with them). Built in: *Google Photorealistic 3D*, *None*,
+flat terrain and, on CesiumJS, *Cesium World Terrain*. The others come from
+`visualisation/viewer-common/basemaps.json`; ready-made there are only
+worldwide sources that need no key and whose terms allow it:
+
+| Basemap | Kind | Source and terms |
+|---|---|---|
+| OpenStreetMap | imagery (xyz) | OSMF tile usage policy (operations.osmfoundation.org/policies/tiles); light use, attribution "© OpenStreetMap contributors" |
+| OpenTopoMap | imagery (xyz, to zoom 17) | opentopomap.org/about; CC-BY-SA, no mass downloads |
+| Sentinel-2 cloudless 2016 (EOX) | imagery (WMTS) | cloudless.eox.at: the 2016 mosaic is CC BY 4.0 (2018 onwards: non-commercial only, not included) |
+| Blue Marble relief (NASA GIBS) | imagery (WMS, to zoom 8) | NASA GIBS, no fees or constraints; acknowledgement requested |
+| Terrarium (AWS Open Data) | terrain | Mapzen/Tilezen terrain tiles (registry.opendata.aws/terrain-tiles), to zoom 15; attribution per source (tilezen/joerd attribution.md) |
+| Mapterhorn | terrain | mapterhorn.com: open Terrarium-encoded tiles (WebP, 512 px), commercial use allowed; to zoom 12 worldwide (finer regionally: raise `maxZoom` in your own entry) |
+
+Each viewer shows the attribution of what is on screen (CesiumJS in its
+credits, Giro3D in the credit line). Not ready-made, because they need an
+account or a key: Esri World Imagery (its terms assume an ArcGIS account;
+"Powered by Esri"), CARTO (a key since 2026), Stadia/Stamen (keyless only on
+localhost), MapTiler, Thunderforest, Mapbox, LINZ —
+`viewer-common/basemaps.example.json` has entries for them. The list of
+GeoLibre (github.com/opengeos/geolibre, MIT) was a starting point; the terms
+were checked at each provider (2026-11-27).
+
+*Adding a basemap.* Put your own entries in
+`visualisation/viewer-common/basemaps.local.json` (git-ignored; the same
+format, listed under *Your basemaps*), or edit `basemaps.json` to share them
+with the repository. The format and its checks are in DATA_FORMATS.md §6
+(basemap files): `kind` `xyz`, `wmts` or `wms` for imagery, `terrarium`,
+`terrain-rgb` or `quantized-mesh` for terrain (Giro3D has no
+quantized-mesh: there it is listed as unavailable), a `url` template, an
+`attribution` (required), and for a provider that needs a key the key's
+**name** — never its value:
+
+```json
+{ "flooda5_basemaps": 1,
+  "basemaps": [
+    { "id": "maptiler-satellite", "label": "MapTiler Satellite", "kind": "xyz",
+      "url": "https://api.maptiler.com/maps/satellite-v4/{z}/{x}/{y}.jpg", "tileSize": 512,
+      "key": "FLOODA5_MAPTILER_KEY", "keyPlacement": "query:key",
+      "attribution": "© MapTiler © OpenStreetMap contributors" } ] }
+```
+
+and the value in your key file (`"FLOODA5_MAPTILER_KEY": "…"` in
+`~/.flooda5/keys.json`, below) or the environment. The server reads both
+files on each page load, puts the key in the url it gives the viewer, and
+lists an entry whose key is not set as unavailable (hover over it for the
+key it needs). A file that fails a check is ignored, with the reason in the
+viewer's log. Like the ion token, a basemap key reaches the browser:
+restrict it to `http://localhost:*` (and your site) where the provider
+allows it. On a static host (no server) the viewer reads the two files
+itself and takes keys only from the host's own `viewer-common/config.json`
+(`"basemap_keys": {"FLOODA5_MAPTILER_KEY": "…"}`); every visitor gets those
+keys, so use keys restricted to that site. `?basemap=osm&terrain=mapterhorn`
+(or `?basemap=osm+mapterhorn`) opens a page with a basemap; the old names
+`osm`, `none`, `google3d` and `terrain` (terrain + OpenStreetMap) still work.
+
+**The Cesium ion token.** *Google Photorealistic 3D* and
 *Cesium World Terrain* need a (free) Cesium ion access token
 (ion.cesium.com → Access Tokens). Put it in a **keys file** (since 0.8.5):
 the same on every OS, read by every new run, never committed:

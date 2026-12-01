@@ -1,0 +1,31 @@
+{
+  "flooda5_basemaps": 1,
+  "basemaps": [
+    { "id": "osm", "label": "OpenStreetMap", "group": "Maps", "kind": "xyz",
+      "url": "https://tile.openstreetmap.org/{z}/{x}/{y}.png", "maxZoom": 19,
+      "attribution": "© OpenStreetMap contributors",
+      "attributionUrl": "https://www.openstreetmap.org/copyright" },
+    { "id": "opentopomap", "label": "OpenTopoMap", "group": "Maps", "kind": "xyz",
+      "url": "https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png", "subdomains": ["a", "b", "c"], "maxZoom": 17,
+      "attribution": "Map data: © OpenStreetMap contributors, SRTM | Map style: © OpenTopoMap (CC-BY-SA)",
+      "attributionUrl": "https://opentopomap.org/about" },
+    { "id": "eox-s2cloudless-2016", "label": "Sentinel-2 cloudless 2016 (EOX)", "group": "Imagery", "kind": "wmts",
+      "url": "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/{TileMatrixSet}/{TileMatrix}/{TileRow}/{TileCol}.jpg",
+      "layer": "s2cloudless_3857", "tileMatrixSet": "GoogleMapsCompatible", "format": "image/jpeg", "maxZoom": 15,
+      "attribution": "EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016)",
+      "attributionUrl": "https://cloudless.eox.at" },
+    { "id": "nasa-bluemarble", "label": "Blue Marble relief (NASA GIBS)", "group": "Imagery", "kind": "wms",
+      "url": "https://gibs.earthdata.nasa.gov/wms/epsg3857/best/wms.cgi",
+      "layers": "BlueMarble_ShadedRelief_Bathymetry", "format": "image/jpeg", "version": "1.3.0", "maxZoom": 8,
+      "attribution": "Imagery: NASA Global Imagery Browse Services (GIBS), part of NASA's ESDIS",
+      "attributionUrl": "https://www.earthdata.nasa.gov/gibs" },
+    { "id": "terrarium", "label": "Terrarium (AWS Open Data)", "group": "Terrain", "kind": "terrarium",
+      "url": "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png", "maxZoom": 15,
+      "attribution": "Terrain: Mapzen/Tilezen terrain tiles (SRTM, GMTED, ETOPO1, EU-DEM and others) on AWS Open Data",
+      "attributionUrl": "https://github.com/tilezen/joerd/blob/master/docs/attribution.md" },
+    { "id": "mapterhorn", "label": "Mapterhorn", "group": "Terrain", "kind": "terrarium",
+      "url": "https://tiles.mapterhorn.com/{z}/{x}/{y}.webp", "tileSize": 512, "maxZoom": 12,
+      "attribution": "Terrain: © Mapterhorn",
+      "attributionUrl": "https://mapterhorn.com/attribution" }
+  ]
+}

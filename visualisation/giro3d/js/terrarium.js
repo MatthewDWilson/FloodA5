@@ -8,6 +8,7 @@
 
 import { DataTexture, FloatType, LinearFilter, RGFormat } from 'three';
 import ImageFormat from '@giro3d/giro3d/formats/ImageFormat.js';
+import { terrainDecoder, tileOf, tileUrl } from '../../viewer-common/js/basemaps.js';
 
 export const TERRARIUM_URL = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
 export const TERRARIUM_MAX_ZOOM = 15;
@@ -71,6 +72,32 @@ export async function sampleTerrarium(points, z = 14) {
     const i = Math.min(px.width - 1, Math.floor(w.fx * px.width));
     const j = Math.min(px.height - 1, Math.floor(w.fy * px.height));
     out[k] = decode(px.data, 4 * (j * px.width + i));
+  }
+  return out;
+}
+
+/**
+ * Elevations (m) at points [{lon, lat}] from the tiles of a Terrarium or
+ * Terrain-RGB entry of basemaps.json (0.9.3) at zoom min(14, maxZoom) (NaN on failure).
+ */
+export async function sampleTerrainTiles(points, e) {
+  const z = Math.min(14, e.maxZoom), decodeRgb = terrainDecoder(e.kind);
+  const tiles = new Map(), out = new Float64Array(points.length).fill(NaN);
+  const where = points.map(({ lon, lat }) => tileOf(lon, lat, z));
+  for (const w of where) {
+    const key = `${w.tx}/${w.ty}`;
+    if (!tiles.has(key)) {
+      tiles.set(key, fetch(tileUrl(e, z, w.tx, w.ty, w.tx + w.ty)).then(r => (r.ok ? r.blob() : null))
+        .then(b => (b ? pixels(b) : null)).catch(() => null));
+    }
+  }
+  for (let k = 0; k < points.length; k++) {
+    const w = where[k], px = await tiles.get(`${w.tx}/${w.ty}`);
+    if (!px) continue;
+    const i = Math.min(px.width - 1, Math.floor(w.fx * px.width));
+    const j = Math.min(px.height - 1, Math.floor(w.fy * px.height));
+    const q = 4 * (j * px.width + i);
+    out[k] = decodeRgb(px.data[q], px.data[q + 1], px.data[q + 2]);
   }
   return out;
 }
