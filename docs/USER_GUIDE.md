@@ -1101,7 +1101,7 @@ and above it at ground level:
 
 | Key / mouse | |
 |---|---|
-| W, ↑ / S, ↓ | throttle ahead / astern (top speed through still water 3 m/s) |
+| W, ↑ / S, ↓ | throttle ahead / astern (top speed through still water 8 m/s; the read-out shows *ahead* / *astern*) |
 | A, ← / D, → | steer to port / starboard |
 | drag | look around the boat (double-click: behind it again) |
 | wheel | camera distance (4–400 m) |

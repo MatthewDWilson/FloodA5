@@ -21,7 +21,8 @@ const DEG = Math.PI / 180;
 export const BOAT_DEFAULTS = {
   length: 4.4,          // hull length: the bow and stern samples
   beam: 1.9,            // hull width: the port and starboard samples
-  thrust: 1.5,          // m/s² at full throttle (speed through the water → thrust × drag = 3 m/s)
+  thrust: 4.0,          // m/s² at full throttle (speed through the water → thrust × drag = 8 m/s, a rescue RIB;
+                        // 0.9.7: was 3 m/s, too little to see against a 2 m/s current from the chase camera)
   reverse: 0.4,         // astern: this fraction of the thrust
   drag: 2.0,            // s: the time the boat takes to follow the current (and the thrust)
   turnRate: 0.8,        // rad/s at full helm
