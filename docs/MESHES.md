@@ -55,12 +55,12 @@ Geometric rules:
 What FloodA5 does with a mesh on load (any family): faces from shared sides;
 geometry per face in an equirectangular projection about the face's
 mid-latitude (`A5Grid._edge_geometry`); cell areas and the cell length
-4·area/perimeter used by the time step; boundary cells are those with an
+$`4 \cdot \text{area} / \text{perimeter}`$ used by the time step; boundary cells are those with an
 unshared polygon side, which get ghost edges for open/closed boundaries
 (METHODS.md §1.1, §6). Cells with a NaN elevation (outside the DEM, or a
 raster's nodata) are inert: their faces are walls. One consequence of the
-sphere: Σ w·n̂ over a cell closes only to O(L/R · tan φ) (L the cell size,
-φ the latitude) — about 1e-5 for 40 m cells at 55° N, and exact at the
+sphere: $`\sum w \, \hat{\mathbf{n}}`$ over a cell closes only to $`O(L/R \cdot \tan\varphi)`$ ($`L`$ the cell size,
+$`\varphi`$ the latitude) — about 1e-5 for 40 m cells at 55° N, and exact at the
 equator.
 
 ## 2. Families
@@ -104,7 +104,7 @@ Which mesh for which job:
 | Job | Mesh |
 |---|---|
 | Comparison with a raster model (LISFLOOD-FP and others), or a DEM in a projected CRS used as it is | Raster-aligned Cartesian: the same cells and beds as the raster |
-| SGS with tables that store exactly what the DEM's pixels store | Raster-aligned Cartesian on whole k × k pixel blocks, `--sgs-sampling pixels` (below) |
+| SGS with tables that store exactly what the DEM's pixels store | Raster-aligned Cartesian on whole $`k \times k`$ pixel blocks, `--sgs-sampling pixels` (below) |
 | Sensitivity to grid orientation | Raster-aligned Cartesian on a rotated DEM (`cases/scripts/rotate_dem.jl`), or `mesh_families.py rotcart` |
 | Large, multi-site or global work in one geographic index, equal-area cells anywhere | A global grid: A5, IGEO7, ISEA3H (finest choice of cell sizes, ×3 per level) or rHEALPix; HEALPix near the equator |
 | Irregular or user-made meshes (local refinement, imported polygons) | `mesh_families.py voronoi` or `import` |
@@ -142,7 +142,7 @@ python mesh/dggs_families.py igeo7 --aoi AOI.geojson --target-dx 25 --out m.parq
 ```
 
 `--dx`/`--target-dx M` picks the level whose cell area at the AOI centre is
-closest to M² (in log terms); `--meshres`/`--res N` sets it directly. Cells
+closest to $`M^2`$ (in log terms); `--meshres`/`--res N` sets it directly. Cells
 are those whose polygon intersects the AOI (A5's rule). The generator checks
 its shared-side adjacency against the library's own neighbour list and
 refuses a mesh where they differ, or where two neighbours share other than
@@ -173,7 +173,7 @@ julia --project=. cases/scripts/drop_nodata_cells.jl cart20.parquet cart20_data.
 ```
 
 **Pixel blocks for exact SGS tables** (0.9.2). `cases/scripts/block_dem.jl`
-averages exact k × k blocks counted from the raster's own origin (pixels past
+averages exact $`k \times k`$ blocks counted from the raster's own origin (pixels past
 the last whole block are dropped; unlike `average_dem.jl` nothing is
 resampled), so a raster-aligned mesh from it lines up with the fine DEM's
 pixels. With `--sgs-sampling pixels` the SGS tables are then the pixels
@@ -225,7 +225,7 @@ the DEM's pixel centres on a working grid per cell (HYDRAULICS §9.1).
 
 ### Levels near flood-model cell sizes (at 54.9° N, −2.9° E)
 
-Cell size = √(cell area) from the library, at the point:
+Cell size = $`\sqrt{\text{cell area}}`$ from the library, at the point:
 
 | Family | Levels (cell size) |
 |---|---|
@@ -249,9 +249,9 @@ on the whole Carlisle A5 res-18 mesh (`test/carlisle/carlisle_mesh18_standard.pa
 Interior cells and their faces; non-orthogonality = angle between the face
 normal and the centre-to-centre line, as the model computes it; skew = where
 that line crosses the face, from its midpoint, / face length; centre offset =
-declared centre to polygon centroid / √area; vertex valence = cells
-meeting at a vertex, over vertices whose cells are all interior; m_k = |Σ w e^{ikφ}| / Σ w over
-face-normal azimuths φ (m4 = 1: four face directions; m6 = 1: six).
+declared centre to polygon centroid / $`\sqrt{\text{area}}`$; vertex valence = cells
+meeting at a vertex, over vertices whose cells are all interior; $`m_k = \lvert \sum w \, e^{ik\varphi} \rvert / \sum w`$ over
+face-normal azimuths $`\varphi`$ ($`m_4 = 1`$: four face directions; $`m_6 = 1`$: six).
 
 | Mesh | Mean area (m²) | Area CV | Non-orth. median / max (°) | Skew median / max | Centre offset max | m2 / m4 / m6 | Vertex valence |
 |---|---|---|---|---|---|---|---|
@@ -291,8 +291,8 @@ Reading the table:
 ## 4. Family notes
 
 **A5** (pya5). Equal-area pentagons, five neighbours in the interior, three
-or four cells at a vertex, aperture 4 (60·4^(r−1) cells over the globe at
-resolution r). Cell IDs, the pya5 0.x/1.x ID schemes and their migration, and
+or four cells at a vertex, aperture 4 ($`60 \cdot 4^{r-1}`$ cells over the globe at
+resolution $`r`$). Cell IDs, the pya5 0.x/1.x ID schemes and their migration, and
 the resolution table: `A5_QUIRKS.md`.
 
 **Cartesian** (`mesh/CartesianGrid.jl`). Pure Julia. IDs are

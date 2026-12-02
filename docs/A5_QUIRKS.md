@@ -73,7 +73,7 @@ Both paths are in `A5Grid.grid_disk_neighbours` (Julia, PyCall) and `a5_bridge._
 
 ## 4. Longitude Normalisation
 
-pya5 returns cell centre and vertex longitudes that can fall outside [−180, 180] for cells near the antimeridian.
+pya5 returns cell centre and vertex longitudes that can fall outside $`[-180, 180]`$ for cells near the antimeridian.
 
 `a5_bridge.py` normalises every longitude before writing the mesh (`_wrap_lon`, `_norm_coords_np`):
 
@@ -87,9 +87,9 @@ There is no Julia counterpart: Julia code reads the normalised values from the m
 
 ## 5. Resolution Level Conventions
 
-A5 resolution levels increase with finer cell size (higher number = smaller cells, more cells). Resolution r ≥ 1 has 60·4^(r−1) cells over the globe (aperture 4; `a5_level_for_dx` in `mesh/DGGSGrid.jl`), so each level has a quarter of the cell area of the one above. The relationship between level and cell area is approximately:
+A5 resolution levels increase with finer cell size (higher number = smaller cells, more cells). Resolution $`r \ge 1`$ has $`60 \cdot 4^{r-1}`$ cells over the globe (aperture 4; `a5_level_for_dx` in `mesh/DGGSGrid.jl`), so each level has a quarter of the cell area of the one above. The relationship between level and cell area is approximately:
 
-| Level | Approx. cell area | Cell spacing (≈√area) | Typical use |
+| Level | Approx. cell area | Cell spacing ($`\approx\sqrt{\text{area}}`$) | Typical use |
 |-------|-------------------|----------------------|-------------|
 | 5  | ~33,100 km²  | ~182 km    | Continental |
 | 6  | ~8,295 km²   | ~91 km     | Sub-continental |
@@ -110,7 +110,7 @@ A5 resolution levels increase with finer cell size (higher number = smaller cell
 
 A5 cell areas are equal for all cells at a given resolution — the equal-area property is a design characteristic of the A5 DGGS and holds globally regardless of latitude. The values above were measured at lon=172.636°, lat=−43.531° (Christchurch, NZ) but apply everywhere. In FloodA5's own spherical metric (`_polygon_area_m2`) the area varies by a coefficient of variation of 1.9e-6 over the Carlisle res-18 mesh (MESHES §3).
 
-`--meshgen-dggs AOI --dggs a5 --dx M` picks the resolution whose mean cell area is nearest M² in log terms (18 for 22 m); `--meshgen AOI --meshres N` sets it directly.
+`--meshgen-dggs AOI --dggs a5 --dx M` picks the resolution whose mean cell area is nearest $`M^2`$ in log terms (18 for 22 m); `--meshgen AOI --meshres N` sets it directly.
 
 ---
 

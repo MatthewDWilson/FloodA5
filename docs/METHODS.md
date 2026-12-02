@@ -38,19 +38,19 @@ sphere of radius 6 371 km, in the same way for every family:
 
 | Quantity | How it is computed |
 |---|---|
-| Cell area A | Shoelace formula on an equirectangular projection about the polygon's mean latitude |
-| Face width w | Great-circle (haversine) length of the shared side |
-| Centre distance L | Great-circle distance between the two declared cell centres |
-| Face normal n̂, non-orthogonality | In an equirectangular projection about the face's mid-latitude: n̂ is oriented from cell i to cell j; cos θ = d̂·n̂ with d̂ the unit centre-to-centre vector |
-| Correction vector V̂ | V̂ = n̂ − (d̂·n̂)·d̂, the part of the face normal not along d̂ (\|V̂\| = sin θ), used by the gradient correction (§3.2) |
-| Cell length ℓ | ℓ = 4A/P, P the perimeter (equal to the side of a square cell); used by the time step (§4) |
+| Cell area $`A`$ | Shoelace formula on an equirectangular projection about the polygon's mean latitude |
+| Face width $`w`$ | Great-circle (haversine) length of the shared side |
+| Centre distance $`L`$ | Great-circle distance between the two declared cell centres |
+| Face normal $`\hat{\mathbf{n}}`$, non-orthogonality | In an equirectangular projection about the face's mid-latitude: $`\hat{\mathbf{n}}`$ is oriented from cell $`i`$ to cell $`j`$; $`\cos\theta = \hat{\mathbf{d}} \cdot \hat{\mathbf{n}}`$ with $`\hat{\mathbf{d}}`$ the unit centre-to-centre vector |
+| Correction vector $`\hat{\mathbf{V}}`$ | $`\hat{\mathbf{V}} = \hat{\mathbf{n}} - (\hat{\mathbf{d}} \cdot \hat{\mathbf{n}})\,\hat{\mathbf{d}}`$, the part of the face normal not along $`\hat{\mathbf{d}}`$ ($`\lvert \hat{\mathbf{V}} \rvert = \sin\theta`$), used by the gradient correction (§3.2) |
+| Cell length $`\ell`$ | $`\ell = 4A/P`$, $`P`$ the perimeter (equal to the side of a square cell); used by the time step (§4) |
 | Boundary sides | Polygon sides not shared with another cell of the mesh; each becomes a boundary face (§6) |
 
 Faces that are not orthogonal to the centre-to-centre line are the norm, not
 the exception: in FloodA5's metric at 55° N the median non-orthogonality is
 20° on A5 (maximum 37°), 5–16° on the hexagonal global grids and 33° on
 HEALPix (MESHES §3). The standard flow model corrects for it (§3.2). On a
-sphere the face normals of a cell close only to O(L/R·tan φ) (about 1e-5 for
+sphere the face normals of a cell close only to $`O(L/R \cdot \tan\varphi)`$ (about 1e-5 for
 40 m cells at 55° N); the full shallow-water solver balances the lake at rest
 face by face regardless (HYDRAULICS §15.10).
 
@@ -137,7 +137,7 @@ example) share exactly the same cells and beds.
 
 ### 2.2 Friction
 
-Manning's n is uniform (`--manning-n`, default 0.03 s m^-1/3) or sampled from a
+Manning's $`n`$ is uniform (`--manning-n`, default 0.03 $`\mathrm{s\,m^{-1/3}}`$) or sampled from a
 GeoTIFF (`--friction`) at the cell centres, overriding the uniform value
 where the raster is finite. The face value used by each flow model is given
 in §3.
@@ -156,7 +156,7 @@ Two sampling modes exist (`--sgs-sampling`):
   bilinear surface through the pixel centres as §2.1; each polygon side is
   sampled every half pixel.
 - **pixels** (0.9.2): for a raster-aligned Cartesian mesh whose cells are
-  whole k × k blocks of the DEM's pixels (made from a block average of the
+  whole $`k \times k`$ blocks of the DEM's pixels (made from a block average of the
   DEM, `cases/scripts/block_dem.jl`), the tables are the pixels themselves.
   A cell then stores, at every level, exactly what its pixels store, and a
   face's bed is, per pixel pair across it, the higher of the two — what a
@@ -174,11 +174,11 @@ their layout in the mesh file in DATA_FORMATS §1. Meshes built before 0.8.0
 ### 3.1 Common form
 
 Every flow model is a finite-volume scheme on the cells. The state is the
-water volume V of each cell (the primary variable, so mass is conserved to
+water volume $`V`$ of each cell (the primary variable, so mass is conserved to
 round-off) and a discharge per face (local-inertial models) or a discharge
-vector per cell (SWE). A face flux Q moves Q·Δt between its two cells; open
-boundary faces only remove water (§6). Water level η and depth h follow from
-V: η = z + V/A on a cell-mean bed, or the inverse of the cell's hypsometric
+vector per cell (SWE). A face flux $`Q`$ moves $`Q \cdot \Delta t`$ between its two cells; open
+boundary faces only remove water (§6). Water level $`\eta`$ and depth $`h`$ follow from
+$`V`$: $`\eta = z + V/A`$ on a cell-mean bed, or the inverse of the cell's hypsometric
 table under SGS. The sign convention, the dry-face threshold and the sill
 of each model are in HYDRAULICS §1–§4.
 
@@ -192,28 +192,28 @@ Three models are selected with `--flow-model`:
 
 ### 3.2 Standard: local-inertial flow on cell-mean elevations
 
-The discharge per unit width q across each face follows the local-inertial
+The discharge per unit width $`q`$ across each face follows the local-inertial
 momentum equation of Bates et al. (2010), semi-implicit in friction:
 
-```
-q ← [ q − g·h_f·Δt·∂η/∂n ] / [ 1 + g·h_f·Δt·n²·|q| / h_f^(10/3) ]
+```math
+q \leftarrow \frac{q - g h_f \Delta t \, \partial\eta/\partial n}{1 + g h_f \Delta t \, n^2 \lvert q \rvert / h_f^{10/3}}
 ```
 
-with h_f = max(η_i, η_j) − z_sill the flow depth over the face's sill,
-z_sill = max(z_i, z_j), and n the smaller of the two cells' Manning values.
-A face whose h_f is at most 1 mm is dry (its flux and stored momentum are
-zeroed), and |q| is capped at Froude number 0.8. The face flux is Q = q·w.
+with $`h_f = \max(\eta_i, \eta_j) - z_{\text{sill}}`$ the flow depth over the face's sill,
+$`z_{\text{sill}} = \max(z_i, z_j)`$, and $`n`$ the smaller of the two cells' Manning values.
+A face whose $`h_f`$ is at most 1 mm is dry (its flux and stored momentum are
+zeroed), and $`\lvert q \rvert`$ is capped at Froude number 0.8. The face flux is $`Q = q \cdot w`$.
 
 The default numerical scheme, `--scheme recommended` (default since 0.3.0),
 makes this mesh-general:
 
 | Choice | Default | Flag |
 |---|---|---|
-| Face-normal water-surface gradient ∂η/∂n | gradient correction on, diamond reconstruction from the face's two cells and two vertices; the two-point difference where the vertex stencil touches a dry cell | `--gradient-correction on --face-flux-method diamond-wetdry` |
-| Friction magnitude \|q\| | vector: √(q_n² + q_t²), q_t from cell discharge vectors reconstructed every step | `--friction-model vector` |
-| Wet/dry limiting | positivity: one scale factor per donor cell, s = min(1, V/outflow), applied to all its outflows and to their stored momentum; also at open boundaries | `--limiter positivity --boundary-limiter positivity` |
-| Momentum | one discharge per face, no Q-centring (θ = 1) | `--momentum-model edge --q-centre-theta 1` |
-| Free-surface filter | η filter, C_s = 0.05: a conservative exchange across wet faces in proportion to the jump in the water-level residual from a local planar fit, at a rate C_s·√(g h)/ℓ independent of Δt | `--eta-filter 0.05` |
+| Face-normal water-surface gradient $`\partial\eta/\partial n`$ | gradient correction on, diamond reconstruction from the face's two cells and two vertices; the two-point difference where the vertex stencil touches a dry cell | `--gradient-correction on --face-flux-method diamond-wetdry` |
+| Friction magnitude $`\lvert q \rvert`$ | vector: $`\sqrt{q_n^2 + q_t^2}`$, $`q_t`$ from cell discharge vectors reconstructed every step | `--friction-model vector` |
+| Wet/dry limiting | positivity: one scale factor per donor cell, $`s = \min(1, V/\text{outflow})`$, applied to all its outflows and to their stored momentum; also at open boundaries | `--limiter positivity --boundary-limiter positivity` |
+| Momentum | one discharge per face, no Q-centring ($`\theta = 1`$) | `--momentum-model edge --q-centre-theta 1` |
+| Free-surface filter | $`\eta`$ filter, $`C_s = 0.05`$: a conservative exchange across wet faces in proportion to the jump in the water-level residual from a local planar fit, at a rate $`C_s \sqrt{g h}/\ell`$ independent of $`\Delta t`$ | `--eta-filter 0.05` |
 | Momentum damping | off | `--momentum-damping 0` |
 | Open boundaries | free outflow at normal depth | `--open-boundary normal` |
 | Sources | added before the face fluxes | `--source-order pre` |
@@ -236,19 +236,19 @@ along it, so channels, ditches, notches and walls narrower than a cell keep
 their effect. The face discharge follows the R–A form of the local-inertial
 equation used by LISFLOOD-FP's sub-grid channel model (Neal et al. 2012b):
 
-```
-Q ← [ Q − g·A·Δt·Δη/L ] / [ 1 + g·Δt·n²·|Q| / (R^(4/3)·A) ]
+```math
+Q \leftarrow \frac{Q - g A \Delta t \, \Delta\eta / L}{1 + g \Delta t \, n^2 \lvert Q \rvert / (R^{4/3} A)}
 ```
 
-with the flow area A and radius R from the face's table at the higher of the
-two levels, and n the mean of the two cells' values. Under
+with the flow area $`A`$ and radius $`R`$ from the face's table at the higher of the
+two levels, and $`n`$ the mean of the two cells' values. Under
 `--scheme recommended` SGS uses vector friction, the positivity limiter
 (interior and open boundaries), normal-depth open boundaries, no Q-centring
 and no gradient correction, plus options of its own, all on by default:
 
 | Choice | Default | Flag |
 |---|---|---|
-| Conveyance | 2-D: K = Σ dx·h^(5/3) over the face profile, R = (K/A)^(3/2) — every strip of the face carries its own Manning flow | `--sgs-conveyance 2d` |
+| Conveyance | 2-D: $`K = \sum dx \cdot h^{5/3}`$ over the face profile, $`R = (K/A)^{3/2}`$ — every strip of the face carries its own Manning flow | `--sgs-conveyance 2d` |
 | Flow path of partly wet cells | the head difference over the distance between the cells' wetted-area centroids, and the face's flow area projected on that direction | `--sgs-path on` |
 | Critical-flow limit | no face (or open boundary side) passes more than critical flow, strip by strip, with the upstream level as head (0.8.0) | `--sgs-critical on` |
 | Connectivity | a face point conveys only from the level at which it is connected, below the water, to the main basins of both cells (set at mesh generation) | `--sgs-connectivity on` |
@@ -275,8 +275,8 @@ beds, with a discharge vector per cell:
   lake at rest is exact and depths stay non-negative at wet/dry fronts;
 - second order by default (`--swe-order 2`): MUSCL reconstruction with WLSQ
   gradients and a Barth–Jespersen limiter, SSP-RK2 time stepping;
-- Manning friction semi-implicit in each stage, with the cell's own n;
-- optional eddy viscosity ν_t = C_E·h·u* (`--swe-viscosity C_E`, off by
+- Manning friction semi-implicit in each stage, with the cell's own $`n`$;
+- optional eddy viscosity $`\nu_t = C_E \, h \, u_*`$ (`--swe-viscosity C_E`, off by
   default).
 
 It typically takes 5–10 times the time steps of the standard model. It is
@@ -291,16 +291,16 @@ The step is adaptive, bounded above by `--dt-max` (default 60 s), and the
 last step is cut to end exactly at `--sim-duration`. If no cell is wet the
 step is `dt_max`.
 
-- **Standard flow** (`--cfl-mode local`): Δt = C·min over wet cells
-  (h > 0.1 mm) of ℓ_i/√(g h_i), with ℓ = 4A/P and C = `--courant` (default
+- **Standard flow** (`--cfl-mode local`): $`\Delta t = C \cdot \min`$ over wet cells
+  ($`h > 0.1`$ mm) of $`\ell_i/\sqrt{g h_i}`$, with $`\ell = 4A/P`$ and $`C`$ = `--courant` (default
   0.7, the LISFLOOD-FP value).
 - **SGS**: the same, with the cell's hydraulic depth, together with a limit
-  from its faces: a cell whose faces convey Σ A_f/L_f has levels that
-  oscillate at ω = √(g·Σ(A_f/L_f)/A_wet), and Δt ≤ 2C/ω (wetted area floored
+  from its faces: a cell whose faces convey $`\sum A_f/L_f`$ has levels that
+  oscillate at $`\omega = \sqrt{g \sum (A_f/L_f) / A_{\text{wet}}}`$, and $`\Delta t \le 2C/\omega`$ (wetted area floored
   at 2% of the cell). This matters for a cell that holds only a sliver of a
   channel its faces carry. The default Courant number is 0.5.
-- **SWE**: Δt = C·min A_i / Σ_f w_f·s_f, with s_f the larger of the two
-  cells' |u| + √(g h) (the first-order positivity condition), plus the
+- **SWE**: $`\Delta t = C \cdot \min A_i / \sum_f w_f s_f`$, with $`s_f`$ the larger of the two
+  cells' $`\lvert u \rvert + \sqrt{g h}`$ (the first-order positivity condition), plus the
   explicit limit of the eddy viscosity. The solver re-checks this within
   each step and sub-steps as needed, so a large inflow into a dry cell is
   always stable.
@@ -315,7 +315,7 @@ remains selectable (§10).
 
 | Source | Flag | Applied to |
 |---|---|---|
-| Uniform rainfall (mm/h) | `--rainfall` | every cell: ΔV = rate·Δt·A |
+| Uniform rainfall (mm/h) | `--rainfall` | every cell: $`\Delta V = \text{rate} \cdot \Delta t \cdot A`$ |
 | Local rainfall (mm/h) | `--rainpoint LAT,LON,RATE` | the cell nearest the point |
 | Constant injection (m³/s) | `--injection-point LAT,LON,RATE` | the cell nearest the point |
 | Inflow hydrograph (m³/s) | `--inflow-point LAT,LON,FILE[,LABEL]` (two-column CSV or LISFLOOD-FP `.bdy`) | the cell nearest the point |
@@ -332,7 +332,7 @@ face fluxes are computed, so they take part in that step's routing (the
 default for standard flow, the only option for SWE). `post` adds them with
 the flux update (the SGS default since 0.9.0): the faces then see the level
 after the whole previous step, so a large inflow into a small cell does not
-raise the level its faces see by Q·Δt/A, which made SGS levels depend on Δt
+raise the level its faces see by $`Q \, \Delta t / A`$, which made SGS levels depend on $`\Delta t`$
 and, with the adaptive step, oscillate (HYDRAULICS §15.15).
 
 ---
@@ -348,7 +348,7 @@ mixed valence. Three types are implemented:
 |---|---|
 | `ZeroGradient` (open, the default) | Free outflow. Under `--open-boundary normal` (default since 0.3.0) the ghost cell continues the **bed** slope from the inward neighbour at the boundary cell's own depth: outflow at normal depth. Under SGS the slope is the valley floor's. |
 | `Closed` | No flux: a wall. |
-| `Critical` | Free overfall: ghost level = sill + ⅔·(η − sill). |
+| `Critical` | Free overfall: $`\text{ghost level} = \text{sill} + \tfrac{2}{3}(\eta - \text{sill})`$. |
 
 Open boundaries only remove water; a ghost level above the cell's never
 draws water into the domain. SWE uses the equivalent conditions (a
@@ -428,14 +428,14 @@ description now lives.
 | ≤ 0.7.0 | This document described FloodA5 as a model of the A5 grid; from 0.7.1 (DGGS families) and 0.8.1 (`--meshgen-dggs`) the solvers are presented as mesh-general | §M1 |
 | ≤ 0.8.x | A5 mesh generation described as "cells whose centres fall inside the AOI"; the generator keeps every cell whose polygon intersects the AOI | §M2 |
 | ≤ 0.6.0 | SGS tables from 512 Halton points per cell, 100 quantile bins, per-cell edge curves averaged between the two cells; replaced in 0.7.0 by the working grid and one conveyance table per face | §M3 |
-| 0.1.x | Flux equations with L_eff = L·cos θ, uncorrected gradient, component friction; SGS R–A flux with A and R averaged over the two cells (to 0.6.0) | §M4 |
-| 0.1.x | Stability measures: legacy CFL rule (smallest cell, 99th-percentile depth), per-edge volume limiter and V/10 donor cap, Q-centring θ = 0.9; superseded in 0.2.0–0.3.0 (local CFL, positivity limiter, no Q-centring) | §M5 |
+| 0.1.x | Flux equations with $`L_{\text{eff}} = L \cos\theta`$, uncorrected gradient, component friction; SGS R–A flux with $`A`$ and $`R`$ averaged over the two cells (to 0.6.0) | §M4 |
+| 0.1.x | Stability measures: legacy CFL rule (smallest cell, 99th-percentile depth), per-edge volume limiter and $`V/10`$ donor cap, Q-centring $`\theta = 0.9`$; superseded in 0.2.0–0.3.0 (local CFL, positivity limiter, no Q-centring) | §M5 |
 | 0.1.x–0.2.0 | Directional-bias corrections as opt-in options with the uncorrected kernel as default; the corrections became the default in 0.2.0 | §M6 |
-| ≤ 0.2.x | Open boundaries described as zero-gradient (ΔWSE = 0); normal-depth outflow from 0.3.0 | §M7 |
+| ≤ 0.2.x | Open boundaries described as zero-gradient ($`\Delta\text{WSE} = 0`$); normal-depth outflow from 0.3.0 | §M7 |
 | ≤ 0.7.1 | DEM sampled half a pixel east and south of each point; at pixel centres from 0.8.0 (every elevation moved) | HYDRAULICS §15.14 |
 | ≤ 0.8.x | SGS sources added before the fluxes; with the flux update from 0.9.0 | HYDRAULICS §15.15 |
 | ≤ 0.9.1 | SGS tables only from the bilinear surface; pixel tables from 0.9.2 | HYDRAULICS §15.16 |
-| — | A statement that face Manning's n is the mean of the two cells' values (true for SGS; standard flow uses the smaller value) | §M8 |
+| — | A statement that face Manning's $`n`$ is the mean of the two cells' values (true for SGS; standard flow uses the smaller value) | §M8 |
 
 ---
 

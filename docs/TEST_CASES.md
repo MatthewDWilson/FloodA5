@@ -158,15 +158,15 @@ flow with the default scheme, on A5 res 16 and 18 and on Cartesian grids of
 grid of 900 cells, run in CI through the runner (prepare, run, analyse,
 check).
 
-**Metrics** at the last frame: A4 and A6, the depth-weighted four- and
+**Metrics** at the last frame: $`A_4`$ and $`A_6`$, the depth-weighted four- and
 six-fold angular harmonics about the source (0 for a circle); the
 cardinal/diagonal front-radius ratio at 1 cm; the circularity of the wet
-cells' hull (4π·area/perimeter², 1 for a circle); the coefficient of
+cells' hull ($`4\pi \cdot \text{area}/\text{perimeter}^2`$, 1 for a circle); the coefficient of
 variation of the front radius over 8 bearings.
 
 **Results** (expected values, 0.4.1):
 
-| Mesh | wet cells | A4 | A6 | front ratio at 1 cm | circularity | radius CV |
+| Mesh | wet cells | $`A_4`$ | $`A_6`$ | front ratio at 1 cm | circularity | radius CV |
 |---|---|---|---|---|---|---|
 | A5 res 16 | 126 | −0.011 | 0.0022 | 0.977 | 0.958 | 0.079 |
 | A5 res 18 | 1 447 | −0.0015 | 0.00003 | 0.999 | 0.990 | 0.028 |
@@ -178,8 +178,8 @@ Every mesh spreads nearly circularly. The Cartesian grids have a four-fold
 term (the front reaches slightly further along the axes), which falls with
 refinement; A5 has neither a four- nor a six-fold term to speak of.
 
-**Checks:** mass conserved (< 10⁻⁹ of the volume added); the stored volume
-is the volume injected (smoke); hull circularity > 0.9 and |A4| < 0.1 on
+**Checks:** mass conserved ($`< 10^{-9}`$ of the volume added); the stored volume
+is the volume injected (smoke); hull circularity $`> 0.9`$ and $`\lvert A_4 \rvert < 0.1`$ on
 every mesh.
 
 The correction study that first used this domain (0.1.x, by hand, with
@@ -212,13 +212,13 @@ FLOODA5_NO_VIS=1 julia --project=. cases/run.jl run planar_wall -P 2
 ### 2a. SGS sub-cell routing through a notch (`planar_embankment`)
 
 A 2 × 0.5 km plane sloping 0.5% west→east (2 m DEM; 10 m at the west edge),
-with a 40 m-wide, 2 m-high embankment across it at x = 1000 m (crest 7.0 m),
+with a 40 m-wide, 2 m-high embankment across it at $`x = 1000`$ m (crest 7.0 m),
 cut by a 4 m notch to the natural ground (sill 5.0 m) on the centre line — a
-fifth of a res-18 A5 cell (~22 m). 10 m³/s enters at x = 200 m (an
+fifth of a res-18 A5 cell (~22 m). 10 m³/s enters at $`x = 200`$ m (an
 `--inflow-point` hydrograph with a 10-minute ramp), closed boundaries, 6 h,
 output every 2 min, on res-18 SGS and standard meshes (≈ 2 min per run
 including start-up; the meshes ≈ 1.5 min each). The upstream storage to the
-crest (a wedge against the embankment, 1.8·10⁵ m³) is reached within the run.
+crest (a wedge against the embankment, $`1.8 \cdot 10^{5}`$ m³) is reached within the run.
 
 Intent: standard flow (cell-mean elevations) holds the water until the
 upstream water surface reaches the crest it sees; SGS sees the notch and passes
@@ -236,13 +236,13 @@ digits shown since 0.8.0):
 Standard's crest is the lowest cell-mean route across the embankment, 6.74 m:
 the notch lowers the means of the cells it crosses. Between 5 and 6 h SGS
 passes 8.25 m³/s through the notch at 1.38 m of head, within the
-broad-crested-weir discharge 1.705·W·H^1.5 of the 4 m notch (11.07 m³/s at
+broad-crested-weir discharge $`1.705 \cdot W \cdot H^{1.5}`$ of the 4 m notch (11.07 m³/s at
 that head): SGS faces are limited to critical flow (`--sgs-critical`,
 HYDRAULICS §9.2, §15.14).
 
 Checks: mass balance and stored volume; standard passes no water until the
 upstream WSE reaches its cell-mean crest, which lies within 0.5 m of the real
-one; SGS passes water while the upstream WSE is ≥ 0.5 m below the crest and
+one; SGS passes water while the upstream WSE is $`\ge 0.5`$ m below the crest and
 within 0.5 m of the sill; on the SGS mesh the lowest route through cell
 minima is set by the ground at the embankment's foot, not by the embankment;
 SGS passes no more than the weir discharge (+2%; `q_down_5to6h`,
@@ -265,11 +265,11 @@ the primary acceptance test of the directional-bias work (`docs/HYDRAULICS.md`
 §7–§8, §15): the N/S volume split is an integrated quantity, far less noisy
 than per-cell velocity directions. §8 runs it on eleven mesh families.
 
-The case injects 0.1 m³/s at x = 400 m on the centre line (the generator's
-injection point), closed boundaries, 72 000 s with Δt ≤ 2 s, standard flow and
+The case injects 0.1 m³/s at $`x = 400`$ m on the centre line (the generator's
+injection point), closed boundaries, 72 000 s with $`\Delta t \le 2`$ s, standard flow and
 the default scheme, on A5 res 16, 18 and a 25 m Cartesian grid (20–90 s of
 simulation per run). Metrics (`FA.planar_metrics` about the source cell) at 5,
-10, 15 and 20 h: `asym` = (V_N − V_S)/(V_N + V_S) excluding a ±37.5 m band,
+10, 15 and 20 h: `asym` = $`(V_N - V_S)/(V_N + V_S)`$ excluding a $`\pm 37.5`$ m band,
 the lateral skew `A2`, the plume deflection, and flow-direction statistics at
 20 h. Results (0.8.0; the same to the digits shown since 0.4.1; 20 h):
 
@@ -277,13 +277,13 @@ the lateral skew `A2`, the plume deflection, and flow-direction statistics at
 |---|---|---|---|
 | A5 res 16 | +0.089 | +1.9° | −3.4° |
 | A5 res 18 | +0.088 | +0.8° | +2.4° |
-| Cartesian 25 m | −1·10⁻⁵ | −5·10⁻⁵° | 0.0° |
+| Cartesian 25 m | $`-1 \cdot 10^{-5}`$ | $`-5 \cdot 10^{-5}`$° | 0.0° |
 
-Checks: mass balance and stored volume; Cartesian symmetric to 10⁻³ (its grid
-is mirror-symmetric about the source row); A5 |asym| < 0.2 and deflection < 5°
+Checks: mass balance and stored volume; Cartesian symmetric to $`10^{-3}`$ (its grid
+is mirror-symmetric about the source row); A5 $`\lvert \text{asym} \rvert < 0.2`$ and deflection $`< 5`$°
 at every time (before 0.2.0 the res-18 value was 0.87 with 14°); flow within 5°
-of downslope, with ≥ 90% of the moving cells within ±30° of it. The band is
-37.5 m, not the historical 50 m: on the 25 m grid ±50 m falls on cell
+of downslope, with $`\ge 90`$% of the moving cells within $`\pm 30^\circ`$ of it. The band is
+37.5 m, not the historical 50 m: on the 25 m grid $`\pm 50`$ m falls on cell
 centres, and rounding decides their side (asym −0.11 for a symmetric plume).
 `test/test_planar_symmetry.jl` and `test/wp1_metrics.jl planar` compute the
 same metrics for any output file. Results with older schemes and source
@@ -306,9 +306,9 @@ terrain at the pixel centres, EPSG:4326 in the
 Cartesian generator's metric frame about 0°E 51°N; geometry and analytic
 hydraulics in `cases/scripts/sgs_strip_geometry.jl`): a strip 4000 m long
 and 60 m wide on a 0.1% slope, a 5 m × 1 m rectangular channel on its centre
-line, Manning n = 0.03, no walls in the DEM (`--wall 0`); the mesh edges are
+line, Manning $`n = 0.03`$, no walls in the DEM (`--wall 0`); the mesh edges are
 closed (`--bc-file`: a Closed line round the strip, a ZeroGradient line
-across the downstream end). Below x = 3800 m the bed steepens to 2.1%, a
+across the downstream end). Below $`x = 3800`$ m the bed steepens to 2.1%, a
 supercritical control that isolates the strip from each model's outflow
 boundary (in a trial without it, the 2.5 m SWE run's transmissive outlet held
 the water 0.86 m above normal depth at the outlet and was still filling at
@@ -320,21 +320,21 @@ Cartesian 2.5 m reference. Runs (16): SGS (default, and `--sgs-conveyance
 lumped`), standard flow (LI) and SWE on 20 m; SGS and LI on A5; LI and SWE on
 2.5 m; 8 h (2.5 m: 4 h).
 
-**Analytic answers** (level δ above the floodplain at uniform flow): 2-D
-(Σ strips h^(5/3), the fine-grid limit) −0.267 / +0.372 m with 3.57 /
+**Analytic answers** (level $`\delta`$ above the floodplain at uniform flow): 2-D
+($`\sum_{\text{strips}} h^{5/3}`$, the fine-grid limit) −0.267 / +0.372 m with 3.57 /
 27.34 m²/m of storage; 20 m cell-mean rows +0.045 / +0.409 m (7.71 /
 29.52 m²/m); 20 m rows with their true section and one hydraulic radius
-R = A/P per face (`--sgs-conveyance lumped`) −0.254 / +0.409 m. The SGS
-default sums h^(5/3) over each face's profile and should give the 2-D level. Above the floodplain the volume above the cell-mean
+$`R = A/P`$ per face (`--sgs-conveyance lumped`) −0.254 / +0.409 m. The SGS
+default sums $`h^{5/3}`$ over each face's profile and should give the 2-D level. Above the floodplain the volume above the cell-mean
 bed *is* the water volume, so a cell-mean grid's storage differs from the
-true volume only where cells are partly wet (in bank: 2.2× here).
+true volume only where cells are partly wet (in bank: $`2.2\times`$ here).
 `cases/scripts/sgs_strip_tables.jl` (a preparation step) compares the SGS
 tables with the terrain directly.
 
 Results (0.9.0; the same to the digits shown since 0.7.0; measuring reach
 x = 1000–2000 m, last frame; storage in m²/m):
 
-| | 3 m³/s δ (m) | storage | 20 m³/s δ (m) | storage | dS/dt ÷ Q at 20 m³/s |
+| | 3 m³/s $`\delta`$ (m) | storage | 20 m³/s $`\delta`$ (m) | storage | $`\mathrm{d}S/\mathrm{d}t \div Q`$ at 20 m³/s |
 |---|---|---|---|---|---|
 | analytic 2-D | −0.267 | 3.57 | 0.372 | 27.34 | 0 |
 | analytic, lumped 20 m rows | −0.254 | 3.64 | 0.409 | 29.52 | 0 |
@@ -384,12 +384,12 @@ per wall in `test/case_runs/planar_wall/{wide,thin}/`:
 
 | wall | extent | crest | against the mesh |
 |---|---|---|---|
-| `wide` | 40 m, x = 980–1020 m | 8.00 m | wider than a res-18 A5 cell (~22 m) and two Cartesian 20 m cells |
-| `thin` | 4 m (2 pixels), x = 988–992 m | 8.05 m | narrower than any cell; inside the Cartesian column x = 981.1–1001.1 m |
+| `wide` | 40 m, $`x = 980`$–1020 m | 8.00 m | wider than a res-18 A5 cell (~22 m) and two Cartesian 20 m cells |
+| `thin` | 4 m (2 pixels), $`x = 988`$–992 m | 8.05 m | narrower than any cell; inside the Cartesian column $`x = 981.1`$–1001.1 m |
 
-**Design**: 10 m³/s (10-minute ramp) at x = 200 m on the centre line, closed
+**Design**: 10 m³/s (10-minute ramp) at $`x = 200`$ m on the centre line, closed
 boundaries, 6 h: 213 000 m³. As a level pool against the wall's upstream face
-that is a wedge, V(η) = 5·10⁴ (η − z_w)² m³, so the level ends 2.06 m above
+that is a wedge, $`V(\eta) = 5 \cdot 10^{4}\,(\eta - z_w)^2`$ m³, so the level ends 2.06 m above
 the ground at the face: 7.16 m (wide) and 7.12 m (thin), 0.84 and 0.93 m
 below the crests. In a correct model no water passes. Runs: SGS and standard
 flow, A5 res 18 and Cartesian 20 m, each wall (8; ~1 min each on 2 threads).
@@ -432,9 +432,9 @@ and 8.05 m.)
   5.39 m on A5, 5.64 m Cartesian, against a crest of 8.05 m). That is the
   known limit of cell-mean beds that SGS exists to remove.
 
-Checks: mass balance and stored volume; the design (level-pool level ≥ 0.5 m
+Checks: mass balance and stored volume; the design (level-pool level $`\ge 0.5`$ m
 below the crest; the upstream level stays below the crest and the level-pool
-level in every run); no water downstream (< 1 m³ at 6 h) for the four wide
+level in every run); no water downstream ($`< 1`$ m³ at 6 h) for the four wide
 runs and the two SGS thin runs; the standard thin runs see the wall as a
 ridge more than 1 m below its crest and pass no water until the upstream
 level reaches it. All pass since 0.7.0.
@@ -455,11 +455,11 @@ level depends on the geometry alone (HYDRAULICS §15.16).
 *Terrain* (`cases/scripts/sgs_pool_dem.jl`): 500 × 400 m of 5 m pixels in
 British National Grid (north-west corner 338 495 E, 557 760 N, not on a
 multiple of 25 m, like the Carlisle DEM): a bowl, a 0.2% tilt, ridges and
-hollows of 25–80 m (±0.35 m), pixel noise (±0.15 m) and a one-pixel channel
+hollows of 25–80 m ($`\pm 0.35`$ m), pixel noise ($`\pm 0.15`$ m) and a one-pixel channel
 1 m deep, with every depression filled to its spill level towards one sink
 (4-connected, as the models connect cells), so that water at rest stands at
-one level over exactly the pixels below it. The exact level for a volume V
-is the η with Σ a_p·max(η − z_p, 0) = V. The 25 m grid is the exact 5 × 5
+one level over exactly the pixels below it. The exact level for a volume $`V`$
+is the $`\eta`$ with $`\sum_p a_p \max(\eta - z_p, 0) = V`$. The 25 m grid is the exact 5 × 5
 block means (`cases/scripts/block_dem.jl`).
 
 *Runs.* 52 866 m³ enters at the sink in 2 h; 4 h at rest; closed boundaries.
@@ -486,9 +486,9 @@ separates SGS from the 5 m runs at Carlisle.
 
 Checks: the inflow point lies in the sink pixel; mass and stored volume;
 every run at rest (levels within 5 mm of each other and within 1 mm of its
-own geometry's level); the 5 m run at the exact level (±1 mm); SGS with
-pixel tables holding the pixels' volume exactly (±0.1 mm) and at the exact
-level (±1 mm); SGS with bilinear tables within 1 cm.
+own geometry's level); the 5 m run at the exact level ($`\pm 1`$ mm); SGS with
+pixel tables holding the pixels' volume exactly ($`\pm 0.1`$ mm) and at the exact
+level ($`\pm 1`$ mm); SGS with bilinear tables within 1 cm.
 
 ### 2f. A channel at an angle to the grid (`oblique_channel`)
 
@@ -498,16 +498,16 @@ pixels. Does a model convey it as the channel, or as the staircase?
 *Terrain* (`cases/scripts/oblique_channel_dem.jl`): a rectangular channel
 15 m wide (three 5 m pixels) and 2 m deep, bed slope 0.002, between
 floodplains at the bank top, at 0°, 26.565° (1:2) and 45° to the grid;
-walls beyond the floodplains and a steep drop past s = 1300 m (critical
-control). 25 m³/s in bank, n = 0.035, 3 h. The analytic answer is the 2-D
+walls beyond the floodplains and a steep drop past $`s = 1300`$ m (critical
+control). 25 m³/s in bank, $`n = 0.035`$, 3 h. The analytic answer is the 2-D
 normal depth (friction on the bed only) for the rasterised channel — its
-pixels' area per metre, W_r = 15.0, 15.71 and 17.62 m — since every model
+pixels' area per metre, $`W_r = 15.0`$, 15.71 and 17.62 m — since every model
 sees those pixels.
 
 *Runs* per angle: standard flow and SWE on the 5 m pixels, SGS on the exact
 25 m blocks (pixel tables), standard flow on the block means.
 
-*Results* (0.9.2; mean level over the channel in s = 400–1000 m − analytic, m):
+*Results* (0.9.2; mean level over the channel in $`s = 400`$–1000 m − analytic, m):
 
 | run | 0° | 26.565° | 45° |
 |---|---|---|---|
@@ -543,22 +543,22 @@ staircase.
 
 *Terrain* (`cases/scripts/channel_constriction_dem.jl`): a channel 65 m
 wide between walls, bed slope 0.0005, narrowing abruptly to 35 m for 25 m
-at s = 2000 m; a broad-crested sill at s = 3500 m, its crest set so that
+at $`s = 2000`$ m; a broad-crested sill at $`s = 3500`$ m, its crest set so that
 critical flow over it needs the normal flow's energy, holds the channel
-above it at normal depth (2.99 m for 300 m³/s, n = 0.03; Froude 0.29, about
+above it at normal depth (2.99 m for 300 m³/s, $`n = 0.03`$; Froude 0.29, about
 0.65 in the opening). 4 h. Runs: standard flow and SWE on the 5 m pixels,
 SGS on the exact 25 m blocks (pixel tables), standard flow on the block
 means.
 
 *Answers* (`cases/scripts/channel_constriction_1d.jl`), 1-D from each run's
-own level at s = 2600 m (so the control drops out): local-inertial
-(dη/ds = −S_f, the level continuous through the opening), lossless energy,
-energy with the Borda–Carnot loss (v_o − v_w)²/2g at the expansion, and the
+own level at $`s = 2600`$ m (so the control drops out): local-inertial
+($`\mathrm{d}\eta/\mathrm{d}s = -S_f`$, the level continuous through the opening), lossless energy,
+energy with the Borda–Carnot loss $`(v_o - v_w)^2/2g`$ at the expansion, and the
 step-backwater coefficients for abrupt transitions (0.6 of the change in
 velocity head at the contraction, 0.8 at the expansion). For this design the
 four give +0.03, +0.06, +0.18 and about +0.45 m of afflux above normal.
 
-*Results* (0.9.2; mean level over s = 1500–1950 m − each answer, m):
+*Results* (0.9.2; mean level over $`s = 1500`$–1950 m − each answer, m):
 
 | run | local-inertial | lossless | Borda | abrupt |
 |---|---|---|---|---|
@@ -577,7 +577,7 @@ above every answer.)
 
 Checks: 5 m standard flow and SGS within 5 cm of the local-inertial answer;
 5 m SWE between the Borda–Carnot head and the abrupt-transition
-coefficients (±5 cm).
+coefficients ($`\pm 5`$ cm).
 
 ---
 
@@ -674,7 +674,7 @@ The ~22 m SWE runs store 12–26% more than 5 m SWE, so they are not
 references. SGS reproduces the fine local-inertial solution best (level and
 extent at all three times); but the local-inertial equations themselves store
 0.84 of SWE's volume at 5 m, and ~22 m local-inertial lands close to 5 m SWE
-through compensating errors (its smoothed beds store ~1.15× the 5 m
+through compensating errors (its smoothed beds store $`\sim 1.15\times`$ the 5 m
 local-inertial run: 1.12–1.17 over the window).
 
 Checks: mass; every ~22 m run compared; and the agreed SGS bar — SGS on A5
@@ -686,13 +686,13 @@ that the local-inertial equations do not lose). Closing it needs a hydraulic
 formulation with momentum on the SGS geometry. Since 0.9.2 the same bar is
 checked against the 5 m standard-flow run, the like-for-like reference for
 SGS as it is: SGS is closer in level and extent at every time, and the check
-is an expected failure only in storage at 55.5 h, by 0.01 (|0.872 − 1|
-against |1.118 − 1|; the 5 m run's Petteril overtops into the city, a
+is an expected failure only in storage at 55.5 h, by 0.01 ($`\lvert 0.872 - 1 \rvert`$
+against $`\lvert 1.118 - 1 \rvert`$; the 5 m run's Petteril overtops into the city, a
 threshold that moves with the grid's alignment, HYDRAULICS §15.16).
 
 ### `carlisle_peak`: the 6 h before the Eden's peak, river inflow only
 
-It simulates the event from t = 0 to the Eden's peak (1 273 m³/s at 55.5 h;
+It simulates the event from $`t = 0`$ to the Eden's peak (1 273 m³/s at 55.5 h;
 the model has no start-time option) and compares the solvers on each mesh
 at 49.5, 52.5 and 55.5 h. It has no rain and outputs every 1800 s. Its runs
 are standard flow and SWE on each mesh, SGS on A5, and SGS without the
@@ -703,7 +703,7 @@ hours on CPU, at 6 threads each.
 Results in the window (0.9.0; the same to the digits shown since 0.8.0;
 49.5 / 52.5 / 55.5 h; each model against the ~22 m SWE run on its mesh):
 
-| run | storage at 55.5 h (Mm³) | ÷ SWE | rms Δh | CSI | bias | area > 0.1 m at 55.5 h (km²) |
+| run | storage at 55.5 h (Mm³) | $`\div`$ SWE | rms $`\Delta h`$ | CSI | bias | area $`> 0.1`$ m at 55.5 h (km²) |
 |---|---|---|---|---|---|---|
 | A5 SWE | 10.68 | | | | | 5.21 |
 | A5 local-inertial | 8.00 | 0.73 / 0.74 / 0.75 | 0.57–0.59 m | 0.86–0.88 | 0.87–0.89 | 4.63 |
@@ -712,16 +712,16 @@ Results in the window (0.9.0; the same to the digits shown since 0.8.0;
 | A5 SGS | 6.25 | 0.55 / 0.57 / 0.58 | 0.99–1.01 m* | 0.68–0.71* | 0.70–0.73* | 3.55* |
 | A5 SGS, no critical-flow limit | 5.99 | 0.53 / 0.55 / 0.56 | 1.00–1.03 m* | 0.64–0.67* | 0.66–0.69* | 3.36* |
 
-\* SGS against SWE: mean depth V/A for CSI and bias (wet ≥ 0.1 m), water level
-where both are wet for rms Δh (`_carl_sgs_compare`): an SGS depth is measured
+\* SGS against SWE: mean depth $`V/A`$ for CSI and bias (wet $`\ge 0.1`$ m), water level
+where both are wet for rms $`\Delta h`$ (`_carl_sgs_compare`): an SGS depth is measured
 from the cell's lowest ground, so its depth field is not comparable with a
 cell-mean model's.
 
 Against its own mesh's SWE run, standard flow near the peak stores less
 (in the first 6 h with the test rain it stores more):
 
-- **It conveys more.** Its water is faster where the reference is ≥ 3 m deep:
-  1.34× on A5 and 1.15× on Cartesian at 55.5 h. It lets more water out and stands
+- **It conveys more.** Its water is faster where the reference is $`\ge 3`$ m deep:
+  $`1.34\times`$ on A5 and $`1.15\times`$ on Cartesian at 55.5 h. It lets more water out and stands
   0.3–0.6 m lower over the floodplain.
 - **It is insensitive to the mesh.** The two local-inertial runs store 8.00 and
   7.92 Mm³; the two references differ by 14%.
@@ -730,10 +730,9 @@ Against its own mesh's SWE run, standard flow near the peak stores less
   0.75. The ~22 m SWE run is not a sound reference (above): the SGS bar is
   checked against the 5 m benchmark in `carlisle_peak_fine`.
 
-Checks: mass; volume added = the hydrographs' integral (157.63 Mm³; < 10⁻⁵);
+Checks: mass; volume added = the hydrographs' integral (157.63 Mm³; $`< 10^{-5}`$);
 near the peak standard flow stores less than SWE on both meshes; extent
-against SWE at 0.1 m with CSI ≥ 0.80 and bias in [0.80, 1.00], rms Δh ≤
-0.65 m (A5) and ≤ 0.45 m (Cartesian); the two standard-flow runs store
+against SWE at 0.1 m with $`\mathrm{CSI} \ge 0.80`$ and bias in $`[0.80, 1.00]`$, rms $`\Delta h \le 0.65`$ m (A5) and $`\le 0.45`$ m (Cartesian); the two standard-flow runs store
 within 5% of each other at 55.5 h.
 
 Output frames drift late of their nominal times (by up to ~110 s at 55 h, because
@@ -750,7 +749,7 @@ plus SGS on A5. The runs take ~50 min on CPU, one 4-thread run at a time
 Results at 6 h (0.9.0; recorded values in brackets where they differ in the
 digits shown; the A5 values have held since 0.8.0):
 
-| run | storage (Mm³) | vs SWE: storage | rms Δh | CSI | bias | arrival (s) |
+| run | storage (Mm³) | vs SWE: storage | rms $`\Delta h`$ | CSI | bias | arrival (s) |
 |---|---|---|---|---|---|---|
 | A5 SWE | 2.641 | | | | | 6 676 |
 | A5 local-inertial | 3.297 | 1.248 (1.25) | 0.28 m | 0.61 | 1.06 | 9 647 |
@@ -760,8 +759,8 @@ digits shown; the A5 values have held since 0.8.0):
 
 Arrival is the time 50 000 m³ has left the domain. The checks: SWE storage
 and arrival within 1% and 2% of the record, local-inertial/SWE ratios within
-±0.05, the A5 ratio above the Cartesian one by > 0.15, CSI ≥ 0.55 and rms
-Δh ≤ 0.35 m, SGS within 2% of its record, mass balance. Values before 0.8.0
+$`\pm 0.05`$, the A5 ratio above the Cartesian one by $`> 0.15`$, $`\mathrm{CSI} \ge 0.55`$ and rms
+$`\Delta h \le 0.35`$ m, SGS within 2% of its record, mass balance. Values before 0.8.0
 (DEM registration) and SGS before 0.7.0: LEGACY.md §T3.4.
 
 **The rain is a test forcing.** The 10 mm/h uniform rain comes from the damping
@@ -771,12 +770,12 @@ m³/s). It is only 15% of the water added, but it makes most of the 6 h flooded
 area. Two extra runs, `a5_li_norain` and `cart_li_norain`, repeat the
 local-inertial runs without it. The area deeper than 0.1 m at 6 h is 3.02 km²
 with rain and 1.19 km² without on A5, and 2.32 against 0.95 km² on Cartesian
-(check: without rain < 60% of with rain). The 6 h maps of this case show mostly
+(check: without rain $`< 60`$% of with rain). The 6 h maps of this case show mostly
 rain-on-grid, not river flooding.
 
 A5 results are sensitive to round-off in the bed: a regenerated A5 mesh that
-differed from the recorded one by ≤ 3·10⁻⁹ m in elevation moved the
-local-inertial storage by 2·10⁻⁴ (rms Δh 1.5 cm). The expected values hold
+differed from the recorded one by $`\le 3 \cdot 10^{-9}`$ m in elevation moved the
+local-inertial storage by $`2 \cdot 10^{-4}`$ (rms $`\Delta h`$ 1.5 cm). The expected values hold
 for the mesh they were recorded with; re-record after regenerating it on
 another machine.
 
@@ -865,13 +864,13 @@ FLOODA5_NO_VIS=1 julia --project=. cases/run.jl run channel_series -P 2 -T 4
 FLOODA5_NO_VIS=1 julia --project=. cases/run.jl show channel   # the commands, to copy
 ```
 
-Metrics per run (FA's channel metrics): Δη `deta`, the mean in-channel
+Metrics per run (FA's channel metrics): $`\Delta\eta`$ `deta`, the mean in-channel
 stage error against normal flow; `spill`, wet floodplain per metre of reach;
 `unsteady`; `outflow`, the fraction of the inflow leaving over the last
-900 s. Under `series`, the rms and spread of Δη over the orientations (the
+900 s. Under `series`, the rms and spread of $`\Delta\eta`$ over the orientations (the
 table in HYDRAULICS §15.12).
 
-`channel` results (expected values, 0.4.2; Δη in m):
+`channel` results (expected values, 0.4.2; $`\Delta\eta`$ in m):
 
 | Mesh, cells | solver | 0° | 45° |
 |---|---|---|---|
@@ -882,11 +881,11 @@ table in HYDRAULICS §15.12).
 
 Only local-inertial on the 22 m Cartesian grid at 45° leaves the channel
 (32 m of wet floodplain per metre of reach). Checks (`channel`): mass;
-steady at 3 h (outflow within 2% at 11 m, 15% at 22 m); Δη falls by
-≥ 0.2 m from 22 to 11 m for every mesh, angle and solver; local-inertial
-|Δη| ≤ SWE |Δη| + 0.15 m at 11 m; SWE stays in bank (spill ≤ 10 m) and
+steady at 3 h (outflow within 2% at 11 m, 15% at 22 m); $`\Delta\eta`$ falls by
+$`\ge 0.2`$ m from 22 to 11 m for every mesh, angle and solver; local-inertial
+$`\lvert\Delta\eta\rvert \le`$ SWE $`\lvert\Delta\eta\rvert + 0.15`$ m at 11 m; SWE stays in bank ($`\text{spill} \le 10`$ m) and
 nothing spills at 11 m. `channel_series` checks the same properties on
-§15.12's table (rms Δη ≤ 0.2 m at 5.6 m cells; local-inertial within
+§15.12's table (rms $`\Delta\eta \le 0.2`$ m at 5.6 m cells; local-inertial within
 0.05 m of SWE at 11 and 5.6 m); its checks are provisional, derived from the
 series recorded by hand (0.3.0), and it has no expected values until it has
 been run in full.
@@ -915,8 +914,8 @@ The whole series takes several hours on that machine.
 
 ### Expected results
 
-Δη, the mean water-surface error in the channel against normal flow, behaves as follows:
-- It falls from about 1.1 m at 44 m cells to ≤ 0.15 m at 5.6 m on both meshes.
+$`\Delta\eta`$, the mean water-surface error in the channel against normal flow, behaves as follows:
+- It falls from about 1.1 m at 44 m cells to $`\le 0.15`$ m at 5.6 m on both meshes.
 - Cartesian is worst at 45°. A5 is worst at 0–15° and best at 60–90°.
 - Neither mesh is better overall (HYDRAULICS §15.12).
 
@@ -930,11 +929,11 @@ of them (above).
 
 Four registry cases (`cases/registry/mesh_families.jl`, added in 0.8.1) run
 the point-spread, planar-slope, straight-channel and Carlisle benchmarks on
-eleven meshes at matched mean cell area, √area ≈ 22.2 m (A5 res 18). The
+eleven meshes at matched mean cell area, $`\sqrt{\text{area}} \approx 22.2`$ m (A5 res 18). The
 families and their geometry are described in `docs/MESHES.md`; notebook
 `notebooks/06_mesh_families.ipynb` draws all of this.
 
-| Mesh | Generator | Cells (√ mean area) |
+| Mesh | Generator | Cells ($`\sqrt{\text{mean area}}`$) |
 |---|---|---|
 | `cart` | `--meshgen-cartesian --dx 22.2` | 22.2 m |
 | `rotcart` | `mesh_families.py rotcart --angle 30` | 22.2 m |
@@ -967,10 +966,10 @@ values recorded with 0.8.1; the Carlisle numbers were recorded with 0.9.0
 ### `mesh_families_point_spread`: isotropy on a flat bed
 
 10 m³/s for 1 h at the centre of the closed, flat 1.5 km square at (0°, 0°).
-A4 and A6 are the four- and six-fold harmonics of the depth about the source
+$`A_4`$ and $`A_6`$ are the four- and six-fold harmonics of the depth about the source
 (0 for a circle); circularity is the hull's.
 
-| Mesh | A4 | A6 | Front radius CV | Circularity |
+| Mesh | $`A_4`$ | $`A_6`$ | Front radius CV | Circularity |
 |---|---|---|---|---|
 | cart | 0.034 | 0 | 0.027 | 0.987 |
 | rotcart | −0.017 | 0 | 0.012 | 0.987 |
@@ -984,12 +983,12 @@ A4 and A6 are the four- and six-fold harmonics of the depth about the source
 | healpix | −0.037 | 0.0006 | 0.061 | 0.983 |
 | rhealpix | 0.028 | 0.0002 | 0.016 | 0.990 |
 
-Every mesh spreads nearly circularly (> 0.98). The bias follows the face
+Every mesh spreads nearly circularly ($`> 0.98`$). The bias follows the face
 directions: the four-direction meshes have a four-fold term (Cartesian,
 rHEALPix, and HEALPix, whose equatorial cells are near-squares turned 45°:
-A4 < 0), the hexagonal ones a weaker six-fold term, and A5, with its spread
+$`A_4 < 0`$), the hexagonal ones a weaker six-fold term, and A5, with its spread
 face directions, neither. HEALPix has the least round front (CV 0.061).
-Checks: mass, stored volume, circularity > 0.9 on every mesh.
+Checks: mass, stored volume, circularity $`> 0.9`$ on every mesh.
 
 ### `mesh_families_planar_slope`: directional bias on a slope
 
@@ -997,7 +996,7 @@ Checks: mass, stored volume, circularity > 0.9 on every mesh.
 mesh. asym is the north/south volume asymmetry, deflection the plume's
 direction against east.
 
-| Mesh | asym 5 h | asym 20 h | deflection 20 h (°) | mean flow direction (°) | cells within ±30° |
+| Mesh | asym 5 h | asym 20 h | deflection 20 h (°) | mean flow direction (°) | cells within $`\pm 30^\circ`$ |
 |---|---|---|---|---|---|
 | cart | −0.00001 | −0.00001 | −0.0001 | 0.0 | 0.97 |
 | rotcart | −0.081 | −0.055 | −0.65 | −1.9 | 0.94 |
@@ -1014,25 +1013,25 @@ direction against east.
 The two meshes that are mirror-symmetric about the source row (Cartesian,
 hexagons) are symmetric to 1e-5, as they must be (a check). The Voronoi
 meshes, irregular but orthogonal, are the least biased of the rest
-(|asym| ≤ 0.024). The global grids sit between 0.04 and 0.13, as A5 does —
+($`\lvert \text{asym} \rvert \le 0.024`$). The global grids sit between 0.04 and 0.13, as A5 does —
 except HEALPix, whose skewed polar-region rhombi (33° non-orthogonal at
 51° N, `docs/MESHES.md` §3) deflect the plume by 3.3° and give 0.27. Mean
 flow directions are within 2.4° of east on every mesh (a check). The
-fraction of moving cells within ±30° of east, which `planar_slope` checks at
-≥ 90%, is recorded but not checked here: at 22 m the plume moves only 22–160
+fraction of moving cells within $`\pm 30^\circ`$ of east, which `planar_slope` checks at
+$`\ge 90`$%, is recorded but not checked here: at 22 m the plume moves only 22–160
 cells, and the radial flow next to the source decides it — the hexagons'
-four cells at ±40° (two symmetric pairs) give 0.89; HEALPix's five, lopsided,
+four cells at $`\pm 40^\circ`$ (two symmetric pairs) give 0.89; HEALPix's five, lopsided,
 go with its bias.
 
 ### `mesh_families_channel`: orientation dependence in a one-cell channel
 
 `channel` at 22 m (res 18, the 20 m channel about one cell wide) at 0°, 15°,
 30° and 45°, no offset, SWE and local-inertial; meshes from
-`make_channel_meshes.jl --families`. Δη is the in-channel stage error against
-normal flow (m); spread = max − min of Δη over the four orientations, the
+`make_channel_meshes.jl --families`. $`\Delta\eta`$ is the in-channel stage error against
+normal flow (m); spread = $`\max - \min`$ of $`\Delta\eta`$ over the four orientations, the
 mesh's orientation dependence.
 
-| Mesh | LI Δη at 0 / 15 / 30 / 45° | LI rms | LI spread | SWE rms | SWE spread |
+| Mesh | LI $`\Delta\eta`$ at 0 / 15 / 30 / 45° | LI rms | LI spread | SWE rms | SWE spread |
 |---|---|---|---|---|---|
 | cart | 0.74 / 0.82 / 0.99 / 1.29 | 0.98 | 0.55 | 0.91 | 0.34 |
 | rotcart | 0.93 / 0.70 / −0.09 / 0.95 | 0.76 | 1.04 | 0.80 | 0.91 |
@@ -1046,7 +1045,7 @@ mesh's orientation dependence.
 | healpix (24.9 m) | 1.16 / 1.16 / 1.09 / 1.12 | 1.14 | 0.07 | 1.07 | 0.06 |
 | rhealpix (17.3 m) | 0.28 / 0.71 / 0.93 / 1.07 | 0.80 | 0.79 | 0.78 | 0.76 |
 
-At one cell per channel width every mesh loses conveyance (Δη > 0, the water
+At one cell per channel width every mesh loses conveyance ($`\Delta\eta > 0`$, the water
 too high), and each loses least where its faces line up with the channel:
 the rotated grid at 30°, Cartesian, rHEALPix and the hexagons at 0°. Hence
 the regular meshes' large spreads (0.5–1.0 m). A5 and HEALPix are nearly
@@ -1073,7 +1072,7 @@ water-level difference, CSI at 0.1 m); "rms vs 5 m LI" is SGS against the
 fully wet cells that are local water-level extrema (`FA.noise_metrics`; a
 checkerboard).
 
-| Mesh (√ mean area) | LI storage | LI rms (m) | LI CSI | SGS storage | SGS rms (m) | SGS CSI | SGS rms vs 5 m LI | SGS extrema |
+| Mesh ($`\sqrt{\text{mean area}}`$) | LI storage | LI rms (m) | LI CSI | SGS storage | SGS rms (m) | SGS CSI | SGS rms vs 5 m LI | SGS extrema |
 |---|---|---|---|---|---|---|---|---|
 | cart (22.2 m) | 0.935 | 0.274 | 0.849 | 0.740 | 0.482 | 0.883 | 0.127 | 0.007 |
 | cart (20.0 m, `carlisle_peak`) | 0.946 | 0.289 | 0.853 | – | – | – | – | – |
@@ -1092,22 +1091,22 @@ Local-inertial: on a real event the mesh family matters little at matched
 cell size — storage 0.92–0.97 of the benchmark's, level rms 0.25–0.30 m, CSI
 0.82–0.85 on every ~22 m mesh. The finer H3 and rHEALPix meshes have the
 best extents (CSI 0.88); A5 the lowest level rms, by a few centimetres. All
-of them are smooth (extrema ≤ 0.008, storage rising throughout).
+of them are smooth (extrema $`\le 0.008`$, storage rising throughout).
 
 SGS stores 0.70–0.79 of the benchmark's volume on every mesh, with levels
 0.44–0.56 m rms from it (§15.14: it is local-inertial on the 5 m geometry),
 and stays within 0.12–0.27 m rms of the 5 m local-inertial run, which it
-approximates. It is smooth on every mesh (extrema ≤ 0.016, storage rising
+approximates. It is smooth on every mesh (extrema $`\le 0.016`$, storage rising
 throughout) since 0.9.0, when the sources moved after the flux update
 (`--source-order post`, the SGS default; HYDRAULICS §15.15). Before that it
 checkerboarded on most meshes, the Cartesian grid included: LEGACY.md §T8.1.
 Notebook 06 §8 maps it per mesh and is the re-check after SGS changes
 (`RERUN_SGS = true`).
 
-Checks: mass; volume added = the hydrographs' integral (< 2·10⁻⁵); every
+Checks: mass; volume added = the hydrographs' integral ($`< 2 \cdot 10^{-5}`$); every
 family compared with the 5 m runs at the three times; local-inertial and SGS
 smooth on every mesh (storage never falls on the rising limb, 40–55.5 h, and
-< 5% of the wet cells are local level extrema at 55.5 h).
+$`< 5`$% of the wet cells are local level extrema at 55.5 h).
 
 ---
 

@@ -1,5 +1,5 @@
 ![Status: In Development](https://img.shields.io/badge/Status-In_Development-green)
-![Version 0.9.8](https://img.shields.io/badge/Version-0.9.8-lightgrey)
+![Version 0.9.9](https://img.shields.io/badge/Version-0.9.9-lightgrey)
 ![Julia 1.12+](https://img.shields.io/badge/Julia-1.12%2B-blue)
 ![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue)
 
@@ -215,7 +215,7 @@ the visualisers in tests and batch runs.
 ## Performance
 
 Each time step is multi-threaded (`julia --threads auto`) or runs on an NVIDIA
-GPU (`--backend gpu`, worthwhile from about 10⁵ cells;
+GPU (`--backend gpu`, worthwhile from about $`10^5`$ cells;
 [docs/ARCHITECTURE.md §6a](docs/ARCHITECTURE.md)). On the GPU,
 `--precision float32` (standard and SWE) roughly doubles the step rate of large
 meshes, with volumes and mass totals kept in Float64. As a guide, a

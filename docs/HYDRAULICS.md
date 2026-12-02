@@ -30,12 +30,12 @@ raster, `--friction`) and output.
 | Equations | Local-inertial (Bates et al. 2010): momentum without advection, semi-implicit friction | Local-inertial, in discharge–area (R–A) form on sub-grid tables | Full 2-D shallow-water equations, advection included |
 | Bed | One elevation per cell (mean of the DEM over the cell) | Each cell's volume–level table and one conveyance table per face, from the DEM | One elevation per cell |
 | Face gradient | Diamond face-normal derivative; two-point next to dry cells (§7) | Two-point (§9.2) | WLSQ-reconstructed states, MUSCL (§10) |
-| Friction | Manning, vector \|q\| (§7.4) | Manning, vector \|Q\|, 2-D conveyance K = Σ h^(5/3) (§9.2) | Manning, semi-implicit, cell vector |
+| Friction | Manning, vector $`\lvert q \rvert`$ (§7.4) | Manning, vector $`\lvert Q \rvert`$, 2-D conveyance $`K = \sum h^{5/3}`$ (§9.2) | Manning, semi-implicit, cell vector |
 | Limiters | Froude cap; positivity per donor cell, also at open boundaries (§6) | Critical-flow limit per face; positivity, also at open boundaries (§9.2, §9.4) | Hydrostatic reconstruction, Barth–Jespersen limiter (§10) |
-| Damping | η filter C_s = 0.05; no Q-centring (§8) | None | Riemann solver (HLLC); optional eddy viscosity |
-| Time step | Local CFL, Courant 0.7 (§5) | Local CFL with a face-area limit, Courant 0.5 (§9.4) | Σ of face wave speeds, Courant 0.7, sub-stepping (§10) |
+| Damping | $`\eta`$ filter $`C_s = 0.05`$; no Q-centring (§8) | None | Riemann solver (HLLC); optional eddy viscosity |
+| Time step | Local CFL, Courant 0.7 (§5) | Local CFL with a face-area limit, Courant 0.5 (§9.4) | $`\sum`$ of face wave speeds, Courant 0.7, sub-stepping (§10) |
 | Sources | Before the fluxes (`pre`) | After the flux update (`post`) | Before (`pre` only) |
-| Use it for | General flood inundation: fast, Δt-consistent, close to SWE where inertia and advection are weak | Meshes much coarser than the DEM: channels, notches and walls narrower than a cell, partial wetting | Dam breaks, rapidly varying or supercritical flow, flow around obstacles; the reference for the other two |
+| Use it for | General flood inundation: fast, $`\Delta t`$-consistent, close to SWE where inertia and advection are weak | Meshes much coarser than the DEM: channels, notches and walls narrower than a cell, partial wetting | Dam breaks, rapidly varying or supercritical flow, flow around obstacles; the reference for the other two |
 | Cost | 1 (reference) | More steps than standard (Courant 0.5, face-area limit, §9.4) | About 5–10× the time steps of standard (§10.4) |
 
 **Choosing.** Use `standard` unless there is a reason not to. Use `swe` where
@@ -81,7 +81,7 @@ returns the legacy values, none of which it reads). The SGS Courant number
 
 - Standard flow: §1 Equations and face flux · §2 Sign convention · §3 Wet
   and dry · §4 Face bed (sill) · §5 Time step · §6 Limiters · §7 Directional
-  consistency: face gradient, momentum, friction · §8 Damping: η filter,
+  consistency: face gradient, momentum, friction · §8 Damping: $`\eta`$ filter,
   Q-centring, momentum damping
 - §9 SGS (sub-grid sampling)
 - §10 SWE (full shallow-water equations)
@@ -95,62 +95,70 @@ returns the legacy values, none of which it reads). The SGS Courant number
 
 **Equations.** The local-inertial approximation of the 2-D shallow-water
 equations (Bates, Horritt & Fewtrell 2010): continuity, and a momentum
-equation for the unit discharge q (m²/s) that keeps the local acceleration,
+equation for the unit discharge $`q`$ (m²/s) that keeps the local acceleration,
 the water-surface slope and bed friction but drops advection,
 
-    ∂h/∂t + ∇·q = sources
-    ∂q/∂t + g·h·∇η + g·n²·|q|·q / h^(7/3) = 0
+```math
+\begin{aligned}
+\frac{\partial h}{\partial t} + \nabla \cdot \mathbf{q} &= \text{sources} \\
+\frac{\partial \mathbf{q}}{\partial t} + g h \nabla\eta + g n^2 \lvert \mathbf{q} \rvert \mathbf{q} / h^{7/3} &= 0
+\end{aligned}
+```
 
-with η = z + h the water level, z the bed, n Manning's coefficient.
+with $`\eta = z + h`$ the water level, $`z`$ the bed, $`n`$ Manning's coefficient.
 
 **Discretisation.** Finite volumes on the mesh's cells, with the discharge on
 the faces (a staggered arrangement, as in LISFLOOD-FP). The state is the
-volume V_i of each cell and one stored unit discharge q_f per face. A cell's
-level is η_i = z_i + V_i/A_i, with A_i its area and z_i its elevation: the
+volume $`V_i`$ of each cell and one stored unit discharge $`q_f`$ per face. A cell's
+level is $`\eta_i = z_i + V_i/A_i`$, with $`A_i`$ its area and $`z_i`$ its elevation: the
 mean of the DEM over the cell (`--dem-method mean`, 256 Halton points
 interpolated bilinearly between pixel centres, since 0.8.0), or, on a
 Cartesian mesh aligned with the raster, the pixel or block value.
 
-Each face f joins cells i and j (stored once, with i < j). Its geometry
-(`EdgeList`, built once from the polygons): the width w_f (length of the
-shared side), the centre-to-centre distance L_f, the unit normal n̂_f of the
-shared side oriented from i towards j, and c_f = cos θ_f = d̂·n̂_f, the cosine
-of the angle between the normal and the centre-to-centre direction d̂ (1 on
+Each face $`f`$ joins cells $`i`$ and $`j`$ (stored once, with $`i < j`$). Its geometry
+(`EdgeList`, built once from the polygons): the width $`w_f`$ (length of the
+shared side), the centre-to-centre distance $`L_f`$, the unit normal $`\hat{\mathbf{n}}_f`$ of the
+shared side oriented from $`i`$ towards $`j`$, and $`c_f = \cos\theta_f = \hat{\mathbf{d}} \cdot \hat{\mathbf{n}}_f`$, the cosine
+of the angle between the normal and the centre-to-centre direction $`\hat{\mathbf{d}}`$ (1 on
 an orthogonal mesh). Every quantity is computed in a local metric
 (equirectangular) frame, so the same code serves planar and spherical meshes.
 
 **Face flux.** Each step, the new face discharge is (Bates et al. 2010, eq. 9,
 with the corrections of §6–§8)
 
-    q_f ← [ q*_f − g·h_f·Δt·D_f / L_f ] / [ 1 + g·h_f·Δt·n_f²·|q|_f / h_f^(10/3) ]
-    Q_f = q_f · w_f
+```math
+\begin{aligned}
+q_f &\leftarrow \frac{q^*_f - g h_f \Delta t \, D_f / L_f}{1 + g h_f \Delta t \, n_f^2 \lvert q \rvert_f / h_f^{10/3}} \\
+Q_f &= q_f \cdot w_f
+\end{aligned}
+```
 
-- h_f = max(η_i, η_j) − z_f, the flow depth over the face bed z_f (§4);
-  the friction term g·h_f·Δt·n²·|q|/h_f^(10/3) is g·Δt·n²·|q|/h_f^(7/3).
-- D_f, the **driving head**, is L_f times the face-normal water-surface
-  slope, −L_f·∂η/∂n, positive when cell i is higher. It comes from the
+- $`h_f = \max(\eta_i, \eta_j) - z_f`$, the flow depth over the face bed $`z_f`$ (§4);
+  the friction term $`g h_f \Delta t \, n^2 \lvert q \rvert / h_f^{10/3}`$ is $`g \Delta t \, n^2 \lvert q \rvert / h_f^{7/3}`$.
+- $`D_f`$, the **driving head**, is $`L_f`$ times the face-normal water-surface
+  slope, $`-L_f \, \partial\eta/\partial n`$, positive when cell $`i`$ is higher. It comes from the
   diamond face-normal derivative or, next to dry cells, from the two-point
-  form c_f·(η_i − η_j) (§7).
-- q*_f is the **momentum term**: the face's own discharge stored at the end
+  form $`c_f (\eta_i - \eta_j)`$ (§7).
+- $`q^*_f`$ is the **momentum term**: the face's own discharge stored at the end
   of the previous step, after limiting (§6; `--momentum-model edge`, no
   Q-centring, §8).
-- |q|_f is the **friction magnitude**: √(q*_f² + q_t²), with q_t the
+- $`\lvert q \rvert_f`$ is the **friction magnitude**: $`\sqrt{(q^*_f)^2 + q_t^2}`$, with $`q_t`$ the
   face-tangential discharge from the reconstructed cell vectors (vector
   friction, §7.4).
-- n_f = min(n_i, n_j), the smaller of the two cells' Manning coefficients.
-- Friction is semi-implicit (|q| from the previous step), so the friction term
+- $`n_f = \min(n_i, n_j)`$, the smaller of the two cells' Manning coefficients.
+- Friction is semi-implicit ($`\lvert q \rvert`$ from the previous step), so the friction term
   only ever brakes the flow. The exponent 10/3 is a floating-point literal.
 
-The volume change of the step is ΔV_i = +Q_f·Δt and ΔV_j = −Q_f·Δt (§2),
+The volume change of the step is $`\Delta V_i = +Q_f \Delta t`$ and $`\Delta V_j = -Q_f \Delta t`$ (§2),
 after the limiters (§6). The step then applies the open-boundary outflow
-(§11.2) and the η filter (§8.1), and rebuilds the cell discharge vectors used
+(§11.2) and the $`\eta`$ filter (§8.1), and rebuilds the cell discharge vectors used
 by vector friction (§7.3).
 
 **Order of a step** (`step_standard!`; the run loop adds the sources before
 it, §11.3): water levels and their WLSQ gradients → diamond vertex values
 (§7.2) → face fluxes, Froude cap (Phase A, one kernel per face) → positivity
 scaling (§6.2) → volume update (a per-cell gather) → open-boundary outflow
-(§11.2) → η filter (§8.1) → cell discharge vectors (§7.3). The face loop
+(§11.2) → $`\eta`$ filter (§8.1) → cell discharge vectors (§7.3). The face loop
 visits only faces that can change in the step (wet, or next to a wet cell),
 which is bit-identical to visiting all of them.
 
@@ -164,10 +172,10 @@ which is bit-identical to visiting all of them.
   scheme) to +0.050 at res 18, and decreases with refinement (§15.1). On
   eleven mesh families every point spread is circular to > 0.98 (case
   `mesh_families_point_spread`, TEST_CASES §8).
-- *Δt-consistency.* Without Q-centring and the per-step limits, Carlisle
+- *$`\Delta t`$-consistency.* Without Q-centring and the per-step limits, Carlisle
   storage at 6 h agrees to 0.1% between Courant 0.7 and 0.35 (A5: 3.382 /
   3.382 / 3.386 Mm³ at 0.7 / 0.5 / 0.35), against +9.6% for the 0.2.x scheme
-  (§15.7); the η filter keeps that (3.381 / 3.385 / 3.386 Mm³) and removes
+  (§15.7); the $`\eta`$ filter keeps that (3.381 / 3.385 / 3.386 Mm³) and removes
   the growing grid modes (§15.8).
 - *Against the full shallow-water reference* (same mesh and bed, Carlisle
   6 h): 0.99× the reference's storage on a 20 m Cartesian grid (2.297
@@ -197,22 +205,22 @@ which is bit-identical to visiting all of them.
 `EdgeList` stores each face once with `cell_i < cell_j` (lower index first).
 `flux > 0` means flow from `cell_j` to `cell_i`.
 
-When `WSE_i > WSE_j` (i is higher):
+When `WSE_i > WSE_j` ($`i`$ is higher):
 ```
 dWSE > 0 → numerator decreases → q_new < 0 → Q < 0
 dV[ci] += Q·dt   (negative — ci loses volume)   OK
 dV[cj] -= Q·dt   (positive — cj gains volume)   OK
 ```
 
-| Condition | dWSE | Q | dV[ci] | dV[cj] |
+| Condition | dWSE | $`Q`$ | dV[ci] | dV[cj] |
 |---|---|---|---|---|
-| WSE_i > WSE_j (flow i→j) | + | − | loses | gains |
-| WSE_j > WSE_i (flow j→i) | − | + | gains | loses |
-| WSE_i = WSE_j (equilibrium) | 0 | ~0 | none | none |
+| $`\text{WSE}_i > \text{WSE}_j`$ (flow $`i \to j`$) | + | − | loses | gains |
+| $`\text{WSE}_j > \text{WSE}_i`$ (flow $`j \to i`$) | − | + | gains | loses |
+| $`\text{WSE}_i = \text{WSE}_j`$ (equilibrium) | 0 | ~0 | none | none |
 
-The face normal n̂_f points from i to j, so a cell vector q satisfies
-q·n̂_f = −q_f (the convention of the cell-vector reconstruction, §7.3).
-The SGS kernel (volumetric Q) and the open-boundary kernels use the same
+The face normal $`\hat{\mathbf{n}}_f`$ points from $`i`$ to $`j`$, so a cell vector $`\mathbf{q}`$ satisfies
+$`\mathbf{q} \cdot \hat{\mathbf{n}}_f = -q_f`$ (the convention of the cell-vector reconstruction, §7.3).
+The SGS kernel (volumetric $`Q`$) and the open-boundary kernels use the same
 convention. **On A5 the index order is not geometric**: two faces with the
 same physical flow can store discharges of opposite sign, so stored face
 discharges of different faces must never be combined without orientation
@@ -228,15 +236,15 @@ h_flow <= HFLOW_THRESHOLD && return 0.0   # HFLOW_THRESHOLD = 0.001 m
 h_flow = max(h_flow, 1e-6)                # underflow guard
 ```
 
-- A face whose flow depth h_f is at most `HFLOW_THRESHOLD` = 0.001 m (the
+- A face whose flow depth $`h_f`$ is at most `HFLOW_THRESHOLD` = 0.001 m (the
   LISFLOOD-FP `DepthThresh` convention) carries no flow, and its stored
   discharge is set to zero, so a near-dry face does not carry stale momentum.
-- The 1 µm floor stops h^(10/3) underflowing to an infinite denominator.
+- The 1 µm floor stops $`h^{10/3}`$ underflowing to an infinite denominator.
 - A cell takes part in the time step when its depth exceeds 10⁻⁴ m (§5); its
   velocity is output when its depth is at least 0.01 m (§12).
 - The diamond gradient is used only where every cell of the face's vertex
   stencils is wet (depth > 0.001 m); elsewhere the two-point form (§7.2).
-- The η filter ramps a neighbour into its fit over the first 5 cm of face
+- The $`\eta`$ filter ramps a neighbour into its fit over the first 5 cm of face
   depth (§8.1).
 - SGS and SWE have their own dry rules (§9.2, §10.1).
 
@@ -255,7 +263,7 @@ below the water, to the main basins of both cells (§9.1, §9.3). This is what
 lets SGS see a channel, notch or ditch narrower than a cell, which a
 cell-mean elevation cannot, and a wall narrower than a cell.
 
-**SWE:** the face bed of the hydrostatic reconstruction, z_f = max(z_iL, z_jR)
+**SWE:** the face bed of the hydrostatic reconstruction, $`z_f = \max(z_{iL}, z_{jR})`$
 from the reconstructed states (§10.1); an edge sill above both cell beds also
 bounds it.
 
@@ -265,15 +273,19 @@ bounds it.
 
 The run loop takes, each step,
 
-    Δt = min( courant / max_i rate_i,  --dt-max,  time left ),   Δt ≥ 0.1 s
+```math
+\Delta t = \min\left( \frac{\text{courant}}{\max_i \text{rate}_i},\ \texttt{--dt-max},\ \text{time left} \right), \qquad \Delta t \ge 0.1\ \text{s}
+```
 
 (`_cfl_dt`, `--cfl-mode local`, the default since 0.2.0). For standard flow
-the rate of a wet cell (depth h_i > 10⁻⁴ m) is
+the rate of a wet cell (depth $`h_i > 10^{-4}`$ m) is
 
-    rate_i = √(g·h_i) / ℓ_i,      ℓ_i = 4·A_i / P_i
+```math
+\text{rate}_i = \sqrt{g h_i} / \ell_i, \qquad \ell_i = 4 A_i / P_i
+```
 
-ℓ_i is the hydraulic diameter of the cell (A_i its area, P_i its perimeter
-including domain-edge sides): it equals Δx on a square cell, so the Courant
+$`\ell_i`$ is the hydraulic diameter of the cell ($`A_i`$ its area, $`P_i`$ its perimeter
+including domain-edge sides): it equals $`\Delta x`$ on a square cell, so the Courant
 number keeps its LISFLOOD-FP meaning. The default Courant number is **0.7**
 (the LISFLOOD-FP / CAESAR value), **0.5 for SGS** (§9.4). If every cell is
 dry the step is 60 s, capped by `--dt-max` (default 60 s). The 0.1 s floor
@@ -281,15 +293,15 @@ applies to standard flow and SGS, not to SWE, which keeps its own step and
 sub-steps (§10.3).
 
 Why it is stable: the local-inertial step is a forward–backward integration
-of the wave equation. For a mode with free-surface operator eigenvalue λ and
-κ = g·h·Δt²·λ, every mode is neutral (|μ| = 1) up to κ = 4; on a square grid
-the stiffest mode, the 2Δx checkerboard, reaches κ = 4 at Courant
-1/√2 = 0.707, so 0.7 sits at 98% of the limit; A5's cell graph has no
+of the wave equation. For a mode with free-surface operator eigenvalue $`\lambda`$ and
+$`\kappa = g h \Delta t^2 \lambda`$, every mode is neutral ($`\lvert\mu\rvert = 1`$) up to $`\kappa = 4`$; on a square grid
+the stiffest mode, the $`2\Delta x`$ checkerboard, reaches $`\kappa = 4`$ at Courant
+$`1/\sqrt{2} = 0.707`$, so 0.7 sits at 98% of the limit; A5's cell graph has no
 checkerboard and its limit is higher (0.85–0.88) (§15.4, §15.8). The scheme
-itself has no numerical dissipation; friction and the η filter (§8.1)
+itself has no numerical dissipation; friction and the $`\eta`$ filter (§8.1)
 provide it.
 
-`--cfl-mode legacy` (the 0.1.0 rule, √(smallest cell area) with the
+`--cfl-mode legacy` (the 0.1.0 rule, $`\sqrt{\text{smallest cell area}}`$ with the
 99th-percentile wet depth) remains selectable (`LEGACY.md §H5`).
 
 ---
@@ -301,11 +313,11 @@ Three limits act on the face fluxes under `--scheme recommended`.
 ### 6.1 Froude cap
 
 After the face flux is computed its magnitude is capped at
-q_max = 0.8·h_f·√(g·h_f) (`FROUDE_LIMIT` = 0.8). With vector friction the cap
-acts on the discharge vector: q_f is scaled by min(1, q_max/|q|) with
-|q| = √(q_f² + q_t²), so it is isotropic. The cap is part of every scheme. It
+$`q_{\max} = 0.8 \, h_f \sqrt{g h_f}`$ (`FROUDE_LIMIT` = 0.8). With vector friction the cap
+acts on the discharge vector: $`q_f`$ is scaled by $`\min(1, q_{\max}/\lvert q \rvert)`$ with
+$`\lvert q \rvert = \sqrt{q_f^2 + q_t^2}`$, so it is isotropic. The cap is part of every scheme. It
 binds on about a third of shallow (< 0.3 m) faces in a Carlisle run whatever
-Δt is (§15.7): it is what keeps the local-inertial scheme, which has no
+$`\Delta t`$ is (§15.7): it is what keeps the local-inertial scheme, which has no
 advection, out of supercritical flow.
 
 ### 6.2 Positivity scaling (`--limiter positivity`)
@@ -313,7 +325,9 @@ advection, out of supercritical flow.
 After all face fluxes are computed, every outflow of a cell is scaled by one
 factor,
 
-    s_i = min(1, V_i / (Σ_outflows(i) · Δt))
+```math
+s_i = \min\left(1,\ \frac{V_i}{\Sigma_{\text{outflows}(i)} \cdot \Delta t}\right)
+```
 
 so that no cell loses more than it holds (`_positivity_scale!`). The scaled
 volume is applied to both cells of the face, so it is exactly
@@ -322,11 +336,11 @@ isotropic; and it does not depend on the face count or face width, so it is
 mesh-general. It binds only where a cell would otherwise empty (wet/dry fronts,
 thin films). It replaced the per-edge volume limiter and donor cap of the
 0.1.0 scheme, which bound per face and per step and so made results depend on
-Δt (`LEGACY.md §H6`, §H11, §H15.7).
+$`\Delta t`$ (`LEGACY.md §H6`, §H11, §H15.7).
 
 ### 6.3 Consistent stored momentum
 
-The discharge stored for the next step (q*_f, §1) is the one actually
+The discharge stored for the next step ($`q^*_f`$, §1) is the one actually
 transferred: after the Froude cap and after positivity scaling (the scaled
 faces' stored discharges are scaled by the same factor). Storing the raw
 discharge instead let stored momentum and transferred volume drift apart,
@@ -335,13 +349,13 @@ which drove the original checkerboard (`LEGACY.md §H6`, "Fix C").
 ### 6.4 Open boundaries (`--boundary-limiter positivity`)
 
 An open-boundary outflow (§11.2) is limited only by what the boundary cell
-holds after the interior update: ΔV ≤ V_i. The 0.1.0 boundary limits (the
+holds after the interior update: $`\Delta V \le V_i`$. The 0.1.0 boundary limits (the
 per-edge volume limiter and a per-step donor cap, `--boundary-limiter
 legacy`) bound hardest at the outflow of a deep channel and were both a noise
-source and a Δt-dependence (§15.7).
+source and a $`\Delta t`$-dependence (§15.7).
 
-`--limiter legacy` (Froude cap, per-edge volume limiter h_donor·w/(N·Δt), and
-donor cap V/(2N) per face per step) and `--limiter hybrid` (the 0.2.x
+`--limiter legacy` (Froude cap, per-edge volume limiter $`h_{\text{donor}} \, w / (N \Delta t)`$, and
+donor cap $`V/(2N)`$ per face per step) and `--limiter hybrid` (the 0.2.x
 default: volume limiter with positivity in place of the donor cap) remain
 selectable; see History.
 
@@ -350,9 +364,9 @@ selectable; see History.
 ## 7. Directional Consistency: Face Gradient, Momentum and Friction
 
 On a non-orthogonal mesh (A5, HEALPix near the poles, Voronoi meshes) a face's
-normal n̂_f is not parallel to the line joining the two cell centres; on A5
-the angle θ has mean ≈ 23° and maximum ≈ 38°. A flux driven by the
-centre-to-centre difference (η_i − η_j)/L then has the wrong direction, and a
+normal $`\hat{\mathbf{n}}_f`$ is not parallel to the line joining the two cell centres; on A5
+the angle $`\theta`$ has mean ≈ 23° and maximum ≈ 38°. A flux driven by the
+centre-to-centre difference $`(\eta_i - \eta_j)/L`$ then has the wrong direction, and a
 friction term that sees only the face-normal discharge makes the conductance
 of a face depend on its orientation — on any mesh, Cartesian included. Both
 produce a directional bias that refinement does not remove. The standard
@@ -364,21 +378,25 @@ friction (§7.4), with the momentum kept on the faces (§7.3).
 Once per step the water-surface gradient of every cell is reconstructed by
 weighted least squares over its neighbours (`_compute_wse_gradients!`),
 
-    minimise Σ_k w_k [(η_k − η_i) − ∇η_i·(x_k − x_i)]²,   w_k = 1/|x_k − x_i|²
+```math
+\text{minimise} \sum_k w_k \left[(\eta_k - \eta_i) - \nabla\eta_i \cdot (\mathbf{x}_k - \mathbf{x}_i)\right]^2, \qquad w_k = 1/\lvert \mathbf{x}_k - \mathbf{x}_i \rvert^2
+```
 
 with a projection matrix precomputed per cell (`wlsq_weights`); a cell with
 fewer than two neighbours gets a zero gradient. The face-averaged gradient
-∇η_f = ½(∇η_i + ∇η_j) gives the skewness-corrected driving head
+$`\nabla\eta_f = \tfrac{1}{2}(\nabla\eta_i + \nabla\eta_j)`$ gives the skewness-corrected driving head
 
-    D_f = c_f·(η_i − η_j) − α·L_f·(∇η_f · V̂_f),    V̂_f = n̂_f − c_f·d̂
+```math
+D_f = c_f (\eta_i - \eta_j) - \alpha L_f \, (\nabla\eta_f \cdot \hat{\mathbf{V}}_f), \qquad \hat{\mathbf{V}}_f = \hat{\mathbf{n}}_f - c_f \, \hat{\mathbf{d}}
+```
 
-(V̂_f is the tangential remainder of the face normal, |V̂_f| = sin θ_f;
-α = `--gradient-correction-alpha`, default 1). On an orthogonal face V̂ = 0
-and c = 1, and D_f is the plain difference η_i − η_j. This is
+($`\hat{\mathbf{V}}_f`$ is the tangential remainder of the face normal, $`\lvert \hat{\mathbf{V}}_f \rvert = \sin\theta_f`$;
+$`\alpha`$ = `--gradient-correction-alpha`, default 1). On an orthogonal face $`\hat{\mathbf{V}} = 0`$
+and $`c = 1`$, and $`D_f`$ is the plain difference $`\eta_i - \eta_j`$. This is
 `--face-flux-method legacy`. In the default scheme it is used only as the
 diamond method's fallback on a face whose vertex values are undefined; it is
 also the form SGS uses when `--gradient-correction on` is set there (§9.5).
-On A5 at α = 1 it can overshoot into a mirrored bias under sustained ponding
+On A5 at $`\alpha = 1`$ it can overshoot into a mirrored bias under sustained ponding
 (`LEGACY.md §H7.1`).
 
 ### 7.2 Diamond face-normal derivative (`--face-flux-method diamond-wetdry`, default)
@@ -394,39 +412,39 @@ The default builds the face-normal derivative of each face directly from the
    the domain edge.
 2. *Diamond gradient.* The Green–Gauss gradient over the four-point diamond,
    exact for a linear field on any non-degenerate quadrilateral; its
-   component along n̂_f gives D_f = −L_f·∂η/∂n. With an exact gradient this
+   component along $`\hat{\mathbf{n}}_f`$ gives $`D_f = -L_f \, \partial\eta/\partial n`$. With an exact gradient this
    is algebraically identical to §7.1's formula; the diamond differs only in
    supplying a more accurate gradient on non-orthogonal faces.
 3. *Wet/dry fallback* (the `-wetdry` part). A dry cell's "level" is its bed,
    so a vertex stencil that includes dry higher ground (a bank, a hillslope
    under rain) would give a wet face a spurious gradient. Where any cell of
    either vertex stencil has depth ≤ 0.001 m, or the face has no valid
-   diamond, the face uses the two-point form D_f = c_f·(η_i − η_j).
+   diamond, the face uses the two-point form $`D_f = c_f (\eta_i - \eta_j)`$.
 
 Selected with `--gradient-correction on --face-flux-method diamond-wetdry`
 (both defaults for standard flow). `diamond` (no wet/dry fallback) and
 `legacy` (§7.1) remain options; `--gradient-correction off` gives the
-uncorrected 0.1.0 kernel, (η_i − η_j)/(L·cos θ).
+uncorrected 0.1.0 kernel, $`(\eta_i - \eta_j)/(L \cos\theta)`$.
 
 The diamond operator is not symmetric: alone, it lets a few deep-water grid
-modes grow slowly (0.14% per step on A5 at Courant 0.7, §15.6). The η filter
+modes grow slowly (0.14% per step on A5 at Courant 0.7, §15.6). The $`\eta`$ filter
 (§8.1) removes that growth (§15.8).
 
 ### 7.3 Momentum representation (`--momentum-model edge`, default)
 
 The momentum carried from one step to the next is each face's own stored
 discharge (`edge`, the Bates 2010 / LISFLOOD-FP form). A cell discharge vector
-(q_u, q_v) is nevertheless reconstructed every step from the post-limiter
+$`(q_u, q_v)`$ is nevertheless reconstructed every step from the post-limiter
 face discharges, by weighted least squares with the face widths as weights
-and the observations q·n̂_f = −q_f (a Perot-style reconstruction, exact for
+and the observations $`\mathbf{q} \cdot \hat{\mathbf{n}}_f = -q_f`$ (a Perot-style reconstruction, exact for
 uniform flow; `_reconstruct_qvec!`). It supplies the tangential discharge for
 vector friction (§7.4), the partner estimates of consistent Q-centring
 (§8.2), the momentum damping (§8.3) and the output velocity (§12).
 
 Options:
-- `--momentum-model cell`: q*_f is the projection of the two cells' vectors on
-  the face normal, −½(q_i + q_j)·n̂_f, instead of the face's own discharge.
-- `--momentum-model blend`: q*_f = θ·q_f + (1 − θ)·(that projection), θ from
+- `--momentum-model cell`: $`q^*_f`$ is the projection of the two cells' vectors on
+  the face normal, $`-\tfrac{1}{2}(\mathbf{q}_i + \mathbf{q}_j) \cdot \hat{\mathbf{n}}_f`$, instead of the face's own discharge.
+- `--momentum-model blend`: $`q^*_f = \theta q_f + (1 - \theta) \cdot (\text{that projection})`$, $`\theta`$ from
   `--q-centre-theta`.
 
 Both reach exact isotropy on planar slopes but checkerboard on real terrain
@@ -437,27 +455,29 @@ a warning). History: `LEGACY.md §H7.3`.
 ### 7.4 Vector friction (`--friction-model vector`, default)
 
 The Bates / LISFLOOD-FP friction term uses only the face-normal discharge
-|q_n|. In the friction-dominated limit the conductance of a face then depends
+$`\lvert q_n \rvert`$. In the friction-dominated limit the conductance of a face then depends
 on its orientation. Cozzolino et al. (2021, §2.1) show that such decoupled
 friction (each component from its own discharge component, as on a Cartesian
-grid) understates the friction modulus by a factor down to 1/√2 along the grid
-diagonals and turns the friction vector by up to 0.071π (12.8°) from the flow;
-so in uniform flow a diagonal is 2^¼ = 1.19 times too conductive and the flow
+grid) understates the friction modulus by a factor down to $`1/\sqrt{2}`$ along the grid
+diagonals and turns the friction vector by up to $`0.071\pi`$ (12.8°) from the flow;
+so in uniform flow a diagonal is $`2^{1/4} = 1.19`$ times too conductive and the flow
 is deflected from the steepest slope by up to 12.8°. They also show (§2.2) that
 the continuous equations with decoupled friction are not rotationally
 invariant, so the error belongs to the equations the scheme converges to and
 refinement cannot remove it. Vector friction uses the full magnitude
 
-    |q|_f = √(q*_f² + q_t²),   q_t = ½·[(q_v,i + q_v,j)·n_x − (q_u,i + q_u,j)·n_y]
+```math
+\lvert q \rvert_f = \sqrt{(q^*_f)^2 + q_t^2}, \qquad q_t = \tfrac{1}{2}\left[(q_{v,i} + q_{v,j})\, n_x - (q_{u,i} + q_{u,j})\, n_y\right]
+```
 
-with q_t the face-tangential part of the two cells' averaged discharge vectors
+with $`q_t`$ the face-tangential part of the two cells' averaged discharge vectors
 (§7.3; zero before the first step), the mesh-general form of LISFLOOD-FP's
 `qvect` option. The Froude cap uses the same magnitude (§6.1).
-`--friction-model component` restores |q_n|.
+`--friction-model component` restores $`\lvert q_n \rvert`$.
 
 Measured (§15.1): in the frozen-coefficient test on Cartesian grids component
 friction gives exactly the theoretical deflection (max 12.78°) and conductance
-ratio 2^¼; vector friction 0.000° and 1.0000. In the Cartesian point spread
+ratio $`2^{1/4}`$; vector friction 0.000° and 1.0000. In the Cartesian point spread
 the four-fold anisotropy with component friction grows with refinement
 (−0.063 / −0.089 / −0.101 at 25 / 12.5 / 6.25 m) and with vector friction
 falls to isotropy at first order (+0.047 / +0.024 / +0.012). Vector friction
@@ -474,59 +494,65 @@ energy every step. Some damping is needed; the question is where to apply it.
 ### 8.1 The η filter (`--eta-filter 0.05`, default for standard flow)
 
 After the volume update (and the open-boundary outflow), each cell's
-high-frequency residual is computed, r_i = η_i − a_i, where a_i is the value
+high-frequency residual is computed, $`r_i = \eta_i - a_i`$, where $`a_i`$ is the value
 at the cell centre of a weighted planar fit to the levels of the cell and its
 wet neighbours. Water is then exchanged across every wet face:
 
-    F_f = C_s · √(g·h_f) · w_f · (r_j − r_i),    h_f = min(η_i, η_j) − z_f > 0
+```math
+F_f = C_s \sqrt{g h_f} \, w_f \, (r_j - r_i), \qquad h_f = \min(\eta_i, \eta_j) - z_f > 0
+```
 
 (`surfacewater/eta_filter.jl`). Its properties:
 - *Conservative:* the exchange is pairwise; a cell's filter outflows are
   scaled together so that it cannot lose more than it holds.
-- *Well-balanced and consistent:* constants and planes have r = 0, so a lake
+- *Well-balanced and consistent:* constants and planes have $`r = 0`$, so a lake
   at rest and a uniform slope are untouched, and uniform-flow conveyance is
-  exact; smooth surfaces barely move (r ∝ ℓ²·curvature). It acts like a
-  fourth-order (∇⁴) operator, not a diffusion.
-- *Δt-consistent:* its rate C_s·√(g h)/ℓ is in physical units, so a field is
-  damped by the same amount over the same time whatever Δt is.
-- *Wet/dry:* a neighbour enters the fit with weight clamp(h_f / 5 cm, 0, 1)
-  times 1/d², so dry banks never enter it and nothing switches abruptly.
+  exact; smooth surfaces barely move ($`r \propto \ell^2 \cdot \text{curvature}`$). It acts like a
+  fourth-order ($`\nabla^4`$) operator, not a diffusion.
+- *$`\Delta t`$-consistent:* its rate $`C_s \sqrt{g h}/\ell`$ is in physical units, so a field is
+  damped by the same amount over the same time whatever $`\Delta t`$ is.
+- *Wet/dry:* a neighbour enters the fit with weight $`\operatorname{clamp}(h_f / 5\,\text{cm}, 0, 1)`$
+  times $`1/d^2`$, so dry banks never enter it and nothing switches abruptly.
 - *Stability:* applied to the water surface after the continuity update,
   damping *raises* the forward–backward stability limit (to
-  κ < (4 − 2β)/(1 − β) for a damping β per step), whereas damping the
-  discharge, as Q-centring does, lowers it (κ < 4 − 2β). On a square grid it
-  damps the checkerboard by 1 − 12.8·C_s·C per step at Courant C, so
-  C_s < 0.11 at C = 0.7.
+  $`\kappa < (4 - 2\beta)/(1 - \beta)`$ for a damping $`\beta`$ per step), whereas damping the
+  discharge, as Q-centring does, lowers it ($`\kappa < 4 - 2\beta`$). On a square grid it
+  damps the checkerboard by $`1 - 12.8 \, C_s C`$ per step at Courant $`C`$, so
+  $`C_s < 0.11`$ at $`C = 0.7`$.
 
-At C_s = 0.05: no growing modes on A5 or Cartesian (lake at rest, 3 m,
+At $`C_s = 0.05`$: no growing modes on A5 or Cartesian (lake at rest, 3 m,
 Courant 0.7); on Carlisle the Cartesian run goes from chaotic (twin-run rms
 56 cm) to reproducible at round-off (2.3 µm), and the A5 run keeps its
-Δt-convergence (storage within 0.2% from Courant 0.7 to 0.35) with local
+$`\Delta t`$-convergence (storage within 0.2% from Courant 0.7 to 0.35) with local
 extrema at the 0.2.x scheme's level; mass balance exact; cost 15–22% of step
 time (§15.8). Standard flow only. `--eta-filter 0` turns it off.
 
 ### 8.2 Q-centring (`--q-centre-theta`, off by default)
 
-Q-centring (de Almeida et al. 2012; LISFLOOD-FP's θ weighting) replaces the
+Q-centring (de Almeida et al. 2012; LISFLOOD-FP's $`\theta`$ weighting) replaces the
 momentum term by a weighted average with the face's "most collinear"
 neighbouring faces on either side:
 
-    q*_f = θ·q_f + (1 − θ)·(q̂_a + q̂_b)/2
+```math
+q^*_f = \theta q_f + (1 - \theta) \, (\hat{q}_a + \hat{q}_b)/2
+```
 
-It is **off** under `--scheme recommended` (θ = 1, since 0.3.0). It damps the
-discharge at a rate (1 − θ)/Δt, so its effect grows as Δt shrinks: results
+It is **off** under `--scheme recommended` ($`\theta = 1`$, since 0.3.0). It damps the
+discharge at a rate $`(1 - \theta)/\Delta t`$, so its effect grows as $`\Delta t`$ shrinks: results
 then depend on the Courant number (+9.6% Carlisle storage from Courant 0.7 to
-0.35 with θ = 0.9, §15.7), and on a square grid at Courant 0.7 θ = 0.9 is
-unstable on the checkerboard (|μ| = 1.6, §15.6). On A5, partner faces are
+0.35 with $`\theta = 0.9`$, §15.7), and on a square grid at Courant 0.7 $`\theta = 0.9`$ is
+unstable on the checkerboard ($`\lvert\mu\rvert = 1.6`$, §15.6). On A5, partner faces are
 neither parallel to the face nor consistently oriented (§2): adding their
 stored discharges as LISFLOOD-FP does (`--q-centre-mode legacy`) mostly
-*opposes* the face's own flux, a Δt-dependent resistance that doubled
+*opposes* the face's own flux, a $`\Delta t`$-dependent resistance that doubled
 Carlisle storage (§15.4). `--q-centre-mode consistent` (used for standard flow
-when θ < 1 under the recommended and v0.2 schemes) takes from each oriented partner
-only the component along its own normal m and the remainder from the cell
+when $`\theta < 1`$ under the recommended and v0.2 schemes) takes from each oriented partner
+only the component along its own normal $`\mathbf{m}`$ and the remainder from the cell
 vectors,
 
-    q̂ = s·q_p·(m·n̂_f) − Ū·(n̂_f − (m·n̂_f)·m)
+```math
+\hat{q} = s \, q_p \, (\mathbf{m} \cdot \hat{\mathbf{n}}_f) - \bar{\mathbf{U}} \cdot \left(\hat{\mathbf{n}}_f - (\mathbf{m} \cdot \hat{\mathbf{n}}_f)\,\mathbf{m}\right)
+```
 
 which is exact for uniform flow and equal to LISFLOOD-FP's Q-centring on a
 Cartesian grid. `oriented` corrects the signs only. History: `LEGACY.md
@@ -535,23 +561,23 @@ Cartesian grid. `oriented` corrects the signs only. History: `LEGACY.md
 ### 8.3 Momentum damping (`--momentum-damping C_m`, off by default)
 
 Damps the part of the face discharges that circulates without moving water,
-which the η filter cannot see (`surfacewater/momentum_damping.jl`):
+which the $`\eta`$ filter cannot see (`surfacewater/momentum_damping.jl`):
 
-- Γ_v, the circulation of the face velocities around each interior mesh
+- $`\Gamma_v`$, the circulation of the face velocities around each interior mesh
   vertex (with the face-tangential part from the cell vectors, so a uniform
-  flow has Γ = 0 on a skewed mesh too), gives a streamfunction
-  ψ_v = −ν·Δt·h_v·Γ_v/A_v.
-- Each face's stored discharge changes by ψ_head − ψ_tail. Around every cell
+  flow has $`\Gamma = 0`$ on a skewed mesh too), gives a streamfunction
+  $`\psi_v = -\nu \, \Delta t \, h_v \Gamma_v / A_v`$.
+- Each face's stored discharge changes by $`\psi_{\text{head}} - \psi_{\text{tail}}`$. Around every cell
   these changes cancel, so the correction is exactly divergence-free: it moves
   no water and leaves the gravity-wave dynamics and their stability limit
   unchanged.
-- ν = C_m·V·ℓ_v, with ℓ_v = √A_v and V = √(g h) (`--momentum-damping-scale
-  wave`, default) or |u| (`flow`); the rate is in physical units.
+- $`\nu = C_m V \ell_v`$, with $`\ell_v = \sqrt{A_v}`$ and $`V = \sqrt{g h}`$ (`--momentum-damping-scale
+  wave`, default) or $`\lvert u \rvert`$ (`flow`); the rate is in physical units.
 - It needs the diamond gradient and vector friction (the default).
 
 It is an eddy viscosity whose strength is a modelling choice: on Carlisle it
 removes the deep-channel velocity noise (dv_rms 0.65 → 0.30 m/s at 0.05) but
-slows the channels and raises 6 h storage by 2–24% on A5 depending on C_m,
+slows the channels and raises 6 h storage by 2–24% on A5 depending on $`C_m`$,
 and every setting moves the result further from the full shallow-water
 reference (§15.9, §15.10). Use it when velocities matter more than conveyance.
 
@@ -571,46 +597,50 @@ sampling (0.9.2) added since (History).
 ### 9.1 What a cell and a face know
 
 `build_sgs_tables!` covers every cell with a regular **working grid** in a
-local metric frame — spacing min(DEM pixel, √(bounding box / `--sgs-samples`)),
+local metric frame — spacing $`\min\bigl(\text{DEM pixel}, \sqrt{\text{bounding box} / \texttt{--sgs-samples}}\bigr)`$,
 default 1600 points — and samples the DEM (bilinear between pixel centres) at
 the grid points inside the polygon. Everything below is built from that grid
 and from the DEM profile along each polygon side (sampled at half a pixel),
 so a cell and its faces describe one surface. Any polygon mesh is supported:
 a cell has one table slot per neighbour.
 
-**Cell: storage.** A hypsometric curve: stored volume V(η) and wetted area at
+**Cell: storage.** A hypsometric curve: stored volume $`V(\eta)`$ and wetted area at
 100 levels (`--sgs-bins`) between the cell's lowest and highest ground (the
 extremes taken over the grid and the side profiles). `wse_from_volume`
 inverts it; above the highest ground the level rises with the full cell area.
-Storage is a **level pool**: all ground below η holds water, connected or not.
+Storage is a **level pool**: all ground below $`\eta`$ holds water, connected or not.
 
 **Cell: where the water is.** The centroid of the wetted area at each level
 (`wet_centroid`): the lowest point of the main basin for a dry cell, the
 polygon's centroid for a submerged one.
 
 **Face: conveyance.** One table per face, held identically by both cells
-(`face_table_from_profile`, `face_apk`). From the profile z_p of the face
-(points of width dx) and an activation level a_p ≥ z_p per point (§9.3):
+(`face_table_from_profile`, `face_apk`). From the profile $`z_p`$ of the face
+(points of width $`dx`$) and an activation level $`a_p \ge z_p`$ per point (§9.3):
 
-    A(η) = Σ dx·(η − z_p)⁺·[η ≥ a_p]          flow area
-    P(η) = Σ dx·[η ≥ a_p]                      wetted width
-    K(η) = Σ dx·((η − z_p)⁺)^(5/3)·[η ≥ a_p]   conveyance integral
-    C(E) = Σ dx·((E − a_p)⁺)^(3/2)             critical integral (§9.2)
+```math
+\begin{aligned}
+A(\eta) &= \sum dx \, (\eta - z_p)^+ \, [\eta \ge a_p] && \text{flow area} \\
+P(\eta) &= \sum dx \, [\eta \ge a_p] && \text{wetted width} \\
+K(\eta) &= \sum dx \, \bigl((\eta - z_p)^+\bigr)^{5/3} \, [\eta \ge a_p] && \text{conveyance integral} \\
+C(E) &= \sum dx \, \bigl((E - a_p)^+\bigr)^{3/2} && \text{critical integral (§9.2)}
+\end{aligned}
+```
 
 at 64 levels from the face's sill (its lowest activation level) to above its
 highest point, spaced quadratically (dense near the sill, looked up without a
-search). Above the top level every point is wet: A grows with the full width
-W, P = W, and K = W·(d + c)^(5/3), d the height above the top level and c
-fixed by K there. Nothing stops growing with stage. Polygon sides on the
+search). Above the top level every point is wet: $`A`$ grows with the full width
+$`W`$, $`P = W`$, and $`K = W (d + c)^{5/3}`$, $`d`$ the height above the top level and $`c`$
+fixed by $`K`$ there. Nothing stops growing with stage. Polygon sides on the
 mesh boundary have the same table, used by the open-boundary outflow.
 
 **Pixel sampling** (`--sgs-sampling pixels`, mesh generation, 0.9.2). On a
-Cartesian mesh whose cells are whole k × k blocks of the DEM's pixels (a
+Cartesian mesh whose cells are whole $`k \times k`$ blocks of the DEM's pixels (a
 raster-aligned grid over a block average of the DEM,
 `cases/scripts/block_dem.jl`), the tables are built from the pixels
-themselves: a cell's volume is exactly Σ_p (A/k²)·max(η − z_p, 0) (bins at
+themselves: a cell's volume is exactly $`\sum_p (A/k^2) \max(\eta - z_p, 0)`$ (bins at
 every pixel elevation), and a face's bed is, per pixel pair across it,
-max(z_in, z_out) — what a model on the DEM's own grid has. An SGS model on the
+$`\max(z_{\text{in}}, z_{\text{out}})`$ — what a model on the DEM's own grid has. An SGS model on the
 blocks then stores, at every level, what the pixels store. Any other mesh is
 an error. The default, `bilinear`, is the working grid above.
 
@@ -621,38 +651,42 @@ pixel centres (until 0.7.1 samples were half a pixel off); meshes record it
 ### 9.2 The face flux
 
 The R–A form of the local-inertial momentum equation (the LISFLOOD-FP
-sub-grid channel form; Neal et al. 2012), for the discharge Q (m³/s) through
+sub-grid channel form; Neal et al. 2012), for the discharge $`Q`$ (m³/s) through
 the face:
 
-    Q ← (Q − g·A·Δt·Δη/L) / (1 + g·Δt·n²·|Q| / (R^(4/3)·A))
+```math
+Q \leftarrow \frac{Q - g A \Delta t \, \Delta\eta / L}{1 + g \Delta t \, n^2 \lvert Q \rvert / (R^{4/3} A)}
+```
 
-with A and R evaluated at the higher of the two cells' levels, Δη the
-two-point level difference (sign convention of §2), n the arithmetic mean of
-the two cells' Manning coefficients and |Q| the vector magnitude with the
+with $`A`$ and $`R`$ evaluated at the higher of the two cells' levels, $`\Delta\eta`$ the
+two-point level difference (sign convention of §2), $`n`$ the arithmetic mean of
+the two cells' Manning coefficients and $`\lvert Q \rvert`$ the vector magnitude with the
 tangential part from the cell vectors (vector friction, default). There is no
 Froude cap and no gradient correction by default; the momentum term is the
-face's own stored Q (θ = 1).
+face's own stored $`Q`$ ($`\theta = 1`$).
 
 **Conveyance form** (`--sgs-conveyance`, `_sgs_radius`). `2d` (default):
-R = (K/A)^(3/2), so the steady flux is K·√S/n with K = Σ dx·h^(5/3) — every
+$`R = (K/A)^{3/2}`$, so the steady flux is $`K \sqrt{S}/n`$ with $`K = \sum dx \cdot h^{5/3}`$ — every
 strip of the face carries its own Manning flow. This is the uniform-flow
 limit of the 2-D equations, i.e. what a grid that resolves the face
-converges to. `lumped`: R = A/P, one hydraulic radius for the whole face;
+converges to. `lumped`: $`R = A/P`$, one hydraulic radius for the whole face;
 overbank this gives the level of a cell-mean bed (strip: +0.04 m, +8%
 storage) and is kept for the record.
 
 **Flow-path geometry** (`--sgs-path`, default on, `_sgs_path`). The head
-difference Δη is between the water bodies of the two cells. For partly wet
+difference $`\Delta\eta`$ is between the water bodies of the two cells. For partly wet
 cells those are around their wetted-area centroids, not the cell centres: a
-channel that crosses the mesh obliquely has its water on a line u shorter
+channel that crosses the mesh obliquely has its water on a line $`\mathbf{u}`$ shorter
 than the line through the centres, and faces cut it obliquely, wider than it
-is. For flow along u through a face with normal n̂ the kernel uses
+is. For flow along $`\mathbf{u}`$ through a face with normal $`\hat{\mathbf{n}}`$ the kernel uses
 
-    A·|n̂·û|   and   L = |u|.
+```math
+A \, \lvert \hat{\mathbf{n}} \cdot \hat{\mathbf{u}} \rvert \quad \text{and} \quad L = \lvert \mathbf{u} \rvert.
+```
 
-Fully wet cells keep the kernel's own geometry (A; L projected on the face
-normal); the two are blended by the mean wetted fraction w of the two cells,
-s = clamp(2w − 1, 0, 1), so cells less than half wet are treated as channels.
+Fully wet cells keep the kernel's own geometry ($`A`$; $`L`$ projected on the face
+normal); the two are blended by the mean wetted fraction $`w`$ of the two cells,
+$`s = \operatorname{clamp}(2w - 1, 0, 1)`$, so cells less than half wet are treated as channels.
 On the A5 strip in bank this takes the level from 0.054 m above the analytic
 one to 0.009 m below it (§15.13).
 
@@ -663,14 +697,16 @@ falls away from it — a notch, a weir, a free overfall, an outflow edge. Until
 0.7.x SGS passed ≈ 9.8 m³/s through the 4 m notch of `planar_embankment` at
 1.07 m of head, against ≈ 7.5 m³/s at critical flow. The kernel now caps
 
-    |Q| ≤ √g·(2/3)^(3/2)·C(E)·a,     C(E) = Σ dx·(E − a_p)^(3/2)
+```math
+\lvert Q \rvert \le \sqrt{g} \, (2/3)^{3/2} \, C(E) \, a, \qquad C(E) = \sum dx \, \bigl((E - a_p)^+\bigr)^{3/2}
+```
 
-with E the upstream cell's level (still water: the approach velocity head is
-neglected), a_p the points' activation levels and a the flow-path factor
+with $`E`$ the upstream cell's level (still water: the approach velocity head is
+neglected), $`a_p`$ the points' activation levels and $`a`$ the flow-path factor
 above: each strip of the face passes at most its own critical discharge with
-the head E − a_p over it (the counterpart for critical flow of K = Σ h^(5/3)
-for friction). For a rectangle of width W it is the broad-crested-weir
-discharge 1.705·W·H^(3/2). C is tabulated per face like K (`sgs_face_C`,
+the head $`E - a_p`$ over it (the counterpart for critical flow of $`K = \sum h^{5/3}`$
+for friction). For a rectangle of width $`W`$ it is the broad-crested-weir
+discharge $`1.705 \, W H^{3/2}`$. $`C`$ is tabulated per face like $`K`$ (`sgs_face_C`,
 layout 4). The open-boundary outflow of a side is capped the same way. On a
 slope the head includes the drop from the upstream level to each point of
 the face, so flow down a moderate slope is not held back; but the head is
@@ -680,8 +716,8 @@ bind on supercritical flow: on the 2.1% outlet reach of `sgs_strip` it holds
 a choice of the hydraulics, not of the SGS geometry: `off` gives the 0.7.x
 flux on the same tables.
 
-**Dry cells.** A dry cell's level for the flux is max(sill, its lowest
-ground): water must clear the face and reach the cell's floor. A face between
+**Dry cells.** A dry cell's level for the flux is
+$`\max(\text{sill}, \text{its lowest ground})`$: water must clear the face and reach the cell's floor. A face between
 two dry cells carries nothing; a face is dry when its flow depth over the
 sill is ≤ 0.001 m or its flow area ≤ 10⁻⁶ m².
 
@@ -725,19 +761,19 @@ storage per basin is a possible next step.
 
 - **Limiter:** positivity (one scale factor per donor cell, applied only when
   the cell's outflow would exceed its volume, §6.2), in the interior and at
-  open boundaries, under `--scheme recommended`. The legacy donor cap, V/(2N)
-  per face per step, makes a channel cell carry Q only once it holds 2N·Q·Δt
+  open boundaries, under `--scheme recommended`. The legacy donor cap, $`V/(2N)`$
+  per face per step, makes a channel cell carry $`Q`$ only once it holds $`2N Q \Delta t`$
   and so holds in-bank channels brim-full; `--limiter legacy` still selects
   it. (`hybrid` is the same as `positivity` here: the R–A kernel has no
   per-edge volume limiter.)
 - **Time step** (`_cfl_dt_local`): two limits. (i) The hydraulic depth
-  V/A_wet in the usual ℓ/√(g h) form (`_sgs_cfl_depth`). (ii) From the faces
+  $`V/A_{\text{wet}}`$ in the usual $`\ell/\sqrt{g h}`$ form (`_sgs_cfl_depth`). (ii) From the faces
   (`_sgs_face_rate`): a level change of a cell changes its net inflow in
-  proportion to Σ A_f/L_f over its faces, so its level oscillates at
-  ω = √(g·Σ(A_f/L_f)/A_wet) and the limit is Δt ≤ 2·courant/ω. For a fully
+  proportion to $`\sum A_f/L_f`$ over its faces, so its level oscillates at
+  $`\omega = \sqrt{g \sum (A_f/L_f) / A_{\text{wet}}}`$ and the limit is $`\Delta t \le 2 \cdot \text{courant}/\omega`$. For a fully
   wet square cell (ii) is (i). For a cell that holds only a sliver of a
-  channel its faces convey, (ii) is shorter by √(cell length / sliver
-  length); without it such cells oscillate and hold the channel up (0.5 m
+  channel its faces convey, (ii) is shorter by
+  $`\sqrt{\text{cell length} / \text{sliver length}}`$; without it such cells oscillate and hold the channel up (0.5 m
   between neighbouring cells on the A5 strip). The wetted area is floored at
   2% of the cell so that a wetting front does not set the step.
 - **Courant number 0.5** (the command line's default for SGS, since 0.7.0).
@@ -755,7 +791,7 @@ under `--scheme recommended` and unvalidated there (it added noise on
 Carlisle, §15.3; a warning is printed). The diamond face gradient,
 cell-vector and blend momentum and momentum damping do not apply, and
 `--eta-filter` > 0 is an error under SGS. The R–A kernel's two-point gradient
-is symmetric, and with θ = 1 it needed no damping on Carlisle (§15.4; the
+is symmetric, and with $`\theta = 1`$ it needed no damping on Carlisle (§15.4; the
 later SGS checkerboard had another cause, §9.6).
 `--q-centre-theta` < 1 does apply, and stores far more water (§15.4, §15.15).
 
@@ -765,16 +801,16 @@ Under SGS, rainfall and point sources are added *after* the step's flux
 update, as part of the same volume change, and the depth of the cells they
 touch is brought up to date (`_apply_sources_post!`; since 0.9.0). Added
 before the fluxes (`pre`, still the standard-flow order), a point source of
-discharge Q lifts its cell by Q·Δt/a just before the faces see it, and the
+discharge $`Q`$ lifts its cell by $`Q \Delta t / a`$ just before the faces see it, and the
 outflow takes it back within the step: the level the faces see then moves
-with Δt itself. Where Q·Δt/a is large (an inflow into one channel cell:
-≈ 2.4 m a step on 22 m Carlisle meshes) the adaptive Δt, which follows those
+with $`\Delta t`$ itself. Where $`Q \Delta t / a`$ is large (an inflow into one channel cell:
+≈ 2.4 m a step on 22 m Carlisle meshes) the adaptive $`\Delta t`$, which follows those
 levels and face areas (§9.4), and the levels feed back on each other, and the
 inflow cell's gravity mode grows into a checkerboard that spreads downstream
 — on most mesh families before or at the Eden's peak. With `post` the faces
 see the level after the whole previous step, which at equilibrium does not
-depend on Δt: a 40 m³/s point source's cell holds 0.5637 / 0.5636 / 0.5636 m
-at Δt = 0.5 / 1 / 2 s, against 0.5551 / 0.5465 / 0.5294 m with `pre` (test
+depend on $`\Delta t`$: a 40 m³/s point source's cell holds 0.5637 / 0.5636 / 0.5636 m
+at $`\Delta t`$ = 0.5 / 1 / 2 s, against 0.5551 / 0.5465 / 0.5294 m with `pre` (test
 S10, `test/test_sgs_general.jl`; §15.15).
 
 ### 9.7 State of validation (evidence)
@@ -835,11 +871,15 @@ reference for the other two (a full option since 0.5.0).
 
 ### 10.1 Equations and scheme
 
-    ∂h/∂t  + ∇·(h u)                 = sources
-    ∂hu/∂t + ∇·(h u⊗u + ½ g h² I)    = −g h ∇z − g n² |u| u / h^(1/3)  [+ ∇·(ν_t h ∇u)]
+```math
+\begin{aligned}
+\frac{\partial h}{\partial t} + \nabla \cdot (h \mathbf{u}) &= \text{sources} \\
+\frac{\partial h\mathbf{u}}{\partial t} + \nabla \cdot \left(h \, \mathbf{u} \otimes \mathbf{u} + \tfrac{1}{2} g h^2 \mathbf{I}\right) &= -g h \nabla z - g n^2 \lvert \mathbf{u} \rvert \mathbf{u} / h^{1/3} \quad \left[ + \nabla \cdot (\nu_t h \nabla \mathbf{u}) \right]
+\end{aligned}
+```
 
 A cell-centred finite-volume method on arbitrary polygons. The state is the
-cell volume (`state.volume`) and the cell discharge (hu, hv) (`state.qvec_u/v`),
+cell volume (`state.volume`) and the cell discharge $`(hu, hv)`$ (`state.qvec_u/v`),
 so rainfall, inflows and the outflow accounting are those of the other
 solvers.
 - **HLLC flux** (Toro 2001) in each face's normal–tangential frame, with the
@@ -849,29 +889,29 @@ solvers.
   viscosity on exactly the lateral momentum exchange the solver should
   resolve.)
 - **Hydrostatic reconstruction** (Audusse et al. 2004) at the face bed
-  z_f = max(z_iL, z_jR), with each side's face bed z_iL = η_iL − h_iL taken
-  from the reconstructed states (z_i at first order) and the centred bed
-  source ½g(h_iL + h_i)(z_iL − z_i) — the second-order scheme of Audusse et
-  al. (2004, §4). An edge sill above both cell beds also bounds z_f. This
+  $`z_f = \max(z_{iL}, z_{jR})`$, with each side's face bed $`z_{iL} = \eta_{iL} - h_{iL}`$ taken
+  from the reconstructed states ($`z_i`$ at first order) and the centred bed
+  source $`\tfrac{1}{2} g (h_{iL} + h_i)(z_{iL} - z_i)`$ — the second-order scheme of Audusse et
+  al. (2004, §4). An edge sill above both cell beds also bounds $`z_f`$. This
   keeps depths non-negative and a lake at rest exactly at rest. Each cell's
-  pressure correction is taken relative to its own ½gh_i², so the balance
+  pressure correction is taken relative to its own $`\tfrac{1}{2} g h_i^2`$, so the balance
   holds even where the polygon's face normals don't close exactly (spherical
   cells).
 - **Order 2** (default; `--swe-order 1` for first order): MUSCL with
-  weighted-least-squares gradients of η, h, u and v and the Barth–Jespersen
-  limiter (the face depth comes from h's own limited reconstruction, so it
+  weighted-least-squares gradients of $`\eta`$, $`h`$, $`u`$ and $`v`$ and the Barth–Jespersen
+  limiter (the face depth comes from $`h`$'s own limited reconstruction, so it
   stays within the neighbours' depths); first order next to dry cells;
   SSP-RK2 (Heun) in time. First order is not a reference: on Carlisle it
   stores 25–40% more than order 2, and it cannot carry thin sheet flow over
   a slope (velocities 37–67% low) (§15.10).
-- **Friction:** Manning, semi-implicit in each stage with |q| from the
-  stage's start, q ← (q + Δt·F)/(1 + Δt·g·n²·|q₀|/h^(7/3)), so that its fixed
-  point is exactly Manning's normal flow; n is the cell's own.
+- **Friction:** Manning, semi-implicit in each stage with $`\lvert q \rvert`$ from the
+  stage's start, $`q \leftarrow (q + \Delta t \, F)/(1 + \Delta t \, g n^2 \lvert q_0 \rvert / h^{7/3})`$, so that its fixed
+  point is exactly Manning's normal flow; $`n`$ is the cell's own.
 - **Eddy viscosity** (`--swe-viscosity C_E`, default 0 = off):
-  ν_t = C_E·h·u*, with u* = √g·n·|u|/h^(1/6), as a face-based momentum
+  $`\nu_t = C_E \, h \, u_*`$, with $`u_* = \sqrt{g} \, n \lvert u \rvert / h^{1/6}`$, as a face-based momentum
   diffusion. Typical rivers: 0.1–0.6.
 - **Wet/dry:** a cell is dry below 10⁻⁶ m (no momentum); velocities are
-  desingularised, u = q·h/max(h², (10⁻³ m)²). A negative volume after an
+  desingularised, $`u = q h / \max(h^2, (10^{-3}\,\text{m})^2)`$. A negative volume after an
   update is clamped to zero and the volume added is counted and reported.
 
 ### 10.2 Boundaries
@@ -887,14 +927,14 @@ Outflow volume goes to the run's removed volume, so the mass balance closes
 
 ### 10.3 Time step and sources
 
-Δt = C·min_i A_i / Σ_f w_f·s_f, with s_f = |u| + √(g h) of the faster of the
+$`\Delta t = C \cdot \min_i A_i / \sum_f w_f s_f`$, with $`s_f = \lvert u \rvert + \sqrt{g h}`$ of the faster of the
 face's two cells (a boundary face: the cell's own) — the per-cell condition
-for positivity of the first-order scheme (C ≤ 1; `--courant`, default 0.7) —
+for positivity of the first-order scheme ($`C \le 1`$; `--courant`, default 0.7) —
 plus the explicit limit of the eddy viscosity. Sources are always added before
-the step (`--source-order pre` only). Because the run loop chooses Δt before
+the step (`--source-order pre` only). Because the run loop chooses $`\Delta t`$ before
 the sources are added, a large inflow can put metres of water into a dry cell
 the step was not sized for, so `step_swe!` re-checks the limit on the current
-state and sub-steps as needed: the run loop's Δt is a target, never a
+state and sub-steps as needed: the run loop's $`\Delta t`$ is a target, never a
 stability constraint. There is no 0.1 s floor.
 
 ### 10.4 Evidence and cost
@@ -920,7 +960,7 @@ costs it head at every step (+0.22–0.85 m for a 15 m channel at 5 m cells,
 `oblique_channel`; §15.16).
 
 Cost: about 5–10× the time steps of standard flow (the step is bounded by
-|u| + √(gh) summed over the faces; 8× on Carlisle at 20 m); on the GPU the
+$`\lvert u \rvert + \sqrt{g h}`$ summed over the faces; 8× on Carlisle at 20 m); on the GPU the
 10 m Cartesian Carlisle reference (146 000 cells) took 36 minutes
 (§15.10). `--precision float32` is available on the device backends.
 
@@ -941,14 +981,14 @@ outside.
 ### 11.2 Open-boundary outflow (`--open-boundary normal`, default)
 
 A ghost cell beyond the side (at twice the distance from the cell centre to
-the side's midpoint) is given a level η_g, and the outflow is the local-inertial
+the side's midpoint) is given a level $`\eta_g`$, and the outflow is the local-inertial
 face flux (§1, two-point over the ghost distance, with component friction,
-the Froude cap, the boundary cell's Manning n and the side's own stored
+the Froude cap, the boundary cell's Manning $`n`$ and the side's own stored
 discharge as momentum) between the cell and the ghost:
 
-- **Open, normal depth** (since 0.3.0): η_g continues the *bed* slope from
+- **Open, normal depth** (since 0.3.0): $`\eta_g`$ continues the *bed* slope from
   the inward neighbour at the boundary cell's own depth — the neighbour's
-  level is taken as z_nb + (η_i − z_i) — so the outflow is a free outflow at
+  level is taken as $`z_{\text{nb}} + (\eta_i - z_i)`$ — so the outflow is a free outflow at
   normal depth (zero gradient of depth, as the SWE transmissive boundary). On
   a rained 0.1% plane the last 250 m before the outlet hold 0.099 m (A5) and
   0.095 m (Cartesian) against a kinematic 0.097 m; the 0.2.x boundary ponded
@@ -960,7 +1000,7 @@ discharge as momentum) between the cell and the ghost:
   leading to the lowest boundary cell within five cell sizes, at least
   10⁻⁴), because the slope between two cells' mean elevations is dominated by
   sub-grid relief.
-- **Critical:** η_g = z_s + ⅔·(η_i − z_s).
+- **Critical:** $`\eta_g = z_s + \tfrac{2}{3}(\eta_i - z_s)`$.
 - **Limit:** the outflow of a step is at most the boundary cell's volume
   (`--boundary-limiter positivity`, §6.4).
 
@@ -980,7 +1020,7 @@ cell nearest its coordinates.
 `--source-order` decides when: `pre` adds them before the face fluxes are
 computed (standard flow, and always SWE), `post` with the flux update, after
 it (SGS, since 0.9.0). With `pre` a large inflow into a small cell lifts the
-level its faces see by Q·Δt/area, which makes that level depend on Δt; under
+level its faces see by $`Q \Delta t / \text{area}`$, which makes that level depend on $`\Delta t`$; under
 SGS this seeded a checkerboard (§9.6). Standard flow keeps `pre`: its results
 were smooth on every mesh family with it, and changing it would change every
 standard-flow result.
@@ -988,12 +1028,14 @@ standard-flow result.
 ### 11.4 Mass balance
 
 Every face exchange is applied to both cells with the same number, so the
-interior update is exactly conservative; positivity scaling (§6.2), the η
+interior update is exactly conservative; positivity scaling (§6.2), the $`\eta`$
 filter (§8.1) and the momentum damping (§8.3, divergence-free) keep it so.
 Open-boundary outflow is accumulated in the run's removed volume, and the
 run reports the balance
 
-    error = volume added by sources − volume in the domain − volume removed
+```math
+\text{error} = \text{volume added by sources} - \text{volume in the domain} - \text{volume removed}
+```
 
 (and, for SWE, any volume added by clamping a negative cell). A `max(0, …)`
 floor on cell volumes is a last-resort guard that should not bind.
@@ -1007,11 +1049,11 @@ for the steps that are written or shown, which changes no result.
 
 - **Standard and SGS:** the cell discharge vector is reconstructed from the
   face discharges by the same weighted least squares as §7.3 (unit discharge
-  q_f; SGS: Q_f/w_f), exact for a uniform discharge field on any polygon
-  mesh, and divided by the cell depth: (u, v) = q_i / h_i (east, north),
-  speed √(u² + v²). Zero below 0.01 m depth. Boundary cells have no
+  $`q_f`$; SGS: $`Q_f/w_f`$), exact for a uniform discharge field on any polygon
+  mesh, and divided by the cell depth: $`(u, v) = \mathbf{q}_i / h_i`$ (east, north),
+  speed $`\sqrt{u^2 + v^2}`$. Zero below 0.01 m depth. Boundary cells have no
   observation on their domain-edge sides, so their velocity is less accurate.
-- **SWE:** u = q/h from the cell's own discharge (desingularised, §10.1).
+- **SWE:** $`u = q/h`$ from the cell's own discharge (desingularised, §10.1).
 
 They are written as `velocity`, `vel_u`, `vel_v` (`docs/DATA_FORMATS.md`).
 Per-cell velocity *direction* is a noisy diagnostic near wet/dry fronts,
@@ -1072,8 +1114,8 @@ rHEALPix) and planar meshes (Cartesian, raster-aligned Cartesian, hexagons,
 centroidal and jittered Voronoi, rotated Cartesian). What makes that work:
 
 - **Geometry from the polygons.** Face widths, normals, centre distances,
-  c_f = cos θ_f, the skewness vectors V̂_f, the diamond records, the cell
-  lengths ℓ_i = 4A_i/P_i and the WLSQ weights are all computed from the
+  $`c_f = \cos\theta_f`$, the skewness vectors $`\hat{\mathbf{V}}_f`$, the diamond records, the cell
+  lengths $`\ell_i = 4A_i/P_i`$ and the WLSQ weights are all computed from the
   cells' polygons and centres in a local metric frame, with no assumption
   about the number of sides.
 - **Mixed valence.** The neighbour count comes from the mesh
@@ -1083,7 +1125,7 @@ centroidal and jittered Voronoi, rotated Cartesian). What makes that work:
   a neighbour, not when it has fewer neighbours than the maximum.
 - **SGS tables** have one slot per neighbour, so any valence is supported;
   pixel sampling needs a Cartesian mesh of whole pixel blocks (§9.1).
-- **Positivity, the η filter, the momentum damping and the SWE flux** are
+- **Positivity, the $`\eta`$ filter, the momentum damping and the SWE flux** are
   per face or per cell with no face-count constants. (The 0.1.0 limiters'
   per-edge limits used the face count, `LEGACY.md §H6`, §H11.)
 
@@ -1104,7 +1146,7 @@ whether the code runs:
 - *Edge orientation:* on A5 the stored orientation of a face (lower to higher
   cell index) is not geometric (§2), which matters only to code that combines
   stored discharges of different faces.
-- *Checkerboard:* a square grid's cell graph is bipartite and has the 2Δx
+- *Checkerboard:* a square grid's cell graph is bipartite and has the $`2\Delta x`$
   checkerboard mode near the Courant limit; A5's is not (§5, §8.1).
 
 A5-specific matters (cell ID schemes, `pya5`) are in `docs/A5_QUIRKS.md`;
@@ -1122,15 +1164,15 @@ Selectable earlier schemes: `--scheme v0.2` (the 0.2.x defaults) and
 
 | Version | Change | LEGACY.md |
 |---|---|---|
-| 0.1.0 | Original scheme: two-point gradient over L·cos θ, component friction, Q-centring θ = 0.9 with partners as stored, Froude cap + per-edge volume limiter + per-edge donor cap (Fix A/B/C), CFL from the smallest cell and the 99th-percentile depth. Now `--scheme legacy`. | §H1, §H5, §H6, §H11 |
+| 0.1.0 | Original scheme: two-point gradient over $`L \cos\theta`$, component friction, Q-centring $`\theta = 0.9`$ with partners as stored, Froude cap + per-edge volume limiter + per-edge donor cap (Fix A/B/C), CFL from the smallest cell and the 99th-percentile depth. Now `--scheme legacy`. | §H1, §H5, §H6, §H11 |
 | 0.1.0 | Three opt-in directional-bias corrections (WLSQ + skewness, diamond, cell-vector momentum), none default; status and recommendations of that release. | §H7, §H7.1–§H7.3, §H8 |
 | 0.1.0 | Cartesian backend and the mesh-backend generalisation; a cardinal/diagonal bias on Cartesian grids, consistent with the component-friction bias measured in 0.2.0. | §H14 |
 | 0.1.0 | Velocity output as a flux-weighted average of face fluxes (wrong units and frame); replaced by the WLSQ cell vector in 0.2.0. | §H10 |
 | 0.1.0–0.9.3 | Document preamble, the governing-equation and two-solver summaries as first written. | §H0, §H1, §H12 |
-| 0.2.0 | Default `--scheme recommended`: gradient correction with diamond-wetdry, vector friction, hybrid limiter, local CFL, consistent Q-centring θ = 0.9 (standard); vector friction, local CFL, legacy limiter, θ = 1 (SGS). SGS table slot-order defect fixed. Now `--scheme v0.2`. | §H15.1–§H15.4 |
-| 0.2.1–0.2.4 | Damping diagnostics; Δt-consistency of the limiters and Q-centring; the η filter and the momentum damping (opt-in). | §H15.5–§H15.9 |
+| 0.2.0 | Default `--scheme recommended`: gradient correction with diamond-wetdry, vector friction, hybrid limiter, local CFL, consistent Q-centring $`\theta = 0.9`$ (standard); vector friction, local CFL, legacy limiter, $`\theta = 1`$ (SGS). SGS table slot-order defect fixed. Now `--scheme v0.2`. | §H15.1–§H15.4 |
+| 0.2.1–0.2.4 | Damping diagnostics; $`\Delta t`$-consistency of the limiters and Q-centring; the $`\eta`$ filter and the momentum damping (opt-in). | §H15.5–§H15.9 |
 | 0.2.5, 0.2.6 | Full shallow-water reference solver (corrected in 0.2.6: face beds of the second-order reconstruction, friction magnitude). | §H15.10 |
-| 0.3.0 | Standard flow Δt-consistent: positivity limiter also at open boundaries, no Q-centring, η filter 0.05; normal-depth open boundaries (standard and SGS). Current. | §H15.11 |
+| 0.3.0 | Standard flow $`\Delta t`$-consistent: positivity limiter also at open boundaries, no Q-centring, $`\eta`$ filter 0.05; normal-depth open boundaries (standard and SGS). Current. | §H15.11 |
 | 0.3.2 | Straight-channel series, A5 against Cartesian. | §H15.12 |
 | 0.5.0 | Default flow model `standard` (was `sgs`); `swe` a full option. | CHANGELOG 0.5.0 |
 | 0.6.0 | `--precision float32` on the device backends (standard, swe). | CHANGELOG 0.6.0 |
@@ -1155,16 +1197,16 @@ and 15.11 for SWE and standard flow in §10.4 and §1.
 | 15.1 | 0.2.0 | Vector friction | Component friction biases flow direction on any mesh (up to 12.8° on Cartesian) and refinement cannot remove it; a consistent face gradient (diamond) and vector friction together give exact isotropy in uniform flow (0.00°, conductance 1.000 on A5). | §H15.1 |
 | 15.2 | 0.2.0 | Momentum, limiters, CFL on real terrain | On Carlisle, cell-vector and blend momentum checkerboard; the per-edge volume limiter does stabilising work that positivity alone did not (then); the diamond + vector + hybrid + local CFL set is smooth at res 20 where the 0.1.0 scheme is not. | §H15.2 |
 | 15.3 | 0.2.0 | Defaults of 0.2.0 | `--scheme recommended` introduced; SGS tables had been read in the wrong slot order (phantom dams), fixed; the diamond gradient adds velocity noise. | §H15.3 |
-| 15.4 | 0.2.0 | Q-centring on A5 | Two partners in three are oriented against the edge on A5, so Q-centring as written is a Δt-dependent resistance (twice the Cartesian storage); consistent Q-centring fixes it; θ = 1 alone checkerboards (diamond operator not symmetric). | §H15.4 |
+| 15.4 | 0.2.0 | Q-centring on A5 | Two partners in three are oriented against the edge on A5, so Q-centring as written is a $`\Delta t`$-dependent resistance (twice the Cartesian storage); consistent Q-centring fixes it; $`\theta = 1`$ alone checkerboards (diamond operator not symmetric). | §H15.4 |
 | 15.5 | 0.2.0 | Round-off | Standard flow amplifies round-off to centimetres in deep channels (SGS does not); compare runs through integral quantities. | §H15.5 |
-| 15.6 | 0.2.1 | Damping diagnostics | Linear stability of the full step; Q-centring θ = 0.9 unstable on a square grid at Courant 0.7; discrete switches are the main source of twin-run divergence; storage changes systematically with the Courant number. | §H15.6 |
-| 15.7 | 0.2.2 | Limiter activity, Δt-consistency | The Courant sensitivity comes from three Δt-scaled terms (Q-centring, per-edge volume limiter, donor cap, also at the boundary); without them A5 and SGS converge in Δt (storage within 0.1%). | §H15.7 |
-| 15.8 | 0.2.3 | η filter | A conservative free-surface filter in physical units damps the grid modes, raises the stability limit, keeps Δt-convergence and exact conveyance, and makes Cartesian runs reproducible at round-off. | §H15.8 |
+| 15.6 | 0.2.1 | Damping diagnostics | Linear stability of the full step; Q-centring $`\theta = 0.9`$ unstable on a square grid at Courant 0.7; discrete switches are the main source of twin-run divergence; storage changes systematically with the Courant number. | §H15.6 |
+| 15.7 | 0.2.2 | Limiter activity, $`\Delta t`$-consistency | The Courant sensitivity comes from three $`\Delta t`$-scaled terms (Q-centring, per-edge volume limiter, donor cap, also at the boundary); without them A5 and SGS converge in $`\Delta t`$ (storage within 0.1%). | §H15.7 |
+| 15.8 | 0.2.3 | $`\eta`$ filter | A conservative free-surface filter in physical units damps the grid modes, raises the stability limit, keeps $`\Delta t`$-convergence and exact conveyance, and makes Cartesian runs reproducible at round-off. | §H15.8 |
 | 15.9 | 0.2.4 | Momentum damping | A divergence-free vertex-circulation damping removes the velocity noise but is an eddy viscosity with a first-order effect on storage (+2–25%). | §H15.9 |
-| 15.10 | 0.2.5 / 0.2.6 | SWE reference | HLLC / hydrostatic reconstruction / MUSCL + SSP-RK2 solver verified and Δt- and resolution-convergent; the η-filter scheme is the closest local-inertial configuration to it; momentum damping and the 0.2.x scheme move away from it. | §H15.10 |
-| 15.11 | 0.3.0 | Defaults of 0.3.0 | Δt-consistent standard scheme and normal-depth open boundaries; 0.99× / 1.25× the reference's storage (Cartesian / A5), within 4% at 40–10 m. | §H15.11 |
+| 15.10 | 0.2.5 / 0.2.6 | SWE reference | HLLC / hydrostatic reconstruction / MUSCL + SSP-RK2 solver verified and $`\Delta t`$- and resolution-convergent; the $`\eta`$-filter scheme is the closest local-inertial configuration to it; momentum damping and the 0.2.x scheme move away from it. | §H15.10 |
+| 15.11 | 0.3.0 | Defaults of 0.3.0 | $`\Delta t`$-consistent standard scheme and normal-depth open boundaries; 0.99× / 1.25× the reference's storage (Cartesian / A5), within 4% at 40–10 m. | §H15.11 |
 | 15.12 | 0.3.2 | Channels, A5 against Cartesian | A5 has no systematic advantage for narrow channels at a given cell area; it has its own preferred directions. | §H15.12 |
 | 15.13 | 0.7.0 | SGS conveyance | SGS's 2.5× storage at the Carlisle peak was conveyance (frozen overbank tables, the donor cap), not storage; the rewrite matches the analytic strip within centimetres. | §H15.13 |
 | 15.14 | 0.8.0 | DEM registration, critical-flow limit | DEM samples moved to pixel centres; SGS faces capped at critical flow; 5 m SWE becomes the Carlisle benchmark; SGS closest to 5 m local-inertial, short of 5 m SWE. | §H15.14 |
-| 15.15 | 0.9.0 | SGS checkerboard | Sources added before the fluxes, with the adaptive Δt, seeded a checkerboard at inflow cells; adding them after the flux update makes every mesh family smooth. | §H15.15 |
+| 15.15 | 0.9.0 | SGS checkerboard | Sources added before the fluxes, with the adaptive $`\Delta t`$, seeded a checkerboard at inflow cells; adding them after the flux update makes every mesh family smooth. | §H15.15 |
 | 15.16 | 0.9.2 | Geometry, grid, equations | SGS's volumes are exact (pixel tables); its gap to 5 m SWE is the head lost at constrictions, which needs convective momentum or form losses. | §H15.16 |

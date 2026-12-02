@@ -96,16 +96,16 @@ polygon-side order. `NF` = 64 levels per face table
 | `sgs_wet_cx`, `sgs_wet_cy` | n_bins | Centroid of the wetted area at each level, m east / north of the cell centre (of the ground connected to the cell's main basin) |
 | `sgs_edge_sills` | n_slots | Sill of the face in each slot (m): the lowest level of its table, i.e. its lowest activation level. NaN: no face |
 | `sgs_face_zr` | n_slots | Height of the tabulated range above the sill (m) |
-| `sgs_face_A` | NF × n_slots | Flow area of the face (m²) at level `sill + zr·((k−1)/(NF−1))²`, k = 1…NF; flat, level fastest |
+| `sgs_face_A` | NF × n_slots | Flow area of the face (m²) at level $`\text{sill} + z_r \left(\frac{k-1}{N_F-1}\right)^2`$, $`k = 1 \ldots N_F`$; flat, level fastest |
 | `sgs_face_P` | NF × n_slots | Wetted width of the face (m), same layout |
-| `sgs_face_K` | NF × n_slots | Conveyance integral Σ dx·h^(5/3) of the face (m^(8/3)), same layout |
-| `sgs_face_C` | NF × n_slots | Critical integral Σ dx·h^(3/2) of the face (m^(5/2)), same layout (`--sgs-critical`, `HYDRAULICS.md` §9.2) |
+| `sgs_face_K` | NF × n_slots | Conveyance integral $`\sum \mathrm{d}x \, h^{5/3}`$ of the face ($`\mathrm{m}^{8/3}`$), same layout |
+| `sgs_face_C` | NF × n_slots | Critical integral $`\sum \mathrm{d}x \, h^{3/2}`$ of the face ($`\mathrm{m}^{5/2}`$), same layout (`--sgs-critical`, `HYDRAULICS.md` §9.2) |
 | `sgs_face_raise` | n_slots | Sill minus the lowest point of the face's profile (m): what connectivity added (0 with `--sgs-connectivity off`) |
 
 The two cells of a face hold the same table. Above the top level the lookup
 (`A5Grid.face_apk`) continues A with the full width `sgs_face_P[NF]`, and K as
-`P·(d + c)^(5/3)` with `c = (K[NF]/P[NF])^(3/5)`; C likewise as
-`P·(d + c)^(3/2)` with `c = (C[NF]/P[NF])^(2/3)` (`A5Grid.face_crit`).
+$`P (d + c)^{5/3}`$ with $`c = (K_{N_F}/P_{N_F})^{3/5}`$; C likewise as
+$`P (d + c)^{3/2}`$ with $`c = (C_{N_F}/P_{N_F})^{2/3}`$ (`A5Grid.face_crit`).
 
 ### Mesh metadata
 
@@ -271,7 +271,7 @@ on a GPU mostly kernel compilation), `wall_since_start_s`, `vol_added_m3`,
 
 - `vol_added_m3`: the exact time integral of the inputs (rainfall,
   hydrographs, point sources); `vol_applied_m3`: what the time stepping
-  actually added (Σ rate·Δt, rates evaluated at the start of each step).
+  actually added ($`\sum \text{rate} \cdot \Delta t`$, rates evaluated at the start of each step).
   They differ by the sources' first-order time integration (a few % on a
   steep 10-minute hydrograph ramp; negligible for constant rates).
 - `conservation_error_m3` = applied − in domain − removed: conservation
@@ -465,7 +465,7 @@ A GeoJSON `FeatureCollection` (or a single `Feature`) in EPSG:4326
 longitude/latitude. Each feature's geometry (`LineString`, `Polygon`, or
 their `Multi…` forms; a polygon's outer ring only) marks a stretch of the
 domain boundary, and its `bc_type` sets the type of every boundary side
-whose cell centre lies within 1.5× the cell diameter (2√(area/π)) of the
+whose cell centre lies within 1.5× the cell diameter ($`2\sqrt{\text{area}/\pi}`$) of the
 geometry (`load_bc_file`, `boundaryinputs/boundary_conditions.jl`).
 
 | Property | Value | Description |
@@ -478,7 +478,7 @@ geometry (`load_bc_file`, `boundaryinputs/boundary_conditions.jl`).
   `--open-boundary` (`normal`, normal depth from the bed slope, under
   `--scheme recommended`; `HYDRAULICS.md`).
 - `Critical`: free outfall at critical depth (the ghost level is the sill
-  plus ⅔ of the cell's water above it, `_ghost_wse`; the SWE solver keeps
+  plus $`\tfrac{2}{3}`$ of the cell's water above it, `_ghost_wse`; the SWE solver keeps
   the outflow at least at critical speed).
 - `FixedWSE` / `HFIX`, `FixedQ`: parsed, not implemented — the feature is
   skipped with a warning. An unknown `bc_type` is skipped with a warning.
@@ -646,7 +646,7 @@ file's name). Change the two together: `test/test_vis_local.jl` and
 `viewer-common/test/local.test.js` check them against each other on the
 fixture `viewer-common/test/fixtures/local_run.json` (from
 `test/vis_local_fixture.jl --write`): binary answers equal to the last bit
-(`hazard_degree` within 10⁻⁶: `Math.pow` vs Julia's `^`), JSON equal, the
+(`hazard_degree` within $`10^{-6}`$: `Math.pow` vs Julia's `^`), JSON equal, the
 mesh byte for byte.
 
 Without a server (the pages on a static web host) `/api/config` falls back
