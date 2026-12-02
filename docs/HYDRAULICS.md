@@ -1,7 +1,7 @@
 # FloodA5 — Hydraulics Reference
 
 This document describes the hydraulic formulations of FloodA5 **as of version
-0.9.6**: the equations each flow model solves, how they are discretised on a
+0.9.8**: the equations each flow model solves, how they are discretised on a
 polygon mesh, the options that control them and their defaults, and the
 evidence behind those defaults. It is written for modellers choosing and
 configuring a solver, for researchers reading the method, and for developers

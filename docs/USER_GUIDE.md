@@ -1,6 +1,6 @@
 # FloodA5 — User Guide
 
-This guide is for running FloodA5 0.9.6: installation, the modelling
+This guide is for running FloodA5 0.9.8: installation, the modelling
 workflow, the choices that matter (mesh family, flow model, compute
 backend), a complete CLI reference, worked examples, visualisation, and
 reading and analysing the output. For the underlying physics see
@@ -127,7 +127,7 @@ julia --project=. FloodModel.jl --version
 julia --project=. FloodModel.jl --help
 ```
 
-The first prints `FloodA5 v0.9.6`, the second the full CLI reference. If
+The first prints `FloodA5 v0.9.8`, the second the full CLI reference. If
 either errors, check that `setup.jl` completed without fatal errors and that
 `python mesh/a5_bridge.py check` prints `pya5 OK`. The quickest end-to-end
 check is the smallest test case (§5.11):

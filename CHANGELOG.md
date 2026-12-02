@@ -33,6 +33,55 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+## [0.9.8] — 2026-12-02
+
+Code follow-ups to the documentation rewrite of 0.9.6 (branch
+`maint-code-fixes`; PATCH). No change to the command line's results.
+
+### Changed
+- **`run_flood_model` called from Julia now defaults as the command line does**:
+  `flow_method = :standard` (was `:sgs`) and `courant = nothing`, giving 0.5
+  with `:sgs` and 0.7 otherwise (was 0.7 for every engine). The command line
+  always passed both, so its runs are unchanged. Test: `test/test_default_scheme.jl` D3.
+
+### Fixed
+- **`--help`**:
+  - SGS under `--scheme recommended` was described as "as v0.2", and `--limiter`
+    as "legacy for SGS". Since 0.7.0 SGS uses the positivity limiter (also at open
+    boundaries) and normal-depth open boundaries.
+  - FloodA5 is presented as a model for any mesh family; `--meshload` takes any family.
+  - `--mesh-only` is implied only when there is no water source *and* the
+    boundaries are closed.
+  - `--flow-model sgs` says how SGS tables are made, and that SGS loses no head at
+    constrictions.
+  - The `--q-centre-theta` note no longer warns of checkerboarding without
+    Q-centring (the η filter damps the grid modes).
+  - The examples use current commands (the old SGS example built no tables).
+  - Branch names, plan-file names and work-package tags are gone; the entries cite
+    `docs/HYDRAULICS.md` instead.
+- **Docstrings and comments**:
+  - `EdgeList`: a positive `flux` / `flux_Q` is flow from `cell_j` to `cell_i`
+    (the docstring said the opposite; the code was right).
+  - `run_flood_model`'s docstring was detached from the function and listed no
+    SWE.
+  - `initialise_flow_model`, `step_standard!`, `step_sgs!` (described the
+    pre-0.7.0 Froude cap and volume limiter), `_bates_flux_corrected` and `_cfl_dt`
+    (an SGS relief cap removed in 0.7.0).
+  - `_apply_dV_standard!` / `_apply_dV_sgs!` (the positivity limiter);
+    `write_statistics!` (no `t_first` attribute).
+  - The boundary-condition types: `Critical` is implemented; `FixedWSE` and
+    `FixedQ` are not.
+  - The `--bc-file` warning lists the Multi* geometries it accepts.
+- The start-up log line reads "=== FloodA5 ===". `main()` from the REPL changes to the
+  repository's own folder (it changed to a hard-coded path).
+- Unreachable code after `return` in `_gather_apply!` removed.
+- `reference_steps.jl` names its test (`test/test_wp4_stage2.jl`).
+- The Carlisle registry's comments and the `carlisle_peak_fine` description give the
+  recorded areas and the measured GPU times.
+- **CI and repository**: CI no longer triggers on the retired
+  `cartesian-formulation` branch. The determinism check's output files
+  (`det_t*.txt`) are no longer tracked; they are git-ignored.
+
 ## [0.9.7] — 2026-12-02
 
 Globe viewer: playback fixes and boat throttle (branch `wpv-playback`; PATCH:

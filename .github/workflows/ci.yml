@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, cartesian-formulation, 'wp*', 'maint-*']
+    branches: [main, 'wp*', 'maint-*']
   pull_request:
   workflow_dispatch:
 

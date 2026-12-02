@@ -2,7 +2,7 @@
 
 This document is for developers who want to understand how FloodA5 is
 structured, where to find things, and how to extend it. It describes the code
-as of version 0.9.6. For the equations see [METHODS.md](METHODS.md) and
+as of version 0.9.8. For the equations see [METHODS.md](METHODS.md) and
 [HYDRAULICS.md](HYDRAULICS.md); for running the model see
 [USER_GUIDE.md](USER_GUIDE.md); for the mesh contract see
 [MESHES.md](MESHES.md); for file layouts see [DATA_FORMATS.md](DATA_FORMATS.md).
@@ -545,8 +545,7 @@ end
 **Sign convention:** `flux > 0` (and `flux_Q > 0`) is flow from `cell_j` to
 `cell_i`. The face kernels form dWSE_n = WSE_i − WSE_j, so WSE_i > WSE_j gives
 q < 0, a negative face volume `edge_vol[e]`, and the gather subtracts it from
-cell i. (The `EdgeList` docstring in `FloodModel.jl` states the opposite;
-the code is as described here.)
+cell i.
 
 **Orientation is not geometric.** `cell_i < cell_j` follows the cell order,
 which on A5 (and in Morton order on any mesh) is not aligned with any
