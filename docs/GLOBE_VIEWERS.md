@@ -14,8 +14,7 @@ server and protocol, the controls and their behaviour (`js/app.js`,
 `js/ui.js`), the mesh decoding, triangulation, cell lookup and colour maps,
 the local-file reader, and the surface model — one mesh per surface, each
 cell on its own vertices, per-frame values in float textures, the vertex
-shader moving each vertex along the ellipsoid normal to `datum + depth
-(+ offset)` (`js/surface.js`, GLSL used by both engines). An engine is a
+shader moving each vertex along the ellipsoid normal to $`\text{datum} + \text{depth}\ (+\ \text{offset})`$ (`js/surface.js`, GLSL used by both engines). An engine is a
 thin adapter (`cesium/js/engine.js`, `giro3d/js/engine.js`; 165 and 367
 lines at 0.9.3): viewer, basemaps, camera, picking, basemap heights, and its
 version of `water.js`.
@@ -27,7 +26,7 @@ smooth playback and shading without facets (0.9.3), and basemaps and terrain
 from `basemaps.json` (0.9.5). The exception is boat mode (0.9.4), which only
 the Giro3D engine offers (below). Smooth playback blends
 the two frames either side of the playback time in the vertex shader (frame
-k in texture slot k mod 2), paced by `js/interp.js`.
+$`k`$ in texture slot $`k \bmod 2`$), paced by `js/interp.js`.
 
 ## Measurements
 

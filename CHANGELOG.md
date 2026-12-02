@@ -33,6 +33,26 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+## [0.9.9] — 2026-12-02
+
+Mathematical notation in the documentation as LaTeX (branch `docs-math`; PATCH:
+documentation only).
+
+### Changed
+- **Every formula and symbol in README.md and `docs/*.md` is written as GitHub math**,
+  which GitHub renders with MathJax: about 1 250 formulas.
+  - **Display equations** are ```` ```math ```` blocks: HYDRAULICS 17, LEGACY.md 12, METHODS 2.
+  - **Inline math** uses the backtick form `` $`…`$ ``, which is safe with `_`, `*` and in tables.
+  - **Absolute values** are written `\lvert … \rvert`, since a `|` inside math would split a table cell.
+- **Left as written:** code, CLI flags, identifiers, file paths, pseudo-code blocks, units
+  after numbers, and headings.
+- **Checks:** every file rendered with GitHub's Markdown renderer (no unrendered formula) and
+  parsed with MathJax's TeX parser (no errors).
+- **Notation made consistent:**
+  - HYDRAULICS §9.2 writes the critical integral with the positive part, as §9.1 does.
+  - LEGACY.md §H15.15 writes the change in Δt as $`\Delta(\Delta t)`$.
+
+
 ## [0.9.8] — 2026-12-02
 
 Code follow-ups to the documentation rewrite of 0.9.6 (branch
