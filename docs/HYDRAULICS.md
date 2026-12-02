@@ -511,7 +511,7 @@ F_f = C_s \sqrt{g h_f} \, w_f \, (r_j - r_i), \qquad h_f = \min(\eta_i, \eta_j) 
   fourth-order ($`\nabla^4`$) operator, not a diffusion.
 - *$`\Delta t`$-consistent:* its rate $`C_s \sqrt{g h}/\ell`$ is in physical units, so a field is
   damped by the same amount over the same time whatever $`\Delta t`$ is.
-- *Wet/dry:* a neighbour enters the fit with weight $`\operatorname{clamp}(h_f / 5\,\text{cm}, 0, 1)`$
+- *Wet/dry:* a neighbour enters the fit with weight $`\text{clamp}(h_f / 5\,\text{cm}, 0, 1)`$
   times $`1/d^2`$, so dry banks never enter it and nothing switches abruptly.
 - *Stability:* applied to the water surface after the continuity update,
   damping *raises* the forward–backward stability limit (to
@@ -686,7 +686,7 @@ A \, \lvert \hat{\mathbf{n}} \cdot \hat{\mathbf{u}} \rvert \quad \text{and} \qua
 
 Fully wet cells keep the kernel's own geometry ($`A`$; $`L`$ projected on the face
 normal); the two are blended by the mean wetted fraction $`w`$ of the two cells,
-$`s = \operatorname{clamp}(2w - 1, 0, 1)`$, so cells less than half wet are treated as channels.
+$`s = \text{clamp}(2w - 1, 0, 1)`$, so cells less than half wet are treated as channels.
 On the A5 strip in bank this takes the level from 0.054 m above the analytic
 one to 0.009 m below it (§15.13).
 
