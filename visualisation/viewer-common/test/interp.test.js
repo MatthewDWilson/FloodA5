@@ -108,3 +108,13 @@ test('Pacer: moving averages and the plan it gives', () => {
   assert.equal(p.tickMs, null);
   assert.ok(p.readyMs < 20);                  // (kept: it belongs to the run, not the playback)
 });
+
+test('Pacer: one slow frame after play does not leave it stepping (0.9.7)', () => {
+  const p = new Pacer();
+  p.tick(300, true);                          // a slow first frame (e.g. boat mode just started)
+  assert.equal(p.plan(250).mode, 'step');
+  assert.equal(p.why, 'frames too close together');
+  for (let k = 0; k < 40; k++) { p.tick(16, false); p.plan(250); }   // stepping draws no blends
+  assert.equal(p.mode, 'interp');
+  assert.ok(p.steps >= 3);
+});

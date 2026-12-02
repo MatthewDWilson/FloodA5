@@ -350,7 +350,8 @@ export class BoatMode {
     const st = this.state(), el = this.hudEl?.querySelector('.boat-read');
     if (!st || !el) return;
     const cur = st.current ? Math.hypot(st.current[0], st.current[1]) : null;
-    el.innerHTML = `speed ${st.speed.toFixed(2)} m/s · current ${cur === null ? '–' : cur.toFixed(2) + ' m/s'} · ` +
+    const thr = this._input().throttle;
+    el.innerHTML = `${thr > 0 ? '<b>ahead</b> · ' : thr < 0 ? '<b>astern</b> · ' : ''}speed ${st.speed.toFixed(2)} m/s · current ${cur === null ? '–' : cur.toFixed(2) + ' m/s'} · ` +
                    `depth ${st.depth === null ? '–' : st.depth.toFixed(2) + ' m'} · heading ${((st.heading + 360) % 360).toFixed(0)}°` +
                    (st.grounded ? ' · <span class="aground">aground</span>' : '');
   }

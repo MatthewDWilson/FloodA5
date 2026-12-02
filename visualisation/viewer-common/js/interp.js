@@ -115,7 +115,8 @@ export function planSteps({ frameWall, tickMs = null, readyMs = null, prev = 'in
   const tick = Number.isFinite(tickMs) ? tickMs : 1000 / maxFps;
   const interval = tick <= 1000 / minFps ? Math.max(tick, 1000 / maxFps) : 2 * tick;
   const steps = Math.min(Math.floor(frameWall / interval + 1e-6), maxSteps);
-  if (steps < 2) return { mode: 'step', steps: 1, why: 'frames too close together' };
+  // (hysteresis: back from stepping only with room for 3 steps, so a display at the edge does not flip each interval)
+  if (steps < (prev === 'step' ? 3 : 2)) return { mode: 'step', steps: 1, why: 'frames too close together' };
   return { mode: 'interp', steps, why: '' };
 }
 
@@ -139,7 +140,9 @@ export class Pacer {
   tick(dtMs, drew) {
     if (!(dtMs > 0) || dtMs > 1000) return;          // (a background tab, a debugger stop)
     this.fps = ema(this.fps, 1000 / dtMs, 0.1);
-    if (drew) this.tickMs = ema(this.tickMs, dtMs);
+    // While stepping no blend is drawn: measure every animation frame, or one slow
+    // frame (as after pressing play) would keep the pacer stepping for good (0.9.7).
+    if (drew || this.mode === 'step') this.tickMs = ema(this.tickMs, dtMs);
   }
   ready(ms) { if (ms >= 0) this.readyMs = ema(this.readyMs, ms, 0.3); }
   plan(frameWall) {

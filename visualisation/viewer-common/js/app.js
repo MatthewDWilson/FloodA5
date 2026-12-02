@@ -1086,7 +1086,7 @@ export function startViewer(engine) {
     const stat = isStatic(app.varName);
     $('time-label').textContent = stat
       ? `over the run: ${n} frames${n ? `, ${formatTime(app.frames.at(0).t)} – ${formatTime(app.frames.last().t)}` : ''}`
-      : f ? `t = ${formatTime(app.interp.t ?? f.t)}   frame ${app.current + 1}${app.interp.t !== null && app.interp.w > 0 ? '+' : ''} / ${n}` : `${n} frames`;
+      : f ? `t = ${formatTime(app.playing && app.interp.clock != null ? app.interp.clock : app.interp.t ?? f.t)}   frame ${app.current + 1}${app.interp.t !== null && app.interp.w > 0 ? '+' : ''} / ${n}` : `${n} frames`;
     const done = app.complete || app.mode === 'replay';
     // a statistic has no time: no slider, no playback
     for (const id of ['timeline', 'btn-start', 'btn-back', 'btn-play', 'btn-fwd', 'btn-end', 'speed']) $(id).disabled = stat;
@@ -1336,7 +1336,7 @@ export function startViewer(engine) {
     app.playing = false;
     $('btn-play').textContent = '▶';
     if (blended) showFrame(Math.min(Math.round(it.i0 + it.w), app.frames.length - 1));
-    it.t = null;
+    it.t = null; it.clock = null; it.clockText = '';
     status.interp = interpStatus();
   }
 
@@ -1375,6 +1375,7 @@ export function startViewer(engine) {
       it.p = advancePosition(app.frames, it.p, dt, sp);
       const k = framePair(it.p, n).i0;
       if (k !== app.target || it.i0 >= 0) showFrame(k);
+      tickClock();
       if (it.p >= n - 1) stopPlay();
       status.interp = interpStatus();
       return;
@@ -1390,8 +1391,22 @@ export function startViewer(engine) {
       app.target = pr.i0;
       if (moved) { frameShown(pr.i0); prefetch(pr.i0 + 2); prefetch(pr.i0 + 3); } else updateTimeline();
     }
+    tickClock();
     if (p >= n - 1) stopPlay();
     status.interp = interpStatus();
+  }
+
+  /**
+   * The time label follows the play position like a clock (0.9.7): at slow
+   * speeds (real time) a frame interval lasts minutes and the frames or blend
+   * steps shown change too rarely to count the seconds by.
+   */
+  function tickClock() {
+    const it = app.interp, n = app.frames.length;
+    if (!n) return;
+    const t = timeAtPosition(app.frames, Math.min(it.p, n - 1)), text = formatTime(t);
+    it.clock = t;
+    if (text !== it.clockText) { it.clockText = text; updateTimeline(); }
   }
 
   /** Frames i0 and i1 into their slots: true when they are there (now, from the cache); else they are fetched. */
