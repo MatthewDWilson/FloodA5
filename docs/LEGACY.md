@@ -1,6 +1,6 @@
 # FloodA5 — Legacy formulations and development record
 
-The other documents describe FloodA5 as it is now (0.9.6). This one keeps what they no longer carry: the full
+The other documents describe FloodA5 as it is now (0.9.8). This one keeps what they no longer carry: the full
 description of earlier formulations, defaults and layouts, superseded results, and the development record behind
 the current choices (above all `HYDRAULICS.md` §15, whose sections 15.1–15.16 are here in full as §H15.1–§H15.16).
 

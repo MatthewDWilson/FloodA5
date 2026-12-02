@@ -2,7 +2,7 @@
 
 This document is for developers who want to understand how FloodA5 is
 structured, where to find things, and how to extend it. It describes the code
-as of version 0.9.6. For the equations see [METHODS.md](METHODS.md) and
+as of version 0.9.8. For the equations see [METHODS.md](METHODS.md) and
 [HYDRAULICS.md](HYDRAULICS.md); for running the model see
 [USER_GUIDE.md](USER_GUIDE.md); for the mesh contract see
 [MESHES.md](MESHES.md); for file layouts see [DATA_FORMATS.md](DATA_FORMATS.md).

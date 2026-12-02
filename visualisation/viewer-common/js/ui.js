@@ -207,12 +207,15 @@ export const UI_HTML = `
     <button id="btn-end" class="btn" title="Last frame">⏭</button>
     <select id="speed" title="Playback speed">
       <option value="fps:2">2 frames/s</option>
-      <option value="fps:4" selected>4 frames/s</option>
+      <option value="fps:4">4 frames/s</option>
       <option value="fps:10">10 frames/s</option>
       <option value="x:1">real time (1:1)</option>
       <option value="x:60">1 min/s</option>
       <option value="x:600">10 min/s</option>
-      <option value="x:3600">1 h/s</option>
+      <option value="x:3600" selected>1 h/s</option>
+      <option value="x:7200">2 h/s</option>
+      <option value="x:43200">12 h/s</option>
+      <option value="x:86400">24 h/s</option>
     </select>
     <button id="btn-live" class="btn active" title="Follow the newest frame">● LIVE</button>
     <label class="play-opt" title="Smooth playback: blend the frames either side of the playback time (fronts advance cell by cell). Falls back to frame by frame when frames are slow to arrive."><input id="smooth-play" type="checkbox" checked> smooth</label>

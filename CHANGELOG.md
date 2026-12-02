@@ -33,6 +33,8 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+## [0.9.8] — 2026-12-02
+
 Code follow-ups to the documentation rewrite of 0.9.6 (branch
 `maint-code-fixes`; PATCH). No change to the command line's results.
 
@@ -79,6 +81,28 @@ Code follow-ups to the documentation rewrite of 0.9.6 (branch
 - **CI and repository**: CI no longer triggers on the retired
   `cartesian-formulation` branch. The determinism check's output files
   (`det_t*.txt`) are no longer tracked; they are git-ignored.
+
+## [0.9.7] — 2026-12-02
+
+Globe viewer: playback fixes and boat throttle (branch `wpv-playback`; PATCH:
+viewer only, results unchanged; decisions 2026-12-02 in
+`projectinstructions/FloodA5_GlobeViewer_Plan_Stage2_2026-11.md`).
+
+- Smooth playback no longer stays on frame-by-frame after one slow
+  animation frame (as right after pressing play, or starting the boat):
+  while stepping no blend is drawn, so the frame time was never measured
+  again. The pacer now measures every animation frame while stepping, and
+  goes back to blending only with room for 3 steps (hysteresis).
+- The time label follows the play position like a clock: in real time (1:1)
+  it counts the seconds (before: it changed only with a new frame or blend
+  step, minutes apart).
+- Playback speed: default 1 h/s (was 4 frames/s); added 2 h/s, 12 h/s, 24 h/s.
+- Boat: the throttle worked but could hardly be seen — 3 m/s through the
+  water against a 2 m/s current, the chase camera following. Top speed now
+  8 m/s (a rescue RIB); the read-out shows *ahead* / *astern*.
+- Known, not new: Giro3D logs "Invalid near plane distance: NaN" while the
+  boat is out (also on 0.9.5).
+- Tests: `test/interp.test.js` (the slow first frame).
 
 ## [0.9.6] — 2026-12-02
 

@@ -1,6 +1,6 @@
 # FloodA5 — Data Formats
 
-The files FloodA5 reads and writes, as of version 0.9.6: the GeoParquet mesh
+The files FloodA5 reads and writes, as of version 0.9.8: the GeoParquet mesh
 file (§1), the HDF5 simulation output (§2), the hydrograph and boundary
 inputs (§3–§5), and the protocol and configuration of the web globe viewers
 (§6–§7). Earlier layouts are listed at the end of each section, with the

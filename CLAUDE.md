@@ -12,7 +12,7 @@ A5 pentagonal DGGS (plus a Cartesian backend). The core is a flat script,
 Physics plan of record: `projectinstructions/FloodA5_Review_and_ForwardPlan_2026-10.md`
 (work packages WP0–WP7). Branch per work package (CI runs on `main`, `wp*` and
 `maint-*` pushes); every merged PR bumps the version and is tagged
-(`VERSIONING.md`). Status (2026-12-02): 0.9.6 — the default engine is
+(`VERSIONING.md`). Status (2026-12-02): 0.9.8 — the default engine is
 `--flow-model standard` (SGS opt-in; `swe` a full option). Before: WP0–WP5, the SWE engine, the
 Δt-consistent 0.3.0 scheme, CPU/GPU backends, the channel series, output
 format 2 (0.4.0). The **consolidation** phase
@@ -107,6 +107,9 @@ drawn surface, blend included; never changes the flow), three.js and camera in
 0.9.6: the public docs rewritten current-first and multi-mesh; earlier
 formulations and the HYDRAULICS §15 record in full in `docs/LEGACY.md`
 (convention under "Conventions" below).
+0.9.8: code follow-ups to the docs rewrite — `--help` current (SGS defaults,
+any mesh family), `run_flood_model` from Julia defaults as the CLI (standard;
+Courant 0.5 for SGS), stale docstrings fixed (`EdgeList`: flux > 0 is j → i).
 Next and open findings: `projectinstructions/PROJECT_STATE.md`
 "Pending Work → Current plan". Physics results: `docs/HYDRAULICS.md` §15
 (§15.11 the 0.3.0 defaults, §15.12 channel series, §15.13–15.16 SGS). SGS meshes

@@ -1,6 +1,6 @@
 # FloodA5 — User Guide
 
-This guide is for running FloodA5 0.9.6: installation, the modelling
+This guide is for running FloodA5 0.9.8: installation, the modelling
 workflow, the choices that matter (mesh family, flow model, compute
 backend), a complete CLI reference, worked examples, visualisation, and
 reading and analysing the output. For the underlying physics see
@@ -127,7 +127,7 @@ julia --project=. FloodModel.jl --version
 julia --project=. FloodModel.jl --help
 ```
 
-The first prints `FloodA5 v0.9.6`, the second the full CLI reference. If
+The first prints `FloodA5 v0.9.8`, the second the full CLI reference. If
 either errors, check that `setup.jl` completed without fatal errors and that
 `python mesh/a5_bridge.py check` prints `pya5 OK`. The quickest end-to-end
 check is the smallest test case (§5.11):
@@ -1088,7 +1088,8 @@ waiting for Ctrl-C (scripted runs).
 
 **Controls.** Timeline slider; first / previous / play / next / last
 (keys: space, ←, →); playback speed in frames per second or simulation time
-per second, including *real time (1:1)*; *LIVE* follows the newest frame while the run goes on. A replay,
+per second (default 1 h/s; up to 24 h/s), including *real time (1:1)*, where
+the time shown ticks like a clock; *LIVE* follows the newest frame while the run goes on. A replay,
 or a run that has finished, opens at the first frame. The pointer's latitude and
 longitude show at the bottom-right edge of the map, and the top bar gives the
 viewer's FloodA5 version.
@@ -1101,7 +1102,7 @@ and above it at ground level:
 
 | Key / mouse | |
 |---|---|
-| W, ↑ / S, ↓ | throttle ahead / astern (top speed through still water 3 m/s) |
+| W, ↑ / S, ↓ | throttle ahead / astern (top speed through still water 8 m/s; the read-out shows *ahead* / *astern*) |
 | A, ← / D, → | steer to port / starboard |
 | drag | look around the boat (double-click: behind it again) |
 | wheel | camera distance (4–400 m) |
