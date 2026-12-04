@@ -47,6 +47,16 @@ bit-identical).
   resolutions, the steps from `v0.2` to `recommended`, six source positions) and
   `test/diag_i2_channel.jl` (channel-series variants with the upstream edge closed or
   the inflow moved).
+- **Triangle meshes** (N10; `mesh/mesh_families.py`, MESHES.md): `tri-right` (each square
+  of a Cartesian grid split by one diagonal, `--diagonal uniform|alternate`), `tri-equi`
+  (equilateral, the dual of `hex`) and `tri-delaunay` (Delaunay triangles of the `voronoi`
+  generators, plus points along the box boundary). `--dx` is the nominal size (mean cell
+  area ≈ dx²); centres are centroids, or circumcentres with `--centre circumcentre` (strictly
+  acute triangles only). The solver needed no change: geometry, lake-at-rest and
+  mass-conservation tests pass on all of them (`test/test_mesh_families.jl`).
+- `tri_delaunay` joins the mesh-family cases (`mesh_families_point_spread`, `_planar_slope`,
+  `_channel`, `_carlisle`; now twelve families). The other families' runs and values are
+  unchanged; the new family's expected values are to be recorded at the release.
 
 ### Fixed (documentation)
 - The A5 planar-slope asymmetry does **not** decrease with refinement under the default
