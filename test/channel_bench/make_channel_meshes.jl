@@ -12,7 +12,8 @@
 #
 # --families a5,cart,… (0.8.1; default a5,cart) adds other mesh families at
 # the A5 resolution's mean cell area: hex, rotcart (30°), voronoi (centroidal:
-# 5 Lloyd steps), voronoi_jit (jittered lattice, no relaxation) through
+# 5 Lloyd steps), voronoi_jit (jittered lattice, no relaxation), tri_delaunay
+# (Delaunay triangles of the voronoi generators) through
 # mesh/mesh_families.py, matched exactly; the discrete global grids h3,
 # igeo7, isea3h, healpix, rhealpix through mesh/dggs_families.py, at the level
 # nearest that area (cases/registry/mesh_families.jl uses the same options).
@@ -89,7 +90,8 @@ const PLANAR = Dict(   # mesh/mesh_families.py family and options
     "hex"         => (cell -> ["hex", "--dx", string(cell / sqrt(3sqrt(3) / 2))]),   # hexagon area = cell²
     "rotcart"     => (cell -> ["rotcart", "--dx", string(cell), "--angle", "30"]),
     "voronoi"     => (cell -> ["voronoi", "--dx", string(cell), "--jitter", "0.3", "--lloyd", "5", "--seed", "1"]),
-    "voronoi_jit" => (cell -> ["voronoi", "--dx", string(cell), "--jitter", "0.3", "--lloyd", "0", "--seed", "1"]))
+    "voronoi_jit" => (cell -> ["voronoi", "--dx", string(cell), "--jitter", "0.3", "--lloyd", "0", "--seed", "1"]),
+    "tri_delaunay" => (cell -> ["tri-delaunay", "--dx", string(cell), "--jitter", "0.3", "--lloyd", "5", "--seed", "1"]))
 function family_mesh(fam, cell)
     aoifile = "$OUT/aoi.geojson"; isfile(aoifile) || write(aoifile, aoi)
     tmp = joinpath(mktempdir(), "$fam.parquet")

@@ -19,14 +19,16 @@
 # in step).
 
 const _MF_L = 22.2                       # target √(mean cell area), m
-const _MF_ALL = ["cart", "rotcart", "hex", "voronoi", "voronoi_jit",
+const _MF_ALL = ["cart", "rotcart", "hex", "voronoi", "voronoi_jit", "tri_delaunay",
                  "a5", "h3", "igeo7", "isea3h", "healpix", "rhealpix"]
 "mesh/mesh_families.py arguments of the planar families at cell size L (m)."
 const _MF_PLANAR = Dict(
     "hex"         => L -> ["hex", "--dx", string(round(L / sqrt(3sqrt(3) / 2); digits = 6))],   # area L²
     "rotcart"     => L -> ["rotcart", "--dx", string(L), "--angle", "30"],
     "voronoi"     => L -> ["voronoi", "--dx", string(L), "--jitter", "0.3", "--lloyd", "5", "--seed", "1"],
-    "voronoi_jit" => L -> ["voronoi", "--dx", string(L), "--jitter", "0.3", "--lloyd", "0", "--seed", "1"])
+    "voronoi_jit" => L -> ["voronoi", "--dx", string(L), "--jitter", "0.3", "--lloyd", "0", "--seed", "1"],
+    # Delaunay triangles of the `voronoi` generators at spacing L√2 (area L²; N10)
+    "tri_delaunay" => L -> ["tri-delaunay", "--dx", string(L), "--jitter", "0.3", "--lloyd", "5", "--seed", "1"])
 
 """
     _mf_mesh(fam, aoi; dem = nothing, flow = "standard", clip = false, tag = fam) -> (preps, mesh)
@@ -75,7 +77,8 @@ _mf_list(m, key; digits = 3) =
 
 const _MF_ABOUT = """
     Meshes (√ mean cell area ≈ 22.2 m): Cartesian, rotated Cartesian (30°),
-    hexagons, centroidal and jittered Voronoi, A5 res 18, and the discrete
+    hexagons, centroidal and jittered Voronoi, Delaunay triangles of the
+    centroidal Voronoi generators (centroid centres), A5 res 18, and the discrete
     global grids H3, IGEO7, ISEA3H, HEALPix and rHEALPix at the level nearest
     that size (16.6–24.9 m; each job's `cell_size_m`)."""
 
@@ -92,7 +95,7 @@ let aoi = "{repo}/test/square/square_domain.geojson"     # 1.5 km square at (0, 
     end
     register!(Case(
         name = "mesh_families_point_spread", tier = :standard,
-        title = "Flat point source on eleven mesh families (directional bias)",
+        title = "Flat point source on twelve mesh families (directional bias)",
         doc = "docs/TEST_CASES.md §8",
         description = """
         The `point_spread` case on every mesh family: 10 m³/s injected at the
@@ -133,7 +136,7 @@ let
     end
     register!(Case(
         name = "mesh_families_planar_slope", tier = :standard,
-        title = "Point source on a 0.1% planar slope on eleven mesh families: N/S symmetry, flow direction",
+        title = "Point source on a 0.1% planar slope on twelve mesh families: N/S symmetry, flow direction",
         doc = "docs/TEST_CASES.md §8",
         description = """
         The `planar_slope` case on every mesh family: a pure 0.1% west→east
@@ -178,7 +181,7 @@ let res = [18], angles = [0, 15, 30, 45], offsets = [0]
     cases_ = [_ch_case(m, r, α, of) for r in res, m in _MF_ALL, α in angles, of in offsets]
     register!(Case(
         name = "mesh_families_channel", tier = :standard,
-        title = "Straight 20 m channel at 0–45° on eleven mesh families (SWE and local-inertial)",
+        title = "Straight 20 m channel at 0–45° on twelve mesh families (SWE and local-inertial)",
         doc = "docs/TEST_CASES.md §8; HYDRAULICS.md §15.12",
         description = """
         The `channel` case at 22 m (A5 res 18; the channel about one cell wide)
@@ -217,7 +220,7 @@ end
 # box would reach past the DEM, and cells without elevation are walls.
 # Cartesian at 22.2 m too (0.8.2): carlisle_peak's is 20 m and local-inertial
 # only, and Cartesian SGS is the classic sub-grid case (LISFLOOD-FP's).
-const _MF_CARL_FAMS = ["cart", "rotcart", "hex", "voronoi", "voronoi_jit", "h3", "igeo7", "isea3h", "healpix", "rhealpix"]
+const _MF_CARL_FAMS = ["cart", "rotcart", "hex", "voronoi", "voronoi_jit", "tri_delaunay", "h3", "igeo7", "isea3h", "healpix", "rhealpix"]
 const _MF_CARL_PEAK = ("a5_li", "a5_sgs", "cart_li")     # from carlisle_peak
 const _MF_CARL_RISE = 40 * 3600.0                          # rising limb from here to the peak
 const _MF_CARL_EXTREMA = 0.05    # checkerboard: fraction of wet cells that are local level extrema

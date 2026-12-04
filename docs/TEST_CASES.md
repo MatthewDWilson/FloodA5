@@ -4,7 +4,7 @@ FloodA5's benchmarks, as of version 0.9.8: what each one tests, how to run it,
 and the results it records. They test the three flow models — standard flow
 (local-inertial, the default), SGS (sub-grid sampling) and the full
 shallow-water equations (SWE) — on several mesh families: Cartesian grids
-(including grids aligned with a DEM raster), A5 pentagons, and in §8 eleven
+(including grids aligned with a DEM raster), A5 pentagons, and in §8 twelve
 families at matched cell size (rotated Cartesian, hexagons, centroidal and
 jittered Voronoi, H3, IGEO7, ISEA3H, HEALPix and rHEALPix besides). Many of
 them have analytic or exact answers; the Carlisle 2005 event (§3) is the
@@ -60,9 +60,9 @@ workstation with the commands shown in each section.
 | `channel_constriction` | standard | 2g | Cartesian 5 m and 25 m | standard, SWE, SGS | the head lost at an abrupt contraction and expansion, against 1-D answers | 4 | ~20 min |
 | `channel` | standard | 7 | A5 res 18, 19; Cartesian of equal cell area | standard, SWE | conveyance of a 20 m channel one or two cells wide, at 0° and 45° | 16 | ~15 min |
 | `channel_series` | full | 7 | A5 res 17–20; Cartesian of equal cell area | standard, SWE | the whole series: 4 resolutions × 7 orientations × 2 offsets | 224 | hours |
-| `mesh_families_point_spread` | standard | 8 | 11 families at ~22 m | standard | `point_spread` on every family | 11 | ~5 min |
-| `mesh_families_planar_slope` | standard | 8 | 11 families at ~22 m | standard | `planar_slope` on every family | 11 | ~10 min |
-| `mesh_families_channel` | standard | 8 | 11 families at ~22 m | standard, SWE | `channel` at 0–45° on every family: orientation dependence | 88 | ~45 min |
+| `mesh_families_point_spread` | standard | 8 | 12 families at ~22 m | standard | `point_spread` on every family | 12 | ~5 min |
+| `mesh_families_planar_slope` | standard | 8 | 12 families at ~22 m | standard | `planar_slope` on every family | 12 | ~10 min |
+| `mesh_families_channel` | standard | 8 | 12 families at ~22 m | standard, SWE | `channel` at 0–45° on every family: orientation dependence | 96 | ~45 min |
 | `carlisle` | full | 3 | A5 res 18; Cartesian 20 m (raster-aligned) | standard, SWE, SGS | the first 6 h of the 2005 event, with a 10 mm/h test rain | 7 | ~1 h |
 | `carlisle_peak` | full | 3 | A5 res 18; Cartesian 20 m | standard, SWE, SGS | the 6 h before the River Eden's peak, river inflow only | 6 | several hours (two SWE runs) |
 | `carlisle_peak_fine` | full | 3 | Cartesian 5 m (GPU) | standard, SWE | the 5 m benchmark; compares every `carlisle_peak` run with it | 2 | ~5 h on a GPU |
@@ -263,7 +263,7 @@ The generator with `--emb-height 0 --emb-width 0` gives a pure 0.1% plane
 so any north/south asymmetry of a plume is a mesh/solver artefact. This is
 the primary acceptance test of the directional-bias work (`docs/HYDRAULICS.md`
 §7–§8, §15): the N/S volume split is an integrated quantity, far less noisy
-than per-cell velocity directions. §8 runs it on eleven mesh families.
+than per-cell velocity directions. §8 runs it on twelve mesh families.
 
 The case injects 0.1 m³/s at $`x = 400`$ m on the centre line (the generator's
 injection point), closed boundaries, 72 000 s with $`\Delta t \le 2`$ s, standard flow and
@@ -834,7 +834,7 @@ the 0.1.x numerics): LEGACY.md §T5.
 
 The mesh families, their generators (`--meshgen`, `--meshgen-cartesian`,
 `--meshgen-dggs`, `mesh/mesh_families.py`) and the mesh contract they share
-are documented in `docs/MESHES.md`; §8 runs the benchmarks on eleven of
+are documented in `docs/MESHES.md`; §8 runs the benchmarks on twelve of
 them. Tier 0 on every family is `test/test_mesh_families.jl` (in CI). This
 section's first account of the planar families (0.2.0–0.8.1): LEGACY.md §T6.
 
@@ -848,7 +848,7 @@ the same cell area, run with the full SWE solver and the local-inertial
 default (introduced in 0.3.2). It measures how much conveyance each mesh
 loses as the channel narrows to one cell or less, and how that depends on
 orientation. Design, results and conclusions are in `HYDRAULICS.md` §15.12;
-§8 runs the 22 m part on eleven mesh families. Notebook:
+§8 runs the 22 m part on twelve mesh families. Notebook:
 `notebooks/02_channel.ipynb`.
 
 ### Domain
@@ -940,7 +940,7 @@ of them (above).
 
 Four registry cases (`cases/registry/mesh_families.jl`, added in 0.8.1) run
 the point-spread, planar-slope, straight-channel and Carlisle benchmarks on
-eleven meshes at matched mean cell area, $`\sqrt{\text{area}} \approx 22.2`$ m (A5 res 18). The
+twelve meshes at matched mean cell area, $`\sqrt{\text{area}} \approx 22.2`$ m (A5 res 18). The
 families and their geometry are described in `docs/MESHES.md`; notebook
 `notebooks/06_mesh_families.ipynb` draws all of this.
 
@@ -951,6 +951,7 @@ families and their geometry are described in `docs/MESHES.md`; notebook
 | `hex` | `mesh_families.py hex` (side 13.8 m) | 22.2 m |
 | `voronoi` | `mesh_families.py voronoi --jitter 0.3 --lloyd 5` (centroidal) | 22.1 m |
 | `voronoi_jit` | `mesh_families.py voronoi --jitter 0.3 --lloyd 0` | 22.1 m |
+| `tri_delaunay` | `mesh_families.py tri-delaunay --jitter 0.3 --lloyd 5` (the `voronoi` generators at spacing $`22.2\sqrt{2}`$ m, triangulated; centroid centres) | 21.7 m (22.2 m away from the boundary) |
 | `a5` | `--meshgen-dggs --dggs a5 --dx 22.2` (res 18) | 22.2 m |
 | `h3` | `--meshgen-dggs --dggs h3 --dx 22.2` (level 12) | 16.6 m (15.1 at the equator) |
 | `igeo7` | `… --dggs igeo7` (level 13) | 22.9 m |

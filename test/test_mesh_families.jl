@@ -45,6 +45,14 @@ const FAMILIES = [
     ("rotcart30",        ("rotcart", "--dx", "40", "--angle", "30"),             4, true),
     ("voronoi_cvt",      ("voronoi", "--dx", "40", "--jitter", "0.3", "--lloyd", "5"), 0, true),
     ("voronoi_centroid", ("voronoi", "--dx", "40", "--jitter", "0.45", "--centre", "centroid"), 0, false),
+    # triangles (N10): centroid centres unless stated; tri-equi's centroid is its circumcentre
+    ("tri_right_u",      ("tri-right", "--dx", "40"),                            3, false),
+    # alternating diagonals: each neighbour is the mirror image across the shared side, so
+    # centroid-to-centroid lines are orthogonal to every face (uniform: 26.6° off on the legs)
+    ("tri_right_a",      ("tri-right", "--dx", "40", "--diagonal", "alternate"), 3, true),
+    ("tri_equi",         ("tri-equi", "--dx", "40"),                             3, true),
+    ("tri_equi_cc",      ("tri-equi", "--dx", "40", "--centre", "circumcentre"), 3, true),
+    ("tri_delaunay",     ("tri-delaunay", "--dx", "40", "--jitter", "0.3", "--lloyd", "5"), 3, false),
 ]
 const MESHES = Dict(name => _family(name, args...) for (name, args, _, _) in FAMILIES)
 
@@ -127,6 +135,28 @@ end
     @test minimum(st.volume) >= 0.0
     @test isapprox(sum(st.volume), added; rtol = 1e-12)
     @test count(>(1e-3), st.water_depth) >= 4            # water spread beyond the source
+end
+
+@testset "T — triangle families (N10)" begin
+    # --dx is the nominal size: interior cells have mean area ≈ dx² (the box
+    # edge rounds tri-right's squares and adds small triangles to tri-delaunay)
+    edge_m(c) = 111_195.0 * min(c.center_lon, 0.006 - c.center_lon, c.center_lat, 0.006 - c.center_lat)
+    for name in ("tri_right_u", "tri_right_a", "tri_equi", "tri_delaunay")
+        st = _state(MESHES[name])
+        far = [edge_m(c) > 2 * 40 * sqrt(2) for c in MESHES[name].cells]     # two generator spacings in
+        a = st.cell_area[far]
+        @test isapprox(sum(a) / length(a), 1600.0; rtol = 0.05)
+    end
+    # tri-equi: centroid and circumcentre are the same point
+    @test all(isapprox(a.center_lon, b.center_lon; atol = 1e-12) && isapprox(a.center_lat, b.center_lat; atol = 1e-12)
+              for (a, b) in zip(MESHES["tri_equi"].cells, MESHES["tri_equi_cc"].cells))
+    # the two diagonal patterns differ only in how each square is split
+    @test length(MESHES["tri_right_u"].cells) == length(MESHES["tri_right_a"].cells)
+    # circumcentres are refused unless every triangle is strictly acute (right triangles here)
+    out = joinpath(DIR, "tri_right_cc.parquet")
+    p = run(pipeline(ignorestatus(Cmd([A5Grid.PYTHON_CMD[], GEN, "tri-right", "--dx", "40", "--centre", "circumcentre",
+                                       "--bbox", BBOX, "--out", out])); stdout = devnull))
+    @test !success(p) && !isfile(out)
 end
 
 @testset "I — import round trip (hex)" begin

@@ -16,6 +16,16 @@ A5 and Cartesian:
               generators as cell centres, which makes every face exactly
               orthogonal to its centre-to-centre line; --centre centroid uses
               the polygon centroids instead (a non-orthogonal mesh)
+    tri-right    each square of a Cartesian grid (side dx√2) split by one
+                 diagonal: --diagonal uniform (default) or alternate
+    tri-equi     equilateral triangles (the dual of hex)
+    tri-delaunay Delaunay triangles of the voronoi generator points at spacing
+                 dx√2 (same --jitter/--lloyd/--seed), plus points along the box
+                 boundary; the dual of that Voronoi mesh inside
+              Triangles: --dx is the nominal size (mean cell area ≈ dx², as for
+              the other families); centres are centroids (--centre centroid,
+              default) or circumcentres (--centre circumcentre, refused unless
+              every triangle is strictly acute)
     import    any polygon GeoParquet/GeoJSON (--input), reprojected to
               EPSG:4326 if it has a CRS; centres are polygon centroids
 
@@ -160,6 +170,90 @@ def voronoi_cells(w, h, dx, jitter, lloyd, seed, centre):
     return cells
 
 
+# ── Triangles (N10). --dx is the nominal size: mean cell area ≈ dx², as for the
+#    other families (a square of side dx√2 holds two triangles). ────────────────
+
+def _tri_centre(t, centre):
+    """Centroid, or circumcentre (refusing any triangle that is not strictly acute:
+    a right or obtuse triangle's circumcentre is on or outside it)."""
+    if centre == "centroid":
+        return (sum(p[0] for p in t) / 3.0, sum(p[1] for p in t) / 3.0)
+    for p, q, r in ((t[0], t[1], t[2]), (t[1], t[2], t[0]), (t[2], t[0], t[1])):
+        dot = (q[0] - p[0]) * (r[0] - p[0]) + (q[1] - p[1]) * (r[1] - p[1])
+        if dot <= 1e-9 * math.hypot(q[0] - p[0], q[1] - p[1]) * math.hypot(r[0] - p[0], r[1] - p[1]):
+            raise ValueError("--centre circumcentre needs strictly acute triangles; this mesh has a right or "
+                             "obtuse one (use --centre centroid)")
+    (ax, ay), (bx, by), (cx, cy) = t
+    d = 2.0 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by))
+    ux = ((ax * ax + ay * ay) * (by - cy) + (bx * bx + by * by) * (cy - ay) + (cx * cx + cy * cy) * (ay - by)) / d
+    uy = ((ax * ax + ay * ay) * (cx - bx) + (bx * bx + by * by) * (ax - cx) + (cx * cx + cy * cy) * (bx - ax)) / d
+    return (ux, uy)
+
+
+def tri_right_cells(w, h, dx, diagonal, centre):
+    """Squares of side ≈ dx√2 tiling the box exactly, each split by one diagonal:
+    all the same way (uniform: lower-left to upper-right) or alternating in a
+    checkerboard (alternate) — the usual TIN from a raster."""
+    a0 = dx * math.sqrt(2.0)
+    nx, ny = max(1, round(w / a0)), max(1, round(h / a0))
+    ax, ay = w / nx, h / ny
+    cells = []
+    for j in range(ny):
+        for i in range(nx):
+            X, Y = -w / 2 + i * ax, -h / 2 + j * ay
+            p00, p10, p11, p01 = (X, Y), (X + ax, Y), (X + ax, Y + ay), (X, Y + ay)
+            if diagonal == "alternate" and (i + j) % 2 == 1:
+                tris = [(p00, p10, p01), (p10, p11, p01)]
+            else:
+                tris = [(p00, p10, p11), (p00, p11, p01)]
+            cells.extend((_tri_centre(t, centre), list(t)) for t in tris)
+    return cells, {"square_side_m": [ax, ay]}
+
+
+def tri_equi_cells(w, h, dx, centre):
+    """Equilateral triangles of side s = dx·√(4/√3) (area dx²), rows along x; the
+    triangles whose centroid lies in the box. The dual of `hex`."""
+    s = dx * math.sqrt(4.0 / math.sqrt(3.0)); hh = s * math.sqrt(3.0) / 2.0
+    cells = []
+    nr = int(math.ceil(h / hh)) + 2; nc = int(math.ceil(w / s)) + 2
+    for r in range(-nr, nr + 1):
+        Y = r * hh; off = (s / 2.0) * (r % 2)
+        for c in range(-nc, nc + 1):
+            X = c * s + off - s / 2.0
+            for t in (((X, Y), (X + s, Y), (X + s / 2.0, Y + hh)),
+                      ((X + s / 2.0, Y + hh), (X + s, Y), (X + 1.5 * s, Y + hh))):
+                g = _tri_centre(t, "centroid")
+                if abs(g[0]) <= w / 2 and abs(g[1]) <= h / 2:
+                    cells.append((_tri_centre(t, centre), list(t)))
+    return cells, {"side_m": s}
+
+
+def tri_delaunay_cells(w, h, dx, jitter, lloyd, seed, centre):
+    """Delaunay triangulation of the generator points of `voronoi` at spacing
+    dx√2 (same jitter, Lloyd and seed; ~2 triangles per point, so area ≈ dx²),
+    plus points every ~dx√2 along the box boundary so the triangles fill the box.
+    Inside, the mesh is the dual of `voronoi --dx dx√2` with the same options."""
+    import shapely
+    dv = dx * math.sqrt(2.0)
+    pts = [c for c, _ in voronoi_cells(w, h, dv, jitter, lloyd, seed, "generator")]
+    nbx, nby = max(1, round(w / dv)), max(1, round(h / dv))
+    for i in range(nbx + 1):
+        x = -w / 2 + i * w / nbx
+        pts += [(x, -h / 2), (x, h / 2)]
+    for j in range(1, nby):
+        y = -h / 2 + j * h / nby
+        pts += [(-w / 2, y), (w / 2, y)]
+    tris = shapely.get_parts(shapely.delaunay_triangles(shapely.multipoints(np.array(pts))))
+    cells = []
+    for p in tris:
+        if shapely.area(p) < 1e-9 * dv * dv:
+            continue                                   # degenerate (collinear boundary points)
+        t = list(p.exterior.coords)[:-1]
+        cells.append((_tri_centre(t, centre), t))
+    return cells, {"dual_of": f"voronoi --dx {dv:.6g} --jitter {jitter} --lloyd {lloyd} --seed {seed}",
+                   "generator_spacing_m": dv}
+
+
 # ── Common output ───────────────────────────────────────────────────────────
 
 def _dedupe(ring):
@@ -265,14 +359,18 @@ def import_polygons(path):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("family", choices=["hex", "rotcart", "voronoi", "import"])
+    ap.add_argument("family", choices=["hex", "rotcart", "voronoi", "tri-right", "tri-equi", "tri-delaunay", "import"])
     ap.add_argument("--aoi"); ap.add_argument("--bbox"); ap.add_argument("--input")
     ap.add_argument("--dx", type=float, default=50.0)
     ap.add_argument("--angle", type=float, default=30.0)
     ap.add_argument("--jitter", type=float, default=0.3)
     ap.add_argument("--lloyd", type=int, default=0)
     ap.add_argument("--seed", type=int, default=1)
-    ap.add_argument("--centre", choices=["generator", "centroid"], default="generator")
+    ap.add_argument("--centre", choices=["generator", "centroid", "circumcentre"], default=None,
+                    help="voronoi: generator (default) or centroid; triangles: centroid (default) or "
+                         "circumcentre (strictly acute triangles only)")
+    ap.add_argument("--diagonal", choices=["uniform", "alternate"], default="uniform",
+                    help="tri-right: every square split the same way, or alternating")
     ap.add_argument("--clip", action="store_true",
                     help="keep the cells intersecting the --aoi polygon (default: cover its bounding box)")
     ap.add_argument("--out", required=True)
@@ -299,9 +397,25 @@ def main(argv=None):
                 cells = hex_cells(w, h, args.dx)
             elif args.family == "rotcart":
                 cells = rotcart_cells(w, h, args.dx, args.angle); md["angle_deg"] = args.angle
-            else:
-                cells = voronoi_cells(w, h, args.dx, args.jitter, args.lloyd, args.seed, args.centre)
-                md.update(jitter=args.jitter, lloyd=args.lloyd, seed=args.seed, centre=args.centre)
+            elif args.family == "voronoi":
+                centre = args.centre or "generator"
+                if centre == "circumcentre":
+                    raise ValueError("voronoi: --centre generator or centroid")
+                cells = voronoi_cells(w, h, args.dx, args.jitter, args.lloyd, args.seed, centre)
+                md.update(jitter=args.jitter, lloyd=args.lloyd, seed=args.seed, centre=centre)
+            else:                                            # triangles (N10)
+                centre = args.centre or "centroid"
+                if centre == "generator":
+                    raise ValueError(f"{args.family}: --centre centroid or circumcentre")
+                if args.family == "tri-right":
+                    cells, extra = tri_right_cells(w, h, args.dx, args.diagonal, centre)
+                    md["diagonal"] = args.diagonal
+                elif args.family == "tri-equi":
+                    cells, extra = tri_equi_cells(w, h, args.dx, centre)
+                else:
+                    cells, extra = tri_delaunay_cells(w, h, args.dx, args.jitter, args.lloyd, args.seed, centre)
+                    md.update(jitter=args.jitter, lloyd=args.lloyd, seed=args.seed)
+                md.update(centre=centre, **extra)
             if args.clip:
                 cells = clip_to_aoi(cells, plane, _aoi_geometry(args.aoi))
                 md["clip"] = "aoi"

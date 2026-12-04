@@ -70,7 +70,7 @@ equator.
 | A5 | `FloodModel.jl --meshgen AOI --meshres N` (pya5), or `--meshgen-dggs AOI --dggs a5` | pentagon | 5 | yes | ×4 | `a5-v1` (`a5-v0`) |
 | Cartesian | `--meshgen-cartesian AOI --dx M` | square in metres at `--cartesian-lat-ref` (a lon/lat grid) | 4 | no | — | `cartesian` |
 | Raster-aligned Cartesian | `--meshgen-cartesian raster.tif` (`.tif`, `.tiff`, `.asc`) | one pixel, square in the raster's projected CRS | 4 | yes (in the raster's CRS) | — | `cartesian` |
-| hex, rotated Cartesian, Voronoi, import | `mesh/mesh_families.py` | planar polygon | 6 / 4 / mixed / any | locally | — | `polygon` |
+| hex, rotated Cartesian, Voronoi, triangles, import | `mesh/mesh_families.py` | planar polygon | 6 / 4 / mixed / 3 / any | locally | — | `polygon` |
 | H3 | `--meshgen-dggs AOI --dggs h3` (h3) | hexagon | 6 | no | ×7 | `h3` |
 | IGEO7 (ISEA7H, Z7 index) | `--dggs igeo7` (DGGAL) | hexagon | 6 | yes | ×7 | `igeo7` |
 | ISEA3H | `--dggs isea3h` (DGGAL) | hexagon | 6 | yes | ×3 | `isea3h` |
@@ -201,13 +201,35 @@ other, not with runs on IN.
 hexagons (side `--dx`), rotated Cartesian (`--angle`), Voronoi cells of
 jittered lattice points (`--jitter`; `--lloyd N` relaxes them towards a
 centroidal tessellation; `--centre generator` makes every face orthogonal to
-its centre line, `centroid` does not), and `import` of any polygon
+its centre line, `centroid` does not), three triangle families, and `import` of any polygon
 GeoParquet/GeoJSON/GeoPackage (reprojected to EPSG:4326). They cover the AOI's
 bounding box (or `--bbox`) in a local plane; `--clip` (with `--aoi`) keeps the
 cells that meet the AOI polygon instead, as the global grids do — for an AOI
 that is not a lon/lat box, such as a projected rectangle whose bounding box
 reaches past the DEM. Elevations and SGS tables are then added by
-FloodModel.jl:
+FloodModel.jl.
+
+The triangle families take `--dx` as the nominal size, so their mean cell
+area is about $`dx^2`$, as for the others:
+- `tri-right`: each square of a Cartesian grid (side $`dx\sqrt{2}`$, fitted to
+  the box) split by one diagonal: `--diagonal uniform` (every square the same
+  way) or `alternate` (a checkerboard), the usual TIN from a raster. With
+  centroid centres, alternating diagonals give a mesh whose faces are all
+  orthogonal to the centre lines (each neighbour is the mirror image across the
+  shared side); uniform diagonals are 26.6° off on the two legs.
+- `tri-equi`: equilateral triangles, the dual of `hex`.
+- `tri-delaunay`: the Delaunay triangles of the `voronoi` generator points at
+  spacing $`dx\sqrt{2}`$ (same `--jitter`, `--lloyd`, `--seed`), plus points along
+  the box boundary so that the triangles fill it. Away from the boundary it is
+  the dual of `voronoi --dx` $`dx\sqrt{2}`$; along the boundary its triangles
+  are smaller.
+
+Triangle centres are centroids (`--centre centroid`, the default) or
+circumcentres (`--centre circumcentre`), which are refused unless every
+triangle is strictly acute: a right or obtuse triangle's circumcentre lies on
+or outside it.
+
+Example:
 
 ```bash
 python mesh/mesh_families.py hex --aoi AOI.geojson --dx 15 --clip --out hex.parquet
