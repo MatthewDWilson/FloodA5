@@ -3,7 +3,7 @@
 # how much of the inflow leaves upstream, and does it change Δη (HYDRAULICS
 # §15.12, case mesh_families_channel)?
 #
-#   FLOODA5_NO_VIS=1 julia --project=. test/diag_i2_channel.jl run [-P N] [-T N] [--variants base,wall,moved] [--res 17,18,19,20] [--families a5,cart] [--only REGEX]
+#   FLOODA5_NO_VIS=1 julia --project=. test/diag_i2_channel.jl run [-P N] [-T N] [--variants base,wall,moved] [--res 17,18,19,20] [--families a5,cart] [--angles 0,45] [--only REGEX]
 #   FLOODA5_NO_VIS=1 julia --project=. test/diag_i2_channel.jl analyse [--variants …] [RUNDIR MESHDIR]
 #
 # Variants (make_channel_meshes.jl options), each in its own directory
@@ -33,12 +33,13 @@ const VARIANTS = Dict("base" => String[], "wall" => ["--upstream-wall", "-0.475"
 
 opt(args, flag, d) = (i = findfirst(==(flag), args); i === nothing ? d : args[i+1])
 
-function variant_case(v, res, fams)
-    name = "i2_channel_$v" * (fams == "a5,cart" ? "" : "_" * replace(fams, "," => "-"))
+function variant_case(v, res, fams, angles = "0,45")
+    name = "i2_channel_$v" * (fams == "a5,cart" ? "" : "_" * replace(fams, "," => "-")) *
+           (angles == "0,45" ? "" : "_a" * replace(angles, "," => "-"))
     dir = joinpath(FC.case_root(), name)
     prep = [FC.Prep("meshes", :julia,
                     vcat(["{repo}/test/channel_bench/make_channel_meshes.jl", "{case}", "--res", res,
-                          "--angles", "0,45", "--offsets", "0", "--families", fams], VARIANTS[v]);
+                          "--angles", angles, "--offsets", "0", "--families", fams], VARIANTS[v]);
                     outputs = ["{case}/manifest.csv", "{case}/jobs.txt", "{case}/q20.csv"])]
     jobs = FC.Job[]
     jf = joinpath(dir, "jobs.txt")
@@ -85,27 +86,27 @@ end
 function main(args)
     cmd = isempty(args) ? "run" : args[1]
     vs = split(opt(args, "--variants", "base,wall,moved"), ",")
-    res = opt(args, "--res", "17,18,19,20"); fams = opt(args, "--families", "a5,cart")
+    res = opt(args, "--res", "17,18,19,20"); fams = opt(args, "--families", "a5,cart"); angs = opt(args, "--angles", "0,45")
     if cmd == "run"
         ok = true
         for v in vs                                   # prepare every variant first
-            FC.prepare(variant_case(v, res, fams))
+            FC.prepare(variant_case(v, res, fams, angs))
         end
         re = opt(args, "--only", nothing)
         sel = re === nothing ? nothing : (j -> occursin(Regex(re), j.name))
         @sync for v in vs                             # the variants side by side, -P runs each
-            c = variant_case(v, res, fams)
+            c = variant_case(v, res, fams, angs)
             @async (ok &= FC.run_jobs(c; select = sel, parallel = parse(Int, opt(args, "-P", "1")),
                                       threads = parse(Int, opt(args, "-T", "2")), dry_run = "--dry-run" in args))
         end
         ok || exit(1)
     elseif cmd == "analyse"
-        pos = filter(a -> !startswith(a, "-") && a != "analyse" && !(a in vs) && a != res && a != fams, args)
+        pos = filter(a -> !startswith(a, "-") && a != "analyse" && !(a in vs) && a != res && a != fams && a != angs, args)
         if length(pos) >= 2
             outflow_table(pos[1], pos[2], joinpath(pos[1], "i2_outflow.csv"))
         else
             for v in vs
-                c = variant_case(v, res, fams); d = FC.case_dir(c)
+                c = variant_case(v, res, fams, angs); d = FC.case_dir(c)
                 FA.channel_series_metrics(d, joinpath(d, "runs"); solvers = ("swe", "li"),
                                           csv = joinpath(d, "channel_metrics.csv"), io = stdout)
                 outflow_table(joinpath(d, "runs"), d, joinpath(d, "outflow.csv"))
