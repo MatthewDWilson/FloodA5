@@ -289,6 +289,17 @@ centres, and rounding decides their side (asym −0.11 for a symmetric plume).
 same metrics for any output file. Results with older schemes and source
 positions: LEGACY.md §T2.2.
 
+Refinement and source position (`test/diag_i1_planar_slope.jl`: the same
+set-up on A5 res 16, 18 and 20, six source positions). At 20 h the A5
+asymmetry is +0.089, +0.088 and +0.131 at res 16, 18 and 20, and +0.09 to
++0.25 (res 18) or +0.10 to +0.14 (res 20) as the source moves by 4–250 m. It
+does not decrease with refinement, and it does not fade as the plume grows
+(res 20: +0.06 at 0.1 km² wetted, +0.12 at 1 km²), so it is not an
+artefact of the plume's start in one cell. In the frozen-coefficient test the default scheme is
+isotropic on the same meshes (deflection ≤ 0.001°, conductance ratio
+1.0000). Of the scheme's options only $`\theta`$ moves it (0.9 → 1: +0.100 →
++0.089 at res 16); the limiter and the $`\eta`$ filter change it by < 0.003.
+
 ### 2c. SGS on a strip with known answers (`sgs_strip`)
 
 A sub-cell channel in a sloping strip, where normal flow, storage and

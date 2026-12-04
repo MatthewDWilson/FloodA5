@@ -33,6 +33,30 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+Paper 1 open issues I1 and I2 (branch `paper1-issues`; PATCH: analysis functions,
+opt-in generator options, diagnostics and documentation; no solver change, results
+bit-identical).
+
+### Added
+- `FA.boundary_outflow` (`analysis/boundary.jl`): outflow through a mesh's open
+  boundary sides, in total and grouped (e.g. by compass side or position along a channel).
+- `FA.channel_discharge`: discharge through a cross-section of a straight channel.
+- `test/channel_bench/make_channel_meshes.jl`: `--inflow-s` (inflow position) and
+  `--upstream-wall` (closes the valley upstream of the inflow); defaults unchanged.
+- Diagnostics `test/diag_i1_planar_slope.jl` (planar-slope asymmetry: three A5
+  resolutions, the steps from `v0.2` to `recommended`, six source positions) and
+  `test/diag_i2_channel.jl` (channel-series variants with the upstream edge closed or
+  the inflow moved).
+
+### Fixed (documentation)
+- The A5 planar-slope asymmetry does **not** decrease with refinement under the default
+  scheme: +0.089 / +0.088 / +0.131 at res 16 / 18 / 20, +0.09 to +0.25 with the source
+  position (res 18). HYDRAULICS §1 cited +0.050 "decreasing with refinement"; that value
+  was the 0.2.0 scheme (legacy Q-centring) at one source position on an earlier mesh, and
+  the trend rested on two resolutions. HYDRAULICS §1, TEST_CASES §2b and a note in
+  LEGACY §H15.1 corrected. The default scheme stays isotropic in the frozen-coefficient
+  test on the same meshes.
+
 ## [0.9.9] — 2026-12-02
 
 Mathematical notation in the documentation as LaTeX (branch `docs-math`; PATCH:

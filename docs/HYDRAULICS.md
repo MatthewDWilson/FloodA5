@@ -169,7 +169,13 @@ which is bit-identical to visiting all of them.
   Q-centring gives 0.00° deflection and exactly Manning's conveyance (ratio
   1.000); the 0.1.0 scheme gives 15–20° and 1.7–2.0 (§15.1). On the A5
   planar slope the north/south volume asymmetry falls from +0.866 (0.1.0
-  scheme) to +0.050 at res 18, and decreases with refinement (§15.1). On
+  scheme) to +0.088 at res 16 and 18 (TEST_CASES §2b). It does not decrease
+  with refinement (+0.131 at res 20) and depends on where the source falls in
+  the cell pattern (+0.09 to +0.25 at res 18). The steady operator is
+  isotropic on these meshes, so the residual comes from the transient spread
+  of a thin plume on a mesh without north/south mirror symmetry; Cartesian
+  and `hex` are symmetric to $`10^{-5}`$. (The +0.050 of §15.1 was one source
+  position on an earlier mesh with the 0.2.0 scheme.) On
   eleven mesh families every point spread is circular to > 0.98 (case
   `mesh_families_point_spread`, TEST_CASES §8).
 - *$`\Delta t`$-consistency.* Without Q-centring and the per-step limits, Carlisle

@@ -657,6 +657,9 @@ first order. A5 planar slope (0.1 m³/s, closed, dt_max 2 s, $`t = 72\,000`$ s;
 
 With vector friction the residual decreases with refinement; with component
 friction it grows. Vector friction does nothing with the legacy gradient.
+(Measured at two resolutions and one source position. Re-measured in 0.9.9
+at three resolutions and six source positions, the residual does not
+decrease with refinement: TEST_CASES.md §2b.)
 
 ### H15.2 Momentum, limiters and CFL on real terrain (0.2.0)
 

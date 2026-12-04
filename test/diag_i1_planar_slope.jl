@@ -120,7 +120,7 @@ function frame_rows(r, lat0, lon0)
         r.t[k] > 0 || continue
         pm = FA.planar_metrics(r, k; lon0, lat0, band = BAND)
         h = replace(FA.depth(r, k), NaN => 0.0)
-        wet = h .> 0.01
+        wet = h .> 0.001       # the plume is thin (≤ 2.5 cm): the 1 cm core stops growing after ~2 h
         push!(rows, (t = r.t[k], asym = pm.asym, A2 = pm.A2, deflection = pm.deflection,
                      band_frac = pm.V_band / max(pm.V_band + pm.V_ns, eps()),
                      wet_area = sum(r.mesh.area[wet]), x_front = any(wet) ? maximum(x[wet]) : 0.0,
@@ -148,7 +148,7 @@ function analyse()
     for r in (16, 18)      # the archived WP1 E3 outputs, today's metric
         p = joinpath(FC.REPO, "..", "FloodA5", "test", "wp1_runs", "planar_res$(r)_E3.h5")
         isfile(p) || continue
-        run = FA.load_run(p; parquet = OLD_MESH[r])
+        run = FA.load_run(p; parquet = replace(OLD_MESH[r], ".parquet" => "_a5v0.parquet"))   # pre-migration (a5-v0) ids
         emit("wp1_res$(r)_E3", "a5_wp1", r, "e3_archived", "p1", frame_rows(run, POS["p1"]...), NaN)
     end
     close(io)
