@@ -109,11 +109,13 @@ function _build_vertex_record(cell_indices::Vector{Int},
         return VertexRecord(cell_indices, w, NaN, :single)
     end
 
+    # floor for a centre on the vertex: relative to the stencil (0.10.0; was 1e-6 m²)
+    d2floor = DIAMOND_DEGENERATE_REL^2 * maximum(dx_centred[r,1]^2 + dx_centred[r,2]^2 for r in 1:k)
     if k == 2
         d2_1 = dx_centred[1,1]^2 + dx_centred[1,2]^2
         d2_2 = dx_centred[2,1]^2 + dx_centred[2,2]^2
-        w1 = 1.0 / max(d2_1, 1e-6)
-        w2 = 1.0 / max(d2_2, 1e-6)
+        w1 = 1.0 / max(d2_1, d2floor)
+        w2 = 1.0 / max(d2_2, d2floor)
         wsum = w1 + w2
         return VertexRecord(cell_indices, [w1/wsum, w2/wsum], NaN, :distance_avg)
     end
@@ -121,7 +123,7 @@ function _build_vertex_record(cell_indices::Vector{Int},
     ws = Vector{Float64}(undef, k)
     for row in 1:k
         d2 = dx_centred[row,1]^2 + dx_centred[row,2]^2
-        ws[row] = 1.0 / max(d2, 1e-6)
+        ws[row] = 1.0 / max(d2, d2floor)
     end
     weights, cnum = _vertex_weights(dx_centred, ws)
 
@@ -277,9 +279,14 @@ function build_diamond_flux_table(cells::Vector{A5Cell}, edges::EdgeList)::Diamo
 
     # ── vertex table (Layer 1, B2) ────────────────────────────────────
     vertex_cells = Dict{Tuple{Float64,Float64}, Vector{Int}}()
+    # A vertex's position: its first occurrence's coordinates, not its key. The key is
+    # rounded to 1e-9° (≈ 0.1 mm) to identify the vertex; until 0.10.0 the rounded key
+    # was also its position, an error of ~1e-4 of a 10 cm cell (F1/Q3).
+    vertex_pos = Dict{Tuple{Float64,Float64}, Tuple{Float64,Float64}}()
     for i in 1:n
         for pt in cells[i].boundary
             k = _key(pt[1], pt[2])
+            haskey(vertex_pos, k) || (vertex_pos[k] = (pt[1], pt[2]))
             push!(get!(vertex_cells, k, Int[]), i)
         end
     end
@@ -289,7 +296,7 @@ function build_diamond_flux_table(cells::Vector{A5Cell}, edges::EdgeList)::Diamo
 
     vertex_table = Dict{Tuple{Float64,Float64}, VertexRecord}()
     for (vkey, cidx) in vertex_cells
-        vx, vy = to_xy(vkey[1], vkey[2])
+        vx, vy = to_xy(vertex_pos[vkey]...)
         k = length(cidx)
         dx = Matrix{Float64}(undef, k, 2)
         for (row, ci) in enumerate(cidx)

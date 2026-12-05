@@ -93,9 +93,32 @@ bit-identical).
   L·cos θ are ≥ 1 m and whose ℓ ≥ 1 m: every case mesh (smallest ℓ 2.5 m, L·cos θ 2.5 m),
   the twelve determinism fingerprints, and the CI suite. A frictionless dam break on a mesh
   shrunk ×1/40 and ×1/400 now gives the 40 m mesh's depths (`test/test_scale_invariance.jl`).
-  Fixed scales that remain (changing them moves case results; open): diamond vertices at
-  their 1e-9° keys (≈ 0.1 mm), the 1 m width floor in the cell-vector momentum weights, and a
-  ghost side under 1 m taking the cell's mean face width.
+  The three fixed scales that moved case results are removed in the ⚠ entry below.
+- ⚠ **The last fixed length scales removed** (Paper 1 finding Q3; **results change** on
+  meshes with faces or boundary sides under 1 m: A5, Voronoi and DGGS meshes, so most cases):
+  - diamond vertices are placed at their coordinates, not at their lookup keys rounded to
+    1e-9° (≈ 0.1 mm); the inverse-distance floor in the vertex weights is relative;
+  - the cell-vector momentum weights use the face width (was `max(width, 1 m)`), and their
+    degeneracy test is relative;
+  - a boundary side takes the cell's mean face width only when degenerate (was: under 1 m),
+    so ℓ = 4A/P, and so Δt, are exact on such cells.
+
+  Recommended is now scale-invariant to round-off: a dam break on a mesh shrunk ×1/40 and
+  ×1/400 matches the 40 m mesh to 1e-7 m with Δt scaled exactly (`test/test_scale_invariance.jl`).
+  Case expected values are re-recorded at the release.
+
+### Documented
+- **Known limitation: right-triangle meshes and wet fronts** (Paper 1 finding Q2;
+  HYDRAULICS §14, §8.2; MESHES "Choosing a mesh").
+  - Under `--scheme recommended` a wet-bed shock on `tri-right` leaves a grid-scale face-flux
+    mode: 13.7 m (uniform) and 23.6 m (alternating) instead of 10 m in a dam break.
+  - It does not depend on Courant number, and neither the η filter nor momentum damping
+    removes it.
+  - `--q-centre-theta 0.95` cures it; the default is unchanged.
+  - Follow-ups recorded in HYDRAULICS §14: per-family defaults, dynamic switching, and mesh
+    analysis kept with meshes and outputs.
+- `test/diag_step_spectrum.jl`: `--mesh-file` (any polygon mesh) and `--configs q2`, plus a
+  column for the share of the most unstable mode's energy in boundary cells.
 
 ### Fixed (documentation)
 - The A5 planar-slope asymmetry does **not** decrease with refinement under the default

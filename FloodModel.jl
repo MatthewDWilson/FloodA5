@@ -1831,7 +1831,7 @@ function _build_mom_weights!(mom_weights     :: Matrix{Float64},
             (edges.nf_x[e] == 0.0 && edges.nf_y[e] == 0.0) && continue
             push!(nxs, edges.nf_x[e])
             push!(nys, edges.nf_y[e])
-            push!(ws,  max(edges.width[e], 1.0))   # width as WLSQ weight
+            push!(ws,  edges.width[e])             # width as WLSQ weight (0.10.0: was max(width, 1 m), Q3)
         end
         k = length(nxs)
         k < 2 && continue   # underdetermined: leave weights at zero
@@ -1841,7 +1841,7 @@ function _build_mom_weights!(mom_weights     :: Matrix{Float64},
         Sxy = sum(ws .* nxs .* nys)
         Syy = sum(ws .* nys .^ 2)
         det_M = Sxx * Syy - Sxy^2
-        abs(det_M) < 1e-20 && continue   # degenerate (e.g. collinear normals)
+        abs(det_M) <= 1e-12 * (Sxx + Syy)^2 && continue   # degenerate (collinear normals); relative (0.10.0, Q3)
 
         # P = M⁻¹ AᵀW  (shape 2×k)
         # P[1,:] = (Syy * w_k*nx_k - Sxy * w_k*ny_k) / det_M

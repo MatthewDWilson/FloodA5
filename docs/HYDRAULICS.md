@@ -566,7 +566,8 @@ vectors,
 
 which is exact for uniform flow and equal to LISFLOOD-FP's Q-centring on a
 Cartesian grid. `oriented` corrects the signs only. History: `LEGACY.md
-§H15.4`.
+§H15.4`. On right-triangle meshes $`\theta = 0.95`$ removes a grid-scale mode that
+the default leaves at wet fronts (§14).
 
 ### 8.3 Momentum damping (`--momentum-damping C_m`, off by default)
 
@@ -1158,6 +1159,40 @@ whether the code runs:
   stored discharges of different faces.
 - *Checkerboard:* a square grid's cell graph is bipartite and has the $`2\Delta x`$
   checkerboard mode near the Courant limit; A5's is not (§5, §8.1).
+- *Right-triangle meshes (known limitation, 0.10.0):* on `tri-right` meshes
+  (uniform or alternating diagonals) a wet-bed shock running along the mesh
+  excites a grid-scale face-flux mode under `--scheme recommended`. The face
+  discharges on hypotenuses and legs grow to 2–3 times the physical discharge,
+  in a column of cells at the front; the wall rows show it first.
+  - In a frictionless dam break (10 m | 5 m, closed walls) depths reach 13.7 m
+    (uniform) and 23.6 m (alternating) instead of 10 m.
+  - Every other family stays at 10.0–10.1 m: Cartesian, rotated Cartesian,
+    hexagons, Voronoi, equilateral and Delaunay triangles. Dry-bed fronts are
+    clean on all of them.
+  - It is not a time-step instability: Courant 0.35 gives 22.3 m.
+  - Neither the $`\eta`$ filter nor the momentum damping removes it: a stronger
+    $`\eta`$ filter makes it worse, and momentum damping up to 0.5 lowers the peak
+    only to 21.9 m.
+  - What removes it is anything that ties the face discharges to a cell
+    vector: consistent Q-centring with $`\theta = 0.95`$ (§8.2) or the legacy donor
+    caps.
+
+  Q-centring is not the default because it is $`\Delta t`$-dependent and, below
+  $`\theta \approx 0.96`$, unstable on the square-grid checkerboard (§8.2). Avoid
+  right-triangle meshes for flows with strong wet fronts, or run them with
+  `--q-centre-theta 0.95`.
+  Evidence: Paper 1 notes (Q2), `test/diag_step_spectrum.jl --mesh-file`.
+
+**Open (follow-up).** The right-triangle case shows that one default need not
+suit every mesh. Directions recorded for future work:
+- **Per-family defaults:** for example Q-centring on right triangles. A mesh
+  would carry its family, which it already does for generated meshes (mesh
+  metadata, DATA_FORMATS).
+- **Dynamic switching:** a damping applied only where a grid-scale mode is
+  detected, such as face discharges inconsistent with the cell vector.
+- **Mesh analysis kept with the mesh and the output:** valence, non-orthogonality,
+  skewness, smallest ℓ and widths (`FA.mesh_quality`), so that a run records the
+  geometry it was made on.
 
 A5-specific matters (cell ID schemes, `pya5`) are in `docs/A5_QUIRKS.md`;
 mesh generation and the contract in `docs/MESHES.md`. History of the

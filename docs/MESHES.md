@@ -98,6 +98,12 @@ What is known (TEST_CASES §8, eleven meshes at ≈ 22 m; HYDRAULICS §15.12,
   Voronoi meshes, 0.04–0.13 on the global grids, and largest on HEALPix at
   mid and high latitudes (0.27 at 51° N), whose polar-region rhombi are 33°
   non-orthogonal (§3).
+- **Right-triangle meshes (`tri-right`) and strong wet fronts:** under the
+  default scheme a wet-bed shock leaves a grid-scale overshoot (up to 2.4× the
+  depth in a dam break). Equilateral and Delaunay triangles do not show it.
+  Prefer them, or use `--q-centre-theta 0.95` on `tri-right` (HYDRAULICS §14).
+- **Small cells:** any size works; nothing in the solver assumes a cell of
+  1 m or more (0.10.0). The time step scales with the smallest cell length ℓ.
 
 Which mesh for which job:
 

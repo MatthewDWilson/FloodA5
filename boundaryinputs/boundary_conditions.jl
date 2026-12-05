@@ -413,7 +413,8 @@ function _build_ghost_edges(cells       :: Vector{A5Grid.A5Cell},
 
             # This side is a ghost edge — compute geometry
             width = A5Grid._haversine_m(v1[1], v1[2], v2[1], v2[2])
-            isnan(width) || width < 1.0 && (width = mean_width)
+            # only a degenerate side takes the mean width (0.10.0: was any side under 1 m, Q3)
+            isnan(width) || width < _DEGENERATE_REL * mean_width && (width = mean_width)
 
             # Ghost cell centre approximation: 2× distance from cell centre to edge midpoint
             mid_lon = 0.5 * (v1[1] + v2[1])
