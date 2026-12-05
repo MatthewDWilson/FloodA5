@@ -38,7 +38,8 @@
 #   C2  The negative-depth deficit is taken from the cells the cell drained in
 #       this step, in proportion to its outflow to each; anything still negative
 #       after that one pass is set to zero and counted as mass error.
-#   C3  "Wet/dry front": a face with a cell below h_thr at the start of the step.
+#   C3  "Wet/dry front": a face with a cell below h_thr at the start of the step
+#       (`crit = :front`, the default); `crit = :all` limits |q|/h_flow ≤ √(g h_flow) on every face.
 #   C4  Δt when the domain is dry (h_max < h_thr): `dt_max`.
 #   C5  g = 9.81 m s⁻² (FloodA5's value; the paper does not state one).
 #   C6  Boundary sides are closed walls, except sides given a prescribed inflow
@@ -225,6 +226,7 @@ mutable struct SRState
     vol_redistributed::Float64             # deficit moved by C2 (conservative)
     theta_sum::Float64; theta_n::Int       # mean θ over wet faces and steps (diagnostic)
     theta::Vector{Float64}                 # θ of the last step per face (NaN where q = 0 by the wet/dry rule)
+    crit::Symbol                           # C3: :front or :all
 end
 
 """
@@ -233,12 +235,14 @@ end
 """
 function sr_state(m::SRMesh, z::AbstractVector, h::AbstractVector; friction::Symbol = :manning,
                   coef::Real = 0.03, alpha::Real = 0.9, theta_min::Real = 0.7, hthr::Real = 1e-6,
-                  g::Real = G_DEFAULT, dt_max::Real = 1.0, inflow_sides = Int[], inflow_q = nothing)
+                  g::Real = G_DEFAULT, dt_max::Real = 1.0, inflow_sides = Int[], inflow_q = nothing,
+                  crit::Symbol = :front)
+    crit in (:front, :all) || error("crit must be :front or :all")
     friction in (:manning, :chezy, :none) || error("friction must be :manning, :chezy or :none")
     n = ncells(m); nf = nfaces(m)
     SRState(m, Vector{Float64}(z), Vector{Float64}(h), zeros(nf), zeros(nf), zeros(n),
             friction, Float64(coef), Float64(alpha), Float64(theta_min), Float64(hthr), Float64(g),
-            Float64(dt_max), collect(Int, inflow_sides), inflow_q, 0.0, 0, 0.0, 0.0, 0.0, 0.0, 0, fill(NaN, nf))
+            Float64(dt_max), collect(Int, inflow_sides), inflow_q, 0.0, 0, 0.0, 0.0, 0.0, 0.0, 0, fill(NaN, nf), crit)
 end
 
 "Volume of water (m³)."
@@ -303,7 +307,7 @@ function sr_step!(s::SRState; dt = nothing)
     m = s.m; h = s.h; z = s.z; q = s.q; qn = s.qn; g = s.g; thr = s.hthr
     Δt = dt === nothing ? _dt(s) : Float64(dt)
     nf = nfaces(m)
-    fr = s.friction; fc = s.coef; θmin = s.theta_min
+    fr = s.friction; fc = s.coef; θmin = s.theta_min; critall = s.crit === :all
     θf = s.theta
     @threads :static for f in 1:nf
         a, b = m.fa[f], m.fb[f]
@@ -333,7 +337,7 @@ function sr_step!(s::SRState; dt = nothing)
             qnew = 0.0
         end
         # C3: critical-velocity limit at wet/dry fronts
-        if h[a] < thr || h[b] < thr
+        if critall || h[a] < thr || h[b] < thr
             qmax = hf * sqrt(g * hf)
             qnew = clamp(qnew, -qmax, qmax)
         end
