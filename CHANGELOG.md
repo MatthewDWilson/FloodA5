@@ -58,6 +58,19 @@ bit-identical).
   `_channel`, `_carlisle`; now twelve families). The other families' runs and values are
   unchanged; the new family's expected values are to be recorded at the release.
 
+### Changed
+- ⚠ The channel cases (`channel`, `channel_series`, `mesh_families_channel`) close the valley
+  upstream of the inflow (`make_channel_meshes.jl --upstream-wall -0.475`: bed 10 m higher for
+  s < −0.475 L). With every edge open, 24–71 % of the inflow left through the upstream edge, so
+  Δη was measured with less than the design discharge in the reach and biased low by
+  0.1–0.7 m (Paper 1 issue I2). A case change, not a solver change.
+  - Expected values moved to `cases/expected/v0.9.9/`; re-recorded at the release.
+  - Checks: `channel`'s "Δη falls by ≥ 0.2 m from 22 to 11 m" becomes "Δη falls" (A5 SWE at
+    0° falls 0.09 m with the valley closed). `channel_series` drops "rms Δη ≤ 0.2 m at 5.6 m"
+    (A5 SWE at 0° is 0.95 m) and allows 2% (was 1%) on the outflow from 11 m.
+  - TEST_CASES §7–8, HYDRAULICS §1 and LEGACY §H15.12 note that their channel numbers were
+    measured with the valley open.
+
 ### Fixed (documentation)
 - The A5 planar-slope asymmetry does **not** decrease with refinement under the default
   scheme: +0.089 / +0.088 / +0.131 at res 16 / 18 / 20, +0.09 to +0.25 with the source

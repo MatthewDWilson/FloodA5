@@ -102,6 +102,7 @@ with a deliberate change were re-recorded, and the previous values kept:
 | `cases/expected/v0.6.0/` | 0.7.0 | SGS conveyance rework: one table per face, connectivity, positivity limiting |
 | `cases/expected/v0.7.1/` | 0.8.0 | DEM sampled at pixel centres; SGS critical-flow limit |
 | `cases/expected/v0.8.16/` | 0.9.0 | SGS sources added after the flux update (`--source-order post`) |
+| `cases/expected/v0.9.9/` | 0.9.10 | `channel`, `mesh_families_channel`: the valley closed upstream of the inflow |
 
 The values in force in 0.9.8 were recorded with: 0.4.1 (`point_spread`,
 `point_spread_smoke`), 0.4.2 (`channel`), 0.8.0 (`planar_slope`), 0.8.1
@@ -112,7 +113,9 @@ and 0.9.2 (`sgs_pool`, `oblique_channel`, `channel_constriction`). Standard
 flow and SWE were unchanged (bit-identical) by 0.9.0. The `[meta]` version
 string can name the release before the one that recorded the values (they
 are recorded before the version is bumped); the commit and time identify the
-code. `channel_series` has no expected values yet.
+code. `channel_series` has no expected values yet. `channel` and
+`mesh_families_channel` have none from 0.9.10 until they are re-recorded with
+the valley closed.
 
 Besides the cases, the unit and regression suite (`bash ci/run_tests.sh .`,
 the same as CI) tests the mesh contract on every family
@@ -859,7 +862,9 @@ A 2 km square at 51° N, 0° E with an analytic bed:
 - a 0.1% slope along the channel, steepening to 2% near the outflow as a
   hydraulic control.
 
-Every edge is open. The inflow is 20 m³/s, constant. Manning n = 0.03, 3 h
+Every edge is open, but the valley is closed upstream of the inflow: the bed is
+10 m higher for $`s < -0.475\,L`$ (`make_channel_meshes.jl --upstream-wall
+-0.475`), so the whole inflow passes the reach. The inflow is 20 m³/s, constant. Manning n = 0.03, 3 h
 to a steady state. The in-bank normal depth is 0.97 m.
 
 ### Running the series
@@ -881,7 +886,11 @@ stage error against normal flow; `spill`, wet floodplain per metre of reach;
 900 s. Under `series`, the rms and spread of $`\Delta\eta`$ over the orientations (the
 table in HYDRAULICS §15.12).
 
-`channel` results (expected values, 0.4.2; $`\Delta\eta`$ in m):
+`channel` results with the valley open (the expected values up to 0.9.9,
+`cases/expected/v0.9.9/`). In those runs 24–71 % of the inflow left through
+the upstream edge (Paper 1 issue I2), so $`\Delta\eta`$ is biased low, by up to
+0.7 m. The closed-valley values are recorded at the next release.
+$`\Delta\eta`$ in m:
 
 | Mesh, cells | solver | 0° | 45° |
 |---|---|---|---|
@@ -892,14 +901,15 @@ table in HYDRAULICS §15.12).
 
 Only local-inertial on the 22 m Cartesian grid at 45° leaves the channel
 (32 m of wet floodplain per metre of reach). Checks (`channel`): mass;
-steady at 3 h (outflow within 2% at 11 m, 15% at 22 m); $`\Delta\eta`$ falls by
-$`\ge 0.2`$ m from 22 to 11 m for every mesh, angle and solver; local-inertial
+steady at 3 h (outflow within 2% at 11 m, 15% at 22 m); $`\Delta\eta`$ falls
+from 22 to 11 m for every mesh, angle and solver (with the valley closed, A5
+SWE at 0° falls least, from 1.17 to 1.09 m); local-inertial
 $`\lvert\Delta\eta\rvert \le`$ SWE $`\lvert\Delta\eta\rvert + 0.15`$ m at 11 m; SWE stays in bank ($`\text{spill} \le 10`$ m) and
 nothing spills at 11 m. `channel_series` checks the same properties on
-§15.12's table (rms $`\Delta\eta \le 0.2`$ m at 5.6 m cells; local-inertial within
-0.05 m of SWE at 11 and 5.6 m); its checks are provisional, derived from the
-series recorded by hand (0.3.0), and it has no expected values until it has
-been run in full.
+§15.12's table (outflow within 2% from 11 m; local-inertial within 0.05 m of
+SWE at 11 and 5.6 m). Its checks are provisional, derived from the series
+recorded by hand (0.3.0) and the closed-valley subset. It has no expected
+values until it has been run in full.
 
 By hand, as the series was recorded:
 
@@ -925,7 +935,10 @@ The whole series takes several hours on that machine.
 
 ### Expected results
 
-$`\Delta\eta`$, the mean water-surface error in the channel against normal flow, behaves as follows:
+$`\Delta\eta`$ is the mean water-surface error in the channel against normal flow. In the
+series recorded by hand, with the valley open (part of the inflow left
+upstream), it behaves as follows. With the valley closed, the 5.6 m figure does
+not hold for A5 at 0°: 0.31 m local-inertial, 0.95 m SWE.
 - It falls from about 1.1 m at 44 m cells to $`\le 0.15`$ m at 5.6 m on both meshes.
 - Cartesian is worst at 45°. A5 is worst at 0–15° and best at 60–90°.
 - Neither mesh is better overall (HYDRAULICS §15.12).
@@ -1041,7 +1054,11 @@ go with its bias.
 30° and 45°, no offset, SWE and local-inertial; meshes from
 `make_channel_meshes.jl --families`. $`\Delta\eta`$ is the in-channel stage error against
 normal flow (m); spread = $`\max - \min`$ of $`\Delta\eta`$ over the four orientations, the
-mesh's orientation dependence.
+mesh's orientation dependence. The table is the eleven families recorded in
+0.8.1 with the valley open (`cases/expected/v0.9.9/`), when 24–71 % of the
+inflow left through the upstream edge. With the valley closed (Paper 1 issue
+I2), every $`\Delta\eta`$ rises by 0.1–0.4 m. A5 and HEALPix still depend least on
+orientation.
 
 | Mesh | LI $`\Delta\eta`$ at 0 / 15 / 30 / 45° | LI rms | LI spread | SWE rms | SWE spread |
 |---|---|---|---|---|---|

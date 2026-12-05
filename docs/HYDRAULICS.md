@@ -195,6 +195,10 @@ which is bit-identical to visiting all of them.
   (`carlisle_peak_fine`, §15.14).
 - *Channels.* In the straight-channel series at 5.6 m cells on A5 the
   in-channel stage error is 0.06 m rms, against SWE's 0.15 m (§15.12).
+  That was measured with the valley open, when about half of the inflow left
+  through the upstream edge (Paper 1 issue I2). With the valley closed, the
+  error at 0° is 0.31 m local-inertial and 0.95 m SWE; the closed-valley
+  series will replace these figures.
 - *Trade-off.* Without Q-centring, deep channels keep more grid-scale velocity
   noise (dv_rms 0.65 m/s on A5 Carlisle against 0.24 m/s for the 0.2.x
   scheme), with an equally smooth water surface; `--momentum-damping 0.05`

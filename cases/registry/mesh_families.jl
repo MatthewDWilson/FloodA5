@@ -186,7 +186,8 @@ let res = [18], angles = [0, 15, 30, 45], offsets = [0]
         description = """
         The `channel` case at 22 m (A5 res 18; the channel about one cell wide)
         on every mesh family, orientations 0°, 15°, 30° and 45°, no offset,
-        full SWE and the local-inertial default: 88 runs of 3 h, meshes from
+        full SWE and the local-inertial default, the valley closed upstream of
+        the inflow as in `channel`: 96 runs of 3 h, meshes from
         test/channel_bench/make_channel_meshes.jl --families. """ * _MF_ABOUT * """
         Metrics per run as `channel` (Δη, spill, unsteadiness, outflow);
         under "series" the rms and spread of Δη over the orientations per
@@ -195,7 +196,7 @@ let res = [18], angles = [0, 15, 30, 45], offsets = [0]
         prep = [Prep("meshes", :julia,
                      ["{repo}/test/channel_bench/make_channel_meshes.jl", "{case}",
                       "--res", join(res, ","), "--angles", join(angles, ","), "--offsets", join(offsets, ","),
-                      "--families", join(_MF_ALL, ",")];
+                      "--families", join(_MF_ALL, ","), _CH_WALL...];
                      outputs = vcat(["{case}/manifest.csv", "{case}/jobs.txt", "{case}/q20.csv"],
                                     ["{case}/$c.parquet" for c in vec(cases_)]))],
         jobs = _channel_jobs(; res, angles, offsets, meshes = _MF_ALL),
