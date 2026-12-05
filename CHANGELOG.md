@@ -57,6 +57,12 @@ bit-identical).
 - `tri_delaunay` joins the mesh-family cases (`mesh_families_point_spread`, `_planar_slope`,
   `_channel`, `_carlisle`; now twelve families). The other families' runs and values are
   unchanged; the new family's expected values are to be recorded at the release.
+- `test/sridharan2021_lib.jl` (N9): a stand-alone reference implementation of the
+  local-inertial scheme of Sridharan et al. (2021) on triangle meshes (eqs. 10, 13–23 and
+  the §3.3 wet/dry rules; the choices the paper leaves open are listed in its header), the
+  analytic local-inertial dam break and the Chézy wave over a plane (eqs. 24–26), and a
+  frozen-coefficient isotropy driver. A test asset: it shares no code with the solver.
+  Tested by `test/test_sridharan2021.jl` (CI).
 
 ### Changed
 - ⚠ The channel cases (`channel`, `channel_series`, `mesh_families_channel`) close the valley

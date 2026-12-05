@@ -13,6 +13,7 @@ TESTS=(
   test/test_wp0_regressions.jl
   test/test_pya5_compat.jl
   test/test_mesh_families.jl
+  test/test_sridharan2021.jl
   test/test_dggs_meshes.jl
   test/test_dem_registration.jl
   test/test_sgs_general.jl
