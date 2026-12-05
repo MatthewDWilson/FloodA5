@@ -1702,13 +1702,23 @@ function _build_wlsq_weights!(wlsq_weights :: Matrix{Float64},
         slots = Int[]
         dxs   = Float64[]
         dys   = Float64[]
+        # Coincident centres: closer than _DEGENERATE_REL of the farthest
+        # neighbour (scale-free; was a fixed 1 m, which broke cells < 1 m).
+        r2max = 0.0
+        for s in 1:max_nb
+            j = adj_matrix[s, i]
+            j == 0 && continue
+            dx = deg2rad(cell_lons[j] - cell_lons[i]) * R * cos_lat0
+            dy = deg2rad(cell_lats[j] - cell_lats[i]) * R
+            r2max = max(r2max, dx*dx + dy*dy)
+        end
         for s in 1:max_nb
             j = adj_matrix[s, i]
             j == 0 && continue
             dx = deg2rad(cell_lons[j] - cell_lons[i]) * R * cos_lat0
             dy = deg2rad(cell_lats[j] - cell_lats[i]) * R
             r2 = dx*dx + dy*dy
-            r2 < 1.0 && continue   # guard against duplicate/coincident centres
+            r2 < _DEGENERATE_REL^2 * r2max && continue   # duplicate/coincident centres
             push!(slots, s)
             push!(dxs, dx)
             push!(dys, dy)
@@ -2093,7 +2103,7 @@ function _build_edge_list(cells       :: Vector{A5Cell},
             # ── Unit face normal n̂_f = c·d̂ + V̂ ──────────────────────────
             # Derived entirely from already-computed fields; no new geometry.
             # For degenerate edges (isnan(ct)): nf = (0,0), skipped in WLSQ.
-            if isnan(ct) || Ls[e] < 1.0
+            if isnan(ct) || Ls[e] < _DEGENERATE_REL * sqrt(min(areas[lo], areas[hi]))
                 nf_xs[e] = 0.0
                 nf_ys[e] = 0.0
             else
@@ -2242,7 +2252,7 @@ function _build_edge_list(cells       :: Vector{A5Cell},
         dx_ij = (lon_j - lon_i) * clat * cos_lat_deg
         dy_ij = (lat_j - lat_i) * cos_lat_deg
         len_ij = sqrt(dx_ij^2 + dy_ij^2)
-        len_ij < 1.0 && continue
+        len_ij < _DEGENERATE_REL * sqrt(min(areas[c_i], areas[c_j])) && continue
         ux = dx_ij / len_ij;  uy = dy_ij / len_ij
 
         # For ci: find the other edge of ci whose direction (ci → far_cell)
@@ -2255,7 +2265,7 @@ function _build_edge_list(cells       :: Vector{A5Cell},
             dx_f  = (lon_f - lon_i) * clat * cos_lat_deg
             dy_f  = (lat_f - lat_i) * cos_lat_deg
             len_f = sqrt(dx_f^2 + dy_f^2)
-            len_f < 1.0 && continue
+            len_f < _DEGENERATE_REL * sqrt(areas[c_i]) && continue
             dot = (dx_f * ux + dy_f * uy) / len_f   # negative = opposite direction
             if dot < best_dot_i
                 best_dot_i = dot
@@ -2273,7 +2283,7 @@ function _build_edge_list(cells       :: Vector{A5Cell},
             dx_f  = (lon_f - lon_j) * clat * cos_lat_deg
             dy_f  = (lat_f - lat_j) * cos_lat_deg
             len_f = sqrt(dx_f^2 + dy_f^2)
-            len_f < 1.0 && continue
+            len_f < _DEGENERATE_REL * sqrt(areas[c_j]) && continue
             # Direction from cj perspective: opposite of ux,uy
             dot = -(dx_f * ux + dy_f * uy) / len_f
             if dot < best_dot_j
@@ -2540,7 +2550,7 @@ function initialise_flow_model(mesh::A5Mesh,
 
     # ── Debug: cell area sanity check ──────────────────────────────────────
     n_nan_area = count(isnan, areas)
-    n_zero_area = count(a -> a < 1.0, areas)
+    n_zero_area = count(a -> a <= 0.0, areas)
     @info "Cell areas: min=$(round(minimum(areas), sigdigits=4)) max=$(round(maximum(areas), sigdigits=4)) " *
           "mean=$(round(sum(areas)/length(areas), sigdigits=4)) NaN=$n_nan_area zero/small=$n_zero_area"
     if n_nan_area > 0 || n_zero_area > 0
@@ -2853,7 +2863,7 @@ function _apply_dV_standard!(state::FlowState, dV::Vector{Float64})
     n = length(state.cell_ids)
     Threads.@threads for i in 1:n
         A_i = state.cell_area[i]
-        A_i < 1.0 && continue
+        A_i <= 0.0 && continue          # zero-area cell (was A_i < 1 m², F1)
         state.volume[i]      = max(0.0, state.volume[i] + dV[i])
         state.water_depth[i] = state.volume[i] / A_i
     end
@@ -2941,7 +2951,7 @@ function _apply_ghost_fluxes_standard!(state::FlowState, dt::Float64)
 
         ge  = ge_any :: GhostEdge
         ci  = ge.cell_index
-        state.cell_area[ci] < 1.0 && continue
+        state.cell_area[ci] <= 0.0 && continue
 
         # Guard: NaN elevation cells are hydraulically inert (outside DEM extent).
         # Without this check, wse_ci = NaN + volume/area = NaN, which propagates
@@ -2949,13 +2959,13 @@ function _apply_ghost_fluxes_standard!(state::FlowState, dt::Float64)
         # the donor cap spreads NaN to all neighbouring cells within a few steps.
         isnan(state.elevation[ci]) && continue
 
-        wse_ci = state.elevation[ci] + state.volume[ci] / max(state.cell_area[ci], 1.0)
+        wse_ci = state.elevation[ci] + state.volume[ci] / _area_or_one(state.cell_area[ci])
         isnan(wse_ci) && continue   # defensive: volume itself NaN — skip rather than propagate
 
         # Fetch interior neighbour WSE for gradient extrapolation
         nb_idx = ge.interior_nb_idx
         wse_nb = nb_idx > 0 ?
-                 state.elevation[nb_idx] + state.volume[nb_idx] / max(state.cell_area[nb_idx], 1.0) :
+                 state.elevation[nb_idx] + state.volume[nb_idx] / _area_or_one(state.cell_area[nb_idx]) :
                  NaN
         state.open_boundary === :normal && nb_idx > 0 &&
             (wse_nb = _open_nb_wse(wse_ci, state.elevation[ci], state.elevation[nb_idx]))
@@ -2974,7 +2984,7 @@ function _apply_ghost_fluxes_standard!(state::FlowState, dt::Float64)
         dV = max(dV, 0.0)
 
         state.volume[ci]      = max(0.0, state.volume[ci] - dV)
-        state.water_depth[ci] = state.volume[ci] / max(state.cell_area[ci], 1.0)
+        state.water_depth[ci] = state.volume[ci] / _area_or_one(state.cell_area[ci])
         state.vol_removed    += dV
 
         # Fix C: update ghost edge momentum state in place (GhostEdge is
@@ -3188,7 +3198,7 @@ function step_standard!(state::FlowState, dt::Float64; velocity::Bool = true)
         n_nan_vol   = count(isnan, state.volume)
         n_nan_elev  = count(isnan, state.elevation)
         n_nan_area  = count(isnan, state.cell_area)
-        n_zero_area = count(a -> a < 1.0, state.cell_area)
+        n_zero_area = count(a -> a <= 0.0, state.cell_area)
         vol_sum     = sum(v for v in state.volume if isfinite(v); init=0.0)
         max_depth   = maximum(state.water_depth; init=0.0)
         @info "step_standard! call $k: NaN_vol=$n_nan_vol  NaN_elev=$n_nan_elev" *
@@ -3205,7 +3215,7 @@ function step_standard!(state::FlowState, dt::Float64; velocity::Bool = true)
         # with one of the first three, or when n < 3.
         sample_idxs = unique(filter(i -> 1 <= i <= n, [1, 2, 3, argmax(state.volume)]))
         for i in sample_idxs
-            wse = state.elevation[i] + state.volume[i] / max(state.cell_area[i], 1.0)
+            wse = state.elevation[i] + state.volume[i] / _area_or_one(state.cell_area[i])
             @info "  cell[$i]: vol=$(round(state.volume[i],sigdigits=4))" *
                   "  depth=$(round(state.water_depth[i],sigdigits=4))" *
                   "  wse=$(round(wse,sigdigits=6))"
@@ -3242,7 +3252,7 @@ function step_standard!(state::FlowState, dt::Float64; velocity::Bool = true)
     wse_all = ws.wse
     if state.gradient_correction
         @inbounds for i in 1:n
-            wse_all[i] = state.elevation[i] + state.volume[i] / max(state.cell_area[i], 1.0)
+            wse_all[i] = state.elevation[i] + state.volume[i] / _area_or_one(state.cell_area[i])
         end
         _compute_wse_gradients!(state, wse_all)
     end
@@ -3621,7 +3631,7 @@ end
                                max(0.0, wse_from_volume(tbl, state.volume[i]) - tbl.z_min)
     else
         A = state.cell_area[i]
-        A >= 1.0 && (state.water_depth[i] = state.volume[i] / A)
+        A > 0.0 && (state.water_depth[i] = state.volume[i] / A)
     end
     return nothing
 end
@@ -3728,6 +3738,10 @@ function run_simulation!(state            :: FlowState,
             @info "  inflow: '$(src.label)'  idx=$(src.cell_index)  id=$(src.cell_id)"
     end
 
+    # Smallest step of the local-inertial models: 0.1 s, scaled down with the
+    # smallest cell (hydraulic length ℓ = 4A/P) below 1 m, so small cells keep a
+    # CFL step (0.9.10, F1; 0.1 s on every mesh with ℓ ≥ 1 m, as before).
+    dt_floor = 0.1 * min(1.0, minimum((l for l in state.cell_length if isfinite(l) && l > 0); init = 1.0))
     while t < sim_duration
         # ── Pause polling ───────────────────────────────────────────────────
         if vis_mode === :makie && vis !== nothing
@@ -3739,7 +3753,7 @@ function run_simulation!(state            :: FlowState,
         # Adaptive dt
         dt = min(dev === nothing ? _cfl_dt(state, method; courant = courant) : _device_cfl(dev, courant),
                  dt_max, sim_duration - t)
-        use_swe || (dt = max(dt, 0.1))      # R1: the reference solver keeps its CFL step
+        use_swe || (dt = max(dt, dt_floor))  # R1: the reference solver keeps its CFL step
 
         # ── Apply all water sources (before routing; --source-order pre) ────
         if !post_sources
@@ -3795,7 +3809,7 @@ function run_simulation!(state            :: FlowState,
             _device_depth!(dev)
         elseif !use_sgs
             for i in eachindex(state.cell_ids)
-                state.cell_area[i] >= 1.0 &&
+                state.cell_area[i] > 0.0 &&
                     (state.water_depth[i] = state.volume[i] / state.cell_area[i])
             end
         end

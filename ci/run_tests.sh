@@ -14,6 +14,7 @@ TESTS=(
   test/test_pya5_compat.jl
   test/test_mesh_families.jl
   test/test_sridharan2021.jl
+  test/test_scale_invariance.jl
   test/test_dggs_meshes.jl
   test/test_dem_registration.jl
   test/test_sgs_general.jl

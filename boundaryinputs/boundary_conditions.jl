@@ -283,7 +283,7 @@ function _sgs_boundary_slopes(cells, boundary_mask, zlow::Vector{Float64}, adj, 
     out = fill(NaN, n)
     d2m = A5Grid._EARTH_R * π / 180.0
     for i in bidx
-        r = 5.0 * sqrt(max(A5Grid._polygon_area_m2(cells[i].boundary), 1.0))
+        r = 5.0 * sqrt(_area_or_one(A5Grid._polygon_area_m2(cells[i].boundary)))
         lat0 = cells[i].center_lat; lon0 = cells[i].center_lon; mx = d2m * cosd(lat0)
         best = 0; zb = Inf
         for j in bidx

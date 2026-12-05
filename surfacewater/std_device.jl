@@ -33,7 +33,7 @@
 # ── Kernel bodies shared with the CPU path ─────────────────────────────────
 
 @inline function _wse_k!(i, a)
-    @inbounds a.wse[i] = a.elevation[i] + a.volume[i] / max(a.cell_area[i], 1.0)
+    @inbounds a.wse[i] = a.elevation[i] + a.volume[i] / _area_or_one(a.cell_area[i])
     return nothing
 end
 
@@ -145,7 +145,7 @@ end
     end
     @fp T @inbounds begin
         A_i = a.cell_area[i]
-        A_i < 1.0 && return nothing
+        A_i <= 0.0 && return nothing
         a.volume[i]      = max(0.0, a.volume[i] + s)
         a.water_depth[i] = a.volume[i] / A_i
     end
@@ -175,7 +175,7 @@ end
 # ── η filter (D4) ───────────────────────────────────────────────────────────
 
 @inline function _ef_eta_k!(i, a)                    # AbsLevels only
-    @inbounds a.f_eta[i] = a.elevation[i] + a.volume[i] / max(a.cell_area[i], 1.0)
+    @inbounds a.f_eta[i] = a.elevation[i] + a.volume[i] / _area_or_one(a.cell_area[i])
     return nothing
 end
 @inline function _ef_r_k!(i, a)
@@ -191,7 +191,7 @@ end
     @fp T @inbounds begin
         i = a.ci[e]; j = a.cj[e]; A = a.cell_area
         hf = _ef_hf(_lev(a), a, e, i, j)
-        a.f_flux[e] = hf > 0.0 && A[i] >= 1.0 && A[j] >= 1.0 ?
+        a.f_flux[e] = hf > 0.0 && A[i] > 0.0 && A[j] > 0.0 ?
                       Cs * sqrt(_G * hf) * a.width[e] * (a.f_r[j] - a.f_r[i]) * dt : 0.0
     end
     return nothing
@@ -295,8 +295,8 @@ end
 # from the offsets g_zc = z_cell − sill and g_znb = z_neighbour − sill.
 @inline function _ghost_levels(::AbsLevels, a, k, ci, nb)
     @inbounds begin
-        wse_ci = a.elevation[ci] + a.volume[ci] / max(a.cell_area[ci], 1.0)
-        wse_nb = nb > 0 ? a.elevation[nb] + a.volume[nb] / max(a.cell_area[nb], 1.0) : NaN
+        wse_ci = a.elevation[ci] + a.volume[ci] / _area_or_one(a.cell_area[ci])
+        wse_nb = nb > 0 ? a.elevation[nb] + a.volume[nb] / _area_or_one(a.cell_area[nb]) : NaN
         return wse_ci, a.elevation[ci], wse_nb, nb > 0 ? a.elevation[nb] : NaN, a.g_sill[k]
     end
 end
@@ -313,7 +313,7 @@ end
         bc = a.g_bc[k]
         bc === Closed && return nothing
         ci = a.g_cell[k]
-        a.cell_area[ci] < 1.0 && return nothing
+        a.cell_area[ci] <= 0.0 && return nothing
         isnan(a.elevation[ci]) && return nothing
         nb = a.g_nb[k]
         wse_ci, z_ci, wse_nb, z_nb, sill = _ghost_levels(_lev(a), a, k, ci, nb)
@@ -328,7 +328,7 @@ end
         dV = min(dV, a.bpos ? a.volume[ci] : a.volume[ci] / a.donor_div)
         dV = max(dV, 0.0)
         a.volume[ci]      = max(0.0, a.volume[ci] - dV)
-        a.water_depth[ci] = a.volume[ci] / max(a.cell_area[ci], 1.0)
+        a.water_depth[ci] = a.volume[ci] / _area_or_one(a.cell_area[ci])
         a.g_dv[k]         = dV
         a.g_fprev[k]      = q_stored
     end

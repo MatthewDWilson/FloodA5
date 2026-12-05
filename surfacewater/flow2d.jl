@@ -37,6 +37,14 @@ const _G = 9.81   # m s⁻²
 # a meaningful computational saving on large meshes (most boundary edges are dry).
 const HFLOW_THRESHOLD = 0.001
 
+"""
+Degenerate-geometry tolerance, relative to the local cell size (0.9.10, Paper 1
+finding F1). Guards against coincident centres and zero-area cells used fixed
+lengths (1 m, 1 m²) before, so cells under about 1 m² were skipped; every guard is
+now scale-free. No mesh with all cells ≥ 1 m² and centre distances ≥ 1 m changes.
+"""
+const _DEGENERATE_REL = 1e-6
+
 # Froude number limit for subcritical flow.  Matches CAESAR-Lisflood froude_limit = 0.8.
 # Unit discharge is capped at q_max = h_flow × √(g × h_flow) × FROUDE_LIMIT.
 # This suppresses the supercritical oscillation mode that drives checkerboarding
@@ -232,7 +240,7 @@ normal.  cos θ is stored in EdgeList.cos_theta (1.0 = orthogonal).
 
     dWSE  = wse_i - wse_j
     ct    = max(cos_theta, 0.1)   # hard floor: cos(84°) ≈ 0.10
-    L_eff = max(L * ct, 1.0)      # guard degenerate zero-distance pairs
+    L_eff = L * ct               # > 0: zero-distance pairs are dropped when the edge list is built (F1, 0.9.10; was max(L·ct, 1 m))
 
     # Bates et al. (2010) eq. 9 — unit discharge q (m²/s)
     numerator   = q_prev - _G * h_flow * dt * dWSE / L_eff
@@ -311,7 +319,7 @@ q_stored is the unit discharge (m²/s) to persist as q_prev next step.
 
     dWSE  = wse_i - wse_j
     ct    = max(cos_theta, 0.1)
-    L_eff = max(L * ct, 1.0)
+    L_eff = L * ct
 
     # Bates et al. (2010) eq. 9 (component or vector friction — see _friction_q)
     numerator   = q_prev - _G * h_flow * dt * dWSE / L_eff
@@ -417,7 +425,7 @@ two-point path used when `false` (SGS, and `--scheme legacy`).
                                         vector_friction :: Bool    = false)::Float64
     h_flow <= HFLOW_THRESHOLD && return 0.0
     h_flow_safe = max(h_flow, 1e-6)   # floor to avoid h^(10/3) underflow
-    L_safe      = max(L, 1.0)         # guard degenerate zero-distance pairs
+    L_safe      = L                  # > 0 (see L_eff above; was max(L, 1 m))
 
     numerator   = q_prev - _G * h_flow_safe * dt * dWSE_n / L_safe
     denominator = 1.0 + _G * h_flow_safe * dt * n_mann^2 *
@@ -461,7 +469,7 @@ with the legacy kernel (`dWSE_n` replaces `wse_i`, `wse_j`, `cos_theta`).
         return (0.0, 0.0)
     end
     h_flow_safe = max(h_flow, 1e-6)
-    L_safe      = max(L, 1.0)
+    L_safe      = L
 
     numerator   = q_prev - _G * h_flow_safe * dt * dWSE_n / L_safe
     denominator = 1.0 + _G * h_flow_safe * dt * n_mann^2 *
@@ -575,7 +583,7 @@ Returns 0.0 for dry edges: A ≤ 1e-6 m² or h_flow ≤ HFLOW_THRESHOLD.
 
     dWSE  = wse_i - wse_j
     ct    = max(cos_theta, 0.1)
-    L_eff = max(L * ct, 1.0)
+    L_eff = L * ct
 
     # Q_t: face-tangential discharge (m³/s) for vector friction — see _friction_q
     numerator   = Q_prev - _G * A * dt * dWSE / L_eff
@@ -626,7 +634,7 @@ Selected by `step_sgs!` Phase A when `state.gradient_correction == true`.
     (h_flow <= HFLOW_THRESHOLD || A <= 1e-6) && return 0.0
 
     R_safe = max(R, 1e-4)
-    L_safe = max(L, 1.0)
+    L_safe = L
 
     numerator   = Q_prev - _G * A * dt * dWSE_n / L_safe
     denominator = 1.0 + _G * dt * n_mann^2 *

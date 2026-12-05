@@ -77,6 +77,26 @@ bit-identical).
   - TEST_CASES §7–8, HYDRAULICS §1 and LEGACY §H15.12 note that their channel numbers were
     measured with the valley open.
 
+### Fixed
+- **Cells under 1 m² now work** (Paper 1 finding F1). Degeneracy guards were fixed lengths, so
+  on a mesh of sub-metre cells mass was lost and depths were wrong (a 1 m² triangle dam break
+  lost 2% of its volume). There is no hydraulic reason for them; they are now relative to the
+  cell size or test only for zero:
+  - cells: a cell is skipped, and an area used as a divisor replaced by 1, only when its area
+    is ≤ 0 (was < 1 m²; `_area_or_one`, standard, SGS sources, SWE, the η filter);
+  - edges: zero-distance pairs are dropped when the edge list is built (centre distance below
+    1e-6 √A, was 1 m), so the flux's `max(L·cos θ, 1 m)` and `max(L, 1 m)` floors are gone;
+    the WLSQ stencil, collinear-partner, cos θ and diamond-area guards are relative;
+  - the Δt floor of standard flow and SGS is 0.1 s × min(1, ℓ_min / 1 m) (was 0.1 s).
+
+  **Results are bit-identical** on meshes whose cells are ≥ 1 m², whose centre distances and
+  L·cos θ are ≥ 1 m and whose ℓ ≥ 1 m: every case mesh (smallest ℓ 2.5 m, L·cos θ 2.5 m),
+  the twelve determinism fingerprints, and the CI suite. A frictionless dam break on a mesh
+  shrunk ×1/40 and ×1/400 now gives the 40 m mesh's depths (`test/test_scale_invariance.jl`).
+  Fixed scales that remain (changing them moves case results; open): diamond vertices at
+  their 1e-9° keys (≈ 0.1 mm), the 1 m width floor in the cell-vector momentum weights, and a
+  ghost side under 1 m taking the cell's mean face width.
+
 ### Fixed (documentation)
 - The A5 planar-slope asymmetry does **not** decrease with refinement under the default
   scheme: +0.089 / +0.088 / +0.131 at res 16 / 18 / 20, +0.09 to +0.25 with the source

@@ -305,7 +305,8 @@ step is `dt_max`.
   each step and sub-steps as needed, so a large inflow into a dry cell is
   always stable.
 
-The local-inertial models never take a step shorter than 0.1 s. The legacy
+The local-inertial models never take a step shorter than 0.1 s (0.1 s × ℓ/1 m on a
+mesh whose smallest cell length ℓ = 4A/P is under 1 m). The legacy
 rule (smallest cell with the 99th-percentile depth, `--cfl-mode legacy`)
 remains selectable (§10).
 

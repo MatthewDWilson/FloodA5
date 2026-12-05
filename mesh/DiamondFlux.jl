@@ -28,6 +28,11 @@ using LinearAlgebra
 
 const VERTEX_COND_DEGENERATE_THRESHOLD  = 1.0e11   # B2 §3.4 real-mesh finding
 const DIAMOND_DEGENERATE_AREA_THRESHOLD = 1.0      # m^2; matches B3 audit-script guard
+# Relative degeneracy guard (0.9.10, F1): a diamond is degenerate when its area is
+# below this fraction of |x_j − x_i|·|x_vb − x_va| (twice the area of a square
+# diamond), so the guard scales with the mesh. The effective threshold is the
+# smaller of the two, so diamonds of ≥ 1 m² are judged as before.
+const DIAMOND_DEGENERATE_REL = 1.0e-6
 
 """
     VertexRecord
@@ -342,7 +347,9 @@ function build_diamond_flux_table(cells::Vector{A5Cell}, edges::EdgeList)::Diamo
         x_vb = to_xy(vblon, vblat)
 
         c_i, c_va, c_j, c_vb, area = _diamond_normal_coeffs(x_i, x_va, x_j, x_vb, (nx, ny))
-        if abs(area) < DIAMOND_DEGENERATE_AREA_THRESHOLD
+        d_ij = hypot(x_j[1] - x_i[1], x_j[2] - x_i[2])
+        d_ab = hypot(x_vb[1] - x_va[1], x_vb[2] - x_va[2])
+        if abs(area) < min(DIAMOND_DEGENERATE_AREA_THRESHOLD, DIAMOND_DEGENERATE_REL * d_ij * d_ab)
             n_degenerate_area += 1
             continue
         end

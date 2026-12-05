@@ -239,7 +239,7 @@ end
 @inline function _swe_prim_k!(i, a)
     T = eltype(a.h)
     @fp T @inbounds begin
-        if isfinite(a.z[i]) && a.A[i] >= 1.0
+        if isfinite(a.z[i]) && a.A[i] > 0.0
             hi = T(max(a.V[i], 0.0) / a.A[i])
             a.h[i] = hi; a.eta[i] = a.z[i] + hi
             if hi > SWE_HDRY
@@ -402,7 +402,7 @@ end
     T = eltype(a.qx); dtq = convert(T, dt)
     @fp T @inbounds begin
         A = a.A; ci = a.ci; w = a.w
-        (isfinite(a.z[i]) && A[i] >= 1.0) || return nothing
+        (isfinite(a.z[i]) && A[i] > 0.0) || return nothing
         dm = zero(eltype(a.V)); dx = 0.0; dy = 0.0
         for k in a.cptr[i]:a.cptr[i + 1] - 1
             e = a.cedge[k]; we = w[e]
@@ -471,7 +471,7 @@ end
 @inline function _swe_speed_k!(i, a)
     T = eltype(a.u)
     @fp T @inbounds begin
-        Ai = a.A[i]; h = Ai >= 1.0 && isfinite(a.z[i]) ? T(a.V[i] / Ai) : 0.0
+        Ai = a.A[i]; h = Ai > 0.0 && isfinite(a.z[i]) ? T(a.V[i] / Ai) : 0.0
         a.u[i] = h > SWE_HDRY ? hypot(_swe_vel(a.qx[i], h), _swe_vel(a.qy[i], h)) + sqrt(_G * h) : 0.0
     end
     return nothing
@@ -481,7 +481,7 @@ end
     T = eltype(a.v)
     @fp T @inbounds begin
         Ai = a.A[i]
-        if !(Ai >= 1.0 && isfinite(a.z[i]))
+        if !(Ai > 0.0 && isfinite(a.z[i]))
             a.v[i] = Inf
             return nothing
         end

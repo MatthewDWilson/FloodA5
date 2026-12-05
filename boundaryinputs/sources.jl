@@ -166,7 +166,7 @@ function total_cumulative_input(sources       :: Vector{<:AbstractSource},
         vol += cumulative_volume(src, t)
     end
     if rainfall_rate > 0.0
-        vol += rainfall_rate * t * sum(a for a in cell_areas if a >= 1.0; init=0.0)
+        vol += rainfall_rate * t * sum(a for a in cell_areas if a > 0.0; init=0.0)
     end
     return vol
 end

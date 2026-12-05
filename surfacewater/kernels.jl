@@ -67,8 +67,8 @@ end
 # offsets zsi = z_i − sill, zsj = z_j − sill and the cell depths.
 @inline function _edge_levels(::AbsLevels, M, e, ci, cj)
     @inbounds begin
-        wse_ci = M.elevation[ci] + M.volume[ci] / max(M.cell_area[ci], 1.0)
-        wse_cj = M.elevation[cj] + M.volume[cj] / max(M.cell_area[cj], 1.0)
+        wse_ci = M.elevation[ci] + M.volume[ci] / _area_or_one(M.cell_area[ci])
+        wse_cj = M.elevation[cj] + M.volume[cj] / _area_or_one(M.cell_area[cj])
         return wse_ci, wse_cj, M.sill[e]
     end
 end

@@ -299,7 +299,7 @@ including domain-edge sides): it equals $`\Delta x`$ on a square cell, so the Co
 number keeps its LISFLOOD-FP meaning. The default Courant number is **0.7**
 (the LISFLOOD-FP / CAESAR value), **0.5 for SGS** (§9.4). If every cell is
 dry the step is 60 s, capped by `--dt-max` (default 60 s). The 0.1 s floor
-applies to standard flow and SGS, not to SWE, which keeps its own step and
+(shrunk in proportion on meshes whose smallest ℓ is under 1 m) applies to standard flow and SGS, not to SWE, which keeps its own step and
 sub-steps (§10.3).
 
 Why it is stable: the local-inertial step is a forward–backward integration
