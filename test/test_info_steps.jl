@@ -1,0 +1,79 @@
+# test/test_info_steps.jl
+# -----------------------
+# --info-steps N: steps between the progress lines in the log (default 1000;
+# was 50 for the mass-balance line and 500 for the source check).
+#
+#   I1  the progress line comes every info_steps steps, and not at all when the
+#       run is shorter than that (the default)
+#   I2  log only: the results are bit-identical for any info_steps, on the CPU
+#       and on the device path (KADevice on the CPU, which syncs the host for
+#       each line)
+#   I3  info_steps < 1 is refused
+#
+#   FLOODA5_NO_VIS=1 julia --project=. test/test_info_steps.jl
+
+ENV["FLOODMODEL_INCLUDE_ONLY"] = "1"
+include(joinpath(@__DIR__, "..", "FloodModel.jl"))
+ENV["FLOODMODEL_INCLUDE_ONLY"] = ""
+
+using Test, Logging
+
+_quiet(f) = with_logger(f, SimpleLogger(stderr, Logging.Error))
+const _R = A5Grid._EARTH_R
+_deg(m) = rad2deg(m / _R)
+const _MESH = _quiet(() -> generate_cartesian_mesh_bounds(0.0, 0.0, 12.5 * _deg(25.0),
+                                                          12.5 * _deg(25.0), 25.0; lat_ref = 0.0))
+
+# a sloping bed, water in the lower part, rain
+function _state()
+    m = deepcopy(_MESH)
+    x = [c.center_lon for c in m.cells]; xm = (x .- minimum(x)) ./ (maximum(x) - minimum(x))
+    m.static_vars["elevation"] = 2.0 .* (1 .- xm)
+    s = _quiet(() -> initialise_flow_model(m, StandardFlow(); manning_n = 0.03,
+                                           scheme_options(:recommended, :standard)...))
+    fill!(s.ghost_cell_bc, ZeroGradient)
+    s.volume .= max.(1.0 .- s.elevation, 0.0) .* s.cell_area
+    s.water_depth .= s.volume ./ s.cell_area
+    return m, s
+end
+
+BOUNDARY_POSITIVITY[] = scheme_boundary_limiter(:recommended, :standard) === :positivity
+
+# run, returning the state and the number of progress lines logged
+function _run(; backend = CPUThreads(), kw...)
+    m, s = _state()
+    log = Test.TestLogger(min_level = Logging.Info)
+    with_logger(log) do
+        run_simulation!(s, m, 120.0, 2.0, nothing, :none; method = StandardFlow(),
+                        rainfall_rate = 50e-3 / 3600, backend = backend, kw...)
+    end
+    n = count(r -> occursin("step=", string(r.message)), log.logs)
+    return s, n
+end
+
+const KACPU = KADevice(KernelAbstractions.CPU())
+
+@testset "I1 — the progress line every info_steps steps" begin
+    s1, n1 = _run(; info_steps = 1)
+    @test n1 >= 60                               # one per step: at least 120 s / dt_max 2 s
+    _, n7 = _run(; info_steps = 7)
+    @test n7 == n1 ÷ 7
+    _, nd = _run()                               # default 1000: none in a run this short
+    @test nd == 0
+end
+
+@testset "I2 — log only: results bit-identical ($lab)" for (lab, be) in (("CPU", CPUThreads()),
+                                                                         ("KADevice CPU", KACPU))
+    a, _ = _run(; backend = be, info_steps = 1)
+    b, _ = _run(; backend = be)
+    @test a.volume == b.volume
+    @test a.water_depth == b.water_depth
+    @test a.edges.flux == b.edges.flux
+    @test a.vol_removed == b.vol_removed
+end
+
+@testset "I3 — info_steps < 1 refused" begin
+    m, s = _state()
+    @test_throws ArgumentError _quiet(() -> run_simulation!(s, m, 10.0, 2.0, nothing, :none;
+                                                            info_steps = 0))
+end

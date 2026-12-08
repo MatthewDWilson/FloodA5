@@ -360,7 +360,8 @@ the boundary cells within 1.5 cell diameters of each of its features, e.g. to
 close a levee while leaving a river outlet open.
 
 **Mass balance.** Outflow is accumulated in `vol_removed`; the model logs
-`mb_err` = cumulative input − (stored volume + `vol_removed`) every 50 steps
+`mb_err` = cumulative input − (stored volume + `vol_removed`) every
+`--info-steps` steps (default 1000)
 and records the final balance in the output's summary.
 
 ---

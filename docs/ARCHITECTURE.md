@@ -146,8 +146,8 @@ command-line defaults (`--flow-model standard`; Courant 0.7, or 0.5 for
    the depth of the cells they touch. Not available for SWE.
 6. Velocities are computed only when something reads them (an output frame,
    the viewer, the statistics); statistics (`--stats-interval`), viewer frames
-   and HDF5 frames (`_write_frame!`) follow; every 50 steps a mass-balance
-   log line.
+   and HDF5 frames (`_write_frame!`) follow; every `--info-steps` steps
+   (default 1000) a mass-balance log line.
 
 **Inside a step.** The local-inertial steps are sequences of passes; each is
 a kernel over faces or cells (§6, §6a):
