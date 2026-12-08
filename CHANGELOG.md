@@ -33,6 +33,14 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+## [0.10.1] — 2026-12-09
+
+### Added
+- `--info-steps N` (also `--infosteps`): steps between the progress lines in the log, now
+  1000 by default (the mass-balance line was every 50 steps, the source check every 500).
+  Log only, results bit-identical; a GPU run copies its state to the host for each line, so
+  long GPU runs also save that time (`test/test_info_steps.jl`).
+
 ## [0.10.0] — 2026-12-09
 
 Paper 1 findings (MINOR, result-changing; branches `paper1-issues` and `paper1-tests`).

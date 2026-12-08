@@ -38,6 +38,8 @@ Output flags:
                         simulation time; 0 = every step (default: at the
                         output snapshots).
     --flood-depth M     Flooded threshold of those statistics (default: 0.1 m).
+    --info-steps N      Steps between the progress lines in the log
+                        (default: 1000).
 """
 
 push!(LOAD_PATH, @__DIR__)
@@ -50,7 +52,7 @@ Bump PATCH for pure bug fixes with no behaviour/CLI change, MINOR for new
 features, flags, or intentional behaviour changes, and reserve 1.0.0 for
 the first release considered validated against real-world data.
 """
-const FLOODA5_VERSION = "0.10.0"
+const FLOODA5_VERSION = "0.10.1"
 
 # Guard against double-include when FloodModel.jl is included from a test
 # harness that has already loaded A5Grid or stubbed the vis modules.
@@ -3664,6 +3666,10 @@ Arguments
                      RainPoint instances; all applied before flux routing
   default_bc_type  — `BCType` applied to boundary cells not covered by a
                      --bc-file segment (default: ZeroGradient)
+  info_steps       — steps between the progress lines (mass balance) and the
+                     source check (`--info-steps`; default 1000, was 50 and
+                     500). Log only: a device run syncs the host for them, so
+                     fewer lines also save time, but results do not change.
 
 Backward compatibility
 ----------------------
@@ -3686,7 +3692,9 @@ function run_simulation!(state            :: FlowState,
                          rain_points      :: Vector{RainPoint}      = RainPoint[],
                          sgs_diag                                   = nothing,
                          timing           :: Union{TimingLog, Nothing} = nothing,
-                         backend          :: ComputeBackend = CPUThreads())
+                         backend          :: ComputeBackend = CPUThreads(),
+                         info_steps       :: Int = 1000)
+    info_steps >= 1 || throw(ArgumentError("info_steps must be ≥ 1 (got $info_steps)"))
     t    = 0.0
     step = 0
     use_sgs = method isa SGSFlow
@@ -3779,12 +3787,13 @@ function run_simulation!(state            :: FlowState,
             v === nothing || (vol_applied += v)
         end
 
-        # ── Debug: post-source volume check (first 5 steps + every 500th) ──
+        # ── Debug: post-source volume check (first 5 steps + every info_steps) ──
         # WP4 (2026-10): was every 10th step, with an O(cells × sources) scan —
-        # about as costly as the step itself on a mostly dry domain. The
-        # every-50-step mass-balance line below is unchanged.
-        dev !== nothing && (step <= 5 || step % 500 == 0) && _device_sync!(dev, state)
-        if step <= 5 || step % 500 == 0
+        # about as costly as the step itself on a mostly dry domain. Every
+        # 500th step until --info-steps (default 1000) set both this and the
+        # mass-balance line below.
+        dev !== nothing && (step <= 5 || step % info_steps == 0) && _device_sync!(dev, state)
+        if step <= 5 || step % info_steps == 0
             # Include all point sources (InflowPoint, InjectionPoint, RainPoint)
             # so src_vol is non-empty when only InflowPoints are active.
             all_pt_srcs = filter(s -> hasproperty(s, :cell_index), merged_sources)
@@ -3850,7 +3859,7 @@ function run_simulation!(state            :: FlowState,
         stats_due = _stats_due(output, t)
 
         # WP5: bring the host state up to date where it is read below
-        dev !== nothing && (vis_due || _should_write_frame(output, t) || stats_due || step % 50 == 0) &&
+        dev !== nothing && (vis_due || _should_write_frame(output, t) || stats_due || step % info_steps == 0) &&
             _device_sync!(dev, state)
 
         # Velocity only where it is used (visualiser push / HDF5 frame / statistics) — WP4
@@ -3902,7 +3911,7 @@ function run_simulation!(state            :: FlowState,
             timing !== nothing && (timing.hdf5_output += time() - t_hdf5)
         end
 
-        if step % 50 == 0
+        if step % info_steps == 0
             n_wet     = count(>(1e-4), state.water_depth)
             max_depth = isempty(state.water_depth) ? 0.0 :
                         something(maximum(v for v in state.water_depth if isfinite(v); init=0.0), 0.0)
@@ -4306,6 +4315,7 @@ function run_flood_model(;
     output_interval   :: Float64 = 60.0,
     stats_interval    :: Union{Float64,Nothing} = nothing,   # 0.8.13: nothing = at the output frames
     flood_depth       :: Float64 = 0.1,
+    info_steps        :: Int = 1000,          # steps between the progress lines (--info-steps)
     # ── Run record in the output (0.4.0) ─────────────────────────────────
     run_argv          :: Vector{String} = String[],  # the command line, for --rerun
     embed_mesh        :: Symbol = :full)              # :full | :geometry
@@ -4826,6 +4836,7 @@ function run_flood_model(;
             "bc_file" => bc_file_path, "closed_boundaries" => closed_boundaries,
             "bc_epsg" => bc_epsg, "output_interval" => output_interval,
             "stats_interval" => stats_interval, "flood_depth" => flood_depth,
+            "info_steps" => info_steps,
             "mesh_source" => string.(collect(mesh_source)),
             "dem" => dem_source === nothing ? nothing : dem_source.path,
             "dem_method" => dem_method, "dem_samples" => dem_samples,
@@ -4887,7 +4898,8 @@ function run_flood_model(;
                       all_sources   = all_sources,
                       sgs_diag      = sgs_diag,
                       timing        = tl,
-                      backend       = compute)
+                      backend       = compute,
+                      info_steps    = info_steps)
     tl.simulation = time() - t0
     sim_output.enabled && FO.write_summary!(sim_output.path, Dict{String,Any}(
         "completed" => true, "n_frames" => sim_output.frame_count, "n_steps" => tl.n_steps,
@@ -5419,6 +5431,10 @@ Output options:
                      shorter intervals sync a GPU run and compute speeds
                      that often).
   --flood-depth M    Their flooded threshold (m; default 0.1).
+  --info-steps N     Steps between the progress lines in the log (time, Δt,
+                     wet cells, maximum depth, mass balance; default 1000).
+                     Log only: results do not change. A GPU run copies its
+                     state to the host for each line.
   --embed-mesh full|geometry
                      full (default): store a copy of the mesh file in the
                      output. geometry: store only the cell polygons and the
@@ -6116,6 +6132,12 @@ function main(args=String[])
     flood_depth = flood_depth_val === nothing ? 0.1 : parse(Float64, flood_depth_val)
     (isfinite(flood_depth) && flood_depth >= 0) ||
         (println("ERROR: --flood-depth must be a depth ≥ 0 (m)\n"); print_help(1))
+    # --info-steps N: steps between the progress lines (default 1000; --infosteps also accepted)
+    info_val, args = _pop_flag(args, "--info-steps")
+    info_alt, args = _pop_flag(args, "--infosteps")
+    info_steps = something(tryparse(Int, something(info_val, info_alt, "1000")), 0)
+    info_steps >= 1 ||
+        (println("ERROR: --info-steps must be a whole number of steps ≥ 1\n"); print_help(1))
 
     # --injection-point lat,lon,rate  (repeatable)
     # Format: --injection-point -43.386,172.648,0.5  (lat, lon, m³/s)
@@ -6313,6 +6335,7 @@ function main(args=String[])
         output_interval  = output_interval,
         stats_interval   = stats_interval,
         flood_depth      = flood_depth,
+        info_steps       = info_steps,
         run_argv         = run_argv,
         embed_mesh       = embed_mesh,
     )

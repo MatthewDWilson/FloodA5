@@ -25,6 +25,7 @@ TESTS=(
   test/test_wp4_stage2.jl
   test/test_limiter_stats.jl
   test/test_eta_filter.jl
+  test/test_info_steps.jl
   test/test_momentum_damping.jl
   test/test_swe_reference.jl
   test/test_backend.jl
