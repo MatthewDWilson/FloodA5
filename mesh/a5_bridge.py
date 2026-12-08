@@ -642,8 +642,10 @@ def mesh_to_geoparquet(cells: List[dict], output_path: str,
         sample = cells[0].get(key)
         if isinstance(sample, (list, tuple)) or (
                 hasattr(sample, '__len__') and not isinstance(sample, str)):
-            # Detect string-list columns (e.g. neighbours) vs numeric lists
-            if sample and isinstance(sample[0], str):
+            # Detect string-list columns (e.g. neighbours) vs numeric lists.
+            # `neighbours` is always one: the first cell may have none (a
+            # cell cut off by dropped nodata pixels, 0.10.0).
+            if key == "neighbours" or (sample and isinstance(sample[0], str)):
                 # String list column — store as-is (Arrow: list<string>)
                 data[key] = [list(c.get(key, [])) for c in cells]
             else:
