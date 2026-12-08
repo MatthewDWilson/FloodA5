@@ -186,7 +186,7 @@ and how features such as channels line up with the faces.
 | A5 | `--meshgen AOI --meshres N` (or `--meshgen-dggs AOI --dggs a5`) | pentagons, equal area, $`\times 4`$ per level | cells meeting the AOI polygon |
 | H3, IGEO7, ISEA3H, HEALPix, rHEALPix | `--meshgen-dggs AOI --dggs FAMILY (--meshres N \| --dx M)` | hexagons (H3, IGEO7, ISEA3H) or quadrilaterals (HEALPix, rHEALPix); all but H3 equal area | cells meeting the AOI polygon |
 | Cartesian (lon/lat) | `--meshgen-cartesian AOI --dx M` | squares of $`\approx M`$ metres | the AOI's bounding box |
-| Cartesian, raster-aligned | `--meshgen-cartesian raster.tif` | one cell per pixel, in the raster's projected CRS; the raster is the bed | the raster |
+| Cartesian, raster-aligned | `--meshgen-cartesian raster.tif` | one cell per pixel, in the raster's projected CRS; the raster is the bed | the raster's pixels with data (nodata pixels dropped, the sides facing them closed; `--keep-nodata` keeps them as inert cells) |
 | Hexagons, rotated Cartesian, Voronoi (centroidal or jittered), imported polygons | `python mesh/mesh_families.py hex\|rotcart\|voronoi\|import …`, then `--meshload` | planar polygons | the bounding box, or the AOI with `--clip` |
 | Your own | any GeoParquet that meets `MESHES.md` §1 | any simple polygons sharing whole sides | — |
 
@@ -310,7 +310,10 @@ scheme a free outflow at normal depth (`--open-boundary normal`), outflow
 only. `--closed-boundaries` makes them all walls; a GeoJSON `--bc-file`
 assigns `Closed`, `ZeroGradient` or `Critical` to boundary segments (§4.5,
 DATA_FORMATS.md §4). Boundary cells are those with a polygon side that no
-neighbour shares.
+neighbour shares. On a raster-aligned Cartesian mesh the sides that faced the
+raster's nodata pixels start closed; in order, the types are: the default
+(open), those sides closed, `.bci` FREE points, `--bc-file` features, and
+last `--closed-boundaries` (all closed).
 
 ---
 
@@ -331,7 +334,8 @@ Exactly one of `--meshgen`, `--meshgen-cartesian`, `--meshgen-dggs` and
 | `--meshres N` | The grid's level: required with `--meshgen` (A5 resolution; `A5_QUIRKS.md` §5), or one of `--meshres`/`--dx` with `--meshgen-dggs`. |
 | `--meshgen-dggs FILE` | GeoJSON AOI. Generates a mesh of the discrete global grid named by `--dggs`: every cell that intersects the AOI (`mesh/DGGSGrid.jl` over `mesh/dggs_families.py`; `MESHES.md`). Requires `--dggs` and exactly one of `--meshres` or `--dx`. |
 | `--dggs FAMILY` | `h3`, `igeo7`, `isea3h`, `healpix`, `rhealpix` (libraries h3 and DGGAL, installed by `setup.jl`), or `a5` (the `--meshgen` generator). With `--meshres N` the grid's level N; with `--dx M` the level whose mean cell area is nearest $`M^2`$ — the levels are discrete ($`\times 3`$ to $`\times 9`$ in area), so the cells are only roughly M across: the log line and the mesh file's metadata give the level. `python mesh/dggs_families.py FAMILY --aoi FILE --list-levels` lists the cell size of every level over an AOI. |
-| `--meshgen-cartesian FILE` | Cartesian (4-connected, square-cell) mesh, pure Julia (`mesh/CartesianGrid.jl`). Given a GeoJSON AOI: a lon/lat grid over the AOI's **bounding box** (not its polygon), cell size `--dx`. Given a raster (`.tif`, `.tiff`, `.asc`): one cell per pixel, aligned cell-for-cell with the raster in its own (projected) CRS, with the raster as bed elevation; `--dx` is ignored and no `--dem` is needed. Rotated rasters are refused. |
+| `--meshgen-cartesian FILE` | Cartesian (4-connected, square-cell) mesh, pure Julia (`mesh/CartesianGrid.jl`). Given a GeoJSON AOI: a lon/lat grid over the AOI's **bounding box** (not its polygon), cell size `--dx`. Given a raster (`.tif`, `.tiff`, `.asc`): one cell per pixel, aligned cell-for-cell with the raster in its own (projected) CRS, with the raster as bed elevation; `--dx` is ignored and no `--dem` is needed. The raster's nodata pixels are left out and the sides that faced them are closed walls (a `--bc-file` feature or `.bci` FREE point near them opens them; `MESHES.md` §2). Rotated rasters are refused. |
+| `--keep-nodata` | With `--meshgen-cartesian` on a raster: keep the nodata pixels as cells with a NaN elevation, which are inert (their faces walls) — the mesh before 0.10.0. |
 | `--dx METRES` | Cell size: required with `--meshgen-cartesian` on an AOI; with `--meshgen-dggs`, the target cell size (see `--dggs`). |
 | `--cartesian-lat-ref DEG` | Reference latitude for the `--dx` metres→degrees conversion of a lon/lat Cartesian grid (default: the AOI bounding box's mid-latitude). Cells are exactly square in metres only at this latitude. Only with `--meshgen-cartesian`. |
 | `--meshout FILE` | Save the mesh to `.parquet` (GeoParquet, recommended) or `.geojson` (`--meshgen-dggs`: `.parquet` only). With `--meshload`, a mesh that the run changes (DEM sampled, SGS tables built) is saved here — or, without `--meshout`, back into the loaded file. |
@@ -473,7 +477,7 @@ centre is nearest the given point.
 
 | Flag | Default | Description |
 |---|---|---|
-| `--bc-file FILE` | — | GeoJSON file assigning BC types to boundary segments. Each feature must have a `"bc_type"` property: `Closed`, `ZeroGradient`, or `Critical`. Boundary cells within $`1.5\times`$ the cell diameter of each feature are assigned the specified type. Cells not covered stay `ZeroGradient` (open). |
+| `--bc-file FILE` | — | GeoJSON file assigning BC types to boundary segments. Each feature must have a `"bc_type"` property: `Closed`, `ZeroGradient`, or `Critical`. Boundary cells within $`1.5\times`$ the cell diameter of each feature are assigned the specified type. Cells not covered stay `ZeroGradient` (open), or closed where they faced a raster's nodata pixels (§3.5). |
 | `--closed-boundaries` | off | Treat all domain-edge cells as closed walls (no outflow). Overrides `--bc-file`. Useful for mass-balance benchmarking. |
 | `--bc-epsg CODE` | WGS 84 | Treat coordinates in `--inflow-bci` files as projected (easting/northing) in the given EPSG code, converting to longitude/latitude internally. Example: `--bc-epsg 27700` for British National Grid. |
 
@@ -1487,3 +1491,4 @@ What changed for users, by version (details: `CHANGELOG.md`).
 | 0.9.3 | Globe viewers: smooth playback, shading without facets. | §6.2 |
 | 0.9.4 | Globe viewer (Giro3D): boat mode. | §6.2 |
 | 0.9.5 | Globe viewers: basemaps and terrain from `basemaps.json` and your own `basemaps.local.json`; keys by name. | §6.2 |
+| 0.10.0 | `--meshgen-cartesian raster.tif` leaves out the raster's nodata pixels and closes the sides that faced them (`--keep-nodata`: the former mesh). | §2.1, §3.5, §4.1; `LEGACY.md §G2` |
