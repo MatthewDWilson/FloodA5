@@ -2290,7 +2290,7 @@ function _edge_geometry(bnd_i  :: Vector{Vector{Float64}},
     e_len   = sqrt(ex^2 + ey^2)
     # Degenerate-length guards: 1 mm (WP3, 2026-10; was 1 m, which is a
     # normal face length on Voronoi meshes and on A5 at resolution >= 22).
-    # 0.9.10 (F1): both guards shrink with the cell spacing below 1 m (1 mm at
+    # 0.10.0 (F1): both guards shrink with the cell spacing below 1 m (1 mm at
     # spacings ≥ 1 m, as before), so meshes of any size work.
     _d_len = hypot(to_xy(lon_j, lat_j)[1] - to_xy(lon_i, lat_i)[1], to_xy(lon_j, lat_j)[2] - to_xy(lon_i, lat_i)[2])
     e_len < 1e-3 * min(1.0, _d_len) && return (NaN, 0.0, 0.0)   # degenerate edge guard

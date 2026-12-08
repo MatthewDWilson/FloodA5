@@ -33,9 +33,18 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
-Paper 1 open issues I1 and I2 (branch `paper1-issues`; PATCH: analysis functions,
-opt-in generator options, diagnostics and documentation; no solver change, results
-bit-identical).
+## [0.10.0] — 2026-12-09
+
+Paper 1 findings (MINOR, result-changing; branches `paper1-issues` and `paper1-tests`).
+- The solver has no fixed length scales any more (F1, Q3), so cells under 1 m² work.
+  Results change on meshes with faces or boundary sides under 1 m (A5, Voronoi and DGGS
+  meshes, so most cases); Cartesian meshes are bit-identical.
+- The channel cases close the valley upstream of the inflow (I2).
+- Triangle meshes join the mesh families (N10).
+- Every case is re-recorded, deliberately, on one machine (Ryzen 9 9950X3D); the previous
+  values are kept in `cases/expected/v0.9.9/`.
+- SGS on rHEALPix is a known limitation: round-off in the bed decides whether it
+  checkerboards.
 
 ### Added
 - `FA.boundary_outflow` (`analysis/boundary.jl`): outflow through a mesh's open
@@ -56,13 +65,16 @@ bit-identical).
   mass-conservation tests pass on all of them (`test/test_mesh_families.jl`).
 - `tri_delaunay` joins the mesh-family cases (`mesh_families_point_spread`, `_planar_slope`,
   `_channel`, `_carlisle`; now twelve families). The other families' runs and values are
-  unchanged; the new family's expected values are to be recorded at the release.
+  unchanged; the new family's expected values are recorded at 0.10.0.
 - `test/sridharan2021_lib.jl` (N9): a stand-alone reference implementation of the
   local-inertial scheme of Sridharan et al. (2021) on triangle meshes (eqs. 10, 13–23 and
   the §3.3 wet/dry rules; the choices the paper leaves open are listed in its header), the
   analytic local-inertial dam break and the Chézy wave over a plane (eqs. 24–26), and a
   frozen-coefficient isotropy driver. A test asset: it shares no code with the solver.
   Tested by `test/test_sridharan2021.jl` (CI).
+- `test/diag_sgs_roundoff.jl`: SGS on Carlisle (rHEALPix or hexagons, ~22 m) with the 5 m
+  DEM perturbed by seeded uniform noise of amplitude ε, the mesh rebuilt as the case
+  builds it; `run` / `analyse` (storage drop, level extrema, first storage fall).
 
 ### Changed
 - ⚠ The channel cases (`channel`, `channel_series`, `mesh_families_channel`) close the valley
@@ -70,7 +82,7 @@ bit-identical).
   s < −0.475 L). With every edge open, 24–71 % of the inflow left through the upstream edge, so
   Δη was measured with less than the design discharge in the reach and biased low by
   0.1–0.7 m (Paper 1 issue I2). A case change, not a solver change.
-  - Expected values moved to `cases/expected/v0.9.9/`; re-recorded at the release.
+  - Expected values moved to `cases/expected/v0.9.9/`; re-recorded at 0.10.0.
   - Checks: `channel`'s "Δη falls by ≥ 0.2 m from 22 to 11 m" becomes "Δη falls" (A5 SWE at
     0° falls 0.09 m with the valley closed). `channel_series` drops "rms Δη ≤ 0.2 m at 5.6 m"
     (A5 SWE at 0° is 0.95 m) and allows 2% (was 1%) on the outflow from 11 m.
@@ -83,6 +95,14 @@ bit-identical).
     at 44 m the cell across the bank floods with either solver (11.3 m both, A5 at 0°).
   - TEST_CASES §7–8, HYDRAULICS §1 and LEGACY §H15.12 note that their channel numbers were
     measured with the valley open.
+- **Expected values re-recorded for every case** at 0.10.0, all on one machine (Ryzen 9
+  9950X3D, RTX 4090, Julia 1.12.6). The changes behind them: the ⚠ entries above and below,
+  and `tri_delaunay`'s first values. The previous values are in `cases/expected/v0.9.9/`
+  (README there). Another machine's round-off can move a long run's metrics beyond the
+  1e-6 tolerances (about 1e-5 relative on Carlisle): there, check the physics checks
+  first. TEST_CASES §8's family tables show the new values, with `tri_delaunay` rows.
+- `mesh_families_carlisle`'s "SGS smooth on every mesh" check leaves rHEALPix out (see
+  Documented).
 
 ### Fixed
 - **Cells under 1 m² now work** (Paper 1 finding F1). Degeneracy guards were fixed lengths, so
@@ -112,9 +132,19 @@ bit-identical).
 
   Recommended is now scale-invariant to round-off: a dam break on a mesh shrunk ×1/40 and
   ×1/400 matches the 40 m mesh to 1e-7 m with Δt scaled exactly (`test/test_scale_invariance.jl`).
-  Case expected values are re-recorded at the release.
+  Case expected values are re-recorded at 0.10.0 (old values in `cases/expected/v0.9.9/`).
 
 ### Documented
+- **Known limitation: SGS on rHEALPix is smooth or checkerboarded by round-off**
+  (HYDRAULICS §9.7, TEST_CASES §8).
+  - On Carlisle at ~22 m the run stays smooth (extrema 0.004) or checkerboards from 9–10 h
+    (0.32 at the peak, storage falling on the rising limb), depending on cell beds that
+    differ by ≤ 2e-12 m.
+  - A mesh built on the 9950X3D does the latter; one built on a Xeon E-2278G the former.
+    The flow run is bit-identical across the two CPUs; only the sampled elevations differ.
+  - Of eight round-off-sized versions of the bed, 2 checkerboard; neither of two with
+    ±1 mm noise does, and the hexagonal mesh does not (`test/diag_sgs_roundoff.jl`).
+  - Not yet understood; the case's expected values are the 9950X3D's.
 - **Known limitation: right-triangle meshes and wet fronts** (Paper 1 finding Q2;
   HYDRAULICS §14, §8.2; MESHES "Choosing a mesh").
   - Under `--scheme recommended` a wet-bed shock on `tri-right` leaves a grid-scale face-flux

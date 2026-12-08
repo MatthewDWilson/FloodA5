@@ -95,7 +95,7 @@ _to_precision(::Type{T}, x) where {T} = x
 
 A cell's area used as a divisor (depth = V/A, level = z + V/A): the area
 itself when it is positive, else 1 (a degenerate cell, skipped elsewhere).
-Until 0.9.10 this was `max(A, 1)`, which floored cells under 1 m² and broke
+Until 0.10.0 this was `max(A, 1)`, which floored cells under 1 m² and broke
 the scale invariance of the model on small cells (finding F1).
 """
 @inline _area_or_one(A) = A > zero(A) ? A : one(A)

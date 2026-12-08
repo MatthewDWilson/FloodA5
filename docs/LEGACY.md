@@ -1546,7 +1546,7 @@ staircases a diagonal channel?
   bed steepens to 2% at $`s = 0.3\,L`$ (a hydraulic control upstream of the
   outflow edges). $`Q = 20`$ m³/s enters at $`s = -0.45\,L`$. Every edge is open, and
   24–71 % of the inflow left through the upstream edge, so the $`\Delta\eta`$ values below are biased
-  low (Paper 1 issue I2). From 0.9.10 the cases close the valley upstream (`TEST_CASES.md` §7).
+  low (Paper 1 issue I2). From 0.10.0 the cases close the valley upstream (`TEST_CASES.md` §7).
 - **Mesh.** The cell-mean bed is sampled
   analytically by Halton points, as `sample_dem_mean!` does for a raster.
 - **Cases.** 7 orientations (0–90°) × 2 cross-channel offsets (0 and $`\tfrac12`$ cell) ×

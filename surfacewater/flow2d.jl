@@ -38,7 +38,7 @@ const _G = 9.81   # m s⁻²
 const HFLOW_THRESHOLD = 0.001
 
 """
-Degenerate-geometry tolerance, relative to the local cell size (0.9.10, Paper 1
+Degenerate-geometry tolerance, relative to the local cell size (0.10.0, Paper 1
 finding F1). Guards against coincident centres and zero-area cells used fixed
 lengths (1 m, 1 m²) before, so cells under about 1 m² were skipped; every guard is
 now scale-free. No mesh with all cells ≥ 1 m² and centre distances ≥ 1 m changes.
@@ -240,7 +240,7 @@ normal.  cos θ is stored in EdgeList.cos_theta (1.0 = orthogonal).
 
     dWSE  = wse_i - wse_j
     ct    = max(cos_theta, 0.1)   # hard floor: cos(84°) ≈ 0.10
-    L_eff = L * ct               # > 0: zero-distance pairs are dropped when the edge list is built (F1, 0.9.10; was max(L·ct, 1 m))
+    L_eff = L * ct               # > 0: zero-distance pairs are dropped when the edge list is built (F1, 0.10.0; was max(L·ct, 1 m))
 
     # Bates et al. (2010) eq. 9 — unit discharge q (m²/s)
     numerator   = q_prev - _G * h_flow * dt * dWSE / L_eff

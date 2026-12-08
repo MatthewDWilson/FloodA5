@@ -12,7 +12,7 @@ A5 pentagonal DGGS (plus a Cartesian backend). The core is a flat script,
 Physics plan of record: `projectinstructions/FloodA5_Review_and_ForwardPlan_2026-10.md`
 (work packages WP0–WP7). Branch per work package (CI runs on `main`, `wp*` and
 `maint-*` pushes); every merged PR bumps the version and is tagged
-(`VERSIONING.md`). Status (2026-12-02): 0.9.9 — the default engine is
+(`VERSIONING.md`). Status (2026-12-09): 0.10.0 — the default engine is
 `--flow-model standard` (SGS opt-in; `swe` a full option). Before: WP0–WP5, the SWE engine, the
 Δt-consistent 0.3.0 scheme, CPU/GPU backends, the channel series, output
 format 2 (0.4.0). The **consolidation** phase
@@ -110,6 +110,14 @@ formulations and the HYDRAULICS §15 record in full in `docs/LEGACY.md`
 0.9.8: code follow-ups to the docs rewrite — `--help` current (SGS defaults,
 any mesh family), `run_flood_model` from Julia defaults as the CLI (standard;
 Courant 0.5 for SGS), stale docstrings fixed (`EdgeList`: flux > 0 is j → i).
+0.10.0 (Paper 1 findings): no fixed length scales in the solver (cells under
+1 m² work; `test/test_scale_invariance.jl`), triangle meshes (`tri-right`,
+`tri-equi`, `tri-delaunay`; wet fronts on right triangles: `--q-centre-theta 0.95`,
+HYDRAULICS §14), the channel cases close the valley upstream. Every case is
+re-recorded on the Ryzen 9 9950X3D (old values in `cases/expected/v0.9.9/`);
+another machine can differ ~1e-5 relative on long runs. SGS on rHEALPix
+is smooth or checkerboarded by round-off (known limitation, HYDRAULICS §9.7;
+`projectinstructions/FloodA5_SGS_rHEALPix_Roundoff_2026-12.md`).
 Next and open findings: `projectinstructions/PROJECT_STATE.md`
 "Pending Work → Current plan". Physics results: `docs/HYDRAULICS.md` §15
 (§15.11 the 0.3.0 defaults, §15.12 channel series, §15.13–15.16 SGS). SGS meshes

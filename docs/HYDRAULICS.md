@@ -840,9 +840,23 @@ local-inertial hydraulics. In detail (§15.13–§15.16):
 - *Volumes:* a pool at rest on rough ground (`sgs_pool`, TEST_CASES §2e)
   reaches the exact level to 0.1 mm with pixel tables, 2.3 mm high with the
   default bilinear tables, against 11.6 mm for cell-mean beds (§15.16).
-- *Smoothness on every mesh:* since the source-order change, all eleven mesh
+- *Smoothness on every mesh:* since the source-order change, the mesh
   families at ~22 m are smooth through the Carlisle peak (local extrema
-  0.004–0.016 of fully wet cells, was up to 0.42) (§15.15).
+  0.004–0.017 of fully wet cells, was up to 0.42) (§15.15) — **except
+  rHEALPix, where it is marginal (known limitation, 0.10.0).** There, round-off
+  in the bed decides whether the run stays smooth (extrema 0.004) or
+  checkerboards from 9–10 h (0.32 at the peak, storage falling on the rising
+  limb). The mesh built on a Ryzen 9 9950X3D differs from the one built on an
+  Intel Xeon E-2278G by ≤ 2e-12 m in 1,336 of 48,871 cell elevations (every
+  other column identical) and checkerboards; the flow run itself is
+  bit-identical across the two CPUs. Of eight round-off-sized versions of the
+  bed (the two machines' and six with ±1e-10 m noise on the DEM) two
+  checkerboard, one of them returning to smooth at 46–48 h; neither of two with ±1 mm
+  noise, and neither hexagonal run with ±1e-10 m
+  (`test/diag_sgs_roundoff.jl`). A disturbance from round-off can thus grow
+  on rHEALPix and settle into a lasting checkerboard; on the other meshes it
+  has not. The case leaves rHEALPix out of its SGS smoothness check
+  (TEST_CASES §8). Not yet understood.
 - *Against 5 m standard flow* — the like-for-like reference for SGS as it is,
   local-inertial on its tables: on A5 res 18 at the Carlisle peak SGS stores
   0.87 of it, level −0.12 m (rms 0.16 m), CSI 0.85, closer in level and

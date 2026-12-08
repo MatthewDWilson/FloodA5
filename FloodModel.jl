@@ -50,7 +50,7 @@ Bump PATCH for pure bug fixes with no behaviour/CLI change, MINOR for new
 features, flags, or intentional behaviour changes, and reserve 1.0.0 for
 the first release considered validated against real-world data.
 """
-const FLOODA5_VERSION = "0.9.9"
+const FLOODA5_VERSION = "0.10.0"
 
 # Guard against double-include when FloodModel.jl is included from a test
 # harness that has already loaded A5Grid or stubbed the vis modules.
@@ -3740,7 +3740,7 @@ function run_simulation!(state            :: FlowState,
 
     # Smallest step of the local-inertial models: 0.1 s, scaled down with the
     # smallest cell (hydraulic length ℓ = 4A/P) below 1 m, so small cells keep a
-    # CFL step (0.9.10, F1; 0.1 s on every mesh with ℓ ≥ 1 m, as before).
+    # CFL step (0.10.0, F1; 0.1 s on every mesh with ℓ ≥ 1 m, as before).
     dt_floor = 0.1 * min(1.0, minimum((l for l in state.cell_length if isfinite(l) && l > 0); init = 1.0))
     while t < sim_duration
         # ── Pause polling ───────────────────────────────────────────────────

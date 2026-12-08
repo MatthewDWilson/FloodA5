@@ -28,7 +28,7 @@ using LinearAlgebra
 
 const VERTEX_COND_DEGENERATE_THRESHOLD  = 1.0e11   # B2 §3.4 real-mesh finding
 const DIAMOND_DEGENERATE_AREA_THRESHOLD = 1.0      # m^2; matches B3 audit-script guard
-# Relative degeneracy guard (0.9.10, F1): a diamond is degenerate when its area is
+# Relative degeneracy guard (0.10.0, F1): a diamond is degenerate when its area is
 # below this fraction of |x_j − x_i|·|x_vb − x_va| (twice the area of a square
 # diamond), so the guard scales with the mesh. The effective threshold is the
 # smaller of the two, so diamonds of ≥ 1 m² are judged as before.

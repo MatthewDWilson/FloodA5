@@ -66,7 +66,7 @@ workstation with the commands shown in each section.
 | `carlisle` | full | 3 | A5 res 18; Cartesian 20 m (raster-aligned) | standard, SWE, SGS | the first 6 h of the 2005 event, with a 10 mm/h test rain | 7 | ~1 h |
 | `carlisle_peak` | full | 3 | A5 res 18; Cartesian 20 m | standard, SWE, SGS | the 6 h before the River Eden's peak, river inflow only | 6 | several hours (two SWE runs) |
 | `carlisle_peak_fine` | full | 3 | Cartesian 5 m (GPU) | standard, SWE | the 5 m benchmark; compares every `carlisle_peak` run with it | 2 | ~5 h on a GPU |
-| `mesh_families_carlisle` | full | 8 | 10 families at ~22 m (with `carlisle_peak`'s A5 and Cartesian runs) | standard, SGS | the Eden peak on every family against the 5 m runs | 20 | ~10 h |
+| `mesh_families_carlisle` | full | 8 | 11 families at ~22 m (with `carlisle_peak`'s A5 and Cartesian runs) | standard, SGS | the Eden peak on every family against the 5 m runs | 22 | ~11 h |
 
 ### Expected failures
 
@@ -636,7 +636,7 @@ open boundaries, and output every 15 or 30 min.
 | `carlisle` | 0–6 h, with a 10 mm/h test rain | A5 res 18; Cartesian 20 m | standard and SWE on each; SGS on A5; standard without rain on each |
 | `carlisle_peak` | 0–55.5 h, compared at 49.5, 52.5, 55.5 h; river inflow only | the same meshes | standard and SWE on each; SGS on A5, with and without the critical-flow limit |
 | `carlisle_peak_fine` | as `carlisle_peak` | Cartesian 5 m (582 012 cells, GPU) | standard (Float64) and SWE (Float32): **the benchmark** |
-| `mesh_families_carlisle` (§8) | as `carlisle_peak` | 10 more families at ~22 m | standard and SGS on each |
+| `mesh_families_carlisle` (§8) | as `carlisle_peak` | 11 more families at ~22 m | standard and SGS on each |
 
 The A5 mesh is res 18 (~22 m cells). The 20 m Cartesian grid is aligned with
 the LiDAR averaged to 20 m (`cases/scripts/average_dem.jl`: GDAL
@@ -1004,6 +1004,7 @@ $`A_4`$ and $`A_6`$ are the four- and six-fold harmonics of the depth about the 
 | isea3h | 0.0002 | 0.0072 | 0.010 | 0.992 |
 | healpix | −0.037 | 0.0006 | 0.061 | 0.983 |
 | rhealpix | 0.028 | 0.0002 | 0.016 | 0.990 |
+| tri_delaunay | 0.0029 | −0.0008 | 0.006 | 0.993 |
 
 Every mesh spreads nearly circularly ($`> 0.98`$). The bias follows the face
 directions: the four-direction meshes have a four-fold term (Cartesian,
@@ -1028,9 +1029,10 @@ direction against east.
 | a5 | −0.083 | 0.088 | 0.81 | 2.4 | 0.96 |
 | h3 | −0.061 | −0.044 | −0.42 | −1.0 | 0.93 |
 | igeo7 | 0.050 | 0.046 | 0.46 | −0.1 | 0.95 |
-| isea3h | −0.128 | −0.087 | −0.64 | −1.0 | 0.97 |
-| healpix | −0.104 | −0.270 | −3.34 | −0.7 | 0.77 |
+| isea3h | −0.128 | −0.087 | −0.64 | −1.0 | 0.96 |
+| healpix | −0.104 | −0.270 | −3.34 | −0.8 | 0.77 |
 | rhealpix | −0.133 | −0.128 | −0.78 | −0.5 | 0.99 |
+| tri_delaunay | −0.056 | −0.038 | −0.36 | −0.6 | 0.96 |
 
 The two meshes that are mirror-symmetric about the source row (Cartesian,
 hexagons) are symmetric to 1e-5, as they must be (a check). The Voronoi
@@ -1091,8 +1093,8 @@ itself; Cartesian at 22.2 m (added in 0.8.2; `carlisle_peak`'s is 20 m and
 local-inertial only). The planar meshes keep the cells meeting the domain
 polygon (`--clip`). Every run, with `carlisle_peak`'s A5 and 20 m Cartesian
 runs, is compared on its own cells with `carlisle_peak_fine`'s 5 m runs
-(HYDRAULICS §15.14). Needs those two cases run first; 20 runs, about 10 h on
-3 × 4 threads. At 55.5 h, against the 5 m SWE benchmark (storage ratio, rms
+(HYDRAULICS §15.14). Needs those two cases run first; 22 runs, about 11 h on
+3 × 4 threads. Values as recorded at 0.10.0 (Ryzen 9 9950X3D). At 55.5 h, against the 5 m SWE benchmark (storage ratio, rms
 water-level difference, CSI at 0.1 m); "rms vs 5 m LI" is SGS against the
 5 m local-inertial run, which SGS approximates; "extrema" is the fraction of
 fully wet cells that are local water-level extrema (`FA.noise_metrics`; a
@@ -1102,37 +1104,48 @@ checkerboard).
 |---|---|---|---|---|---|---|---|---|
 | cart (22.2 m) | 0.935 | 0.274 | 0.849 | 0.740 | 0.482 | 0.883 | 0.127 | 0.007 |
 | cart (20.0 m, `carlisle_peak`) | 0.946 | 0.289 | 0.853 | – | – | – | – | – |
-| rotcart (22.2 m) | 0.953 | 0.291 | 0.845 | 0.748 | 0.519 | 0.819 | 0.238 | 0.016 |
+| rotcart (22.2 m) | 0.953 | 0.291 | 0.845 | 0.748 | 0.518 | 0.820 | 0.237 | 0.017 |
 | hex (22.2 m) | 0.920 | 0.265 | 0.841 | 0.786 | 0.461 | 0.875 | 0.116 | 0.005 |
-| voronoi (22.2 m) | 0.929 | 0.275 | 0.840 | 0.752 | 0.536 | 0.843 | 0.200 | 0.005 |
-| voronoi_jit (22.2 m) | 0.970 | 0.268 | 0.831 | 0.756 | 0.529 | 0.843 | 0.200 | 0.008 |
-| a5 (22.2 m) | 0.943 | 0.254 | 0.848 | 0.735 | 0.515 | 0.813 | 0.155 | 0.005 |
-| h3 (16.4 m) | 0.868 | 0.283 | 0.877 | 0.716 | 0.509 | 0.816 | 0.221 | 0.004 |
-| igeo7 (22.9 m) | 0.943 | 0.269 | 0.832 | 0.718 | 0.561 | 0.800 | 0.269 | 0.005 |
-| isea3h (23.2 m) | 0.915 | 0.277 | 0.833 | 0.703 | 0.545 | 0.799 | 0.230 | 0.006 |
-| healpix (24.8 m) | 0.995 | 0.300 | 0.823 | 0.766 | 0.436 | 0.826 | 0.244 | 0.012 |
-| rhealpix (17.3 m) | 0.939 | 0.261 | 0.874 | 0.763 | 0.500 | 0.851 | 0.182 | 0.004 |
+| voronoi (22.2 m) | 0.929 | 0.274 | 0.840 | 0.753 | 0.533 | 0.843 | 0.196 | 0.007 |
+| voronoi_jit (22.2 m) | 0.970 | 0.267 | 0.831 | 0.765 | 0.522 | 0.845 | 0.188 | 0.007 |
+| a5 (22.2 m) | 0.943 | 0.254 | 0.848 | 0.736 | 0.515 | 0.813 | 0.155 | 0.009 |
+| h3 (16.4 m) | 0.868 | 0.283 | 0.877 | 0.716 | 0.508 | 0.816 | 0.221 | 0.005 |
+| igeo7 (22.9 m) | 0.943 | 0.269 | 0.832 | 0.718 | 0.561 | 0.800 | 0.269 | 0.004 |
+| isea3h (23.2 m) | 0.915 | 0.277 | 0.833 | 0.703 | 0.545 | 0.799 | 0.230 | 0.007 |
+| healpix (24.8 m) | 0.995 | 0.300 | 0.823 | 0.766 | 0.436 | 0.826 | 0.244 | 0.014 |
+| rhealpix (17.3 m) | 0.939 | 0.261 | 0.874 | 0.782 † | 0.517 † | 0.855 † | 0.265 † | 0.319 † |
+| tri_delaunay (22.1 m) | 0.960 | 0.290 | 0.839 | 0.747 | 0.483 | 0.859 | 0.174 | 0.017 |
+
+† rHEALPix SGS as recorded on the Ryzen 9 9950X3D: checkerboarded from 9–10 h
+(storage falling on the rising limb, 0.35 of the final volume). Built on another
+CPU (an Intel Xeon E-2278G), the mesh differs by ≤ 2e-12 m in the bed and the
+run is smooth: 0.763, 0.500, 0.851, 0.182, extrema 0.004 (the 0.9.9 values).
+Which of the two a machine gets is decided by round-off; HYDRAULICS §9.7.
 
 Local-inertial: on a real event the mesh family matters little at matched
 cell size — storage 0.92–0.97 of the benchmark's, level rms 0.25–0.30 m, CSI
-0.82–0.85 on every ~22 m mesh. The finer H3 and rHEALPix meshes have the
-best extents (CSI 0.88); A5 the lowest level rms, by a few centimetres. All
+0.82–0.85 on every ~22 m mesh (the Delaunay triangles: 0.96, 0.29 m,
+0.84). The finer H3 and rHEALPix meshes have the best extents (CSI 0.88); A5 the lowest level rms, by a few centimetres. All
 of them are smooth (extrema $`\le 0.008`$, storage rising throughout).
 
 SGS stores 0.70–0.79 of the benchmark's volume on every mesh, with levels
 0.44–0.56 m rms from it (§15.14: it is local-inertial on the 5 m geometry),
 and stays within 0.12–0.27 m rms of the 5 m local-inertial run, which it
-approximates. It is smooth on every mesh (extrema $`\le 0.016`$, storage rising
-throughout) since 0.9.0, when the sources moved after the flux update
+approximates. It is smooth on every mesh but rHEALPix (extrema $`\le 0.017`$,
+storage rising throughout) since 0.9.0, when the sources moved after the flux update
 (`--source-order post`, the SGS default; HYDRAULICS §15.15). Before that it
 checkerboarded on most meshes, the Cartesian grid included: LEGACY.md §T8.1.
 Notebook 06 §8 maps it per mesh and is the re-check after SGS changes
-(`RERUN_SGS = true`).
+(`RERUN_SGS = true`). On rHEALPix it is marginal: round-off in the bed decides
+whether it stays smooth or checkerboards (†; 2 of 8 round-off-sized
+perturbations of the bed flip it, neither of two of 1 mm; `test/diag_sgs_roundoff.jl`),
+and the check leaves it out (0.10.0).
 
 Checks: mass; volume added = the hydrographs' integral ($`< 2 \cdot 10^{-5}`$); every
-family compared with the 5 m runs at the three times; local-inertial and SGS
-smooth on every mesh (storage never falls on the rising limb, 40–55.5 h, and
-$`< 5`$% of the wet cells are local level extrema at 55.5 h).
+family compared with the 5 m runs at the three times; local-inertial smooth on
+every mesh and SGS on every mesh but rHEALPix (storage never falls on the
+rising limb, 40–55.5 h, and $`< 5`$% of the wet cells are local level extrema
+at 55.5 h).
 
 ---
 
