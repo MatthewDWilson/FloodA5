@@ -1,0 +1,923 @@
+# Expected metrics for case "mesh_families_channel" — written by `julia --project=. cases/run.jl baseline mesh_families_channel`.
+# Tolerances are in cases/registry (Case.rtol / Case.atol).
+[chan_a5_r18_a00_o00_li]
+deta = 1.1525738324951103
+input_error_rel = -6.467517879274157e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 5.928558056001348e-15
+outflow = 1.000967698878803
+spill = 2.817359951624647
+unsteady = 0.004238818142600409
+
+[chan_a5_r18_a00_o00_swe]
+deta = 1.172522087682831
+input_error_rel = 2.8295390721824432e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 3.7727187629099135e-15
+outflow = 0.9557617761071313
+spill = 2.8173625404126557
+unsteady = 0.03920257283844797
+
+[chan_a5_r18_a15_o00_li]
+deta = 1.1484060884201652
+input_error_rel = -2.694799116364232e-16
+mass_balance_log_rel = 0.0
+mass_balance_rel = 8.084397349092698e-16
+outflow = 0.9995048814504878
+spill = 0.7043397718353759
+unsteady = 0.0013839473823078485
+
+[chan_a5_r18_a15_o00_swe]
+deta = 1.1343307898257633
+input_error_rel = -7.141217658365214e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 7.141217658365266e-15
+outflow = 0.9586689724422618
+spill = 0.0
+unsteady = 0.03161803265068097
+
+[chan_a5_r18_a30_o00_li]
+deta = 1.1320186517277204
+input_error_rel = 6.736997790910579e-16
+mass_balance_log_rel = 0.0
+mass_balance_rel = 5.120118321092037e-15
+outflow = 0.9990445859872598
+spill = 0.0
+unsteady = 0.00283773428305345
+
+[chan_a5_r18_a30_o00_swe]
+deta = 1.0496556521552458
+input_error_rel = -1.2126596023639043e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 3.2337589396370823e-15
+outflow = 0.9866963064295501
+spill = 0.0
+unsteady = 0.039158902631991954
+
+[chan_a5_r18_a45_o00_li]
+deta = 1.0473458189689306
+input_error_rel = -2.964279028000655e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 1.0779196465456959e-15
+outflow = 0.9977355178466941
+spill = 0.0
+unsteady = 0.00334368573318089
+
+[chan_a5_r18_a45_o00_swe]
+deta = 1.0423588347854418
+input_error_rel = -7.410697570001637e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 7.545437525819904e-15
+outflow = 0.999547306473517
+spill = 0.0
+unsteady = 0.013745635546359214
+
+[chan_cart_r18_a00_o00_li]
+deta = 0.7382864677566705
+input_error_rel = 8.084397349092696e-16
+mass_balance_log_rel = 0.0
+mass_balance_rel = 1.347399558182115e-16
+outflow = 1.0000167168171208
+spill = 0.0
+unsteady = 6.203265678905723e-11
+
+[chan_cart_r18_a00_o00_swe]
+deta = 0.727662288129771
+input_error_rel = 8.084397349092696e-16
+mass_balance_log_rel = 0.0
+mass_balance_rel = 5.3895982327284594e-15
+outflow = 1.0000118077695135
+spill = 0.0
+unsteady = 1.0441286169005082e-9
+
+[chan_cart_r18_a15_o00_li]
+deta = 0.9567670265790869
+input_error_rel = 2.290579248909597e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 1.6168794698185354e-15
+outflow = 0.9999471109348116
+spill = 0.0
+unsteady = 0.0034172558869664596
+
+[chan_cart_r18_a15_o00_swe]
+deta = 1.0506056633319316
+input_error_rel = 8.084397349092696e-16
+mass_balance_log_rel = 0.0
+mass_balance_rel = 1.3473995581821149e-15
+outflow = 0.9939711815561957
+spill = 0.0
+unsteady = 0.003509091094550998
+
+[chan_cart_r18_a30_o00_li]
+deta = 1.169609240458778
+input_error_rel = -8.084397349092696e-16
+mass_balance_log_rel = 0.0
+mass_balance_rel = 1.7516194256367521e-15
+outflow = 0.9988534396809577
+spill = 4.226199686166513
+unsteady = 0.0002559580159228192
+
+[chan_cart_r18_a30_o00_swe]
+deta = 1.083095682861653
+input_error_rel = 9.970756730547657e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 3.0990189838188356e-15
+outflow = 0.9030718657900705
+spill = 0.0
+unsteady = 0.04308368233094351
+
+[chan_cart_r18_a45_o00_li]
+deta = 1.3122018633801
+input_error_rel = 1.6168794698185392e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 1.6842494477276422e-15
+outflow = 0.9985156428408299
+spill = 32.40079453354787
+unsteady = 3.2916338241650855e-5
+
+[chan_cart_r18_a45_o00_swe]
+deta = 0.9846690553853115
+input_error_rel = 1.3339255626002947e-14
+mass_balance_log_rel = 0.0
+mass_balance_rel = 8.488617216547217e-15
+outflow = 0.974632268444035
+spill = 0.0
+unsteady = 0.12637848265825047
+
+[chan_h3_r18_a00_o00_li]
+deta = 0.8002614801720522
+input_error_rel = -1.3473995581821158e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 7.410697570001648e-15
+outflow = 0.9998995042208237
+spill = 0.0
+unsteady = 0.0004248901125905036
+
+[chan_h3_r18_a00_o00_swe]
+deta = 0.930357574975578
+input_error_rel = 3.2337589396370783e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 6.3327779234559246e-15
+outflow = 1.0000460246231724
+spill = 0.0
+unsteady = 0.0008453283243885501
+
+[chan_h3_r18_a15_o00_li]
+deta = 0.8836665239907516
+input_error_rel = -2.56005916054602e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 1.2126596023639074e-15
+outflow = 1.000045855783561
+spill = 0.0
+unsteady = 0.0018591811731317118
+
+[chan_h3_r18_a15_o00_swe]
+deta = 1.0152682704500564
+input_error_rel = 2.6947991163642317e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 2.1558392930913795e-15
+outflow = 0.9999885557335773
+spill = 0.0
+unsteady = 1.0163043882682743e-5
+
+[chan_h3_r18_a30_o00_li]
+deta = 0.8477190209107147
+input_error_rel = -5.389598232728464e-16
+mass_balance_log_rel = 0.0
+mass_balance_rel = 5.793818100183101e-15
+outflow = 0.9999660832994162
+spill = 0.0
+unsteady = 0.0013216742199609888
+
+[chan_h3_r18_a30_o00_swe]
+deta = 0.9796112018478776
+input_error_rel = 1.8863593814549623e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 2.02109933727317e-15
+outflow = 0.999908873448001
+spill = 0.0
+unsteady = 4.531534927521008e-6
+
+[chan_h3_r18_a45_o00_li]
+deta = 0.6459231804431758
+input_error_rel = 2.694799116364232e-16
+mass_balance_log_rel = 0.0
+mass_balance_rel = 4.850638409455616e-15
+outflow = 0.9998404594767071
+spill = 0.0
+unsteady = 0.0003252537316074666
+
+[chan_h3_r18_a45_o00_swe]
+deta = 0.74148004666585
+input_error_rel = -3.7727187629099246e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 6.063298011819545e-15
+outflow = 0.999982861060331
+spill = 0.0
+unsteady = 2.2013285905508884e-6
+
+[chan_healpix_r18_a00_o00_li]
+deta = 1.3177854450555249
+input_error_rel = -2.4253192047278086e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 2.694799116364238e-16
+outflow = 0.9991823982983238
+spill = 58.98850971921058
+unsteady = 0.00011063362375940411
+
+[chan_healpix_r18_a00_o00_swe]
+deta = 1.0922106755378302
+input_error_rel = 4.042198674546348e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 2.1558392930913767e-15
+outflow = 1.000661798265632
+spill = 0.0
+unsteady = 0.0015734248594778677
+
+[chan_healpix_r18_a15_o00_li]
+deta = 1.2260124701876611
+input_error_rel = 0.0
+mass_balance_log_rel = 0.0
+mass_balance_rel = 1.953729359364068e-15
+outflow = 0.9992999176373699
+spill = 39.61915089245789
+unsteady = 0.0009465479575286317
+
+[chan_healpix_r18_a15_o00_swe]
+deta = 1.0827952777588634
+input_error_rel = 2.964279028000655e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 0.0
+outflow = 0.993101495242412
+spill = 1.7608510317924213
+unsteady = 0.053281329031412694
+
+[chan_healpix_r18_a30_o00_li]
+deta = 1.1696309797527211
+input_error_rel = -6.736997790910579e-16
+mass_balance_log_rel = 0.0
+mass_balance_rel = 4.715898453637409e-15
+outflow = 1.0002834110089436
+spill = 22.010638586042703
+unsteady = 0.0003562258791471873
+
+[chan_healpix_r18_a30_o00_swe]
+deta = 1.0860390111080216
+input_error_rel = -5.389598232728463e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 9.499166885183969e-15
+outflow = 1.0260143868719782
+spill = 8.804255426577335
+unsteady = 0.018242961867417362
+
+[chan_healpix_r18_a45_o00_li]
+deta = 1.1604387967081409
+input_error_rel = 8.488617216547331e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 2.2232092710004723e-15
+outflow = 1.0012104169213847
+spill = 15.847659324909571
+unsteady = 0.002174915705867364
+
+[chan_healpix_r18_a45_o00_swe]
+deta = 1.099981270139341
+input_error_rel = -1.4821395140003274e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 8.758097128183766e-16
+outflow = 1.0001183898973962
+spill = 4.402127541244818
+unsteady = 4.0956639431766195e-5
+
+[chan_hex_r18_a00_o00_li]
+deta = 0.4202314499974573
+input_error_rel = 2.4253192047278086e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 1.2126596023639013e-15
+outflow = 1.000077255871447
+spill = 0.0
+unsteady = 2.7782964817646416e-9
+
+[chan_hex_r18_a00_o00_swe]
+deta = 0.558959193180362
+input_error_rel = -4.042198674546348e-16
+mass_balance_log_rel = 0.0
+mass_balance_rel = 4.5811584978191956e-15
+outflow = 0.9998978085613714
+spill = 0.0
+unsteady = 5.489394445667983e-7
+
+[chan_hex_r18_a15_o00_li]
+deta = 0.9586990890194779
+input_error_rel = 0.0
+mass_balance_log_rel = 0.0
+mass_balance_rel = 6.332777923455945e-15
+outflow = 0.9998822654604048
+spill = 0.0
+unsteady = 0.00012411390125155464
+
+[chan_hex_r18_a15_o00_swe]
+deta = 1.050740657996265
+input_error_rel = -1.8863593814549623e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 3.63797880709172e-15
+outflow = 0.9980451216631223
+spill = 0.0
+unsteady = 0.008936999524696176
+
+[chan_hex_r18_a30_o00_li]
+deta = 1.0940667753913313
+input_error_rel = 2.694799116364232e-16
+mass_balance_log_rel = 0.0
+mass_balance_rel = 9.43179690727481e-16
+outflow = 0.9992431103635655
+spill = 0.0
+unsteady = 3.193274946400315e-5
+
+[chan_hex_r18_a30_o00_swe]
+deta = 1.0723349105026303
+input_error_rel = 2.021099337273174e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 6.063298011819509e-15
+outflow = 1.0000000000000009
+spill = 0.0
+unsteady = 6.574635689204911e-7
+
+[chan_hex_r18_a45_o00_li]
+deta = 0.9586832533432742
+input_error_rel = -5.389598232728464e-16
+mass_balance_log_rel = 0.0
+mass_balance_rel = 1.7516194256367517e-15
+outflow = 0.9997706137631734
+spill = 0.0
+unsteady = 0.0015333244068699917
+
+[chan_hex_r18_a45_o00_swe]
+deta = 1.0492711342050167
+input_error_rel = 0.0
+mass_balance_log_rel = 0.0
+mass_balance_rel = 2.694799116364232e-16
+outflow = 0.9930542935029535
+spill = 0.0
+unsteady = 0.02485791015745431
+
+[chan_igeo7_r18_a00_o00_li]
+deta = 0.9562880065590829
+input_error_rel = 3.7727187629099246e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 6.332777923455921e-15
+outflow = 0.9996441856703853
+spill = 0.0
+unsteady = 0.0008686704331676981
+
+[chan_igeo7_r18_a00_o00_swe]
+deta = 1.02512508054574
+input_error_rel = -2.021099337273174e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 8.353877260729136e-15
+outflow = 1.0000169836956527
+spill = 0.0
+unsteady = 0.005400624099934692
+
+[chan_igeo7_r18_a15_o00_li]
+deta = 0.7554912852444601
+input_error_rel = 1.347399558182116e-16
+mass_balance_log_rel = 0.0
+mass_balance_rel = 2.6947991163642313e-16
+outflow = 0.9999925639500299
+spill = 0.0
+unsteady = 0.00032897400809200894
+
+[chan_igeo7_r18_a15_o00_swe]
+deta = 0.8157354996542386
+input_error_rel = 4.311678586182771e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 5.928558056001284e-15
+outflow = 1.0000223888951065
+spill = 0.0
+unsteady = 4.6876714532295694e-7
+
+[chan_igeo7_r18_a30_o00_li]
+deta = 0.9744246081533554
+input_error_rel = -6.736997790910579e-16
+mass_balance_log_rel = 0.0
+mass_balance_rel = 4.581158497819197e-15
+outflow = 0.9998578030572334
+spill = 0.0
+unsteady = 0.0010127755864679944
+
+[chan_igeo7_r18_a30_o00_swe]
+deta = 1.03206288396949
+input_error_rel = 2.021099337273174e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 2.8295390721824377e-15
+outflow = 1.0147698060294472
+spill = 0.0
+unsteady = 0.020528989651993346
+
+[chan_igeo7_r18_a45_o00_li]
+deta = 1.1008301002123864
+input_error_rel = -1.6168794698185392e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 9.431796907274827e-16
+outflow = 1.0012709312131067
+spill = 0.0
+unsteady = 0.0004856551974672385
+
+[chan_igeo7_r18_a45_o00_swe]
+deta = 1.105953369890929
+input_error_rel = 0.0
+mass_balance_log_rel = 0.0
+mass_balance_rel = 3.7727187629099246e-15
+outflow = 0.9999537037037044
+spill = 0.0
+unsteady = 2.5602700570726e-6
+
+[chan_isea3h_r18_a00_o00_li]
+deta = 1.017155253179456
+input_error_rel = 2.1558392930913854e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 3.503238851273494e-15
+outflow = 0.9997221886701293
+spill = 0.0
+unsteady = 5.834829389610163e-5
+
+[chan_isea3h_r18_a00_o00_swe]
+deta = 1.0745073785028718
+input_error_rel = -6.602257835092368e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 6.467517879274199e-15
+outflow = 0.999870359457867
+spill = 0.0
+unsteady = 1.238331931330272e-6
+
+[chan_isea3h_r18_a15_o00_li]
+deta = 0.9492987220871496
+input_error_rel = 8.084397349092696e-16
+mass_balance_log_rel = 0.0
+mass_balance_rel = 2.155839293091384e-15
+outflow = 0.9997825411618485
+spill = 0.0
+unsteady = 0.0006509786507129869
+
+[chan_isea3h_r18_a15_o00_swe]
+deta = 1.0464293283458082
+input_error_rel = 7.814917437456272e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 8.488617216547265e-15
+outflow = 0.9979550333295663
+spill = 0.0
+unsteady = 0.000641484649124946
+
+[chan_isea3h_r18_a30_o00_li]
+deta = 0.7927862609203228
+input_error_rel = -5.389598232728464e-16
+mass_balance_log_rel = 0.0
+mass_balance_rel = 1.7516194256367517e-15
+outflow = 1.0000217517401377
+spill = 0.0
+unsteady = 0.00011430336598214352
+
+[chan_isea3h_r18_a30_o00_swe]
+deta = 0.8462216926378271
+input_error_rel = -8.084397349092696e-16
+mass_balance_log_rel = 0.0
+mass_balance_rel = 2.8295390721824456e-15
+outflow = 0.9999396353978036
+spill = 0.0
+unsteady = 4.259486908742005e-7
+
+[chan_isea3h_r18_a45_o00_li]
+deta = 1.0369021116848767
+input_error_rel = -3.5032388512735015e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 5.7938181001831186e-15
+outflow = 0.9996213877298744
+spill = 0.0
+unsteady = 0.00016176837535364363
+
+[chan_isea3h_r18_a45_o00_swe]
+deta = 1.0628012331694068
+input_error_rel = -1.6168794698185392e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 1.2126596023639062e-15
+outflow = 1.000184672206834
+spill = 0.0
+unsteady = 1.655823637203291e-5
+
+[chan_rhealpix_r18_a00_o00_li]
+deta = 0.28084121521674016
+input_error_rel = -1.778567416800393e-14
+mass_balance_log_rel = 0.0
+mass_balance_rel = 6.332777923456057e-15
+outflow = 0.9999999999999993
+spill = 0.0
+unsteady = 5.651035195342047e-13
+
+[chan_rhealpix_r18_a00_o00_swe]
+deta = 0.2768107225922991
+input_error_rel = -3.907458718728136e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 1.6168794698185455e-15
+outflow = 1.0000057563895923
+spill = 0.0
+unsteady = 8.054290567827138e-11
+
+[chan_rhealpix_r18_a15_o00_li]
+deta = 0.8869431009997861
+input_error_rel = 3.7727187629099246e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 7.680177481638032e-15
+outflow = 1.0000637164040773
+spill = 0.0
+unsteady = 0.0005646917730840369
+
+[chan_rhealpix_r18_a15_o00_swe]
+deta = 0.9850662041651532
+input_error_rel = 8.623357172365542e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 3.09901898381884e-15
+outflow = 0.9999652415710802
+spill = 0.0
+unsteady = 1.9998178994867777e-5
+
+[chan_rhealpix_r18_a30_o00_li]
+deta = 1.0917183267346766
+input_error_rel = -1.8863593814549623e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 5.1201183210920505e-15
+outflow = 0.9999329186486158
+spill = 0.0
+unsteady = 0.00012314411242986267
+
+[chan_rhealpix_r18_a30_o00_swe]
+deta = 1.008181218514877
+input_error_rel = -5.92855805600131e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 5.389598232728496e-15
+outflow = 0.9110305866240573
+spill = 0.0
+unsteady = 0.19906968939780545
+
+[chan_rhealpix_r18_a45_o00_li]
+deta = 1.1518078477232847
+input_error_rel = -6.736997790910579e-16
+mass_balance_log_rel = 0.0
+mass_balance_rel = 1.9537293593640693e-15
+outflow = 1.0001124999999993
+spill = 0.0
+unsteady = 0.0003058715486294883
+
+[chan_rhealpix_r18_a45_o00_swe]
+deta = 1.0098494137595753
+input_error_rel = 8.084397349092696e-16
+mass_balance_log_rel = 0.0
+mass_balance_rel = 1.6168794698185378e-15
+outflow = 0.9542020178858047
+spill = 0.0
+unsteady = 0.07010838668686548
+
+[chan_rotcart_r18_a00_o00_li]
+deta = 1.1691717350582143
+input_error_rel = -6.736997790910579e-16
+mass_balance_log_rel = 0.0
+mass_balance_rel = 1.3473995581821169e-16
+outflow = 0.9985537190082635
+spill = 4.226016980844891
+unsteady = 0.00020609778993374572
+
+[chan_rotcart_r18_a00_o00_swe]
+deta = 1.0748802996853442
+input_error_rel = -7.275957614183426e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 3.772718762909952e-15
+outflow = 0.9913767019667172
+spill = 0.0
+unsteady = 0.055517631628057895
+
+[chan_rotcart_r18_a15_o00_li]
+deta = 0.955365935382372
+input_error_rel = -3.5032388512735015e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 4.715898453637422e-15
+outflow = 0.999927802572852
+spill = 0.0
+unsteady = 0.0032734017205486125
+
+[chan_rotcart_r18_a15_o00_swe]
+deta = 1.0500331251272976
+input_error_rel = -1.347399558182116e-16
+mass_balance_log_rel = 0.0
+mass_balance_rel = 2.0210993372731743e-15
+outflow = 0.999808117222934
+spill = 0.0
+unsteady = 1.9908421620140615e-6
+
+[chan_rotcart_r18_a30_o00_li]
+deta = 0.10025552411272781
+input_error_rel = 2.56005916054602e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 1.4821395140003237e-15
+outflow = 1.0000256147540967
+spill = 0.0
+unsteady = 4.026757816077975e-10
+
+[chan_rotcart_r18_a30_o00_swe]
+deta = 0.09448685440157706
+input_error_rel = -1.0779196465456927e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 1.7516194256367525e-15
+outflow = 1.0000174581005572
+spill = 0.0
+unsteady = 1.320209497279734e-10
+
+[chan_rotcart_r18_a45_o00_li]
+deta = 0.9527251051880574
+input_error_rel = -3.7727187629099246e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 2.9642790280006662e-15
+outflow = 1.0000142816338187
+spill = 0.0
+unsteady = 0.00019374911743685885
+
+[chan_rotcart_r18_a45_o00_swe]
+deta = 1.0409494523603544
+input_error_rel = 3.5032388512735015e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 4.581158497819178e-15
+outflow = 0.9971157128228465
+spill = 0.0
+unsteady = 0.0011140978491124276
+
+[chan_tri_delaunay_r18_a00_o00_li]
+deta = 0.6904303402489996
+input_error_rel = 1.7516194256367507e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 5.928558056001299e-15
+outflow = 0.999781606406213
+spill = 0.0
+unsteady = 5.887498266687885e-10
+
+[chan_tri_delaunay_r18_a00_o00_swe]
+deta = 0.7194613257678422
+input_error_rel = -4.4464185420009824e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 6.73699779091061e-16
+outflow = 0.9999048365427682
+spill = 0.0
+unsteady = 1.4972052486683651e-9
+
+[chan_tri_delaunay_r18_a15_o00_li]
+deta = 1.170129980059165
+input_error_rel = -2.694799116364232e-16
+mass_balance_log_rel = 0.0
+mass_balance_rel = 1.7516194256367511e-15
+outflow = 0.9975719524391613
+spill = 0.0
+unsteady = 0.001922606443234276
+
+[chan_tri_delaunay_r18_a15_o00_swe]
+deta = 1.1105793999259324
+input_error_rel = -1.0509716553820504e-14
+mass_balance_log_rel = 0.0
+mass_balance_rel = 6.198037967637798e-15
+outflow = 0.9765397727272731
+spill = 0.0
+unsteady = 0.02188524001643466
+
+[chan_tri_delaunay_r18_a30_o00_li]
+deta = 1.2482315608724983
+input_error_rel = 6.736997790910579e-16
+mass_balance_log_rel = 0.0
+mass_balance_rel = 3.503238851273499e-15
+outflow = 0.9989452423698374
+spill = 24.495241875840144
+unsteady = 0.00036597356746254084
+
+[chan_tri_delaunay_r18_a30_o00_swe]
+deta = 1.1569438940396546
+input_error_rel = 4.4464185420009824e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 7.814917437456238e-15
+outflow = 0.9883369453632954
+spill = 0.7440149352572083
+unsteady = 0.003287078262281584
+
+[chan_tri_delaunay_r18_a45_o00_li]
+deta = 1.2592808686391996
+input_error_rel = 1.2126596023639043e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 6.736997790910571e-16
+outflow = 0.9989788830230607
+spill = 25.841051589522596
+unsteady = 1.9450259693076788e-5
+
+[chan_tri_delaunay_r18_a45_o00_swe]
+deta = 1.2591712729110058
+input_error_rel = -5.12011832109204e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 2.5600591605460335e-15
+outflow = 0.9991930868719229
+spill = 30.12086618619545
+unsteady = 0.003876248289301776
+
+[chan_voronoi_jit_r18_a00_o00_li]
+deta = 0.9518301387712721
+input_error_rel = 1.6168794698185392e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 3.637978807091707e-15
+outflow = 0.9998531375166881
+spill = 0.0
+unsteady = 1.2355546541692464e-5
+
+[chan_voronoi_jit_r18_a00_o00_swe]
+deta = 0.9997146302547198
+input_error_rel = -4.581158497819194e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 1.7516194256367586e-15
+outflow = 0.9996798230294567
+spill = 0.0
+unsteady = 2.423042323451696e-7
+
+[chan_voronoi_jit_r18_a15_o00_li]
+deta = 0.9498446292771194
+input_error_rel = -8.084397349092696e-16
+mass_balance_log_rel = 0.0
+mass_balance_rel = 8.084397349092702e-16
+outflow = 0.9998834498834478
+spill = 0.0
+unsteady = 0.0013993696550028203
+
+[chan_voronoi_jit_r18_a15_o00_swe]
+deta = 1.066029574115343
+input_error_rel = 8.353877260729119e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 6.467517879274102e-15
+outflow = 0.999150743099788
+spill = 0.0
+unsteady = 0.00033213233062756586
+
+[chan_voronoi_jit_r18_a30_o00_li]
+deta = 1.091776515888897
+input_error_rel = 3.2337589396370783e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 1.050971655382047e-14
+outflow = 0.9993056491843076
+spill = 0.0
+unsteady = 0.0006278739083515929
+
+[chan_voronoi_jit_r18_a30_o00_swe]
+deta = 1.084800148413853
+input_error_rel = -8.084397349092696e-16
+mass_balance_log_rel = 0.0
+mass_balance_rel = 4.985378365273833e-15
+outflow = 0.9939876670092517
+spill = 0.0
+unsteady = 0.038285006239995534
+
+[chan_voronoi_jit_r18_a45_o00_li]
+deta = 1.1416050940200548
+input_error_rel = -6.736997790910579e-16
+mass_balance_log_rel = 0.0
+mass_balance_rel = 8.084397349092701e-16
+outflow = 0.9988386851123242
+spill = 2.422055817543357
+unsteady = 0.00017663232771311654
+
+[chan_voronoi_jit_r18_a45_o00_swe]
+deta = 1.0580104892698692
+input_error_rel = -8.084397349092695e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 8.08439734909276e-15
+outflow = 0.9946976585587648
+spill = 0.0
+unsteady = 0.008456516439228734
+
+[chan_voronoi_r18_a00_o00_li]
+deta = 0.9047953191886748
+input_error_rel = 3.907458718728136e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 4.581158497819176e-15
+outflow = 0.9998678608133883
+spill = 0.0
+unsteady = 8.99964484457616e-5
+
+[chan_voronoi_r18_a00_o00_swe]
+deta = 0.9486728839815564
+input_error_rel = -3.637978807091713e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 6.198037967637756e-15
+outflow = 0.9999530075187968
+spill = 0.0
+unsteady = 5.645024403477805e-8
+
+[chan_voronoi_r18_a15_o00_li]
+deta = 0.9483022393201075
+input_error_rel = -1.8863593814549623e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 1.3473995581821184e-15
+outflow = 0.9999292940280643
+spill = 0.0
+unsteady = 0.0002520231935381756
+
+[chan_voronoi_r18_a15_o00_swe]
+deta = 1.0474670389327523
+input_error_rel = 0.0
+mass_balance_log_rel = 0.0
+mass_balance_rel = 5.389598232728463e-15
+outflow = 0.9994300518134719
+spill = 0.0
+unsteady = 0.00013728822562109055
+
+[chan_voronoi_r18_a30_o00_li]
+deta = 1.0665054357346817
+input_error_rel = -3.637978807091713e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 4.042198674546362e-16
+outflow = 0.9995246421156155
+spill = 0.0
+unsteady = 0.0020539938942237893
+
+[chan_voronoi_r18_a30_o00_swe]
+deta = 1.0654581275760562
+input_error_rel = 1.2126596023639043e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 5.389598232728457e-15
+outflow = 0.9959192926773974
+spill = 0.0
+unsteady = 0.03914467966547286
+
+[chan_voronoi_r18_a45_o00_li]
+deta = 1.181043259109854
+input_error_rel = 1.6168794698185392e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 2.96427902800065e-15
+outflow = 0.9991639189825712
+spill = 5.034139231578356
+unsteady = 0.00010310617218350915
+
+[chan_voronoi_r18_a45_o00_swe]
+deta = 1.0828790036484692
+input_error_rel = -6.063298011819522e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 6.198037967637771e-15
+outflow = 0.9967152029351085
+spill = 0.0
+unsteady = 0.021946153532270696
+
+[meta]
+flooda5_version = "0.9.9"
+git_commit = "8949d0393b26941465ba855989e5479bfc2a86fc"
+git_dirty = false
+platform = "NT x86_64"
+recorded_utc = "2026-12-08T03:35:36Z"
+
+[series]
+jobs_match_generator = 1.0
+li_a5_r18_rms = 1.1208994686906713
+li_a5_r18_spread = 0.10522801352617961
+li_cart_r18_rms = 1.0665750743907312
+li_cart_r18_spread = 0.5739153956234295
+li_h3_r18_rms = 0.7995513203848628
+li_h3_r18_spread = 0.23774334354757587
+li_healpix_r18_rms = 1.2200737565777107
+li_healpix_r18_spread = 0.157346648347384
+li_hex_r18_rms = 0.8960683712906305
+li_hex_r18_spread = 0.673835325393874
+li_igeo7_r18_rms = 0.9548015579267641
+li_igeo7_r18_spread = 0.3453388149679263
+li_isea3h_r18_rms = 0.9538669872612535
+li_isea3h_r18_spread = 0.2441158507645539
+li_rhealpix_r18_rms = 0.9197893883358352
+li_rhealpix_r18_spread = 0.8709666325065446
+li_rotcart_r18_rms = 0.8940669595615843
+li_rotcart_r18_spread = 1.0689162109454864
+li_tri_delaunay_r18_rms = 1.116889493263378
+li_tri_delaunay_r18_spread = 0.5688505283902
+li_voronoi_jit_r18_rms = 1.0372347352671627
+li_voronoi_jit_r18_spread = 0.1917604647429354
+li_voronoi_r18_rms = 1.030804143747215
+li_voronoi_r18_spread = 0.27624793992117924
+swe_a5_r18_rms = 1.1011134495826898
+swe_a5_r18_spread = 0.13016325289738928
+swe_cart_r18_rms = 0.9715881422004816
+swe_cart_r18_spread = 0.35543339473188196
+swe_h3_r18_rms = 0.9227358295696717
+swe_h3_r18_spread = 0.2737882237842064
+swe_healpix_r18_rms = 1.0902762610459729
+swe_healpix_r18_spread = 0.017185992380477577
+swe_hex_r18_rms = 0.95751806554313
+swe_hex_r18_spread = 0.5133757173222683
+swe_igeo7_r18_rms = 1.0005738964465072
+swe_igeo7_r18_spread = 0.2902178702366903
+swe_isea3h_r18_rms = 1.011832256354359
+swe_isea3h_r18_spread = 0.22828568586504472
+swe_rhealpix_r18_rms = 0.8779528476186967
+swe_rhealpix_r18_spread = 0.7330386911672762
+swe_rotcart_r18_rms = 0.9152104608422428
+swe_rotcart_r18_spread = 0.980393445283767
+swe_tri_delaunay_r18_rms = 1.081092349350349
+swe_tri_delaunay_r18_spread = 0.5397099471431637
+swe_voronoi_jit_r18_rms = 1.0526188712252
+swe_voronoi_jit_r18_spread = 0.08508551815913312
+swe_voronoi_r18_rms = 1.0374241413969756
+swe_voronoi_r18_spread = 0.13420611966691287

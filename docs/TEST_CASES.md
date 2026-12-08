@@ -102,20 +102,15 @@ with a deliberate change were re-recorded, and the previous values kept:
 | `cases/expected/v0.6.0/` | 0.7.0 | SGS conveyance rework: one table per face, connectivity, positivity limiting |
 | `cases/expected/v0.7.1/` | 0.8.0 | DEM sampled at pixel centres; SGS critical-flow limit |
 | `cases/expected/v0.8.16/` | 0.9.0 | SGS sources added after the flux update (`--source-order post`) |
-| `cases/expected/v0.9.9/` | 0.9.10 | `channel`, `mesh_families_channel`: the valley closed upstream of the inflow |
+| `cases/expected/v0.9.9/` | 0.10.0 | Every case: no fixed length scales in the solver (cells under 1 m²); the channel cases close the valley upstream of the inflow |
 
-The values in force in 0.9.8 were recorded with: 0.4.1 (`point_spread`,
-`point_spread_smoke`), 0.4.2 (`channel`), 0.8.0 (`planar_slope`), 0.8.1
-(`mesh_families_point_spread`, `_planar_slope`, `_channel`), 0.9.0 (every
-case with SGS runs: `planar_embankment`, `planar_wall`, `sgs_strip`,
-`carlisle`, `carlisle_peak`, `carlisle_peak_fine`, `mesh_families_carlisle`)
-and 0.9.2 (`sgs_pool`, `oblique_channel`, `channel_constriction`). Standard
-flow and SWE were unchanged (bit-identical) by 0.9.0. The `[meta]` version
-string can name the release before the one that recorded the values (they
-are recorded before the version is bumped); the commit and time identify the
-code. `channel_series` has no expected values yet. `channel` and
-`mesh_families_channel` have none from 0.9.10 until they are re-recorded with
-the valley closed.
+The values in force were all recorded at 0.10.0 on one machine (Ryzen 9
+9950X3D with an RTX 4090; Julia 1.12.6). Another machine's round-off can
+move a long run's metrics by more than the 1e-6 tolerances (about 1e-5
+relative on Carlisle, from 0.9.9 to 0.10.0's machine); check the physics
+checks first. The `[meta]` version string can name the release before
+the one that recorded the values (they are recorded before the version is
+bumped); the commit and time identify the code.
 
 Besides the cases, the unit and regression suite (`bash ci/run_tests.sh .`,
 the same as CI) tests the mesh contract on every family

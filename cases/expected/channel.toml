@@ -1,0 +1,171 @@
+# Expected metrics for case "channel" — written by `julia --project=. cases/run.jl baseline channel`.
+# Tolerances are in cases/registry (Case.rtol / Case.atol).
+[chan_a5_r18_a00_o00_li]
+deta = 1.1525738324951103
+input_error_rel = -6.467517879274157e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 5.928558056001348e-15
+outflow = 1.000967698878803
+spill = 2.817359951624647
+unsteady = 0.004238818142600409
+
+[chan_a5_r18_a00_o00_swe]
+deta = 1.172522087682831
+input_error_rel = 2.8295390721824432e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 3.7727187629099135e-15
+outflow = 0.9557617761071313
+spill = 2.8173625404126557
+unsteady = 0.03920257283844797
+
+[chan_a5_r18_a45_o00_li]
+deta = 1.0473458189689306
+input_error_rel = -2.964279028000655e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 1.0779196465456959e-15
+outflow = 0.9977355178466941
+spill = 0.0
+unsteady = 0.00334368573318089
+
+[chan_a5_r18_a45_o00_swe]
+deta = 1.0423588347854418
+input_error_rel = -7.410697570001637e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 7.545437525819904e-15
+outflow = 0.999547306473517
+spill = 0.0
+unsteady = 0.013745635546359214
+
+[chan_a5_r19_a00_o00_li]
+deta = 0.7788145951134469
+input_error_rel = 8.084344802023343e-16
+mass_balance_log_rel = 0.0
+mass_balance_rel = 3.907433320977946e-15
+outflow = 0.9999058276091297
+spill = 0.0
+unsteady = 4.2278556992680905e-5
+
+[chan_a5_r19_a00_o00_swe]
+deta = 1.0854230662978217
+input_error_rel = 9.970756730547657e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 1.3473995581821026e-16
+outflow = 0.9812620260328236
+spill = 0.0
+unsteady = 0.03083256103870169
+
+[chan_a5_r19_a45_o00_li]
+deta = 0.4663703593089827
+input_error_rel = -4.176938630364559e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 4.0421986745463647e-16
+outflow = 0.999859959668384
+spill = 0.0
+unsteady = 0.002972275505627415
+
+[chan_a5_r19_a45_o00_swe]
+deta = 0.6891973906097125
+input_error_rel = 2.694799116364232e-16
+mass_balance_log_rel = 0.0
+mass_balance_rel = 3.772718762909924e-15
+outflow = 1.0000113096584482
+spill = 0.0
+unsteady = 2.0314512604868717e-6
+
+[chan_cart_r18_a00_o00_li]
+deta = 0.7382864677566705
+input_error_rel = 8.084397349092696e-16
+mass_balance_log_rel = 0.0
+mass_balance_rel = 1.347399558182115e-16
+outflow = 1.0000167168171208
+spill = 0.0
+unsteady = 6.203265678905723e-11
+
+[chan_cart_r18_a00_o00_swe]
+deta = 0.727662288129771
+input_error_rel = 8.084397349092696e-16
+mass_balance_log_rel = 0.0
+mass_balance_rel = 5.3895982327284594e-15
+outflow = 1.0000118077695135
+spill = 0.0
+unsteady = 1.0441286169005082e-9
+
+[chan_cart_r18_a45_o00_li]
+deta = 1.3122018633801
+input_error_rel = 1.6168794698185392e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 1.6842494477276422e-15
+outflow = 0.9985156428408299
+spill = 32.40079453354787
+unsteady = 3.2916338241650855e-5
+
+[chan_cart_r18_a45_o00_swe]
+deta = 0.9846690553853115
+input_error_rel = 1.3339255626002947e-14
+mass_balance_log_rel = 0.0
+mass_balance_rel = 8.488617216547217e-15
+outflow = 0.974632268444035
+spill = 0.0
+unsteady = 0.12637848265825047
+
+[chan_cart_r19_a00_o00_li]
+deta = 0.12024228302686278
+input_error_rel = -2.694799116364232e-16
+mass_balance_log_rel = 0.0
+mass_balance_rel = 4.446418542000984e-15
+outflow = 1.0000206810974765
+spill = 0.0
+unsteady = 3.159628114701718e-11
+
+[chan_cart_r19_a00_o00_swe]
+deta = 0.1198894934381338
+input_error_rel = -1.0779196465456927e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 2.1558392930913878e-15
+outflow = 0.9999999999999996
+spill = 0.0
+unsteady = 1.6514734024752897e-10
+
+[chan_cart_r19_a45_o00_li]
+deta = 0.6205450479833026
+input_error_rel = -4.042198674546348e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 2.5600591605460308e-15
+outflow = 1.0000340599455015
+spill = 0.0
+unsteady = 1.4422162198046706e-5
+
+[chan_cart_r19_a45_o00_swe]
+deta = 0.7064054144877834
+input_error_rel = -8.892837084001965e-15
+mass_balance_log_rel = 0.0
+mass_balance_rel = 2.2905792489096175e-15
+outflow = 0.9999484831139099
+spill = 0.0
+unsteady = 8.465121605905068e-7
+
+[meta]
+flooda5_version = "0.9.9"
+git_commit = "8949d0393b26941465ba855989e5479bfc2a86fc"
+git_dirty = false
+platform = "NT x86_64"
+recorded_utc = "2026-12-08T03:35:03Z"
+
+[series]
+jobs_match_generator = 1.0
+li_a5_r18_rms = 1.101217440804532
+li_a5_r18_spread = 0.10522801352617961
+li_a5_r19_rms = 0.6418930929694258
+li_a5_r19_spread = 0.3124442358044642
+li_cart_r18_rms = 1.0646456308863594
+li_cart_r18_spread = 0.5739153956234295
+li_cart_r19_rms = 0.4469532208207652
+li_cart_r19_spread = 0.5003027649564398
+swe_a5_r18_rms = 1.1093511586867724
+swe_a5_r18_spread = 0.13016325289738928
+swe_a5_r19_rms = 0.9091579279956267
+swe_a5_r19_spread = 0.3962256756881092
+swe_cart_r18_rms = 0.8657556104928386
+swe_cart_r18_spread = 0.2570067672555405
+swe_cart_r19_rms = 0.5066468692563437
+swe_cart_r19_spread = 0.5865159210496496

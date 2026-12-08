@@ -1,0 +1,176 @@
+# Expected metrics for case "carlisle_peak_fine" — written by `julia --project=. cases/run.jl baseline carlisle_peak_fine`.
+# Tolerances are in cases/registry (Case.rtol / Case.atol).
+[cart5_li]
+input_error_rel = -2.133951594004603e-6
+mass_balance_rel = 3.5922312595521245e-14
+storage_w1_m3 = 7.065839221994582e6
+t_end = 199800.0
+
+[cart5_swe]
+input_error_rel = -3.15520480169129e-7
+mass_balance_rel = 1.2100125397305172e-14
+storage_w1_m3 = 8.380199042659504e6
+t_end = 199800.0
+
+[meta]
+flooda5_version = "0.9.9"
+git_commit = "8949d0393b26941465ba855989e5479bfc2a86fc"
+git_dirty = false
+platform = "NT x86_64"
+recorded_utc = "2026-12-08T03:34:59Z"
+
+["vs5:a5_li"]
+li5_csi_w0 = 0.796138769133068
+li5_csi_w1 = 0.8401237068140824
+li5_csi_wmid = 0.8229319881563278
+li5_level_median_w0 = 0.25703500630451437
+li5_level_median_w1 = 0.23597871900569523
+li5_level_median_wmid = 0.2529841806102846
+li5_level_rms_w0 = 0.37090017489192645
+li5_level_rms_w1 = 0.3403064150782347
+li5_level_rms_wmid = 0.3591758488399717
+li5_storage_ratio_w0 = 1.1628471060149117
+li5_storage_ratio_w1 = 1.1182394503212445
+li5_storage_ratio_wmid = 1.1318205208212693
+swe5_csi_w0 = 0.8285319091917248
+swe5_csi_w1 = 0.8483470332935708
+swe5_csi_wmid = 0.8297373162370851
+swe5_level_median_w0 = -0.0760862353306706
+swe5_level_median_w1 = -0.1761213974336604
+swe5_level_median_wmid = -0.13169058064785677
+swe5_level_rms_w0 = 0.27141757286853174
+swe5_level_rms_w1 = 0.2536692585088154
+swe5_level_rms_wmid = 0.2569162540450179
+swe5_storage_ratio_w0 = 0.9748680325295073
+swe5_storage_ratio_w1 = 0.9429673339767458
+swe5_storage_ratio_wmid = 0.9610999420078802
+
+["vs5:a5_sgs"]
+li5_csi_w0 = 0.8292148623229617
+li5_csi_w1 = 0.8529745105989678
+li5_csi_wmid = 0.8446838028291451
+li5_level_median_w0 = -0.09365306818955155
+li5_level_median_w1 = -0.11805089846442574
+li5_level_median_wmid = -0.10492325390311397
+li5_level_rms_w0 = 0.15299459200541088
+li5_level_rms_w1 = 0.15514141251768282
+li5_level_rms_wmid = 0.1628990769696932
+li5_storage_ratio_w0 = 0.8729054724760509
+li5_storage_ratio_w1 = 0.8722200508688074
+li5_storage_ratio_wmid = 0.870769253445816
+swe5_csi_w0 = 0.8036979091337636
+swe5_csi_w1 = 0.8125662956701399
+swe5_csi_wmid = 0.8059941586783234
+swe5_level_median_w0 = -0.396024692953433
+swe5_level_median_w1 = -0.47299823057984547
+swe5_level_median_wmid = -0.43743050057202915
+swe5_level_rms_w0 = 0.46870049555602766
+swe5_level_rms_w1 = 0.5150577440251493
+swe5_level_rms_wmid = 0.49224056237980657
+swe5_storage_ratio_w0 = 0.7317966705470352
+swe5_storage_ratio_w1 = 0.7355088534683182
+swe5_storage_ratio_wmid = 0.7394249031478525
+
+["vs5:a5_sgs_nocrit"]
+li5_csi_w0 = 0.787660164179218
+li5_csi_w1 = 0.8075412361127082
+li5_csi_wmid = 0.7904352163290258
+li5_level_median_w0 = -0.10244068670565021
+li5_level_median_w1 = -0.14145057399889804
+li5_level_median_wmid = -0.12019093201542752
+li5_level_rms_w0 = 0.18063213114213075
+li5_level_rms_w1 = 0.22559962671765635
+li5_level_rms_wmid = 0.20039919590225524
+li5_storage_ratio_w0 = 0.8397217619027828
+li5_storage_ratio_w1 = 0.8358552635751402
+li5_storage_ratio_wmid = 0.8375464699340116
+swe5_csi_w0 = 0.7602150947685308
+swe5_csi_w1 = 0.7700573082050952
+swe5_csi_wmid = 0.7633151541227787
+swe5_level_median_w0 = -0.40759668145192585
+swe5_level_median_w1 = -0.49407487588667287
+swe5_level_median_wmid = -0.4479094265903223
+swe5_level_rms_w0 = 0.44747230747639866
+swe5_level_rms_w1 = 0.528148891611078
+swe5_level_rms_wmid = 0.4814266417547484
+swe5_storage_ratio_w0 = 0.7039772448708143
+swe5_storage_ratio_w1 = 0.7048438590298821
+swe5_storage_ratio_wmid = 0.71121334953212
+
+["vs5:a5_swe"]
+li5_csi_w0 = 0.7312558213312889
+li5_csi_w1 = 0.7778986766619004
+li5_csi_wmid = 0.7635519535455593
+li5_level_median_w0 = 0.7962630726741482
+li5_level_median_w1 = 0.815354691961339
+li5_level_median_wmid = 0.8250741494895291
+li5_level_rms_w0 = 0.872845774918758
+li5_level_rms_w1 = 0.8380542908408902
+li5_level_rms_wmid = 0.8544948367861327
+li5_storage_ratio_w0 = 1.5904790834842248
+li5_storage_ratio_w1 = 1.4911742233670877
+li5_storage_ratio_wmid = 1.5189430580304792
+swe5_csi_w0 = 0.7630055204373083
+swe5_csi_w1 = 0.8122019868112257
+swe5_csi_wmid = 0.7855931652847228
+swe5_level_median_w0 = 0.47735863085851094
+swe5_level_median_w1 = 0.38536013488228527
+swe5_level_median_wmid = 0.4303102561546641
+swe5_level_rms_w0 = 0.6090020505911173
+swe5_level_rms_w1 = 0.5634223612395779
+swe5_level_rms_wmid = 0.5774879114869005
+swe5_storage_ratio_w0 = 1.333371521393903
+swe5_storage_ratio_w1 = 1.257448555852111
+swe5_storage_ratio_wmid = 1.289830019981497
+
+["vs5:cart_li"]
+li5_csi_w0 = 0.8132723878530775
+li5_csi_w1 = 0.8512215818854008
+li5_csi_wmid = 0.8319162398369183
+li5_level_median_w0 = 0.21288874273620095
+li5_level_median_w1 = 0.1960695695364869
+li5_level_median_wmid = 0.2110220728621055
+li5_level_rms_w0 = 0.34424975565497307
+li5_level_rms_w1 = 0.31742648108836025
+li5_level_rms_wmid = 0.3337091338833874
+li5_storage_ratio_w0 = 1.169420907859604
+li5_storage_ratio_w1 = 1.1217619606760583
+li5_storage_ratio_wmid = 1.1409263891643362
+swe5_csi_w0 = 0.828981886400925
+swe5_csi_w1 = 0.8534944563996835
+swe5_csi_wmid = 0.8300440270185023
+swe5_level_median_w0 = -0.11757689833604168
+swe5_level_median_w1 = -0.21553366149827013
+swe5_level_median_wmid = -0.17439833044357655
+swe5_level_rms_w0 = 0.2882350036901262
+swe5_level_rms_w1 = 0.2891532945785203
+swe5_level_rms_wmid = 0.2888663710858967
+swe5_storage_ratio_w0 = 0.9798502929886403
+swe5_storage_ratio_w1 = 0.9455761699046169
+swe5_storage_ratio_wmid = 0.9683660772323057
+
+["vs5:cart_swe"]
+li5_csi_w0 = 0.7826724519478979
+li5_csi_w1 = 0.8213417197960187
+li5_csi_wmid = 0.812595867238559
+li5_level_median_w0 = 0.49301035636678225
+li5_level_median_w1 = 0.5477718952220823
+li5_level_median_wmid = 0.5275385454164265
+li5_level_rms_w0 = 0.5713928290220608
+li5_level_rms_w1 = 0.5806359356574269
+li5_level_rms_wmid = 0.5769383665740786
+li5_storage_ratio_w0 = 1.3650644592690158
+li5_storage_ratio_w1 = 1.3256012220275615
+li5_storage_ratio_wmid = 1.3319498023556176
+swe5_csi_w0 = 0.8151517125668263
+swe5_csi_w1 = 0.851271699241918
+swe5_csi_wmid = 0.8324738137860849
+swe5_level_median_w0 = 0.17816392606762044
+swe5_level_median_w1 = 0.15076493355772946
+swe5_level_median_wmid = 0.16319656439615837
+swe5_level_rms_w0 = 0.3311416203612163
+swe5_level_rms_w1 = 0.29007737489404867
+swe5_level_rms_wmid = 0.3110123239661719
+swe5_storage_ratio_w0 = 1.1437787723594446
+swe5_storage_ratio_w1 = 1.1174000993849655
+swe5_storage_ratio_wmid = 1.1304980035759982
