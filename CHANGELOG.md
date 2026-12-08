@@ -33,6 +33,8 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+## [0.10.1] — 2026-12-09
+
 ### Added
 - `--info-steps N` (also `--infosteps`): steps between the progress lines in the log, now
   1000 by default (the mass-balance line was every 50 steps, the source check every 500).
