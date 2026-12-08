@@ -112,6 +112,27 @@ Paper 1 findings (MINOR, result-changing; branches `paper1-issues` and `paper1-t
 - `mesh_families_carlisle`'s "SGS smooth on every mesh" check leaves rHEALPix out (see
   Documented).
 
+### Performance
+- **Faster start-up** (`initialise_flow_model`), results bit-identical: the whole initialised
+  state (every `FlowState` field, edge list, ghost edges, diamond table, SWE work arrays, SGS
+  slopes) compared bit for bit with the previous code on A5, Cartesian (with NaN cells),
+  Voronoi, Delaunay-triangle, H3, IGEO7 and SGS meshes under every scheme, SWE, both
+  `--open-boundary` choices (`test/startup_snapshot.jl`). On the IGEO7 Alzette mesh (893k
+  cells, 7,396 boundary cells; 4 threads on a shared machine, so ratios rather than seconds)
+  `initialise_flow_model` takes 28 s instead of 198 s for standard flow (recommended scheme)
+  and 10 s instead of 128 s for SWE. Builder by builder: ghost edges 54 → 0.2 s, WLSQ weights
+  46 → 2.1 s, diamond table 75 → 19 s, edge list 12.5 → 4.6 s, adjacency normalisation
+  6.8 → 0.4 s. Loading the mesh (28 s) is unchanged.
+  - The WLSQ and diamond builders run BLAS on one thread (their tiny 2×2/3×3 solves paid
+    OpenBLAS's thread hand-off on every call; the count is restored afterwards).
+  - Ghost edges: each cell's edges from an index instead of a scan of every edge per boundary
+    cell (O(boundary × edges) — 10–25 min expected on a ragged catchment outline); the SGS
+    boundary slopes search a grid of buckets instead of every pair of boundary cells.
+  - Cell ids normalised without a `BigInt` (and without an exception per non-hex id).
+  - Polygon vertices rounded once per cell for the shared-edge search (was twice per edge in
+    the edge list, again in the SWE and diamond builders).
+  - `test/test_startup_equivalence.jl` (CI) checks each against the code it replaced.
+
 ### Fixed
 - **Cells under 1 m² now work** (Paper 1 finding F1). Degeneracy guards were fixed lengths, so
   on a mesh of sub-metre cells mass was lost and depths were wrong (a 1 m² triangle dam break
