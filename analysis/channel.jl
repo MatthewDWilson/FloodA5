@@ -16,7 +16,7 @@
 
 export CHANNEL, channel_normal_depth, channel_coords, channel_masks, channel_metrics,
        parse_log_volumes, log_volume_at, log_outflow, read_channel_manifest,
-       channel_run_metrics, channel_series_metrics
+       channel_run_metrics, channel_series_metrics, channel_discharge
 
 """
     CHANNEL
@@ -138,6 +138,30 @@ function log_outflow(logpath::AbstractString, t0::Real, t1::Real; Q = CHANNEL.Q,
     e = parse_log_volumes(logpath)
     (ta, va), (tb, vb) = log_volume_at(e, t0), log_volume_at(e, t1)
     return tb > ta ? (vb - va) / (Q * (tb - ta)) : NaN
+end
+
+"""
+    channel_discharge(mesh, h, u, v; angle, offset = 0.0, s0, b, kw...) -> Float64
+
+Discharge (m³/s) down the channel valley through the cross-section s = `s0`
+(m), averaged over a slab |s − s0| ≤ b/2: Σ h (u·ŝ) A / b over the cells
+whose centres lie in it (ŝ the down-channel direction at `angle`; `u`
+east, `v` north; NaN reads as 0). The whole valley width is included, so
+water on the floodplain counts. At a steady state it is the flow the reach
+carries — less than the inflow if some leaves elsewhere. Make `b` a few
+cells wide. `kw`: `channel_coords`' (`LON0`, `LAT0`).
+"""
+function channel_discharge(mesh::MeshGeom, h::AbstractVector, u::AbstractVector, v::AbstractVector;
+                           angle::Real, offset::Real = 0.0, s0::Real, b::Real, kw...)
+    s, _ = channel_coords(mesh; angle, offset, kw...)
+    f(x) = isfinite(x) ? x : 0.0
+    cs, sn = cosd(angle), sind(angle)
+    acc = 0.0
+    for i in eachindex(s)
+        abs(s[i] - s0) <= b / 2 || continue
+        acc += f(h[i]) * (f(u[i]) * cs + f(v[i]) * sn) * mesh.area[i]
+    end
+    return acc / b
 end
 
 """

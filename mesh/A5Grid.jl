@@ -2290,7 +2290,10 @@ function _edge_geometry(bnd_i  :: Vector{Vector{Float64}},
     e_len   = sqrt(ex^2 + ey^2)
     # Degenerate-length guards: 1 mm (WP3, 2026-10; was 1 m, which is a
     # normal face length on Voronoi meshes and on A5 at resolution >= 22).
-    e_len < 1e-3 && return (NaN, 0.0, 0.0)   # degenerate edge guard
+    # 0.10.0 (F1): both guards shrink with the cell spacing below 1 m (1 mm at
+    # spacings ≥ 1 m, as before), so meshes of any size work.
+    _d_len = hypot(to_xy(lon_j, lat_j)[1] - to_xy(lon_i, lat_i)[1], to_xy(lon_j, lat_j)[2] - to_xy(lon_i, lat_i)[2])
+    e_len < 1e-3 * min(1.0, _d_len) && return (NaN, 0.0, 0.0)   # degenerate edge guard
 
     # Rotate the edge vector 90° to get a normal candidate. This has NO
     # guaranteed orientation relative to i/j — it depends only on the
@@ -2304,7 +2307,7 @@ function _edge_geometry(bnd_i  :: Vector{Vector{Float64}},
     cj_x, cj_y = to_xy(lon_j, lat_j)
     dx, dy      = cj_x - ci_x, cj_y - ci_y
     d_len       = sqrt(dx^2 + dy^2)
-    d_len < 1e-3 && return (NaN, 0.0, 0.0)   # degenerate distance guard
+    d_len < 1e-3 * min(1.0, e_len) && return (NaN, 0.0, 0.0)   # degenerate distance guard
 
     dx_hat, dy_hat = dx / d_len, dy / d_len
 

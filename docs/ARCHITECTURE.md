@@ -135,7 +135,7 @@ command-line defaults (`--flow-model standard`; Courant 0.7, or 0.5 for
 **One step of `run_simulation!`:**
 
 1. $`\Delta t = \min`$(CFL limit, `--dt-max`, time left); at least 0.1 s for the
-   local-inertial models. The CFL limit is `_cfl_dt` (host) or `_device_cfl`.
+   local-inertial models (0.1 s × ℓ/1 m on a mesh whose smallest ℓ = 4A/P is under 1 m). The CFL limit is `_cfl_dt` (host) or `_device_cfl`.
 2. With `--source-order pre` (standard flow's default): rainfall and every
    source's `apply_source!` add volume.
 3. Depth sync (standard flow: $`h = V/A`$; SGS keeps its depth in step).

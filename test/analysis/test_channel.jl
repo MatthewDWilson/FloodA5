@@ -97,4 +97,23 @@
     @test isequal(rows[1].outflow, FA.log_outflow(logp, r.t[nf-1], r.t[nf]))
     @test occursin("c1                 li  Δη", String(take!(buf)))
     @test_logs (:warn, r"missing") match_mode = :any FA.channel_series_metrics(md, rd; io = nothing, csv = nothing)
+    # channel_discharge: uniform flow on a grid of 10 m squares about the origin
+    let C = FA.CHANNEL, d = 10.0, nx = 41
+        mdeg = 180 / (π * FA.R_EARTH)
+        lon = Float64[]; lat = Float64[]
+        for j in 1:nx, i in 1:nx
+            push!(lon, C.LON0 + (i - 21) * d * mdeg / cosd(C.LAT0)); push!(lat, C.LAT0 + (j - 21) * d * mdeg)
+        end
+        n = length(lon)
+        m = FA.MeshGeom(string.(1:n), lon, lat, zeros(n), fill(d^2, n), [zeros(2, 0) for _ in 1:n],
+                        zeros(Int32, n, 4), Dict{String,Vector{Float64}}(), "test")
+        h = fill(0.5, n); u = fill(1.0, n); v = zeros(n)
+        # east-flowing sheet, section across x = 0: q = h u = 0.5 m²/s over 410 m of width
+        @test FA.channel_discharge(m, h, u, v; angle = 0.0, s0 = 0.0, b = 30.0) ≈ 0.5 * nx * d rtol = 1e-9
+        # flow at 45° to the channel axis: only the down-channel component counts
+        @test FA.channel_discharge(m, h, u, v; angle = 45.0, s0 = 0.0, b = 30.0) > 0
+        @test FA.channel_discharge(m, h, zeros(n), fill(1.0, n); angle = 0.0, s0 = 0.0, b = 30.0) ≈ 0 atol = 1e-12
+        h[1] = NaN
+        @test isfinite(FA.channel_discharge(m, h, u, v; angle = 0.0, s0 = -200.0, b = 30.0))
+    end
 end

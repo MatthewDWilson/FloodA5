@@ -22,6 +22,8 @@
 #   shape.jl        point-spread and planar-slope shape/direction metrics
 #   noise.jl        checkerboard / velocity-noise metrics
 #   channel.jl      straight-channel series metrics
+#   boundary.jl     the domain boundary (unshared polygon sides) and the
+#                   outflow per side estimated from a frame's cell states
 #   sgs_audit.jl    SGS table audit: hypsometry against terrain samples,
 #                   sub-basins of a cell, Courant exposure
 #   aggregate.jl    a fine run on a coarse mesh's cells (volume, wetted
@@ -54,6 +56,7 @@ include("compare.jl")
 include("shape.jl")
 include("noise.jl")
 include("channel.jl")
+include("boundary.jl")
 include("sgs_audit.jl")
 include("aggregate.jl")
 include("mesh_quality.jl")

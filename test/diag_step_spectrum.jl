@@ -22,6 +22,12 @@
 #
 #   FLOODA5_NO_VIS=1 julia --project=. -t 4 test/diag_step_spectrum.jl \
 #       [--mesh a5|cart] [--base rest|slope] [--depth 3.0] [--courant 0.7]
+#       [--mesh-file m.parquet] [--configs all|q2]
+#
+# Q2 (0.10.0, Paper 1): `--mesh-file` takes any polygon mesh (e.g. from
+# mesh/mesh_families.py); `--configs q2` runs the 0.3.0 default with θ = 1 and
+# θ = 0.95 only. The last column is the share of the most unstable mode's
+# water-surface energy in boundary cells (walls).
 #
 # D4: the last configurations add the η filter (--eta-filter C_s) to the
 # positivity-limiter, θ = 1 baseline.
@@ -44,10 +50,13 @@ const H0       = parse(Float64, _arg("--depth", "3.0"))
 const COURANT  = parse(Float64, _arg("--courant", "0.7"))
 const SLOPE    = parse(Float64, _arg("--slope", "1e-3"))
 const RELAX    = parse(Int, _arg("--relax", "400"))
+const MESHFILE = _arg("--mesh-file", "")
+const CONFIGS  = _arg("--configs", "all")
 
 _quiet(f) = with_logger(f, SimpleLogger(stderr, Logging.Warn))
 
 function _mesh()
+    isempty(MESHFILE) || return load_mesh_geoparquet(MESHFILE)
     if MESHKIND == "cart"
         d = rad2deg(25.0 / A5Grid._EARTH_R)
         return generate_cartesian_mesh_bounds(0.0, 0.0, 22.5d, 22.5d, 25.0; lat_ref = 0.0)
@@ -141,10 +150,21 @@ for (cm, sc) in ((0.05, :wave), (0.2, :wave), (0.5, :flow))
                           eta_filter = 0.05, momentum_damping = cm, momentum_damping_scale = sc))))
 end
 
+if CONFIGS == "q2"
+    rec = scheme_options(:recommended, :standard)
+    configs = Any[("recommended (θ = 1)", rec), ("recommended, θ = 0.95", merge(rec, (; q_centre_theta = 0.95))),
+                  ("recommended, no η filter", merge(rec, (; eta_filter = 0.0))),
+                  ("recommended, legacy limiter", merge(rec, (; limiter = :legacy)))]
+end
+
+# share of a mode's water-surface energy in boundary cells
+_wall_share(v, st, n) = (e = abs2.(v[1:n] ./ st.cell_area) .* st.cell_area;
+                         sum(e[i] for i in 1:n if st.boundary_mask[i] != 0; init = 0.0) / (sum(e) + eps()))
+
 mesh = _quiet(_mesh)
-println("Full-step spectrum: mesh=$(MESHKIND) ($(length(mesh.cells)) cells), base=$(BASE), depth=$(H0) m, Courant=$(COURANT)",
+println("Full-step spectrum: mesh=$(isempty(MESHFILE) ? MESHKIND : basename(MESHFILE)) ($(length(mesh.cells)) cells), base=$(BASE), depth=$(H0) m, Courant=$(COURANT)",
         BASE == "slope" ? ", slope=$(SLOPE)" : "")
-@printf("%-36s %8s %9s %10s %12s %14s\n", "configuration", "dt (s)", "max|μ|", "# growing", "max|μ| rough", "e-fold (steps)")
+@printf("%-36s %8s %9s %10s %12s %14s %6s\n", "configuration", "dt (s)", "max|μ|", "# growing", "max|μ| rough", "e-fold (steps)", "wall")
 for (lab, kw) in configs
     st, dt = _base_state(deepcopy(mesh), kw)
     J, n, ne = _jacobian(st, dt)
@@ -159,6 +179,7 @@ for (lab, kw) in configs
     hi = [k for k in grav if rough[k] >= med]
     mx = maximum(μ[keep]); mxr = isempty(hi) ? NaN : maximum(μ[hi])
     ef = mx > 1 + 1e-12 ? 1 / log(mx) : Inf
-    @printf("%-36s %8.3f %9.6f %10d %12.6f %14s\n", lab, dt, mx, grow, mxr,
-            isfinite(ef) ? @sprintf("%.0f", ef) : "—")
+    kmax = argmax([keep[k] ? μ[k] : -1.0 for k in eachindex(μ)])
+    @printf("%-36s %8.3f %9.6f %10d %12.6f %14s %6.2f\n", lab, dt, mx, grow, mxr,
+            isfinite(ef) ? @sprintf("%.0f", ef) : "—", _wall_share(F.vectors[:, kmax], st, n))
 end

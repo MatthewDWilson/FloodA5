@@ -79,11 +79,11 @@ n_cells = 423.0
 stored_m3 = 32191.017631745406
 
 [meta]
-flooda5_version = "0.9.0"
-git_commit = "a147cdf8ad00188a249736695169a772f294a597"
+flooda5_version = "0.9.9"
+git_commit = "8949d0393b26941465ba855989e5479bfc2a86fc"
 git_dirty = false
 platform = "NT x86_64"
-recorded_utc = "2026-11-27T11:04:54Z"
+recorded_utc = "2026-12-08T03:35:37Z"
 
 [sgs25_a0]
 W_raster = 15.0
@@ -141,7 +141,7 @@ stored_m3 = 26570.33242764872
 W_raster = 15.708333333333334
 angle_deg = 26.565
 err_max = 0.9030522822761711
-err_mean = 0.8500168679787276
+err_mean = 0.8500168679787278
 err_min = 0.7610835922265373
 h_normal = 1.1408216856892943
 inflow_mismatch_deg = 4.140687792641984e-10

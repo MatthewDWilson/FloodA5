@@ -89,3 +89,13 @@ _to_precision(::Type{T}, a::NamedTuple) where {T} =
 _to_precision(::Type{T}, x::AbstractArray{Float64}) where {T} = convert(Array{T}, x)
 _to_precision(::Type{T}, x::Float64) where {T} = convert(T, x)
 _to_precision(::Type{T}, x) where {T} = x
+
+"""
+    _area_or_one(A)
+
+A cell's area used as a divisor (depth = V/A, level = z + V/A): the area
+itself when it is positive, else 1 (a degenerate cell, skipped elsewhere).
+Until 0.10.0 this was `max(A, 1)`, which floored cells under 1 m² and broke
+the scale invariance of the model on small cells (finding F1).
+"""
+@inline _area_or_one(A) = A > zero(A) ? A : one(A)

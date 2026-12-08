@@ -13,8 +13,8 @@ storage_m3 = 2400.0
 t = 1200.0
 
 [meta]
-flooda5_version = "0.4.1"
-git_commit = "f2c12021c23c66ad4ee905faad34bab146d3cd95"
-git_dirty = true
+flooda5_version = "0.9.9"
+git_commit = "8949d0393b26941465ba855989e5479bfc2a86fc"
+git_dirty = false
 platform = "NT x86_64"
-recorded_utc = "2026-11-11T00:04:55Z"
+recorded_utc = "2026-12-08T03:35:42Z"

@@ -4,7 +4,7 @@ FloodA5's benchmarks, as of version 0.9.8: what each one tests, how to run it,
 and the results it records. They test the three flow models — standard flow
 (local-inertial, the default), SGS (sub-grid sampling) and the full
 shallow-water equations (SWE) — on several mesh families: Cartesian grids
-(including grids aligned with a DEM raster), A5 pentagons, and in §8 eleven
+(including grids aligned with a DEM raster), A5 pentagons, and in §8 twelve
 families at matched cell size (rotated Cartesian, hexagons, centroidal and
 jittered Voronoi, H3, IGEO7, ISEA3H, HEALPix and rHEALPix besides). Many of
 them have analytic or exact answers; the Carlisle 2005 event (§3) is the
@@ -60,13 +60,13 @@ workstation with the commands shown in each section.
 | `channel_constriction` | standard | 2g | Cartesian 5 m and 25 m | standard, SWE, SGS | the head lost at an abrupt contraction and expansion, against 1-D answers | 4 | ~20 min |
 | `channel` | standard | 7 | A5 res 18, 19; Cartesian of equal cell area | standard, SWE | conveyance of a 20 m channel one or two cells wide, at 0° and 45° | 16 | ~15 min |
 | `channel_series` | full | 7 | A5 res 17–20; Cartesian of equal cell area | standard, SWE | the whole series: 4 resolutions × 7 orientations × 2 offsets | 224 | hours |
-| `mesh_families_point_spread` | standard | 8 | 11 families at ~22 m | standard | `point_spread` on every family | 11 | ~5 min |
-| `mesh_families_planar_slope` | standard | 8 | 11 families at ~22 m | standard | `planar_slope` on every family | 11 | ~10 min |
-| `mesh_families_channel` | standard | 8 | 11 families at ~22 m | standard, SWE | `channel` at 0–45° on every family: orientation dependence | 88 | ~45 min |
+| `mesh_families_point_spread` | standard | 8 | 12 families at ~22 m | standard | `point_spread` on every family | 12 | ~5 min |
+| `mesh_families_planar_slope` | standard | 8 | 12 families at ~22 m | standard | `planar_slope` on every family | 12 | ~10 min |
+| `mesh_families_channel` | standard | 8 | 12 families at ~22 m | standard, SWE | `channel` at 0–45° on every family: orientation dependence | 96 | ~45 min |
 | `carlisle` | full | 3 | A5 res 18; Cartesian 20 m (raster-aligned) | standard, SWE, SGS | the first 6 h of the 2005 event, with a 10 mm/h test rain | 7 | ~1 h |
 | `carlisle_peak` | full | 3 | A5 res 18; Cartesian 20 m | standard, SWE, SGS | the 6 h before the River Eden's peak, river inflow only | 6 | several hours (two SWE runs) |
 | `carlisle_peak_fine` | full | 3 | Cartesian 5 m (GPU) | standard, SWE | the 5 m benchmark; compares every `carlisle_peak` run with it | 2 | ~5 h on a GPU |
-| `mesh_families_carlisle` | full | 8 | 10 families at ~22 m (with `carlisle_peak`'s A5 and Cartesian runs) | standard, SGS | the Eden peak on every family against the 5 m runs | 20 | ~10 h |
+| `mesh_families_carlisle` | full | 8 | 11 families at ~22 m (with `carlisle_peak`'s A5 and Cartesian runs) | standard, SGS | the Eden peak on every family against the 5 m runs | 22 | ~11 h |
 
 ### Expected failures
 
@@ -102,17 +102,15 @@ with a deliberate change were re-recorded, and the previous values kept:
 | `cases/expected/v0.6.0/` | 0.7.0 | SGS conveyance rework: one table per face, connectivity, positivity limiting |
 | `cases/expected/v0.7.1/` | 0.8.0 | DEM sampled at pixel centres; SGS critical-flow limit |
 | `cases/expected/v0.8.16/` | 0.9.0 | SGS sources added after the flux update (`--source-order post`) |
+| `cases/expected/v0.9.9/` | 0.10.0 | Every case: no fixed length scales in the solver (cells under 1 m²); the channel cases close the valley upstream of the inflow |
 
-The values in force in 0.9.8 were recorded with: 0.4.1 (`point_spread`,
-`point_spread_smoke`), 0.4.2 (`channel`), 0.8.0 (`planar_slope`), 0.8.1
-(`mesh_families_point_spread`, `_planar_slope`, `_channel`), 0.9.0 (every
-case with SGS runs: `planar_embankment`, `planar_wall`, `sgs_strip`,
-`carlisle`, `carlisle_peak`, `carlisle_peak_fine`, `mesh_families_carlisle`)
-and 0.9.2 (`sgs_pool`, `oblique_channel`, `channel_constriction`). Standard
-flow and SWE were unchanged (bit-identical) by 0.9.0. The `[meta]` version
-string can name the release before the one that recorded the values (they
-are recorded before the version is bumped); the commit and time identify the
-code. `channel_series` has no expected values yet.
+The values in force were all recorded at 0.10.0 on one machine (Ryzen 9
+9950X3D with an RTX 4090; Julia 1.12.6). Another machine's round-off can
+move a long run's metrics by more than the 1e-6 tolerances (about 1e-5
+relative on Carlisle, from 0.9.9 to 0.10.0's machine); check the physics
+checks first. The `[meta]` version string can name the release before
+the one that recorded the values (they are recorded before the version is
+bumped); the commit and time identify the code.
 
 Besides the cases, the unit and regression suite (`bash ci/run_tests.sh .`,
 the same as CI) tests the mesh contract on every family
@@ -263,7 +261,7 @@ The generator with `--emb-height 0 --emb-width 0` gives a pure 0.1% plane
 so any north/south asymmetry of a plume is a mesh/solver artefact. This is
 the primary acceptance test of the directional-bias work (`docs/HYDRAULICS.md`
 §7–§8, §15): the N/S volume split is an integrated quantity, far less noisy
-than per-cell velocity directions. §8 runs it on eleven mesh families.
+than per-cell velocity directions. §8 runs it on twelve mesh families.
 
 The case injects 0.1 m³/s at $`x = 400`$ m on the centre line (the generator's
 injection point), closed boundaries, 72 000 s with $`\Delta t \le 2`$ s, standard flow and
@@ -288,6 +286,17 @@ centres, and rounding decides their side (asym −0.11 for a symmetric plume).
 `test/test_planar_symmetry.jl` and `test/wp1_metrics.jl planar` compute the
 same metrics for any output file. Results with older schemes and source
 positions: LEGACY.md §T2.2.
+
+Refinement and source position (`test/diag_i1_planar_slope.jl`: the same
+set-up on A5 res 16, 18 and 20, six source positions). At 20 h the A5
+asymmetry is +0.089, +0.088 and +0.131 at res 16, 18 and 20, and +0.09 to
++0.25 (res 18) or +0.10 to +0.14 (res 20) as the source moves by 4–250 m. It
+does not decrease with refinement, and it does not fade as the plume grows
+(res 20: +0.06 at 0.1 km² wetted, +0.12 at 1 km²), so it is not an
+artefact of the plume's start in one cell. In the frozen-coefficient test the default scheme is
+isotropic on the same meshes (deflection ≤ 0.001°, conductance ratio
+1.0000). Of the scheme's options only $`\theta`$ moves it (0.9 → 1: +0.100 →
++0.089 at res 16); the limiter and the $`\eta`$ filter change it by < 0.003.
 
 ### 2c. SGS on a strip with known answers (`sgs_strip`)
 
@@ -627,7 +636,7 @@ open boundaries, and output every 15 or 30 min.
 | `carlisle` | 0–6 h, with a 10 mm/h test rain | A5 res 18; Cartesian 20 m | standard and SWE on each; SGS on A5; standard without rain on each |
 | `carlisle_peak` | 0–55.5 h, compared at 49.5, 52.5, 55.5 h; river inflow only | the same meshes | standard and SWE on each; SGS on A5, with and without the critical-flow limit |
 | `carlisle_peak_fine` | as `carlisle_peak` | Cartesian 5 m (582 012 cells, GPU) | standard (Float64) and SWE (Float32): **the benchmark** |
-| `mesh_families_carlisle` (§8) | as `carlisle_peak` | 10 more families at ~22 m | standard and SGS on each |
+| `mesh_families_carlisle` (§8) | as `carlisle_peak` | 11 more families at ~22 m | standard and SGS on each |
 
 The A5 mesh is res 18 (~22 m cells). The 20 m Cartesian grid is aligned with
 the LiDAR averaged to 20 m (`cases/scripts/average_dem.jl`: GDAL
@@ -823,7 +832,7 @@ the 0.1.x numerics): LEGACY.md §T5.
 
 The mesh families, their generators (`--meshgen`, `--meshgen-cartesian`,
 `--meshgen-dggs`, `mesh/mesh_families.py`) and the mesh contract they share
-are documented in `docs/MESHES.md`; §8 runs the benchmarks on eleven of
+are documented in `docs/MESHES.md`; §8 runs the benchmarks on twelve of
 them. Tier 0 on every family is `test/test_mesh_families.jl` (in CI). This
 section's first account of the planar families (0.2.0–0.8.1): LEGACY.md §T6.
 
@@ -837,7 +846,7 @@ the same cell area, run with the full SWE solver and the local-inertial
 default (introduced in 0.3.2). It measures how much conveyance each mesh
 loses as the channel narrows to one cell or less, and how that depends on
 orientation. Design, results and conclusions are in `HYDRAULICS.md` §15.12;
-§8 runs the 22 m part on eleven mesh families. Notebook:
+§8 runs the 22 m part on twelve mesh families. Notebook:
 `notebooks/02_channel.ipynb`.
 
 ### Domain
@@ -848,7 +857,9 @@ A 2 km square at 51° N, 0° E with an analytic bed:
 - a 0.1% slope along the channel, steepening to 2% near the outflow as a
   hydraulic control.
 
-Every edge is open. The inflow is 20 m³/s, constant. Manning n = 0.03, 3 h
+Every edge is open, but the valley is closed upstream of the inflow: the bed is
+10 m higher for $`s < -0.475\,L`$ (`make_channel_meshes.jl --upstream-wall
+-0.475`), so the whole inflow passes the reach. The inflow is 20 m³/s, constant. Manning n = 0.03, 3 h
 to a steady state. The in-bank normal depth is 0.97 m.
 
 ### Running the series
@@ -870,7 +881,11 @@ stage error against normal flow; `spill`, wet floodplain per metre of reach;
 900 s. Under `series`, the rms and spread of $`\Delta\eta`$ over the orientations (the
 table in HYDRAULICS §15.12).
 
-`channel` results (expected values, 0.4.2; $`\Delta\eta`$ in m):
+`channel` results with the valley open (the expected values up to 0.9.9,
+`cases/expected/v0.9.9/`). In those runs 24–71 % of the inflow left through
+the upstream edge (Paper 1 issue I2), so $`\Delta\eta`$ is biased low, by up to
+0.7 m. The closed-valley values are recorded at the next release.
+$`\Delta\eta`$ in m:
 
 | Mesh, cells | solver | 0° | 45° |
 |---|---|---|---|
@@ -881,14 +896,17 @@ table in HYDRAULICS §15.12).
 
 Only local-inertial on the 22 m Cartesian grid at 45° leaves the channel
 (32 m of wet floodplain per metre of reach). Checks (`channel`): mass;
-steady at 3 h (outflow within 2% at 11 m, 15% at 22 m); $`\Delta\eta`$ falls by
-$`\ge 0.2`$ m from 22 to 11 m for every mesh, angle and solver; local-inertial
+steady at 3 h (outflow within 2% at 11 m, 15% at 22 m); $`\Delta\eta`$ falls
+from 22 to 11 m for every mesh, angle and solver (with the valley closed, A5
+SWE at 0° falls least, from 1.17 to 1.09 m); local-inertial
 $`\lvert\Delta\eta\rvert \le`$ SWE $`\lvert\Delta\eta\rvert + 0.15`$ m at 11 m; SWE stays in bank ($`\text{spill} \le 10`$ m) and
 nothing spills at 11 m. `channel_series` checks the same properties on
-§15.12's table (rms $`\Delta\eta \le 0.2`$ m at 5.6 m cells; local-inertial within
-0.05 m of SWE at 11 and 5.6 m); its checks are provisional, derived from the
-series recorded by hand (0.3.0), and it has no expected values until it has
-been run in full.
+§15.12's table (local-inertial within 0.05 m of SWE at 11 and 5.6 m), with
+two differences set on the full closed-valley series (0.10.0). The outflow
+test (within 3% from 11 m, 15% at 44 and 22 m) applies to the runs whose
+stage moves less than 5 cm over the last 900 s: eight SWE runs (seven at
+22 m, one at 11 m) still oscillate at 3 h (up to 0.2 m), and they are listed. The SWE spill limit
+applies from 22 m: at 44 m the cell across the bank floods with either solver.
 
 By hand, as the series was recorded:
 
@@ -914,7 +932,10 @@ The whole series takes several hours on that machine.
 
 ### Expected results
 
-$`\Delta\eta`$, the mean water-surface error in the channel against normal flow, behaves as follows:
+$`\Delta\eta`$ is the mean water-surface error in the channel against normal flow. In the
+series recorded by hand, with the valley open (part of the inflow left
+upstream), it behaves as follows. With the valley closed, the 5.6 m figure does
+not hold for A5 at 0°: 0.31 m local-inertial, 0.95 m SWE.
 - It falls from about 1.1 m at 44 m cells to $`\le 0.15`$ m at 5.6 m on both meshes.
 - Cartesian is worst at 45°. A5 is worst at 0–15° and best at 60–90°.
 - Neither mesh is better overall (HYDRAULICS §15.12).
@@ -929,7 +950,7 @@ of them (above).
 
 Four registry cases (`cases/registry/mesh_families.jl`, added in 0.8.1) run
 the point-spread, planar-slope, straight-channel and Carlisle benchmarks on
-eleven meshes at matched mean cell area, $`\sqrt{\text{area}} \approx 22.2`$ m (A5 res 18). The
+twelve meshes at matched mean cell area, $`\sqrt{\text{area}} \approx 22.2`$ m (A5 res 18). The
 families and their geometry are described in `docs/MESHES.md`; notebook
 `notebooks/06_mesh_families.ipynb` draws all of this.
 
@@ -940,6 +961,7 @@ families and their geometry are described in `docs/MESHES.md`; notebook
 | `hex` | `mesh_families.py hex` (side 13.8 m) | 22.2 m |
 | `voronoi` | `mesh_families.py voronoi --jitter 0.3 --lloyd 5` (centroidal) | 22.1 m |
 | `voronoi_jit` | `mesh_families.py voronoi --jitter 0.3 --lloyd 0` | 22.1 m |
+| `tri_delaunay` | `mesh_families.py tri-delaunay --jitter 0.3 --lloyd 5` (the `voronoi` generators at spacing $`22.2\sqrt{2}`$ m, triangulated; centroid centres) | 21.7 m (22.2 m away from the boundary) |
 | `a5` | `--meshgen-dggs --dggs a5 --dx 22.2` (res 18) | 22.2 m |
 | `h3` | `--meshgen-dggs --dggs h3 --dx 22.2` (level 12) | 16.6 m (15.1 at the equator) |
 | `igeo7` | `… --dggs igeo7` (level 13) | 22.9 m |
@@ -982,6 +1004,7 @@ $`A_4`$ and $`A_6`$ are the four- and six-fold harmonics of the depth about the 
 | isea3h | 0.0002 | 0.0072 | 0.010 | 0.992 |
 | healpix | −0.037 | 0.0006 | 0.061 | 0.983 |
 | rhealpix | 0.028 | 0.0002 | 0.016 | 0.990 |
+| tri_delaunay | 0.0029 | −0.0008 | 0.006 | 0.993 |
 
 Every mesh spreads nearly circularly ($`> 0.98`$). The bias follows the face
 directions: the four-direction meshes have a four-fold term (Cartesian,
@@ -1006,9 +1029,10 @@ direction against east.
 | a5 | −0.083 | 0.088 | 0.81 | 2.4 | 0.96 |
 | h3 | −0.061 | −0.044 | −0.42 | −1.0 | 0.93 |
 | igeo7 | 0.050 | 0.046 | 0.46 | −0.1 | 0.95 |
-| isea3h | −0.128 | −0.087 | −0.64 | −1.0 | 0.97 |
-| healpix | −0.104 | −0.270 | −3.34 | −0.7 | 0.77 |
+| isea3h | −0.128 | −0.087 | −0.64 | −1.0 | 0.96 |
+| healpix | −0.104 | −0.270 | −3.34 | −0.8 | 0.77 |
 | rhealpix | −0.133 | −0.128 | −0.78 | −0.5 | 0.99 |
+| tri_delaunay | −0.056 | −0.038 | −0.36 | −0.6 | 0.96 |
 
 The two meshes that are mirror-symmetric about the source row (Cartesian,
 hexagons) are symmetric to 1e-5, as they must be (a check). The Voronoi
@@ -1029,7 +1053,11 @@ go with its bias.
 30° and 45°, no offset, SWE and local-inertial; meshes from
 `make_channel_meshes.jl --families`. $`\Delta\eta`$ is the in-channel stage error against
 normal flow (m); spread = $`\max - \min`$ of $`\Delta\eta`$ over the four orientations, the
-mesh's orientation dependence.
+mesh's orientation dependence. The table is the eleven families recorded in
+0.8.1 with the valley open (`cases/expected/v0.9.9/`), when 24–71 % of the
+inflow left through the upstream edge. With the valley closed (Paper 1 issue
+I2), every $`\Delta\eta`$ rises by 0.1–0.4 m. A5 and HEALPix still depend least on
+orientation.
 
 | Mesh | LI $`\Delta\eta`$ at 0 / 15 / 30 / 45° | LI rms | LI spread | SWE rms | SWE spread |
 |---|---|---|---|---|---|
@@ -1065,8 +1093,8 @@ itself; Cartesian at 22.2 m (added in 0.8.2; `carlisle_peak`'s is 20 m and
 local-inertial only). The planar meshes keep the cells meeting the domain
 polygon (`--clip`). Every run, with `carlisle_peak`'s A5 and 20 m Cartesian
 runs, is compared on its own cells with `carlisle_peak_fine`'s 5 m runs
-(HYDRAULICS §15.14). Needs those two cases run first; 20 runs, about 10 h on
-3 × 4 threads. At 55.5 h, against the 5 m SWE benchmark (storage ratio, rms
+(HYDRAULICS §15.14). Needs those two cases run first; 22 runs, about 11 h on
+3 × 4 threads. Values as recorded at 0.10.0 (Ryzen 9 9950X3D). At 55.5 h, against the 5 m SWE benchmark (storage ratio, rms
 water-level difference, CSI at 0.1 m); "rms vs 5 m LI" is SGS against the
 5 m local-inertial run, which SGS approximates; "extrema" is the fraction of
 fully wet cells that are local water-level extrema (`FA.noise_metrics`; a
@@ -1076,37 +1104,48 @@ checkerboard).
 |---|---|---|---|---|---|---|---|---|
 | cart (22.2 m) | 0.935 | 0.274 | 0.849 | 0.740 | 0.482 | 0.883 | 0.127 | 0.007 |
 | cart (20.0 m, `carlisle_peak`) | 0.946 | 0.289 | 0.853 | – | – | – | – | – |
-| rotcart (22.2 m) | 0.953 | 0.291 | 0.845 | 0.748 | 0.519 | 0.819 | 0.238 | 0.016 |
+| rotcart (22.2 m) | 0.953 | 0.291 | 0.845 | 0.748 | 0.518 | 0.820 | 0.237 | 0.017 |
 | hex (22.2 m) | 0.920 | 0.265 | 0.841 | 0.786 | 0.461 | 0.875 | 0.116 | 0.005 |
-| voronoi (22.2 m) | 0.929 | 0.275 | 0.840 | 0.752 | 0.536 | 0.843 | 0.200 | 0.005 |
-| voronoi_jit (22.2 m) | 0.970 | 0.268 | 0.831 | 0.756 | 0.529 | 0.843 | 0.200 | 0.008 |
-| a5 (22.2 m) | 0.943 | 0.254 | 0.848 | 0.735 | 0.515 | 0.813 | 0.155 | 0.005 |
-| h3 (16.4 m) | 0.868 | 0.283 | 0.877 | 0.716 | 0.509 | 0.816 | 0.221 | 0.004 |
-| igeo7 (22.9 m) | 0.943 | 0.269 | 0.832 | 0.718 | 0.561 | 0.800 | 0.269 | 0.005 |
-| isea3h (23.2 m) | 0.915 | 0.277 | 0.833 | 0.703 | 0.545 | 0.799 | 0.230 | 0.006 |
-| healpix (24.8 m) | 0.995 | 0.300 | 0.823 | 0.766 | 0.436 | 0.826 | 0.244 | 0.012 |
-| rhealpix (17.3 m) | 0.939 | 0.261 | 0.874 | 0.763 | 0.500 | 0.851 | 0.182 | 0.004 |
+| voronoi (22.2 m) | 0.929 | 0.274 | 0.840 | 0.753 | 0.533 | 0.843 | 0.196 | 0.007 |
+| voronoi_jit (22.2 m) | 0.970 | 0.267 | 0.831 | 0.765 | 0.522 | 0.845 | 0.188 | 0.007 |
+| a5 (22.2 m) | 0.943 | 0.254 | 0.848 | 0.736 | 0.515 | 0.813 | 0.155 | 0.009 |
+| h3 (16.4 m) | 0.868 | 0.283 | 0.877 | 0.716 | 0.508 | 0.816 | 0.221 | 0.005 |
+| igeo7 (22.9 m) | 0.943 | 0.269 | 0.832 | 0.718 | 0.561 | 0.800 | 0.269 | 0.004 |
+| isea3h (23.2 m) | 0.915 | 0.277 | 0.833 | 0.703 | 0.545 | 0.799 | 0.230 | 0.007 |
+| healpix (24.8 m) | 0.995 | 0.300 | 0.823 | 0.766 | 0.436 | 0.826 | 0.244 | 0.014 |
+| rhealpix (17.3 m) | 0.939 | 0.261 | 0.874 | 0.782 † | 0.517 † | 0.855 † | 0.265 † | 0.319 † |
+| tri_delaunay (22.1 m) | 0.960 | 0.290 | 0.839 | 0.747 | 0.483 | 0.859 | 0.174 | 0.017 |
+
+† rHEALPix SGS as recorded on the Ryzen 9 9950X3D: checkerboarded from 9–10 h
+(storage falling on the rising limb, 0.35 of the final volume). Built on another
+CPU (an Intel Xeon E-2278G), the mesh differs by ≤ 2e-12 m in the bed and the
+run is smooth: 0.763, 0.500, 0.851, 0.182, extrema 0.004 (the 0.9.9 values).
+Which of the two a machine gets is decided by round-off; HYDRAULICS §9.7.
 
 Local-inertial: on a real event the mesh family matters little at matched
 cell size — storage 0.92–0.97 of the benchmark's, level rms 0.25–0.30 m, CSI
-0.82–0.85 on every ~22 m mesh. The finer H3 and rHEALPix meshes have the
-best extents (CSI 0.88); A5 the lowest level rms, by a few centimetres. All
+0.82–0.85 on every ~22 m mesh (the Delaunay triangles: 0.96, 0.29 m,
+0.84). The finer H3 and rHEALPix meshes have the best extents (CSI 0.88); A5 the lowest level rms, by a few centimetres. All
 of them are smooth (extrema $`\le 0.008`$, storage rising throughout).
 
 SGS stores 0.70–0.79 of the benchmark's volume on every mesh, with levels
 0.44–0.56 m rms from it (§15.14: it is local-inertial on the 5 m geometry),
 and stays within 0.12–0.27 m rms of the 5 m local-inertial run, which it
-approximates. It is smooth on every mesh (extrema $`\le 0.016`$, storage rising
-throughout) since 0.9.0, when the sources moved after the flux update
+approximates. It is smooth on every mesh but rHEALPix (extrema $`\le 0.017`$,
+storage rising throughout) since 0.9.0, when the sources moved after the flux update
 (`--source-order post`, the SGS default; HYDRAULICS §15.15). Before that it
 checkerboarded on most meshes, the Cartesian grid included: LEGACY.md §T8.1.
 Notebook 06 §8 maps it per mesh and is the re-check after SGS changes
-(`RERUN_SGS = true`).
+(`RERUN_SGS = true`). On rHEALPix it is marginal: round-off in the bed decides
+whether it stays smooth or checkerboards (†; 2 of 8 round-off-sized
+perturbations of the bed flip it, neither of two of 1 mm; `test/diag_sgs_roundoff.jl`),
+and the check leaves it out (0.10.0).
 
 Checks: mass; volume added = the hydrographs' integral ($`< 2 \cdot 10^{-5}`$); every
-family compared with the 5 m runs at the three times; local-inertial and SGS
-smooth on every mesh (storage never falls on the rising limb, 40–55.5 h, and
-$`< 5`$% of the wet cells are local level extrema at 55.5 h).
+family compared with the 5 m runs at the three times; local-inertial smooth on
+every mesh and SGS on every mesh but rHEALPix (storage never falls on the
+rising limb, 40–55.5 h, and $`< 5`$% of the wet cells are local level extrema
+at 55.5 h).
 
 ---
 

@@ -657,6 +657,9 @@ first order. A5 planar slope (0.1 m³/s, closed, dt_max 2 s, $`t = 72\,000`$ s;
 
 With vector friction the residual decreases with refinement; with component
 friction it grows. Vector friction does nothing with the legacy gradient.
+(Measured at two resolutions and one source position. Re-measured in 0.9.9
+at three resolutions and six source positions, the residual does not
+decrease with refinement: TEST_CASES.md §2b.)
 
 ### H15.2 Momentum, limiters and CFL on real terrain (0.2.0)
 
@@ -1541,7 +1544,9 @@ staircases a diagonal channel?
 - **Geometry.** A straight rectangular channel, 20 m wide with 2 m banks, cut into a 2 km
   valley whose floodplain rises across the valley at 0.5%. The bed slope is 0.1% along the channel, and the
   bed steepens to 2% at $`s = 0.3\,L`$ (a hydraulic control upstream of the
-  outflow edges). $`Q = 20`$ m³/s enters at $`s = -0.45\,L`$.
+  outflow edges). $`Q = 20`$ m³/s enters at $`s = -0.45\,L`$. Every edge is open, and
+  24–71 % of the inflow left through the upstream edge, so the $`\Delta\eta`$ values below are biased
+  low (Paper 1 issue I2). From 0.10.0 the cases close the valley upstream (`TEST_CASES.md` §7).
 - **Mesh.** The cell-mean bed is sampled
   analytically by Halton points, as `sample_dem_mean!` does for a raster.
 - **Cases.** 7 orientations (0–90°) × 2 cross-channel offsets (0 and $`\tfrac12`$ cell) ×

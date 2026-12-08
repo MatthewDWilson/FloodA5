@@ -169,7 +169,13 @@ which is bit-identical to visiting all of them.
   Q-centring gives 0.00° deflection and exactly Manning's conveyance (ratio
   1.000); the 0.1.0 scheme gives 15–20° and 1.7–2.0 (§15.1). On the A5
   planar slope the north/south volume asymmetry falls from +0.866 (0.1.0
-  scheme) to +0.050 at res 18, and decreases with refinement (§15.1). On
+  scheme) to +0.088 at res 16 and 18 (TEST_CASES §2b). It does not decrease
+  with refinement (+0.131 at res 20) and depends on where the source falls in
+  the cell pattern (+0.09 to +0.25 at res 18). The steady operator is
+  isotropic on these meshes, so the residual comes from the transient spread
+  of a thin plume on a mesh without north/south mirror symmetry; Cartesian
+  and `hex` are symmetric to $`10^{-5}`$. (The +0.050 of §15.1 was one source
+  position on an earlier mesh with the 0.2.0 scheme.) On
   eleven mesh families every point spread is circular to > 0.98 (case
   `mesh_families_point_spread`, TEST_CASES §8).
 - *$`\Delta t`$-consistency.* Without Q-centring and the per-step limits, Carlisle
@@ -189,6 +195,10 @@ which is bit-identical to visiting all of them.
   (`carlisle_peak_fine`, §15.14).
 - *Channels.* In the straight-channel series at 5.6 m cells on A5 the
   in-channel stage error is 0.06 m rms, against SWE's 0.15 m (§15.12).
+  That was measured with the valley open, when about half of the inflow left
+  through the upstream edge (Paper 1 issue I2). With the valley closed, the
+  error at 0° is 0.31 m local-inertial and 0.95 m SWE; the closed-valley
+  series will replace these figures.
 - *Trade-off.* Without Q-centring, deep channels keep more grid-scale velocity
   noise (dv_rms 0.65 m/s on A5 Carlisle against 0.24 m/s for the 0.2.x
   scheme), with an equally smooth water surface; `--momentum-damping 0.05`
@@ -289,7 +299,7 @@ including domain-edge sides): it equals $`\Delta x`$ on a square cell, so the Co
 number keeps its LISFLOOD-FP meaning. The default Courant number is **0.7**
 (the LISFLOOD-FP / CAESAR value), **0.5 for SGS** (§9.4). If every cell is
 dry the step is 60 s, capped by `--dt-max` (default 60 s). The 0.1 s floor
-applies to standard flow and SGS, not to SWE, which keeps its own step and
+(shrunk in proportion on meshes whose smallest ℓ is under 1 m) applies to standard flow and SGS, not to SWE, which keeps its own step and
 sub-steps (§10.3).
 
 Why it is stable: the local-inertial step is a forward–backward integration
@@ -556,7 +566,8 @@ vectors,
 
 which is exact for uniform flow and equal to LISFLOOD-FP's Q-centring on a
 Cartesian grid. `oriented` corrects the signs only. History: `LEGACY.md
-§H15.4`.
+§H15.4`. On right-triangle meshes $`\theta = 0.95`$ removes a grid-scale mode that
+the default leaves at wet fronts (§14).
 
 ### 8.3 Momentum damping (`--momentum-damping C_m`, off by default)
 
@@ -829,9 +840,23 @@ local-inertial hydraulics. In detail (§15.13–§15.16):
 - *Volumes:* a pool at rest on rough ground (`sgs_pool`, TEST_CASES §2e)
   reaches the exact level to 0.1 mm with pixel tables, 2.3 mm high with the
   default bilinear tables, against 11.6 mm for cell-mean beds (§15.16).
-- *Smoothness on every mesh:* since the source-order change, all eleven mesh
+- *Smoothness on every mesh:* since the source-order change, the mesh
   families at ~22 m are smooth through the Carlisle peak (local extrema
-  0.004–0.016 of fully wet cells, was up to 0.42) (§15.15).
+  0.004–0.017 of fully wet cells, was up to 0.42) (§15.15) — **except
+  rHEALPix, where it is marginal (known limitation, 0.10.0).** There, round-off
+  in the bed decides whether the run stays smooth (extrema 0.004) or
+  checkerboards from 9–10 h (0.32 at the peak, storage falling on the rising
+  limb). The mesh built on a Ryzen 9 9950X3D differs from the one built on an
+  Intel Xeon E-2278G by ≤ 2e-12 m in 1,336 of 48,871 cell elevations (every
+  other column identical) and checkerboards; the flow run itself is
+  bit-identical across the two CPUs. Of eight round-off-sized versions of the
+  bed (the two machines' and six with ±1e-10 m noise on the DEM) two
+  checkerboard, one of them returning to smooth at 46–48 h; neither of two with ±1 mm
+  noise, and neither hexagonal run with ±1e-10 m
+  (`test/diag_sgs_roundoff.jl`). A disturbance from round-off can thus grow
+  on rHEALPix and settle into a lasting checkerboard; on the other meshes it
+  has not. The case leaves rHEALPix out of its SGS smoothness check
+  (TEST_CASES §8). Not yet understood.
 - *Against 5 m standard flow* — the like-for-like reference for SGS as it is,
   local-inertial on its tables: on A5 res 18 at the Carlisle peak SGS stores
   0.87 of it, level −0.12 m (rms 0.16 m), CSI 0.85, closer in level and
@@ -1148,6 +1173,40 @@ whether the code runs:
   stored discharges of different faces.
 - *Checkerboard:* a square grid's cell graph is bipartite and has the $`2\Delta x`$
   checkerboard mode near the Courant limit; A5's is not (§5, §8.1).
+- *Right-triangle meshes (known limitation, 0.10.0):* on `tri-right` meshes
+  (uniform or alternating diagonals) a wet-bed shock running along the mesh
+  excites a grid-scale face-flux mode under `--scheme recommended`. The face
+  discharges on hypotenuses and legs grow to 2–3 times the physical discharge,
+  in a column of cells at the front; the wall rows show it first.
+  - In a frictionless dam break (10 m | 5 m, closed walls) depths reach 13.7 m
+    (uniform) and 23.6 m (alternating) instead of 10 m.
+  - Every other family stays at 10.0–10.1 m: Cartesian, rotated Cartesian,
+    hexagons, Voronoi, equilateral and Delaunay triangles. Dry-bed fronts are
+    clean on all of them.
+  - It is not a time-step instability: Courant 0.35 gives 22.3 m.
+  - Neither the $`\eta`$ filter nor the momentum damping removes it: a stronger
+    $`\eta`$ filter makes it worse, and momentum damping up to 0.5 lowers the peak
+    only to 21.9 m.
+  - What removes it is anything that ties the face discharges to a cell
+    vector: consistent Q-centring with $`\theta = 0.95`$ (§8.2) or the legacy donor
+    caps.
+
+  Q-centring is not the default because it is $`\Delta t`$-dependent and, below
+  $`\theta \approx 0.96`$, unstable on the square-grid checkerboard (§8.2). Avoid
+  right-triangle meshes for flows with strong wet fronts, or run them with
+  `--q-centre-theta 0.95`.
+  Evidence: Paper 1 notes (Q2), `test/diag_step_spectrum.jl --mesh-file`.
+
+**Open (follow-up).** The right-triangle case shows that one default need not
+suit every mesh. Directions recorded for future work:
+- **Per-family defaults:** for example Q-centring on right triangles. A mesh
+  would carry its family, which it already does for generated meshes (mesh
+  metadata, DATA_FORMATS).
+- **Dynamic switching:** a damping applied only where a grid-scale mode is
+  detected, such as face discharges inconsistent with the cell vector.
+- **Mesh analysis kept with the mesh and the output:** valence, non-orthogonality,
+  skewness, smallest ℓ and widths (`FA.mesh_quality`), so that a run records the
+  geometry it was made on.
 
 A5-specific matters (cell ID schemes, `pya5`) are in `docs/A5_QUIRKS.md`;
 mesh generation and the contract in `docs/MESHES.md`. History of the

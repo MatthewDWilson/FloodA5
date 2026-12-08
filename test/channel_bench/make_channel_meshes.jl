@@ -12,7 +12,8 @@
 #
 # --families a5,cart,… (0.8.1; default a5,cart) adds other mesh families at
 # the A5 resolution's mean cell area: hex, rotcart (30°), voronoi (centroidal:
-# 5 Lloyd steps), voronoi_jit (jittered lattice, no relaxation) through
+# 5 Lloyd steps), voronoi_jit (jittered lattice, no relaxation), tri_delaunay
+# (Delaunay triangles of the voronoi generators) through
 # mesh/mesh_families.py, matched exactly; the discrete global grids h3,
 # igeo7, isea3h, healpix, rhealpix through mesh/dggs_families.py, at the level
 # nearest that area (cases/registry/mesh_families.jl uses the same options).
@@ -40,6 +41,13 @@ const RES    = parse.(Int, split(_arg("--res", "17,18,19,20"), ","))
 const ANGLES = parse.(Float64, split(_arg("--angles", "0,15,30,45,60,75,90"), ","))
 const OFFS   = parse.(Float64, split(_arg("--offsets", "0,0.5"), ","))   # fraction of the cell size
 const FAMS   = String.(split(_arg("--families", "a5,cart"), ","))
+# Paper 1 issue I2 (opt-in; the defaults give the series' meshes and jobs unchanged):
+# --inflow-s F puts the inflow at s = F·L (default −0.45); --upstream-wall F
+# raises the bed by WALL_H wherever s < F·L, closing the valley upstream of the
+# inflow (water then cannot reach the open upstream edge).
+const INFLOW_S = parse(Float64, _arg("--inflow-s", "-0.45"))
+const WALL_S   = (w = _arg("--upstream-wall", ""); isempty(w) ? nothing : parse(Float64, w))
+const WALL_H   = 10.0
 const L, W, D, S, SX, Z0, Q, NMAN = 2000.0, 20.0, 2.0, 0.001, 0.005, 10.0, 20.0, 0.03
 const S2, SB = 0.02, 0.3L
 const LON0, LAT0 = 0.0, 51.0
@@ -48,8 +56,10 @@ _q(f) = with_logger(f, SimpleLogger(stderr, Logging.Error))
 
 dlon(x) = rad2deg(x / (R * cosd(LAT0))); dlat(y) = rad2deg(y / R)
 xy(lon, lat) = (deg2rad(lon - LON0) * R * cosd(LAT0), deg2rad(lat - LAT0) * R)
-bed(x, y, α, off) = (s = x * cosd(α) + y * sind(α); a = abs(-x * sind(α) + y * cosd(α) - off);
-                     Z0 - S * s - S2 * max(s - SB, 0.0) + (a > W / 2 ? D + SX * (a - W / 2) : 0.0))
+bed0(x, y, α, off) = (s = x * cosd(α) + y * sind(α); a = abs(-x * sind(α) + y * cosd(α) - off);
+                      Z0 - S * s - S2 * max(s - SB, 0.0) + (a > W / 2 ? D + SX * (a - W / 2) : 0.0))
+bed(x, y, α, off) = WALL_S === nothing || x * cosd(α) + y * sind(α) >= WALL_S * L ? bed0(x, y, α, off) :
+                    bed0(x, y, α, off) + WALL_H
 
 "Halton cell mean of `bed`, as sample_dem_mean! does for a raster."
 function sample_bed!(mesh, α, off; n = 256)
@@ -80,7 +90,8 @@ const PLANAR = Dict(   # mesh/mesh_families.py family and options
     "hex"         => (cell -> ["hex", "--dx", string(cell / sqrt(3sqrt(3) / 2))]),   # hexagon area = cell²
     "rotcart"     => (cell -> ["rotcart", "--dx", string(cell), "--angle", "30"]),
     "voronoi"     => (cell -> ["voronoi", "--dx", string(cell), "--jitter", "0.3", "--lloyd", "5", "--seed", "1"]),
-    "voronoi_jit" => (cell -> ["voronoi", "--dx", string(cell), "--jitter", "0.3", "--lloyd", "0", "--seed", "1"]))
+    "voronoi_jit" => (cell -> ["voronoi", "--dx", string(cell), "--jitter", "0.3", "--lloyd", "0", "--seed", "1"]),
+    "tri_delaunay" => (cell -> ["tri-delaunay", "--dx", string(cell), "--jitter", "0.3", "--lloyd", "5", "--seed", "1"]))
 function family_mesh(fam, cell)
     aoifile = "$OUT/aoi.geojson"; isfile(aoifile) || write(aoifile, aoi)
     tmp = joinpath(mktempdir(), "$fam.parquet")
@@ -118,7 +129,7 @@ for res in RES
                 end
             end
         end
-        s0 = -0.45L; x = s0 * cosd(α) - off * sind(α); y = s0 * sind(α) + off * cosd(α)
+        s0 = INFLOW_S * L; x = s0 * cosd(α) - off * sind(α); y = s0 * sind(α) + off * cosd(α)
         lat = LAT0 + dlat(y); lon = LON0 + dlon(x)
         @printf(manifest, "%s,%s,%d,%.3f,%.1f,%.3f,%d,%.9f,%.9f,%s\n", case, mname, res, cell, α, off, length(m.cells), lat, lon, f)
         src = "--meshload $f --inflow-point $(round(lat, digits = 9)),$(round(lon, digits = 9)),$qfile $RUN"
