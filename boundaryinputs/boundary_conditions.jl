@@ -351,33 +351,6 @@ function _bucket_range(grid, lon0, lat0, dlon, dlat)
            (floor(Int, (lon0 - dlon) / Δ) - 1):(floor(Int, (lon0 + dlon) / Δ) + 1)
 end
 
-"""
-    _cell_edges_csr(edges, n) → (ptr, idx)
-
-Each cell's edges: `idx[ptr[i]:ptr[i+1]-1]` are the edges with `cell_i == i`
-or `cell_j == i`, in increasing edge order, each once.
-"""
-function _cell_edges_csr(edges, n::Int)
-    cnt = zeros(Int, n)
-    for e in 1:edges.n_edges
-        a = edges.cell_i[e]; b = edges.cell_j[e]
-        cnt[a] += 1
-        b == a || (cnt[b] += 1)
-    end
-    ptr = Vector{Int}(undef, n + 1); ptr[1] = 1
-    for i in 1:n
-        ptr[i + 1] = ptr[i] + cnt[i]
-    end
-    idx = Vector{Int}(undef, ptr[n + 1] - 1)
-    fill!(cnt, 0)
-    for e in 1:edges.n_edges
-        a = edges.cell_i[e]; b = edges.cell_j[e]
-        idx[ptr[a] + cnt[a]] = e; cnt[a] += 1
-        b == a || (idx[ptr[b] + cnt[b]] = e; cnt[b] += 1)
-    end
-    return ptr, idx
-end
-
 function _build_ghost_edges(cells       :: Vector{A5Grid.A5Cell},
                               adj         :: Dict{String,Vector{String}},
                               id_idx      :: Dict{String,Int},
@@ -401,9 +374,6 @@ function _build_ghost_edges(cells       :: Vector{A5Grid.A5Cell},
         n_neighbours[edges_list.cell_i[e]] += 1
         n_neighbours[edges_list.cell_j[e]] += 1
     end
-    # Each cell's edges in edge order (CSR), for the mean-width fallback below
-    # (0.10.0: was a scan of every edge per boundary cell)
-    eptr, eidx = _cell_edges_csr(edges_list, n)
 
     # A cell is on the domain boundary if its polygon has more sides than it
     # has neighbours (some side is not shared). WP3 (2026-10): this used to be
@@ -463,7 +433,12 @@ function _build_ghost_edges(cells       :: Vector{A5Grid.A5Cell},
                                     bnd[nv][2] ≈ bnd[1][2] ? 1 : 0)
 
         # Mean edge width fallback (in case polygon analysis misidentifies sides)
-        existing_widths = Float64[edges_list.width[eidx[k]] for k in eptr[i]:eptr[i + 1] - 1]
+        existing_widths = Float64[]
+        for e in 1:edges_list.n_edges
+            if edges_list.cell_i[e] == i || edges_list.cell_j[e] == i
+                push!(existing_widths, edges_list.width[e])
+            end
+        end
         mean_width = isempty(existing_widths) ? sqrt(A5Grid._polygon_area_m2(bnd)) :
                                                 sum(existing_widths) / length(existing_widths)
 

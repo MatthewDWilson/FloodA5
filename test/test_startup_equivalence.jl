@@ -8,10 +8,10 @@
 #   S2  `_shared_edge` on pre-rounded vertices (`_rounded_boundary`) and the
 #       edge list built with it: widths and edge geometry as the two-argument
 #       `_edge_length_m` / `_edge_geometry` give them
-#   S3  ghost edges: each cell's edges from `_cell_edges_csr` (the mean-width
-#       fallback) = the scan of every edge; the SGS boundary slopes from the
-#       bucket grid = the scan over every pair of boundary cells, ties
-#       included
+#   S3  the SGS boundary slopes from the bucket grid = the scan over every
+#       pair of boundary cells, ties included (the ghost edges' mean-width
+#       fallback, one pass over the edges since 62bcadf, is covered by
+#       test/startup_snapshot.jl)
 #   S4  one BLAS thread in the WLSQ and diamond builders: the same weights
 #       and table as with several, and the thread count restored
 #
@@ -43,7 +43,6 @@ function _ref_norm(id::AbstractString)
         return String(id)
     end
 end
-_ref_cell_edges(E, i) = [e for e in 1:E.n_edges if E.cell_i[e] == i || E.cell_j[e] == i]
 function _ref_sgs_boundary_slopes(cells, boundary_mask, zlow, adj, id_idx)
     n = length(cells)
     own = fill(NaN, n)
@@ -175,10 +174,8 @@ end
 end
 
 # ── S3 ──────────────────────────────────────────────────────────────────────
-@testset "S3 — ghost edges: cell edges and SGS boundary slopes ($name)" for (name, m) in MESHES
-    st = STATES[name]; E = st.edges; n = length(m.cells)
-    ptr, idx = _cell_edges_csr(E, n)
-    @test all(i -> idx[ptr[i]:ptr[i + 1] - 1] == _ref_cell_edges(E, i), 1:n)
+@testset "S3 — SGS boundary slopes ($name)" for (name, m) in MESHES
+    st = STATES[name]; n = length(m.cells)
     # SGS slopes: synthetic valley floors — smooth, with ties (quantised), and
     # constant (every candidate ties)
     cells = m.cells
