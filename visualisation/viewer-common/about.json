@@ -86,6 +86,24 @@
    ],
    "unit": ""
   },
+  "initial_volume": {
+   "definition": "Water stored in the cell at the start of the run (t = 0), from the start depth raster (--start-depth): the sum over the raster's pixels of depth × the area of the pixel inside the cell, so the total is what the raster holds over the mesh, whatever the mesh.",
+   "label": "Initial volume",
+   "notes": [
+    "Areas are measured in the raster's coordinate reference system; nodata, NaN and negative depths count as 0.",
+    "Cells with no bed elevation stay dry; the volume the raster puts on them is reported in the output (/initial, vol_dropped_m3) and not added.",
+    "Absent when the run starts dry."
+   ],
+   "unit": "m³"
+  },
+  "initial_water_depth": {
+   "definition": "Water depth of the cell at the start of the run, from its initial volume as the model derives depth from volume: the volume over the cell's area, or for the sub-grid (SGS) model the level its elevation–volume table gives that volume, less the cell's lowest elevation.",
+   "label": "Initial water depth",
+   "notes": [
+    "The run's first output frame (t = 0) holds the same state."
+   ],
+   "unit": "m"
+  },
   "level": {
    "definition": "Elevation of the water surface: depth datum + water depth, in the DEM's vertical datum.",
    "label": "Water level",
