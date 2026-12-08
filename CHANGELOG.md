@@ -33,6 +33,33 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+## [0.11.1] — 2026-12-09
+
+### Added
+- **Conservative raster → cell operator** (`mesh/RasterCells.jl`, in `A5Grid`):
+  `raster_cell_weights(mesh, raster)` gives the exact areas $`\lvert \text{cell} \cap \text{pixel} \rvert`$
+  (m², in the raster's CRS) of every cell of any mesh family with every pixel, by clipping
+  the cell polygons (vertices transformed to the raster's CRS) row by row and column by
+  column; `cell_integrals` / `cell_averages` apply them to any layer on that pixel grid
+  (nodata and NaN as 0), so the cells receive, to round-off, exactly what the raster holds
+  over the mesh, whatever the mesh. Sparse (CSR) weights, built in chunks of cells and
+  threaded by blocks (the same weights for any thread count); `raster_grid` / `load_raster`
+  take an EPSG code for rasters without a CRS (ESRI ASCII grids without a `.prj`) and refuse
+  them without one. Tested by `test/test_raster_cells.jl` (CI).
+- **`--start-depth FILE`** (`--start-depth-epsg CODE` for a raster without a CRS, e.g. a
+  LISFLOOD-FP `.wd` ASCII grid): start from the water depth in a raster instead of a dry
+  domain. Each cell gets the volume the raster holds over it (the operator above), so the
+  start volume is the same on any mesh covering the same ground; the depth follows from the
+  volume (SGS: the level–volume table); cells with a NaN bed stay dry (the volume reported).
+  Standard flow, SGS and SWE, CPU and device backends (Float32 too). The mass balance counts
+  the initial volume: `/summary` attr `vol_initial_m3`, included in `mass_balance_error_m3`
+  and `conservation_error_m3`, and the log's `mb_err` and end-of-run table. The output gets
+  the initial state as a frame at $`t = 0`$ (so `time_first_flooded` is 0 where wet from the
+  start) and as `/initial` (`volume`, `water_depth`, the totals; `FO.read_initial`,
+  `FO.initial_info`, `FO.read_var(f, "initial_volume")`); descriptions in
+  `io/variables.toml`. Without the flag, runs and outputs are unchanged (bit-identical).
+  USER_GUIDE §3.3a, §4.5a; DATA_FORMATS §2, §5a. Tested by `test/test_start_depth.jl` (CI).
+
 ## [0.11.0] — 2026-12-09
 
 Meshes from rasters end at the data (MINOR, result-changing on meshes built from a raster with
@@ -147,29 +174,6 @@ Paper 1 findings (MINOR, result-changing; branches `paper1-issues` and `paper1-t
 - `test/diag_sgs_roundoff.jl`: SGS on Carlisle (rHEALPix or hexagons, ~22 m) with the 5 m
   DEM perturbed by seeded uniform noise of amplitude ε, the mesh rebuilt as the case
   builds it; `run` / `analyse` (storage drop, level extrema, first storage fall).
-- **Conservative raster → cell operator** (`mesh/RasterCells.jl`, in `A5Grid`):
-  `raster_cell_weights(mesh, raster)` gives the exact areas $`\lvert \text{cell} \cap \text{pixel} \rvert`$
-  (m², in the raster's CRS) of every cell of any mesh family with every pixel, by clipping
-  the cell polygons (vertices transformed to the raster's CRS) row by row and column by
-  column; `cell_integrals` / `cell_averages` apply them to any layer on that pixel grid
-  (nodata and NaN as 0), so the cells receive, to round-off, exactly what the raster holds
-  over the mesh, whatever the mesh. Sparse (CSR) weights, built in chunks of cells and
-  threaded by blocks (the same weights for any thread count); `raster_grid` / `load_raster`
-  take an EPSG code for rasters without a CRS (ESRI ASCII grids without a `.prj`) and refuse
-  them without one. Tested by `test/test_raster_cells.jl` (CI).
-- **`--start-depth FILE`** (`--start-depth-epsg CODE` for a raster without a CRS, e.g. a
-  LISFLOOD-FP `.wd` ASCII grid): start from the water depth in a raster instead of a dry
-  domain. Each cell gets the volume the raster holds over it (the operator above), so the
-  start volume is the same on any mesh covering the same ground; the depth follows from the
-  volume (SGS: the level–volume table); cells with a NaN bed stay dry (the volume reported).
-  Standard flow, SGS and SWE, CPU and device backends (Float32 too). The mass balance counts
-  the initial volume: `/summary` attr `vol_initial_m3`, included in `mass_balance_error_m3`
-  and `conservation_error_m3`, and the log's `mb_err` and end-of-run table. The output gets
-  the initial state as a frame at $`t = 0`$ (so `time_first_flooded` is 0 where wet from the
-  start) and as `/initial` (`volume`, `water_depth`, the totals; `FO.read_initial`,
-  `FO.initial_info`, `FO.read_var(f, "initial_volume")`); descriptions in
-  `io/variables.toml`. Without the flag, runs and outputs are unchanged (bit-identical).
-  USER_GUIDE §3.3a, §4.5a; DATA_FORMATS §2, §5a. Tested by `test/test_start_depth.jl` (CI).
 
 ### Changed
 - ⚠ The channel cases (`channel`, `channel_series`, `mesh_families_channel`) close the valley
@@ -279,7 +283,6 @@ documentation only).
 - **Notation made consistent:**
   - HYDRAULICS §9.2 writes the critical integral with the positive part, as §9.1 does.
   - LEGACY.md §H15.15 writes the change in Δt as $`\Delta(\Delta t)`$.
-
 
 ## [0.9.8] — 2026-12-02
 
@@ -1512,7 +1515,6 @@ SGS conveyance fix, Phase 0 (measurement; no model change).
   treats them as centre-based, so every DEM sample (cell means, SGS tables,
   face profiles) is taken half a pixel east and south of its position
   (docs/TEST_CASES.md §2d, "A wall on a face").
-
 
 ## [0.6.0] — 2026-11-15
 
