@@ -1,6 +1,7 @@
 # test/diag_sgs_roundoff.jl — SGS on rHEALPix (~22 m, Carlisle) is smooth or
 # checkerboarded depending on round-off in the bed (0.10.0 finding; write-up in
-# projectinstructions/SGS_rHEALPix_roundoff_2026-12.md). Each job perturbs the
+# projectinstructions/FloodA5_SGS_rHEALPix_Roundoff_2026-12.md; HYDRAULICS
+# §9.7). Each job perturbs the
 # 5 m Carlisle DEM by uniform noise of amplitude ε (seeded), rebuilds the SGS
 # mesh from it exactly as `mesh_families_carlisle` does, runs the case's job
 # (to 55.5 h) and measures the checkerboard as the case's checks do.
