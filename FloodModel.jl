@@ -188,13 +188,7 @@ Falls back to returning `id` unchanged whenever the hex round-trip isn't
 applicable, so every other backend's own ID scheme passes through
 unmodified rather than crashing here.
 """
-@inline function _norm_cell_id(id::AbstractString)::String
-    try
-        return A5Grid._to_hex(parse(UInt64, id, base=16))
-    catch
-        return String(id)
-    end
-end
+@inline _norm_cell_id(id::AbstractString)::String = A5Grid._norm_hex_id(id)   # 0.10.0: fast path
 
 # ---------------------------------------------------------------------------
 # Flow model types

@@ -1050,6 +1050,28 @@ end
     u = UInt64(BigInt(cell_id) & BigInt(0xffffffffffffffff))
     return string(u, base=16, pad=16)
 end
+# 0.10.0: the same strings without a BigInt for the 64-bit cases (the low 64
+# bits, two's complement, are the bits themselves); start-up normalises every
+# cell id this way, several times per id
+@inline _to_hex(u::UInt64)::String = string(u, base=16, pad=16)
+@inline _to_hex(x::Int64)::String  = _to_hex(reinterpret(UInt64, x))
+
+"""
+    _norm_hex_id(id) → String
+
+`_to_hex(parse(UInt64, id, base=16))`, or `String(id)` if `id` does not parse
+as a 64-bit hex number (`_to_hex_safe`, FloodModel.jl's `_norm_cell_id`). An
+id that is already 16 lowercase hex digits is returned as it is — the same
+string the round trip makes (0.10.0: without it, and without the exception
+for ids that are not hex, normalising a mesh's ids took seconds).
+"""
+@inline function _norm_hex_id(id::AbstractString)::String
+    if ncodeunits(id) == 16 && all(b -> (0x30 <= b <= 0x39) | (0x61 <= b <= 0x66), codeunits(id))
+        return String(id)
+    end
+    u = tryparse(UInt64, id, base=16)   # parse's rules; nothing where parse throws
+    return u === nothing ? String(id) : _to_hex(u)
+end
 
 # Like _to_hex, but for contexts (mesh re-save/adjacency preservation) that
 # receive an already-string cell ID which may or may not be an A5 hex ID —
@@ -1059,13 +1081,7 @@ end
 # hex-ID convention. Mirrors FloodModel.jl's `_norm_cell_id` (same rationale,
 # duplicated here rather than shared because A5Grid is a self-contained
 # module included before FloodModel.jl's own definitions exist).
-@inline function _to_hex_safe(id::AbstractString)::String
-    try
-        return _to_hex(parse(UInt64, id, base=16))
-    catch
-        return String(id)
-    end
-end
+@inline _to_hex_safe(id::AbstractString)::String = _norm_hex_id(id)
 
 """    lonlat_to_cell(lon, lat, resolution) → String """
 function lonlat_to_cell(lon::Real, lat::Real, resolution::Int)::String
