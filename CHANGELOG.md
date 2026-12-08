@@ -147,6 +147,16 @@ Paper 1 findings (MINOR, result-changing; branches `paper1-issues` and `paper1-t
 - `test/diag_sgs_roundoff.jl`: SGS on Carlisle (rHEALPix or hexagons, ~22 m) with the 5 m
   DEM perturbed by seeded uniform noise of amplitude ε, the mesh rebuilt as the case
   builds it; `run` / `analyse` (storage drop, level extrema, first storage fall).
+- **Conservative raster → cell operator** (`mesh/RasterCells.jl`, in `A5Grid`):
+  `raster_cell_weights(mesh, raster)` gives the exact areas $`\lvert \text{cell} \cap \text{pixel} \rvert`$
+  (m², in the raster's CRS) of every cell of any mesh family with every pixel, by clipping
+  the cell polygons (vertices transformed to the raster's CRS) row by row and column by
+  column; `cell_integrals` / `cell_averages` apply them to any layer on that pixel grid
+  (nodata and NaN as 0), so the cells receive, to round-off, exactly what the raster holds
+  over the mesh, whatever the mesh. Sparse (CSR) weights, built in chunks of cells and
+  threaded by blocks (the same weights for any thread count); `raster_grid` / `load_raster`
+  take an EPSG code for rasters without a CRS (ESRI ASCII grids without a `.prj`) and refuse
+  them without one. Tested by `test/test_raster_cells.jl` (CI).
 
 ### Changed
 - ⚠ The channel cases (`channel`, `channel_series`, `mesh_families_channel`) close the valley
