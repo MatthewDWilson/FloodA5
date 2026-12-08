@@ -74,6 +74,13 @@ bit-identical).
   - Checks: `channel`'s "Δη falls by ≥ 0.2 m from 22 to 11 m" becomes "Δη falls" (A5 SWE at
     0° falls 0.09 m with the valley closed). `channel_series` drops "rms Δη ≤ 0.2 m at 5.6 m"
     (A5 SWE at 0° is 0.95 m) and allows 2% (was 1%) on the outflow from 11 m.
+  - `channel_series`' checks set on its first full closed-valley run (0.10.0, 224 runs). The
+    outflow test (3% from 11 m, 15% at 44 and 22 m) applies to the runs whose stage moves
+    less than 5 cm over the last 900 s. Eight SWE runs (seven at 22 m, one at 11 m) still
+    oscillate at 3 h (up to 0.2 m; outflow/inflow 1.18 on Cartesian 22 m at 60°), and the
+    check lists them. One
+    11 m A5 SWE run still settling reads 2.6%. The SWE spill limit (10 m) applies from 22 m:
+    at 44 m the cell across the bank floods with either solver (11.3 m both, A5 at 0°).
   - TEST_CASES §7–8, HYDRAULICS §1 and LEGACY §H15.12 note that their channel numbers were
     measured with the valley open.
 

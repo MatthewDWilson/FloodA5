@@ -906,10 +906,12 @@ from 22 to 11 m for every mesh, angle and solver (with the valley closed, A5
 SWE at 0° falls least, from 1.17 to 1.09 m); local-inertial
 $`\lvert\Delta\eta\rvert \le`$ SWE $`\lvert\Delta\eta\rvert + 0.15`$ m at 11 m; SWE stays in bank ($`\text{spill} \le 10`$ m) and
 nothing spills at 11 m. `channel_series` checks the same properties on
-§15.12's table (outflow within 2% from 11 m; local-inertial within 0.05 m of
-SWE at 11 and 5.6 m). Its checks are provisional, derived from the series
-recorded by hand (0.3.0) and the closed-valley subset. It has no expected
-values until it has been run in full.
+§15.12's table (local-inertial within 0.05 m of SWE at 11 and 5.6 m), with
+two differences set on the full closed-valley series (0.10.0). The outflow
+test (within 3% from 11 m, 15% at 44 and 22 m) applies to the runs whose
+stage moves less than 5 cm over the last 900 s: eight SWE runs (seven at
+22 m, one at 11 m) still oscillate at 3 h (up to 0.2 m), and they are listed. The SWE spill limit
+applies from 22 m: at 44 m the cell across the bank floods with either solver.
 
 By hand, as the series was recorded:
 
