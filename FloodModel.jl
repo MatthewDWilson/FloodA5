@@ -2691,10 +2691,12 @@ function initialise_flow_model(mesh::A5Mesh,
     # The boundary inputs includes are loaded after InjectionPoint/RainPoint
     # are defined; _build_ghost_edges is defined in boundary_conditions.jl.
     @info "Building ghost edges (boundary BCs)..."
+    t_ghost = time()
     boundary_mask, ghost_edges, ghost_cell_bc =
         _build_ghost_edges(mesh.cells, adj, id_idx, edges,
                            elevations, sgs_tables, max_nb, ZeroGradient;
                            inward = open_boundary === :normal)
+    @info "  Ghost edges built in $(round(time() - t_ghost, digits = 1))s"
 
     volumes = zeros(Float64, n)
 

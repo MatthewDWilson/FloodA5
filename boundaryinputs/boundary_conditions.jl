@@ -394,6 +394,16 @@ function _build_ghost_edges(cells       :: Vector{A5Grid.A5Cell},
     ghost_edges   = GhostEdge[]
     ghost_cell_bc = BCType[]
 
+    # The boundary cells' face widths, in edge order: one pass (0.10.0; was a
+    # scan of every edge per boundary cell, minutes on a raster mesh whose
+    # data edge has 15 000 cells)
+    bnd_widths = Dict{Int,Vector{Float64}}()
+    for e in 1:edges_list.n_edges
+        for c in (edges_list.cell_i[e], edges_list.cell_j[e])
+            boundary_mask[c] && push!(get!(bnd_widths, c, Float64[]), edges_list.width[e])
+        end
+    end
+
     # For each boundary cell, find which polygon sides are not shared with
     # any mesh neighbour and create a GhostEdge for each such side.
     for i in 1:n
@@ -433,12 +443,7 @@ function _build_ghost_edges(cells       :: Vector{A5Grid.A5Cell},
                                     bnd[nv][2] ≈ bnd[1][2] ? 1 : 0)
 
         # Mean edge width fallback (in case polygon analysis misidentifies sides)
-        existing_widths = Float64[]
-        for e in 1:edges_list.n_edges
-            if edges_list.cell_i[e] == i || edges_list.cell_j[e] == i
-                push!(existing_widths, edges_list.width[e])
-            end
-        end
+        existing_widths = get(bnd_widths, i, Float64[])
         mean_width = isempty(existing_widths) ? sqrt(A5Grid._polygon_area_m2(bnd)) :
                                                 sum(existing_widths) / length(existing_widths)
 
