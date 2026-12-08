@@ -1689,10 +1689,16 @@ gradient.
   neighbour in that slot (from `_build_adjacency_matrix!`).
 - `cell_lons`, `cell_lats` — cell centre coordinates (degrees, EPSG:4326).
 """
-function _build_wlsq_weights!(wlsq_weights :: Matrix{Float64},
-                               adj_matrix   :: Matrix{Int},
-                               cell_lons    :: Vector{Float64},
-                               cell_lats    :: Vector{Float64})
+_build_wlsq_weights!(wlsq_weights :: Matrix{Float64}, adj_matrix :: Matrix{Int},
+                     cell_lons :: Vector{Float64}, cell_lats :: Vector{Float64}) =
+    _with_blas_threads(1) do   # 0.10.0: one BLAS thread (mesh/DiamondFlux.jl)
+        _build_wlsq_weights_impl!(wlsq_weights, adj_matrix, cell_lons, cell_lats)
+    end
+
+function _build_wlsq_weights_impl!(wlsq_weights :: Matrix{Float64},
+                                    adj_matrix   :: Matrix{Int},
+                                    cell_lons    :: Vector{Float64},
+                                    cell_lats    :: Vector{Float64})
     n      = length(cell_lons)
     max_nb = size(adj_matrix, 1)
     R      = A5Grid._EARTH_R
