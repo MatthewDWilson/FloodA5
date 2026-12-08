@@ -168,6 +168,9 @@ Paper 1 findings (MINOR, result-changing; branches `paper1-issues` and `paper1-t
 - The connectivity check counted each component's cells in a separate pass over all cells
   (quadratic in the number of components) and listed every component; it now counts in one
   pass and lists the ten largest when there are more than twenty.
+- Building the ghost edges scanned every edge for each boundary cell (minutes on a mesh of
+  millions of cells with many boundary cells); the boundary cells' face widths are now
+  gathered in one pass over the edges. Results unchanged (determinism fingerprints identical).
 - **Cells under 1 m² now work** (Paper 1 finding F1). Degeneracy guards were fixed lengths, so
   on a mesh of sub-metre cells mass was lost and depths were wrong (a 1 m² triangle dam break
   lost 2% of its volume). There is no hydraulic reason for them; they are now relative to the
