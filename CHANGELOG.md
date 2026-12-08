@@ -125,8 +125,9 @@ Paper 1 findings (MINOR, result-changing; branches `paper1-issues` and `paper1-t
   6.8 → 0.4 s. Loading the mesh (28 s) is unchanged.
   - The WLSQ and diamond builders run BLAS on one thread (their tiny 2×2/3×3 solves paid
     OpenBLAS's thread hand-off on every call; the count is restored afterwards).
-  - Ghost edges: each cell's edges from an index instead of a scan of every edge per boundary
-    cell (O(boundary × edges) — 10–25 min expected on a ragged catchment outline); the SGS
+  - Ghost edges: the boundary cells' face widths gathered in one pass over the edges instead
+    of a scan of every edge per boundary cell (O(boundary × edges) — 10–25 min expected on a
+    ragged catchment outline; the same change as branch `wpi-nodata`, 62bcadf); the SGS
     boundary slopes search a grid of buckets instead of every pair of boundary cells.
   - Cell ids normalised without a `BigInt` (and without an exception per non-hex id).
   - Polygon vertices rounded once per cell for the shared-edge search (was twice per edge in
