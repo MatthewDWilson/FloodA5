@@ -34,10 +34,10 @@
 # Memory: CSR arrays — one (pixel index, area) pair per non-empty cell ∩
 # pixel (Int32 + Float64 when the raster has < 2³¹ pixels), roughly
 # (√(cell area / pixel area) + 1)² entries per cell. Cells are processed in
-# chunks (the vertex transform for one chunk at a time) and, within a chunk,
-# by threads on contiguous blocks of cells, each writing only its own
-# buffers; the blocks are joined in cell order, so the weights are the same
-# for any number of threads.
+# chunks and, within a chunk, by threads on contiguous blocks of cells, each
+# transforming its own vertices (a GDAL transformation per task) and writing
+# only its own buffers; the blocks are joined in cell order, so the weights
+# are the same for any number of threads.
 
 """
     RasterCellWeights
@@ -162,33 +162,16 @@ function raster_cell_weights(mesh::A5Mesh, gt::AbstractVector{<:Real}, nx::Integ
     pix = I[]; w = Float64[]
     cell_area = zeros(n); outside = zeros(n)
     nt = Threads.nthreads()
+    proj = String(proj)
     for lo in 1:chunk:n
         hi = min(n, lo + chunk - 1)
-        # the chunk's vertices (closing vertex dropped), raster CRS → pixel coordinates
-        voff = Vector{Int}(undef, hi - lo + 2); voff[1] = 0
-        for i in lo:hi
-            b = mesh.cells[i].boundary; nv = length(b)
-            (nv >= 2 && b[nv][1] == b[1][1] && b[nv][2] == b[1][2]) && (nv -= 1)
-            voff[i - lo + 2] = voff[i - lo + 1] + nv
-        end
-        lons = Vector{Float64}(undef, voff[end]); lats = similar(lons)
-        for i in lo:hi
-            b = mesh.cells[i].boundary; o = voff[i - lo + 1]
-            for k in 1:(voff[i - lo + 2] - o)
-                lons[o + k] = Float64(b[k][1]); lats[o + k] = Float64(b[k][2])
-            end
-        end
-        xs, ys = _reproject_to_dem(lons, lats, String(proj))
-        us = similar(xs); vs = similar(ys)
-        @inbounds for k in eachindex(xs)
-            us[k], vs[k] = _affine_to_pixel(xs[k], ys[k], gt)
-        end
-        # contiguous blocks of cells, one task each, own buffers; joined in order
+        # contiguous blocks of cells, one task each (own vertex transform and
+        # buffers); joined in order
         nb = min(nt, hi - lo + 1)
         bounds = [lo + div((hi - lo + 1) * (b - 1), nb) for b in 1:(nb + 1)]
         bounds[end] = hi + 1
         tasks = map(1:nb) do b
-            Threads.@spawn _weights_block(bounds[b], bounds[b + 1] - 1, lo, voff, us, vs, nx, ny,
+            Threads.@spawn _weights_block(mesh, bounds[b], bounds[b + 1] - 1, proj, gt, nx, ny,
                                           rowA, I, cell_area, outside)
         end
         for t in tasks
@@ -211,13 +194,31 @@ mutable struct _ClipScratch
 end
 _ClipScratch() = _ClipScratch(Float64[], Float64[], Float64[], Float64[], Float64[])
 
-# Cells c1:c2 (of the chunk starting at cell lo). Writes cell_area/outside at
-# its own cells only.
-function _weights_block(c1, c2, lo, voff, us, vs, nx, ny, rowA, ::Type{I}, cell_area, outside) where {I}
+# Cells c1:c2: their vertices (closing vertex dropped) to the raster's CRS
+# (GDAL; a transformation of this task's own) and pixel coordinates, then
+# the clipping. Writes cell_area/outside at its own cells only.
+function _weights_block(mesh, c1, c2, proj::String, gt, nx, ny, rowA, ::Type{I}, cell_area, outside) where {I}
     bp = I[]; bw = Float64[]; cnt = zeros(Int, max(0, c2 - c1 + 1))
+    voff = Vector{Int}(undef, length(cnt) + 1); voff[1] = 0
+    for i in c1:c2
+        b = mesh.cells[i].boundary; nv = length(b)
+        (nv >= 2 && b[nv][1] == b[1][1] && b[nv][2] == b[1][2]) && (nv -= 1)
+        voff[i - c1 + 2] = voff[i - c1 + 1] + nv
+    end
+    lons = Vector{Float64}(undef, voff[end]); lats = similar(lons)
+    for i in c1:c2
+        b = mesh.cells[i].boundary; o = voff[i - c1 + 1]
+        for k in 1:(voff[i - c1 + 2] - o)
+            lons[o + k] = Float64(b[k][1]); lats[o + k] = Float64(b[k][2])
+        end
+    end
+    us, vs = _reproject_to_dem(lons, lats, proj)
+    @inbounds for k in eachindex(us)
+        us[k], vs[k] = _affine_to_pixel(us[k], vs[k], gt)
+    end
     sc = _ClipScratch()
     for i in c1:c2
-        a = voff[i - lo + 1] + 1; b = voff[i - lo + 2]
+        a = voff[i - c1 + 1] + 1; b = voff[i - c1 + 2]
         k0 = length(bw)
         tot, out = _cell_pixel_areas!(bp, bw, view(us, a:b), view(vs, a:b), nx, ny, rowA, sc)
         cnt[i - c1 + 1] = length(bw) - k0
