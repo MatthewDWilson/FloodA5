@@ -4768,7 +4768,15 @@ function run_flood_model(;
                       "This will be available in a future session."
             end
         end
-        # Apply FREE and N/E/S/W handling (logs unsupported warnings)
+        # Apply FREE and N/E/S/W handling (logs unsupported warnings). The
+        # FREE points' coordinates as the other entries' (0.10.0: they were
+        # matched unconverted, i.e. as lon/lat, under --bc-epsg)
+        if bc_epsg !== nothing
+            bci_entries = [e.boundary_type == 'P' ?
+                           BCIEntry(e.boundary_type, _convert_coords_to_lonlat(e.x1, e.y1, bc_epsg)...,
+                                    _convert_coords_to_lonlat(e.x2, e.y2, bc_epsg)..., e.bc_code, e.bc_value) : e
+                           for e in bci_entries]
+        end
         apply_bci_free_entries!(flow_state.ghost_edges, flow_state.ghost_cell_bc,
                                  mesh.cells, bci_entries)
     end
