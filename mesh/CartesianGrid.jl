@@ -209,18 +209,30 @@ function generate_cartesian_mesh_bounds(min_lon::Float64, min_lat::Float64,
 end
 
 """
-    generate_cartesian_mesh_raster(raster_path; elevation=true) → A5Mesh
+    generate_cartesian_mesh_raster(raster_path; elevation=true, keep_nodata=false) → A5Mesh
 
 Projected-CRS Cartesian mesh aligned cell-for-cell with a raster (WP3,
 2026-10) — e.g. a LISFLOOD-FP DEM in British National Grid — so a FloodA5 run
-and a LISFLOOD-FP run share exactly the same cells. Every raster pixel becomes
-one cell: its four corners and its centre are transformed from the raster's
-CRS to EPSG:4326 (GDAL), so the cells are exact squares in the projected CRS
-(and slightly non-rectangular in lon/lat), unlike `generate_cartesian_mesh`,
-which builds squares in degrees about one reference latitude. Neighbouring
-cells share the same transformed corner points, so shared edges match
-exactly. IDs and adjacency follow the same row/column scheme as
-`generate_cartesian_mesh_bounds` (row 0 = southernmost).
+and a LISFLOOD-FP run share exactly the same cells. Every raster pixel with
+data becomes one cell: its four corners and its centre are transformed from
+the raster's CRS to EPSG:4326 (GDAL), so the cells are exact squares in the
+projected CRS (and slightly non-rectangular in lon/lat), unlike
+`generate_cartesian_mesh`, which builds squares in degrees about one
+reference latitude. Neighbouring cells share the same transformed corner
+points, so shared edges match exactly. IDs and adjacency follow the same
+row/column scheme as `generate_cartesian_mesh_bounds` (row 0 = southernmost;
+cells in row-major order from the south-west).
+
+**Nodata pixels** (0.10.0): a pixel with the raster's nodata value (or a
+non-finite value) is not made into a cell, so the domain ends at the data, as
+an AOI-clipped DGGS mesh does. The sides that faced one are recorded in
+`static_vars["nodata_sides"]`, a bit mask per cell (bit `k-1` set: side `k`,
+from boundary vertex `k` to `k+1`; `_nodata_side_closed`), and the
+flow model closes them (`_build_ghost_edges`): they stay the walls that the
+nodata cells' inert faces were before 0.10.0. The column is written only when
+some side is flagged, so a raster without nodata gives the same mesh as
+before. `keep_nodata = true` (`--keep-nodata`) keeps every pixel as a cell,
+nodata ones with a NaN elevation (inert), as before 0.10.0.
 
 With `elevation = true` the raster's band-1 values become
 `static_vars["elevation"]` (nodata → NaN), so no DEM re-sampling is needed and
@@ -230,7 +242,8 @@ raster pixel size in its CRS units (metres for a projected CRS).
 Requires a north-up raster (no rotation terms); pixels may be non-square. A
 raster with no CRS is treated as EPSG:4326.
 """
-function generate_cartesian_mesh_raster(raster_path::String; elevation::Bool = true)::A5Mesh
+function generate_cartesian_mesh_raster(raster_path::String; elevation::Bool = true,
+                                        keep_nodata::Bool = false)::A5Mesh
     r = A5Grid._load_dem_raster(raster_path)
     gt = r.gt
     (gt[3] == 0.0 && gt[5] == 0.0) ||
@@ -238,12 +251,22 @@ function generate_cartesian_mesh_raster(raster_path::String; elevation::Bool = t
     ncols, nrows = r.nx, r.ny
     x0, px = gt[1], gt[2]                      # west edge, pixel width
     y0, py = gt[4], gt[6]                      # north edge, pixel height (< 0)
-    n = nrows * ncols
+    n_pix = nrows * ncols
+
+    # Pixel (rw, j), rw = 0 the southernmost row (raster row nrows-1-rw), is
+    # cell cell_of[rw*ncols + j + 1]; 0 = no cell (nodata, dropped)
+    _ok(v) = isfinite(v) && !(isfinite(r.nodata_val) && v == r.nodata_val)
+    cell_of = Vector{Int32}(undef, n_pix)
+    n = 0
+    @inbounds for rw in 0:(nrows-1), j in 0:(ncols-1)
+        cell_of[rw * ncols + j + 1] = (keep_nodata || _ok(r.band[j + 1, nrows - rw])) ? (n += 1) : 0
+    end
+    n > 0 || error("generate_cartesian_mesh_raster: every pixel of $raster_path is nodata")
 
     # Corner lattice (nrows+1) × (ncols+1) and pixel centres, in raster CRS,
     # transformed together. Corner (i, j): i = 0..nrows from the top, j = 0..ncols.
     nk  = (nrows + 1) * (ncols + 1)
-    xs  = Vector{Float64}(undef, nk + n); ys = similar(xs)
+    xs  = Vector{Float64}(undef, nk + n_pix); ys = similar(xs)
     @inbounds for i in 0:nrows, j in 0:ncols
         k = i * (ncols + 1) + j + 1
         xs[k] = x0 + j * px; ys[k] = y0 + i * py
@@ -261,32 +284,41 @@ function generate_cartesian_mesh_raster(raster_path::String; elevation::Bool = t
     corner(i, j) = (k = i * (ncols + 1) + j + 1; [xs[k], ys[k]])
 
     _cell_id(rw::Int, c::Int) = A5Grid._to_hex((UInt64(rw) << 32) | UInt64(c))
+    _is_cell(rw::Int, c::Int) = @inbounds cell_of[rw * ncols + c + 1] != 0
     cells     = Vector{A5Cell}(undef, n)
     elev      = fill(NaN, n)
+    nd_sides  = zeros(n)                       # bit mask: sides that faced a dropped pixel
     adjacency = Dict{String,Vector{String}}()
     sizehint!(adjacency, n)
     @inbounds for i in 0:(nrows-1), j in 0:(ncols-1)
         rw  = nrows - 1 - i                    # row 0 = south, as the bounds generator
-        idx = rw * ncols + j + 1
+        idx = Int(cell_of[rw * ncols + j + 1])
+        idx == 0 && continue
         k   = nk + i * ncols + j + 1
-        # CCW from the south-west corner (corner row i+1 is the southern edge)
+        # CCW from the south-west corner (corner row i+1 is the southern edge):
+        # side 1 south, 2 east, 3 north, 4 west (nodata_sides bits 0–3)
         boundary = [corner(i + 1, j), corner(i + 1, j + 1), corner(i, j + 1),
                     corner(i, j), corner(i + 1, j)]
         id = _cell_id(rw, j)
         cells[idx] = A5Cell(id, 0, xs[k], ys[k], boundary)
         v = r.band[j + 1, i + 1]
-        elev[idx] = (isfinite(v) && !(isfinite(r.nodata_val) && v == r.nodata_val)) ? v : NaN
-        nbrs = String[]
-        rw > 0         && push!(nbrs, _cell_id(rw - 1, j))
-        rw < nrows - 1 && push!(nbrs, _cell_id(rw + 1, j))
-        j > 0          && push!(nbrs, _cell_id(rw, j - 1))
-        j < ncols - 1  && push!(nbrs, _cell_id(rw, j + 1))
+        elev[idx] = _ok(v) ? v : NaN
+        # neighbours in the order south, north, west, east (as before 0.10.0)
+        nbrs = String[]; m = 0
+        if rw > 0;         _is_cell(rw - 1, j) ? push!(nbrs, _cell_id(rw - 1, j)) : (m |= 1); end
+        if rw < nrows - 1; _is_cell(rw + 1, j) ? push!(nbrs, _cell_id(rw + 1, j)) : (m |= 4); end
+        if j > 0;          _is_cell(rw, j - 1) ? push!(nbrs, _cell_id(rw, j - 1)) : (m |= 8); end
+        if j < ncols - 1;  _is_cell(rw, j + 1) ? push!(nbrs, _cell_id(rw, j + 1)) : (m |= 2); end
+        nd_sides[idx] = m
         adjacency[id] = nbrs
     end
     sv = Dict{String,Vector{Float64}}("cell_size_m" => fill(abs(px), n))
     elevation && (sv["elevation"] = elev; sv["dem_registration"] = fill(1.0, n))   # the pixels themselves
-    @info "Raster-aligned Cartesian grid: $nrows rows × $ncols cols = $n cells " *
-          "(pixel $(abs(px)) × $(abs(py)) in the raster CRS" *
+    any(!iszero, nd_sides) && (sv["nodata_sides"] = nd_sides)
+    @info "Raster-aligned Cartesian grid: $nrows rows × $ncols cols = " *
+          (n < n_pix ? "$n_pix pixels, $n cells with data ($(n_pix - n) nodata pixels dropped; " *
+                       "$(count(!iszero, nd_sides)) cells closed where they faced them)" : "$n cells") *
+          " (pixel $(abs(px)) × $(abs(py)) in the raster CRS" *
           (elevation ? "; elevation from the raster" : "") * ")"
     return A5Mesh(0, "", cells, sv, Dict{String,Matrix{Float64}}(), adjacency, "cartesian")
 end
