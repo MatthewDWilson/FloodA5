@@ -308,11 +308,13 @@ function _build_diamond_flux_table(cells::Vector{A5Cell}, edges::EdgeList)::Diam
     # rounded to 1e-9° (≈ 0.1 mm) to identify the vertex; until 0.10.0 the rounded key
     # was also its position, an error of ~1e-4 of a 10 cm cell (F1/Q3).
     vertex_pos = Dict{Tuple{Float64,Float64}, Tuple{Float64,Float64}}()
+    # each cell's vertices rounded once: the keys here, `_shared_edge` below (0.10.0)
+    rnd = [A5Grid._rounded_boundary(c.boundary) for c in cells]
     for i in 1:n
-        for pt in cells[i].boundary
-            k = _key(pt[1], pt[2])
+        for (a, pt) in enumerate(cells[i].boundary)
+            k = rnd[i][a]                       # = _key(pt[1], pt[2])
             haskey(vertex_pos, k) || (vertex_pos[k] = (pt[1], pt[2]))
-            push!(get!(vertex_cells, k, Int[]), i)
+            push!(get!(Vector{Int}, vertex_cells, k), i)
         end
     end
     for (k, v) in vertex_cells
@@ -356,7 +358,7 @@ function _build_diamond_flux_table(cells::Vector{A5Cell}, edges::EdgeList)::Diam
         ci = edges.cell_i[e]
         cj = edges.cell_j[e]
 
-        shared = _shared_edge(cells[ci].boundary, cells[cj].boundary)
+        shared = _shared_edge(cells[ci].boundary, rnd[ci], cells[cj].boundary, rnd[cj])
         if shared === nothing
             va_keys[e] = (0.0, 0.0)
             vb_keys[e] = (0.0, 0.0)

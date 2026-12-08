@@ -2197,6 +2197,42 @@ function _shared_edge(bnd_i::Vector{Vector{Float64}},
 end
 
 """
+    _rounded_boundary(bnd) → Vector{NTuple{2,Float64}}
+
+The polygon's vertices rounded to 9 decimal places, as `_shared_edge`
+compares them. Builders that look at every edge round each cell's vertices
+once with this and call the four-argument `_shared_edge` (0.10.0: rounding
+was a third of the edge list's build time, done twice per edge).
+"""
+_rounded_boundary(bnd::Vector{Vector{Float64}}) =
+    [(round(v[1], digits=9), round(v[2], digits=9)) for v in bnd]
+
+"""
+    _shared_edge(bnd_i, rnd_i, bnd_j, rnd_j) → (lon1, lat1, lon2, lat2) or nothing
+
+`_shared_edge(bnd_i, bnd_j)` with the vertices already rounded
+(`rnd_i = _rounded_boundary(bnd_i)`, likewise j): the same comparisons in
+the same order, the same result. Does not allocate.
+"""
+function _shared_edge(bnd_i::Vector{Vector{Float64}}, rnd_i::Vector{NTuple{2,Float64}},
+                      bnd_j::Vector{Vector{Float64}}, rnd_j::Vector{NTuple{2,Float64}})
+    found = false
+    lon1 = lat1 = 0.0
+    @inbounds for a in eachindex(rnd_i)
+        ri = rnd_i[a]
+        for b in eachindex(rnd_j)
+            if ri == rnd_j[b]
+                vi = bnd_i[a]
+                found && return lon1, lat1, vi[1], vi[2]
+                lon1 = vi[1]; lat1 = vi[2]; found = true
+                break   # each vertex in bnd_i matches at most one in bnd_j
+            end
+        end
+    end
+    return nothing
+end
+
+"""
     _edge_geometry(bnd_i, bnd_j, lon_i, lat_i, lon_j, lat_j)
         → (cos_theta::Float64, corr_x::Float64, corr_y::Float64)
 
@@ -2279,14 +2315,23 @@ The function accepts raw boundary arrays and cell-centre coordinates so it
 can be called for cell pairs at *different* A5 resolution levels (coarse/fine
 boundaries in a multi-resolution mesh) without any change to its interface.
 """
-function _edge_geometry(bnd_i  :: Vector{Vector{Float64}},
-                         bnd_j  :: Vector{Vector{Float64}},
+_edge_geometry(bnd_i :: Vector{Vector{Float64}}, bnd_j :: Vector{Vector{Float64}},
+               lon_i :: Float64, lat_i :: Float64, lon_j :: Float64, lat_j :: Float64
+               )::Tuple{Float64,Float64,Float64} =
+    _edge_geometry(_shared_edge(bnd_i, bnd_j), lon_i, lat_i, lon_j, lat_j)
+
+"""
+    _edge_geometry(edge, lon_i, lat_i, lon_j, lat_j)
+
+`_edge_geometry` from the shared edge already found (`_shared_edge(bnd_i,
+bnd_j)`, or `nothing`), so a builder finds it once per edge (0.10.0).
+"""
+function _edge_geometry(edge   :: Union{Nothing,NTuple{4,Float64}},
                          lon_i  :: Float64, lat_i  :: Float64,
                          lon_j  :: Float64, lat_j  :: Float64
                          )::Tuple{Float64,Float64,Float64}
 
-    # ── 1. Find the shared edge vertices ─────────────────────────────
-    edge = _shared_edge(bnd_i, bnd_j)
+    # ── 1. The shared edge vertices ──────────────────────────────────
     edge === nothing && return (1.0, 0.0, 0.0)
 
     elon1, elat1, elon2, elat2 = edge

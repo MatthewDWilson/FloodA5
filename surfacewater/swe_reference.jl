@@ -99,10 +99,11 @@ function _build_swe_work(mesh::A5Mesh, state::FlowState; order::Int = 2, visc_ce
     nx = zeros(ne); ny = zeros(ne); rxi = zeros(ne); ryi = zeros(ne); rxj = zeros(ne); ryj = zeros(ne)
     loc(lo, la, i) = (deg2rad(lo - lon[i]) * R * cosd(lat[i]), deg2rad(la - lat[i]) * R)
     nfallback = 0
+    rnd = [A5Grid._rounded_boundary(c.boundary) for c in mesh.cells]   # rounded once (0.10.0)
     for e in 1:ne
         i = E.cell_i[e]; j = E.cell_j[e]
         dx = E.dx_m[e]; dy = E.dy_m[e]; dl = hypot(dx, dy)
-        sh = A5Grid._shared_edge(mesh.cells[i].boundary, mesh.cells[j].boundary)
+        sh = A5Grid._shared_edge(mesh.cells[i].boundary, rnd[i], mesh.cells[j].boundary, rnd[j])
         degenerate = sh === nothing || !(dl > 0.0)
         if !degenerate
             lo1, la1, lo2, la2 = sh

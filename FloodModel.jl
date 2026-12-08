@@ -1586,9 +1586,11 @@ end
 Haversine length in metres of the shared edge between two A5 pentagon cells.
 Returns NaN if no shared edge is found.
 """
-function _edge_length_m(bnd_i::Vector{Vector{Float64}},
-                         bnd_j::Vector{Vector{Float64}})::Float64
-    edge = A5Grid._shared_edge(bnd_i, bnd_j)
+_edge_length_m(bnd_i::Vector{Vector{Float64}}, bnd_j::Vector{Vector{Float64}})::Float64 =
+    _edge_length_m(A5Grid._shared_edge(bnd_i, bnd_j))
+
+# from the shared edge already found (or `nothing`), 0.10.0
+function _edge_length_m(edge::Union{Nothing,NTuple{4,Float64}})::Float64
     edge === nothing && return NaN
     lon1, lat1, lon2, lat2 = edge
     return A5Grid._haversine_m(lon1, lat1, lon2, lat2)
@@ -2017,6 +2019,8 @@ function _build_edge_list(cells       :: Vector{A5Cell},
     n    = length(cells)
     _norm(id) = _norm_cell_id(id)
     ids  = [_norm(c.id) for c in cells]
+    # each cell's vertices rounded once for the shared-edge search (0.10.0)
+    rnd  = [A5Grid._rounded_boundary(c.boundary) for c in cells]
 
     # Pre-size to worst case (5 edges per pentagon, each shared once = 5n/2)
     # +10% margin for boundary effects.  We compact at the end.
@@ -2070,7 +2074,8 @@ function _build_edge_list(cells       :: Vector{A5Cell},
             cj[e] = hi
 
             # ── Edge width ────────────────────────────────────────────────
-            w = _edge_length_m(cell_i.boundary, cell_j.boundary)
+            shared = A5Grid._shared_edge(cell_i.boundary, rnd[i], cell_j.boundary, rnd[j])
+            w = _edge_length_m(shared)
             ws[e] = isnan(w) ? sqrt(areas[i]) : w
 
             # ── Centre-to-centre distance ─────────────────────────────────
@@ -2084,7 +2089,7 @@ function _build_edge_list(cells       :: Vector{A5Cell},
             # together avoids running it twice per edge.  See
             # FloodA5_NonOrthogonal_Correction_Plan.md §5.1.
             ct, skx, sky = A5Grid._edge_geometry(
-                cell_i.boundary, cell_j.boundary,
+                shared,
                 cell_i.center_lon, cell_i.center_lat,
                 cell_j.center_lon, cell_j.center_lat)
             cts[e]     = isnan(ct) ? 1.0 : ct
