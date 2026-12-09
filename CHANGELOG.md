@@ -33,20 +33,20 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
-## [0.12.2] — 2026-12-10
+## [0.13.0] — 2026-12-10
 
-### Fixed
-- The test-case runner gives every run `--info-steps 50` (unless the job sets it). Since
-  0.10.1 the log's progress lines came every 1000 steps instead of 50, and the metrics a
-  case reads from the log moved: the mass balance at the last step line (`vol_added_m3`,
-  `vol_removed_m3`, `mass_balance_log_rel`), arrival times and discharges from
-  `vol_removed` between lines (e.g. `carlisle`: `vol_added` 5.49 Mm³ from the log against
-  5.92 Mm³ in the summary). The logs are now as the expected values were recorded; results
-  are unchanged (`--info-steps` changes the log only). Case runs made with 0.10.1–0.12.1
-  count as changed and are rerun. `test/test_cases.jl` C1.
-One coordinate operation per CRS ↔ WGS 84 for a whole mesh or run (result-changing for meshes and
-runs with rasters in a CRS whose datum shifts to WGS 84 cover only part of them — rebuild those
-meshes; British National Grid, and so every registered case, is unchanged to the bit).
+One coordinate operation per CRS for a whole mesh or run (MINOR, result-changing for meshes built or sampled from rasters whose CRS PROJ cannot identify, e.g. the Alzette GeoTIFFs; such meshes should be rebuilt. BNG/Carlisle and every registered case are bit-identical).
+
+### Added
+- **The operations are recorded**: mesh metadata `crs_operations` (a JSON array: CRS, WKT2,
+  operation, PROJ pipelines both ways, accuracy, area of use, the extent chosen for; DATA_FORMATS
+  §1), registered again when a mesh is loaded; the output's `/run` attr `crs_operations` and
+  option `crs_op`, registered again by `--rerun`. `--crs-op pinned|per-point`.
+- Tests: `test/test_crs_ops.jl` (CI): a seamless raster-aligned mesh from an EPSG:2169 raster
+  straddling 49.44° N (row-to-row area change 4e-8; per point 5.9), round trip to the pixel
+  centres, a lon/lat mesh sampling the right pixels, agreement with pyproj's best operation
+  (< 1e-9°), BNG bit-identical both ways, records, save/load and `--rerun`.
+  `test/diag_crs_seam.jl` (the Alzette numbers above).
 
 ### Changed
 - ⚠ **One coordinate operation per CRS** (`mesh/CRSOps.jl`; `A5Grid.to_wgs84!`, `from_wgs84!`,
@@ -82,20 +82,17 @@ meshes; British National Grid, and so every registered case, is unchanged to the
 - `mesh/mesh_families.py import` transforms a projected file's polygons with one operation for
   its extent (`mesh/crs_ops.py`, the same choice; `--crs-op per-point`: geopandas' `to_crs`).
 
-### Added
-- **The operations are recorded**: mesh metadata `crs_operations` (a JSON array: CRS, WKT2,
-  operation, PROJ pipelines both ways, accuracy, area of use, the extent chosen for; DATA_FORMATS
-  §1), registered again when a mesh is loaded; the output's `/run` attr `crs_operations` and
-  option `crs_op`, registered again by `--rerun`. `--crs-op pinned|per-point`.
-- Tests: `test/test_crs_ops.jl` (CI): a seamless raster-aligned mesh from an EPSG:2169 raster
-  straddling 49.44° N (row-to-row area change 4e-8; per point 5.9), round trip to the pixel
-  centres, a lon/lat mesh sampling the right pixels, agreement with pyproj's best operation
-  (< 1e-9°), BNG bit-identical both ways, records, save/load and `--rerun`.
-  `test/diag_crs_seam.jl` (the Alzette numbers above).
+## [0.12.2] — 2026-12-10
 
 ### Fixed
-- `test/test_mesh_io.jl` R1/R2 `cartesian_nan` expected NaN cells from a raster whose nodata
-  pixels have been dropped by default since 0.11.0 (failed on 0.12.1): it keeps them now.
+- The test-case runner gives every run `--info-steps 50` (unless the job sets it). Since
+  0.10.1 the log's progress lines came every 1000 steps instead of 50, and the metrics a
+  case reads from the log moved: the mass balance at the last step line (`vol_added_m3`,
+  `vol_removed_m3`, `mass_balance_log_rel`), arrival times and discharges from
+  `vol_removed` between lines (e.g. `carlisle`: `vol_added` 5.49 Mm³ from the log against
+  5.92 Mm³ in the summary). The logs are now as the expected values were recorded; results
+  are unchanged (`--info-steps` changes the log only). Case runs made with 0.10.1–0.12.1
+  count as changed and are rerun. `test/test_cases.jl` C1.
 
 ## [0.12.1] — 2026-12-10
 
