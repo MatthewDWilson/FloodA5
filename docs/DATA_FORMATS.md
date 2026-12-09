@@ -198,7 +198,7 @@ Files of FloodA5 ≤ 0.3.x (format 1) are read by the same functions
 | `git_diff` | dataset, text | The uncommitted patch (only when `git_dirty`) |
 | `project`, `manifest` | datasets, text | `Project.toml` and `Manifest.toml` of the active environment (exact package versions) |
 | `julia_version`, `hostname`, `cwd`, `backend`, `precision` (since 0.6.0), `threads`, `cell_order`, `flow_model`, `started_utc` | attrs | Environment and run settings |
-| `inputs/NN/` | groups | One per input file the run read (`--friction`, `--inflow-point` hydrographs, `--inflow-bci` and its `.bdy`, `--bc-file`, `--start-depth`). Attrs `role`, `flag`, `argv_value` (as written in `argv`; empty for a `.bdy` found next to the `.bci`), `original_path`, `sha256`, `size`, `embedded`; dataset `bytes` (the file) when `embedded`. Files over 64 MB are referenced by path and checksum only. |
+| `inputs/NN/` | groups | One per input file the run read (`--friction`, `--inflow-point` hydrographs, `--inflow-bci` and its `.bdy`, `--bc-file`, `--rainfall-series`, `--rainfall-grid`, `--start-depth`). Attrs `role`, `flag`, `argv_value` (as written in `argv`; empty for a `.bdy` found next to the `.bci`; the FILE part of a `FILE:NAME` argument), `original_path`, `sha256`, `size`, `embedded`; dataset `bytes` (the file) when `embedded`. Files over 64 MB are referenced by path and checksum only. |
 
 The DEM is not stored: the mesh (below) already holds what the simulation
 used from it (cell elevations, SGS tables).
@@ -387,7 +387,7 @@ with h5py.File("sim.h5") as f:
 
 ---
 
-## 3. Hydrograph Input Formats
+## 3. Hydrograph and Rain Input Formats
 
 A hydrograph is interpolated linearly between its knots and held at its
 first and last values outside them (`boundaryinputs/sources.jl`).
@@ -481,6 +481,135 @@ with only `QFIX` entries needs no `.bdy`.
 FloodA5 domains can be any polygon, with no axis-aligned edges; a warning
 points to `--bc-file` (§4). `F` (LISFLOOD-FP's internal sub-grid channel
 boundary) has no equivalent and is skipped with a warning.
+
+### 3.4 Rain series (`--rainfall-series FILE[:SERIES]`)
+
+Rain for the whole domain against time (`boundaryinputs/rainfall.jl`,
+`read_rainfall_series`): rates in **mm/h** unless `--rainfall-units` gives
+another unit (§3.6; `--rainfall-units mm` for depths per interval). The
+format follows the file's extension:
+
+- `.rain` — LISFLOOD-FP's `rainfall` file: line 1 is skipped (a comment);
+  the next line holds the number of rows and the time unit (`seconds`,
+  `minutes`, `hours`, `days`); then one row per time, **rate first, then
+  time**. Blank lines and lines starting with `#` are ignored.
+
+  ```
+  # storm of 14 July
+  4 minutes
+  0   0
+  36  5
+  36  10
+  0   20
+  ```
+
+- `.bdy` — the format of §3.2; `:SERIES` selects a series by name (required
+  when the file holds several).
+- anything else — two columns as in §3.1: time in seconds, then the value.
+
+By default (rates, `--rainfall-interp linear`) the rate is linear between
+the times and held at the first and last values before and after them, as
+LISFLOOD-FP's `rainfall` keyword; the other forms are in §3.6. Over a step
+$`[t, t + \Delta t]`$ every cell receives the exact integral of the rate
+times its area (LISFLOOD-FP takes the rate at the start of the step instead).
+Values must be ≥ 0 and the times strictly increasing.
+
+The argument is split at its last colon when what follows has no path
+separator and what precedes is more than a drive letter: `D:/rain.bdy` is a
+file, `D:/rain.bdy:heavy` its series `heavy`.
+
+### 3.5 Rain grids (`--rainfall-grid FILE.nc[:VARIABLE]`)
+
+Gridded rain in a netCDF file (`boundaryinputs/rainfall_grid.jl`,
+`NetCDFRainSource`):
+
+- **Variable**: VARIABLE, or the file's only three-dimensional variable,
+  over an x dimension (`x`, `lon`, `longitude`, `easting`,
+  `projection_x_coordinate`), a y dimension (`y`, `lat`, `latitude`,
+  `northing`, `projection_y_coordinate`) and `time` (or `t`), in any order.
+  CF packing (`scale_factor`, `add_offset`) and `_FillValue` are applied;
+  missing and non-finite values are nodata.
+- **Coordinates**: x and y variables with the pixel centres, evenly spaced;
+  x increasing, y either way.
+- **CRS**: the variable's `crs` / `spatial_ref` / `crs_wkt` attribute, a CF
+  `grid_mapping` variable's `crs_wkt` / `spatial_ref`, the global `crs` /
+  `spatial_ref` / `crs_wkt` attribute, or the x variable's `spatial_ref`, as
+  `EPSG:n`, a PROJ string or WKT; WGS 84 when x is `lon`/`longitude` and none
+  is given.
+- **Units** (the variable's `units`, or `--rainfall-units`, which overrides
+  it): `mm`, `m`, `kg m-2` — the depth that fell over the layer's interval;
+  `mm/h` (`mm h-1`, `mm hr-1`), `mm/s`, `kg m-2 s-1`, `m/s` — a rate (§3.6).
+- **Time**: the time variable's values in its `units` (`seconds`,
+  `minutes`, `hours`, `days`, with or without `since …`; hours when absent,
+  as LISFLOOD-FP), taken as seconds from the start of the run (the reference
+  date of `since` is not used).
+
+How the layers vary in time is §3.6: depths per interval follow
+LISFLOOD-FP's dynamic rain (a layer stamped $`t_k`$, the start of its
+interval, is the rain over $`[t_k, t_{k+1})`$); rates are by default the
+rate at $`t_k`$, blended linearly between layers. A file whose last layer
+closes the series should make it zero.
+
+The pixels are mapped onto the cells once, with the exact areas
+$`w_{ip} = \lvert \text{cell}_i \cap \text{pixel}_p \rvert`$ in the raster's
+CRS (`mesh/RasterCells.jl`): cell $`i`$ (model area $`A_i`$) gets the rate
+
+```math
+r_i = \frac{1}{A_i} \sum_p r_p \, w_{ip},
+```
+
+so $`\sum_i r_i A_i`$ is the rain the raster puts on the mesh, exactly; the
+parts of a cell outside the raster or on nodata pixels get none. Pixels may
+be smaller or larger than the cells; cells are in longitude/latitude and the
+raster in its own CRS. With linear rates, the rate of cell $`i`$ at time
+$`t`$ between layers $`k`$ and $`k+1`$ is
+$`(1 - \theta) r_{ik} + \theta r_{i,k+1}`$, $`\theta = (t - t_k) / (t_{k+1} - t_k)`$:
+the mapping is linear, so this is the mapping of the blended pixels. Not
+implemented yet (the reader's hooks): values accumulated since a reference
+time (ERA5-Land `tp`), time stamps at the end of the interval, GRIB files.
+
+### 3.6 Rain units and interpolation in time (`--rainfall-units`, `--rainfall-interp`)
+
+Both rain inputs (§3.4 series, §3.5 grids) hold values $`v_k`$ at times
+$`t_1 < \dots < t_n`$, and both take either form below. The unit says which:
+the netCDF `units` attribute for a grid, mm/h for a series, or
+`--rainfall-units U`, which overrides either.
+
+| Units | Quantity | `--rainfall-interp` | Rate $`r(t)`$ |
+|---|---|---|---|
+| `mm/h` (`mm h-1`, `mm hr-1`), `mm/s`, `kg m-2 s-1`, `m/s` | rate | `linear` (default) | $`v_k`$ at $`t_k`$, linear between; $`v_1`$ before $`t_1`$, $`v_n`$ after $`t_n`$ |
+| same | rate | `step` | $`v_k`$ on $`[t_k, t_{k+1})`$; none before $`t_1`$; $`v_n`$ after $`t_n`$ |
+| `mm`, `m`, `kg m-2` | depth per interval | `step` (always) | $`v_k / (t_{k+1} - t_k)`$ on $`[t_k, t_{k+1})`$; none before $`t_1`$; after $`t_n`$, $`v_n / (t_n - t_{n-1})`$ |
+
+- **Depths per interval** are LISFLOOD-FP's dynamic rain (its netCDF rain
+  files): use them, with the same file, to **benchmark against
+  LISFLOOD-FP**. A depth belongs to its interval and has no value at an
+  instant, so `--rainfall-interp linear` with depths is refused. A series of
+  depths needs at least two times.
+- **Rates in mm/h with linear interpolation are recommended** otherwise:
+  the rate does not jump at the time stamps, and the values mean the same
+  whatever the spacing of the times.
+- `--rainfall-units` and `--rainfall-interp` need `--rainfall-series` or
+  `--rainfall-grid`. Both are kept in the run record (`options`:
+  `rainfall_units` as given, `rainfall_quantity` and `rainfall_interp` as
+  resolved), and `--rerun` pins the resolved interpolation.
+
+Each step $`[t, t + \Delta t]`$ adds the exact integral of $`r`$ over the
+step (with linear rates the trapezoid between times, split at the times),
+so the volume the steps add equals the analytic input of the mass balance.
+The default series (mm/h, linear) is as before; grids of rates were applied
+as `step` before `--rainfall-interp` (0.10.0, unreleased).
+
+**Check the unit before a run.** The same values read as 6-hour depths
+(mm) or as rates (mm/h) give totals that differ by a factor of 3 to 6. For
+example, `rain_wrf1p3_24h_from_14jul18.nc` (the Alzette test of
+LISFLOOD-FP 8.3; five layers 6 h apart, `units = "mm"`) holds 6-hour
+depths, as LISFLOOD-FP reads it: on the Alzette mesh (470 km²) 24.6 mm in
+the first 6 h and 25.3 mm over 24 h. The README beside the local copy calls
+the values mm/h and the total about 37 mm; read as mm/h
+(`--rainfall-units mm/h`) the same file gives 78.4 mm over 24 h (linear) or
+152.0 mm (`--rainfall-interp step`), and 37 mm is close to the largest
+first-layer pixel (37.3 mm).
 
 ---
 

@@ -330,6 +330,9 @@ depths differ by as much while the volume is the raster's.
 Time-varying inflows are specified as two-column CSV files (`t_s, Q_m3s`) or
 LISFLOOD-FP `.bdy` files, placed with `--inflow-point` or through a
 LISFLOOD-FP `.bci` file. See §4.4, §5.6–5.7 and [DATA_FORMATS.md](DATA_FORMATS.md) §3.
+Rain varying in time is a series (`--rainfall-series`: `.rain`, `.bdy` or CSV,
+mm/h by default) or a netCDF grid (`--rainfall-grid`), each either rates or
+depths per interval (`--rainfall-units`): §4.4, DATA_FORMATS.md §3.4–3.6.
 
 ### 3.5 Boundary conditions
 
@@ -490,11 +493,39 @@ written while these flags were research options: `LEGACY.md §U4.3a`.
 
 `--injection-point`, `--rainpoint` and `--inflow-point` are repeatable;
 sources in the same cell are summed. Point sources go to the cell whose
-centre is nearest the given point.
+centre is nearest the given point. `--rainfall`, `--rainfall-series` and
+`--rainfall-grid` exclude each other; with the last two each step adds the
+exact integral of the rain over the step, so the volume added and the mass
+balance's input agree (DATA_FORMATS.md §2 `/summary`).
+
+Rain varying in time comes in one of two forms (DATA_FORMATS.md §3.6):
+
+- **Rates** (mm/h, mm/s, kg m-2 s-1, m/s) — **recommended**. With
+  `--rainfall-interp linear` (the default for rates) each value is the rate
+  at its time, linear between the times, the first and last held before and
+  after them. `--rainfall-interp step` holds each rate constant until the
+  next time.
+- **Depths per interval** (mm, m, kg m-2) — LISFLOOD-FP's dynamic rain:
+  each value is the depth that fell between its time and the next, spread at
+  a constant rate over that interval; the last at the rate over the previous
+  interval, held. Always `step` (`linear` is refused). **Use this to
+  benchmark against LISFLOOD-FP** with the same file.
+
+The unit comes from the file (the netCDF `units` attribute; mm/h for a
+series) unless `--rainfall-units` gives it. Check it: the same values read
+as depths per 6 h or as mm/h differ by a factor of 6 or more. A file's
+README is not its metadata — for example
+`rain_wrf1p3_24h_from_14jul18.nc` (Alzette, LISFLOOD-FP 8.3 test data) holds
+6-hour depths in mm (`units = "mm"`, about 25 mm over 24 h on average), not
+rates in mm/h.
 
 | Flag | Description |
 |---|---|
 | `--rainfall R` | Uniform rainfall rate in mm/hr applied to every cell (default 0). |
+| `--rainfall-series FILE[:SERIES]` | Uniform rainfall varying in time: values against time from a LISFLOOD-FP `.rain` file, a `.bdy` file (SERIES selects one of several) or a two-column CSV (time in s, value) — DATA_FORMATS.md §3.4. Rates in mm/h unless `--rainfall-units` says otherwise; by default linear between the times, the first and last rates held before and after them (as LISFLOOD-FP's `rainfall` keyword). |
+| `--rainfall-grid FILE.nc[:VARIABLE]` | Gridded rainfall varying in time, from a netCDF file (DATA_FORMATS.md §3.5): VARIABLE (default: the file's only 3-D variable) over x, y and time, in the unit of its `units` attribute (or `--rainfall-units`): depths per interval (LISFLOOD-FP's dynamic rain) or rates. Mapped onto the cells once, conserving the raster's rain over the mesh; cells outside the raster or on its nodata get none (a warning gives how many). |
+| `--rainfall-units U` | What the values of `--rainfall-series` / `--rainfall-grid` are, overriding the file: `mm`, `m`, `kg m-2` — depths per interval; `mm/h` (`mm h-1`, `mm hr-1`), `mm/s`, `kg m-2 s-1`, `m/s` — rates. Series default `mm/h`; grids default to their `units` attribute. |
+| `--rainfall-interp linear\|step` | How the values vary between their times: `linear` (default for rates) or `step` (the value holds until the next time; the only choice for depths per interval, and the default for them). DATA_FORMATS.md §3.6. |
 | `--rainpoint LAT,LON,RATE` | Localised rainfall at the nearest cell (mm/hr), applied to that cell's area only. Useful for point-source tests. |
 | `--injection-point LAT,LON,RATE` | Constant volumetric injection at the nearest cell. RATE in m³/s. |
 | `--inflow-point LAT,LON,FILE[,LABEL]` | Time-varying hydrograph at the nearest cell. FILE is a two-column CSV (`t_s, Q_m3s`) or a LISFLOOD-FP `.bdy` file. LABEL selects a named series from a multi-series `.bdy` file; defaults to the filename stem. |

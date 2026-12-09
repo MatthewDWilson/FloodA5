@@ -2934,6 +2934,8 @@ end
 include(joinpath(@__DIR__, "boundaryinputs", "boundary_conditions.jl"))
 include(joinpath(@__DIR__, "boundaryinputs", "sources.jl"))
 include(joinpath(@__DIR__, "boundaryinputs", "timeseries_io.jl"))
+include(joinpath(@__DIR__, "boundaryinputs", "rainfall.jl"))        # 0.10.0: time-varying rain
+include(joinpath(@__DIR__, "boundaryinputs", "rainfall_grid.jl"))   # 0.10.0: gridded rain (netCDF)
 include(joinpath(@__DIR__, "boundaryinputs", "start_depth.jl"))     # --start-depth
 
 # ---------------------------------------------------------------------------
@@ -3630,10 +3632,16 @@ mode grows; it seeded the SGS checkerboard on every mesh family
 the previous step, which at equilibrium does not depend on Δt.
 """
 function _apply_sources_post!(state::FlowState, rainfall_rate::Float64, sources, t::Float64,
-                              dt::Float64, sgs::Bool)
+                              dt::Float64, sgs::Bool; rainfall = nothing)
     if rainfall_rate > 0.0
         for i in eachindex(state.cell_ids)
             state.volume[i] += rainfall_rate * dt * state.cell_area[i]
+            _sync_cell_depth!(state, i, sgs)
+        end
+    end
+    if rainfall !== nothing                   # 0.10.0: time-varying rain (boundaryinputs/rainfall.jl)
+        _apply_rain!(state, rainfall, t, dt)
+        for i in eachindex(state.cell_ids)
             _sync_cell_depth!(state, i, sgs)
         end
     end
@@ -3681,6 +3689,8 @@ Arguments
 ---------
   method           — `StandardFlow()` or `SGSFlow()`
   rainfall_rate    — uniform rainfall in m/s applied to every cell (default 0)
+  rainfall         — time-varying rain (`AbstractRainfall`: `RainfallSeries`,
+                     `RainfallGrid`; boundaryinputs/rainfall*.jl) or nothing
   all_sources      — `Vector{AbstractSource}`: InflowPoint, InjectionPoint,
                      RainPoint instances; all applied before flux routing
   default_bc_type  — `BCType` applied to boundary cells not covered by a
@@ -3706,6 +3716,7 @@ function run_simulation!(state            :: FlowState,
                          courant          :: Float64   = 0.7,
                          source_order     :: Symbol    = :pre,
                          rainfall_rate    :: Float64   = 0.0,
+                         rainfall         :: Union{AbstractRainfall, Nothing} = nothing,
                          all_sources      :: Vector{<:AbstractSource} = AbstractSource[],
                          injection_points :: Vector{InjectionPoint} = InjectionPoint[],
                          rain_points      :: Vector{RainPoint}      = RainPoint[],
@@ -3753,6 +3764,7 @@ function run_simulation!(state            :: FlowState,
         throw(ArgumentError("--limiter-stats is not available on a device backend"))
     vol_applied = 0.0                                  # accounting: Σ source volumes added
     area_total  = sum(state.cell_area)
+    rainfall === nothing || rain_reset!(rainfall)      # (device copies: uploaded at the first step)
 
     # ── Debug: pre-simulation state check ──────────────────────────────────
     n_inflow = count(s -> s isa InflowPoint,      merged_sources)
@@ -3800,16 +3812,18 @@ function run_simulation!(state            :: FlowState,
                         state.volume[i] += rainfall_rate * dt * state.cell_area[i]
                     end
                 end
+                rainfall === nothing || _apply_rain!(state, rainfall, t, dt)
                 # AbstractSource dispatch (InjectionPoint, RainPoint, InflowPoint, ...)
                 for src in merged_sources
                     apply_source!(state, src, t, dt)
                 end
             else
-                _device_sources!(dev, rainfall_rate, merged_sources, t, dt)
+                _device_sources!(dev, rainfall_rate, merged_sources, t, dt; rainfall)
             end
         end
         # accounting only: the volume the sources just added (as applied above)
         vol_applied += rainfall_rate * dt * area_total
+        rainfall === nothing || (vol_applied += rain_step_volume(rainfall, t, dt, area_total))
         for src in merged_sources
             v = _src_volume(src, t, dt)
             v === nothing || (vol_applied += v)
@@ -3864,9 +3878,9 @@ function run_simulation!(state            :: FlowState,
         # --source-order post: the sources enter with the flux update
         if post_sources
             if dev === nothing
-                _apply_sources_post!(state, rainfall_rate, merged_sources, t, dt, use_sgs)
+                _apply_sources_post!(state, rainfall_rate, merged_sources, t, dt, use_sgs; rainfall)
             else
-                _device_sources!(dev, rainfall_rate, merged_sources, t, dt)
+                _device_sources!(dev, rainfall_rate, merged_sources, t, dt; rainfall)
                 _device_source_depth!(dev)
             end
         end
@@ -3907,7 +3921,7 @@ function run_simulation!(state            :: FlowState,
                 sat = saturation_fraction(state)
                 _vis_vol_added = total_cumulative_input(merged_sources,
                                                          rainfall_rate,
-                                                         state.cell_area, t)
+                                                         state.cell_area, t; rainfall)
                 _vis_vol_domain = sum(state.volume)
                 _vis_n_wet      = count(>(1e-4), state.water_depth)
                 MakieVisualiser.push_frame!(
@@ -3946,7 +3960,7 @@ function run_simulation!(state            :: FlowState,
             # Mass balance: vol_initial + input_vol = domain_vol + vol_removed (open BCs)
             # For closed-boundary runs vol_removed stays 0 and mb_err ≈ 0.
             input_vol  = total_cumulative_input(merged_sources, rainfall_rate,
-                                                 state.cell_area, t)
+                                                 state.cell_area, t; rainfall)
             domain_vol = sum(v for v in state.volume if isfinite(v); init=0.0)
             nan_vols   = count(isnan, state.volume)
             mb_err     = vol_initial + input_vol - domain_vol - state.vol_removed
@@ -3957,7 +3971,7 @@ function run_simulation!(state            :: FlowState,
     dev !== nothing && _device_sync!(dev, state)
     @info "Simulation finished at t=$(round(t,digits=1))s  ($(step) steps)"
     if timing !== nothing     # end-of-run mass balance: timing report and the output's /summary
-        timing.vol_added   = total_cumulative_input(merged_sources, rainfall_rate, state.cell_area, t)
+        timing.vol_added   = total_cumulative_input(merged_sources, rainfall_rate, state.cell_area, t; rainfall)
         timing.vol_domain  = sum(v for v in state.volume if isfinite(v); init = 0.0)
         timing.vol_removed = state.vol_removed
         timing.vol_initial = vol_initial
@@ -4042,15 +4056,17 @@ function _vis_run_record(run::AbstractDict, inputs, mesh, mesh_path, state, outp
 end
 
 """
-    _run_inputs(friction, inflow_specs, bci, bdy, bc_file; start_depth) → Vector{NamedTuple}
+    _run_inputs(friction, inflow_specs, bci, bdy, bc_file; rainfall_series, rainfall_grid, start_depth) → Vector{NamedTuple}
 
 The input files a run read (other than the mesh and DEM, which the embedded
 mesh supersedes), with the argument value each was given as, for the
 output's run record and `--rerun`. A .bdy found next to the .bci file
-(no `--inflow-bdy`) has an empty argument value.
+(no `--inflow-bdy`) has an empty argument value. The rain files are recorded
+with the FILE part of their FILE[:NAME] argument (`FO.split_file_spec`).
 """
 function _run_inputs(friction_source, inflow_specs, inflow_bci_path, inflow_bdy_path,
-                     bc_file_path; start_depth = nothing)
+                     bc_file_path; rainfall_series = nothing, rainfall_grid = nothing,
+                     start_depth = nothing)
     inputs = NamedTuple[]
     add(role, flag, v, p) = any(i -> i.path == p && i.flag == flag, inputs) ||
                             push!(inputs, (role = role, flag = flag, argv_value = v, path = p))
@@ -4074,6 +4090,10 @@ function _run_inputs(friction_source, inflow_specs, inflow_bci_path, inflow_bdy_
         end
     end
     bc_file_path !== nothing && add("boundary-condition file", "--bc-file", bc_file_path, bc_file_path)
+    rainfall_series !== nothing &&            # (the argument's FILE part; rerun_argv keeps :SERIES)
+        add("rainfall series", "--rainfall-series", rainfall_series, rainfall_series)
+    rainfall_grid !== nothing &&              # (referenced, not embedded, above FO.EMBED_MAX_BYTES)
+        add("rainfall grid", "--rainfall-grid", rainfall_grid, rainfall_grid)
     start_depth isa AbstractString && add("start depth raster", "--start-depth", start_depth, start_depth)
     return inputs
 end
@@ -4335,6 +4355,12 @@ function run_flood_model(;
     backend           :: Symbol  = :cpu,      # WP5: :cpu | :gpu (CUDA) | :ka_cpu (device path on the CPU)
     precision         :: Symbol  = :float64,  # 0.6.0: :float64 | :float32 (gpu / ka_cpu; standard and swe)
     rainfall_rate     :: Float64 = 0.0,
+    rainfall_series   :: Union{String,Nothing} = nothing,  # 0.10.0: uniform rain series file (mm/h)
+    rainfall_series_name :: Union{String,Nothing} = nothing, # its series (.bdy with several)
+    rainfall_grid     :: Union{String,Nothing} = nothing,  # 0.10.0: gridded rain (netCDF)
+    rainfall_grid_var :: Union{String,Nothing} = nothing,  # its variable (default: the only 3-D one)
+    rainfall_units    :: Union{String,Nothing} = nothing,  # 0.10.0: the series' / grid's unit (overrides the file)
+    rainfall_interp   :: Union{Symbol,Nothing} = nothing,  # 0.10.0: :linear | :step (default: linear for rates, step for depths)
     injection_specs   :: Vector{Tuple{Float64,Float64,Float64}} = Tuple{Float64,Float64,Float64}[],
     rainpoint_specs   :: Vector{Tuple{Float64,Float64,Float64}} = Tuple{Float64,Float64,Float64}[],
     # ── Dynamic inflow / boundary conditions (Feature 1 & 2) ───────────────
@@ -4377,6 +4403,17 @@ function run_flood_model(;
     @info "=== FloodA5 ===" FLOODA5_VERSION Dates.now()
     @info "Vis mode    : $vis_mode"
     _check_precision(precision, backend, flow_method)      # 0.6.0: refuse before any work
+    count((rainfall_rate > 0.0, rainfall_series !== nothing, rainfall_grid !== nothing)) <= 1 ||
+        throw(ArgumentError("--rainfall, --rainfall-series and --rainfall-grid exclude each other"))
+    (rainfall_units === nothing && rainfall_interp === nothing) ||
+        rainfall_series !== nothing || rainfall_grid !== nothing ||
+        throw(ArgumentError("--rainfall-units and --rainfall-interp need --rainfall-series or --rainfall-grid"))
+    rainfall_interp in (nothing, :linear, :step) ||
+        throw(ArgumentError("--rainfall-interp must be 'linear' or 'step' (got '$rainfall_interp')"))
+    if rainfall_units !== nothing                       # an unknown unit, or depths with linear: refused here
+        rain_interp(rain_convention(rainfall_units).quantity, rainfall_interp;
+                    what = "--rainfall-units $rainfall_units")
+    end
     if !mesh_only
         @info "Flow method : $flow_method"
     end
@@ -4551,6 +4588,8 @@ function run_flood_model(;
     # If mesh_only AND sgs, we continue to step 5 to build SGS tables first,
     # then exit after saving. If no water source and not mesh_only, also exit.
     has_water = rainfall_rate > 0.0 ||
+                rainfall_series !== nothing ||
+                rainfall_grid !== nothing ||
                 !isempty(injection_specs) ||
                 !isempty(rainpoint_specs) ||
                 !isempty(inflow_specs)    ||
@@ -4696,6 +4735,20 @@ function run_flood_model(;
 
     # Resolve injection point specs (lon, lat, rate_m3s) → InjectionPoint structs
     t0_src = time()
+    # 0.10.0: time-varying rain (boundaryinputs/rainfall.jl)
+    rain_obj = if rainfall_series !== nothing
+        read_rainfall_series(rainfall_series; series = rainfall_series_name, units = rainfall_units,
+                             interp = rainfall_interp)
+    elseif rainfall_grid !== nothing
+        t0_rain = time()
+        g = RainfallGrid(NetCDFRainSource(rainfall_grid; variable = rainfall_grid_var, units = rainfall_units),
+                         mesh, flow_state.cell_area; path = rainfall_grid, interp = rainfall_interp)
+        @info "Gridded rain: pixel → cell weights and interval rates in $(_fmt_elapsed(time() - t0_rain))"
+        g
+    else
+        nothing
+    end
+    rain_obj === nothing || @info "Rain: $(rain_describe(rain_obj))"
     all_sources = AbstractSource[]
     for (lon, lat, rate) in injection_specs
         idx, cid, dist_m = _find_nearest_cell(mesh, lon, lat)
@@ -4884,6 +4937,13 @@ function run_flood_model(;
             "cell_order" => cell_order, "backend" => backend, "precision" => precision,
             "limiter_stats" => limiter_stats,
             "rainfall_rate_m_per_s" => rainfall_rate,
+            "rainfall_series" => rainfall_series, "rainfall_series_name" => rainfall_series_name,
+            "rainfall_grid" => rainfall_grid, "rainfall_grid_var" => rainfall_grid_var,
+            # 0.10.0: as given (nothing: the file's / mm/h) and as resolved (the rerun pins it)
+            "rainfall_units" => rainfall_units,
+            "rainfall_quantity" => rain_obj isa RainfallSeries ? string(rain_obj.quantity) :
+                                   rain_obj isa RainfallGrid ? string(rain_grid_quantity(rain_obj.src)) : nothing,
+            "rainfall_interp" => rain_obj isa Union{RainfallSeries,RainfallGrid} ? string(rain_obj.interp) : nothing,
             "injection_points" => injection_specs, "rainpoints" => rainpoint_specs,
             "inflow_points" => [string.(collect(s)) for s in inflow_specs],
             "inflow_bci" => inflow_bci_path, "inflow_bdy" => inflow_bdy_path,
@@ -4905,7 +4965,8 @@ function run_flood_model(;
             "cell_order" => string(cell_order), "flow_model" => string(flow_method),
             "started_utc" => FO._nowutc()))
         run_inputs = _run_inputs(friction_source, inflow_specs, inflow_bci_path,
-                                 inflow_bdy_path, bc_file_path; start_depth = start_depth_source)
+                                 inflow_bdy_path, bc_file_path; rainfall_series, rainfall_grid,
+                                 start_depth = start_depth_source)
         sim_output.enabled && _write_mesh_metadata!(sim_output, mesh_file;
             state       = flow_state,
             run         = run,
@@ -4962,6 +5023,7 @@ function run_flood_model(;
                       courant       = courant,
                       source_order  = source_order_r,
                       rainfall_rate = rainfall_rate,
+                      rainfall      = rain_obj,
                       all_sources   = all_sources,
                       sgs_diag      = sgs_diag,
                       timing        = tl,
@@ -5432,6 +5494,37 @@ Flow model options:
                      file's order. Results agree to round-off; HDF5 output
                      is written in the file's cell order either way.
   --rainfall R       Uniform rainfall rate in mm/hr (default: 0).
+  --rainfall-series FILE[:SERIES]
+                     Uniform rainfall varying in time: values against time,
+                     from a LISFLOOD-FP .rain file, a .bdy file (SERIES
+                     picks one of several) or a two-column CSV (time in s,
+                     value). Rates in mm/h unless --rainfall-units says
+                     otherwise. Each step adds the exact integral over the
+                     step. Excludes --rainfall and --rainfall-grid.
+  --rainfall-grid FILE.nc[:VARIABLE]
+                     Gridded rainfall varying in time, from a netCDF file:
+                     VARIABLE (default: the file's only 3-D variable) over
+                     x, y, time, its unit from the variable's units
+                     attribute (or --rainfall-units). Time in the time
+                     variable's unit (hours if none), from the start of the
+                     run; CRS from the file. Mapped onto the cells once,
+                     conserving the raster's rain over the mesh; cells
+                     outside the raster or on nodata get none. Excludes
+                     --rainfall and --rainfall-series.
+  --rainfall-units U What the values of --rainfall-series / --rainfall-grid
+                     are, overriding the file (series default: mm/h):
+                       mm, m, kg m-2: the depth that fell over [t_k, t_k+1)
+                         (LISFLOOD-FP's dynamic rain: use it to benchmark),
+                         spread at a constant rate over the interval; the
+                         last at the rate over the previous interval, held;
+                       mm/h, mm/s, kg m-2 s-1, m/s: a rate (recommended).
+  --rainfall-interp linear|step
+                     How rates vary between the times: linear (default for
+                     rates: the rate at each time, linear between, the first
+                     and last held outside) or step (the rate over
+                     [t_k, t_k+1), none before the first time, the last held).
+                     Depths per interval are always step; linear with depths
+                     is refused.
   --injection-point LAT,LON,RATE
                      Add a point source at (lat, lon) with volumetric flow rate
                      RATE (m³/s). Repeatable for multiple sources.
@@ -6192,6 +6285,28 @@ function main(args=String[])
     precision === :float32 && backend === :cpu &&
         (println("ERROR: --precision float32 needs --backend gpu (or ka-cpu)\n"); print_help(1))
     rainfall_val, args = _pop_flag(args, "--rainfall")
+    # 0.10.0: --rainfall-series FILE[:SERIES] (uniform, time-varying; mm/h)
+    rain_series_val, args = _pop_flag(args, "--rainfall-series")
+    rainfall_series, rainfall_series_name = rain_series_val === nothing ? (nothing, nothing) :
+                                            FO.split_file_spec(rain_series_val)
+    # --rainfall-grid FILE.nc[:VARIABLE] (gridded, time-varying)
+    rain_grid_val, args = _pop_flag(args, "--rainfall-grid")
+    rainfall_grid, rainfall_grid_var = rain_grid_val === nothing ? (nothing, nothing) :
+                                       FO.split_file_spec(rain_grid_val)
+    count(!isnothing, (rainfall_val, rain_series_val, rain_grid_val)) <= 1 ||
+        (println("ERROR: --rainfall, --rainfall-series and --rainfall-grid exclude each other\n"); print_help(1))
+    # 0.10.0: what the series' / grid's values are, and how they vary in time
+    rainfall_units, args = _pop_flag(args, "--rainfall-units")
+    rain_interp_val, args = _pop_flag(args, "--rainfall-interp")
+    (rainfall_units === nothing && rain_interp_val === nothing) || rain_series_val !== nothing ||
+        rain_grid_val !== nothing ||
+        (println("ERROR: --rainfall-units and --rainfall-interp need --rainfall-series or --rainfall-grid\n"); print_help(1))
+    rainfall_units === nothing || haskey(_RAIN_UNITS, lowercase(strip(replace(rainfall_units, r"\s+" => " ")))) ||
+        (println("ERROR: --rainfall-units: unknown unit '$rainfall_units' (known: $(join(rain_units_known(), ", ")))\n");
+         print_help(1))
+    rainfall_interp = rain_interp_val === nothing ? nothing :
+                      rain_interp_val in ("linear", "step") ? Symbol(rain_interp_val) :
+                      (println("ERROR: --rainfall-interp requires 'linear' or 'step'\n"); print_help(1))
 
     sim_duration  = sim_dur_val  !== nothing ? parse(Float64, sim_dur_val)  : 3600.0
     dt_max        = dt_max_val   !== nothing ? parse(Float64, dt_max_val)   : 60.0
@@ -6431,6 +6546,12 @@ function main(args=String[])
         backend         = backend,
         precision       = precision,
         rainfall_rate    = rainfall_rate,
+        rainfall_series  = rainfall_series,
+        rainfall_series_name = rainfall_series_name,
+        rainfall_grid    = rainfall_grid,
+        rainfall_grid_var = rainfall_grid_var,
+        rainfall_units   = rainfall_units,
+        rainfall_interp  = rainfall_interp,
         injection_specs  = injection_specs,
         rainpoint_specs  = rainpoint_specs,
         inflow_specs     = inflow_specs,

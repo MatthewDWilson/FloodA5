@@ -155,12 +155,15 @@ source_label(src::RainPoint)      = "rainpoint @ $(src.cell_id)"
     total_cumulative_input(sources, rainfall_rate, cell_areas, t) → Float64
 
 Total volume input to the domain up to simulation time `t` from all sources
-plus uniform rainfall.  Used by the mass balance logger.
+plus uniform rainfall and the time-varying rain `rainfall` (an `AbstractRainfall`,
+boundaryinputs/rainfall.jl: its exact integral over [0, t]).  Used by the mass
+balance logger.
 """
 function total_cumulative_input(sources       :: Vector{<:AbstractSource},
                                  rainfall_rate  :: Float64,
                                  cell_areas     :: Vector{Float64},
-                                 t              :: Float64)::Float64
+                                 t              :: Float64;
+                                 rainfall = nothing)::Float64
     vol = 0.0
     for src in sources
         vol += cumulative_volume(src, t)
@@ -168,5 +171,6 @@ function total_cumulative_input(sources       :: Vector{<:AbstractSource},
     if rainfall_rate > 0.0
         vol += rainfall_rate * t * sum(a for a in cell_areas if a > 0.0; init=0.0)
     end
+    rainfall === nothing || (vol += rain_cumulative_volume(rainfall, cell_areas, t))
     return vol
 end

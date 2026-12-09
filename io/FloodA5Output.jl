@@ -667,6 +667,26 @@ const _DROP_FLAGS = Set(["--meshgen", "--meshres", "--meshgen-cartesian", "--dx"
                          "--sgs-bins", "--sgs-samples", "--sgs-connectivity", "--sgs-sampling", "--mesh-only", "--output",
                          "--vis-port", "--embed-mesh"])
 const _VIS_MODES = Set(["cesium", "giro3d", "makie"])
+# Flags whose value is FILE[:NAME] (0.10.0): the input file is FILE
+const _FILE_SPEC_FLAGS = Set(["--rainfall-series", "--rainfall-grid"])
+
+"""
+    split_file_spec(s) → (path, name_or_nothing)
+
+Split a `FILE[:NAME]` argument (`--rainfall-series`, `--rainfall-grid`) at its
+last colon, if what follows is a name (non-empty, no path separator) and what
+precedes is more than a drive letter: `D:/rain.bdy` is a path,
+`D:/rain.bdy:S1` the series `S1` of it. Syntax only (the same answer whether
+or not the file exists, so that `--rerun` reads an argument as the run did).
+"""
+function split_file_spec(s::AbstractString)
+    k = findlast(==(':'), s)
+    k === nothing && return (String(s), nothing)
+    name = s[nextind(s, k):end]; path = s[1:prevind(s, k)]
+    (isempty(name) || occursin('/', name) || occursin('\\', name) || length(path) <= 1) &&
+        return (String(s), nothing)
+    return (String(path), String(name))
+end
 
 # Split argv into (flag, values) items; `--vis` takes an optional mode.
 function _argv_items(argv::Vector{String})
@@ -739,6 +759,10 @@ function rerun_argv(h5path::AbstractString; output::AbstractString,
                 parts = split(vals[1], ","; limit = 4)
                 length(parts) >= 3 && (parts[3] = get(remap, strip(parts[3]), parts[3]))
                 vals = [join(parts, ",")]
+            elseif flag in _FILE_SPEC_FLAGS && !isempty(vals)
+                p, name = split_file_spec(vals[1])
+                p = get(remap, p, p)
+                vals = [name === nothing ? p : string(p, ":", name)]
             elseif !isempty(vals)
                 vals = [get(remap, vals[1], vals[1])]
             end
@@ -746,11 +770,13 @@ function rerun_argv(h5path::AbstractString; output::AbstractString,
         end
         # Defaults change between versions (0.5.0: --flow-model sgs → standard):
         # pin the recorded flow model and scheme when the command line left them
-        # to the default, so that the rerun is the recorded run.
+        # to the default, so that the rerun is the recorded run; the same for
+        # the rain's interpolation in time (0.10.0, resolved from the file's unit).
         given = Set(first.(_argv_items(argv)))
         opts = get(info, "options", Dict{String,Any}())
         for (flag, val) in (("--flow-model", get(info, "flow_model", get(opts, "flow_model", nothing))),
-                            ("--scheme", get(opts, "scheme", nothing)))
+                            ("--scheme", get(opts, "scheme", nothing)),
+                            ("--rainfall-interp", get(opts, "rainfall_interp", nothing)))
             (val === nothing || isempty(string(val)) || flag in given || flag in over) && continue
             append!(out, [flag, string(val)])
         end
