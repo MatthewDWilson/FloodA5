@@ -3,6 +3,7 @@
 // /api/config (default: the pinned 1.147 release on cesium.com).
 
 import { SurfaceLayer } from './water.js';
+import { FlowLayer } from './flowlayer.js';
 import { imageryProvider, terrainProvider } from './layers.js';
 import { parseSelection, selectionName, selectionDatum } from '../../viewer-common/js/basemaps.js';
 
@@ -27,6 +28,7 @@ export class CesiumEngine {
     this.tileset = null;
     this.cfg = null;
     this.webgl2 = null;
+    this.capabilities = { flow: true };        // flow tracing (./flowlayer.js)
   }
 
   async init(container, cfg, log) {
@@ -136,6 +138,11 @@ export class CesiumEngine {
   credits() { return ''; }      // CesiumJS shows its own credits
 
   createSurface(mesh, opts) { return SurfaceLayer.create(this.viewer, mesh, opts); }
+
+  /** Flow tracing: the trail texture drawn on `water` (flowlayer.js; opts {width, height, maxSegments}). */
+  createFlowLayer(water, opts) { return new FlowLayer(this, water, opts); }
+
+  maxTextureSize() { return this.viewer.scene.context._gl.getParameter(this.viewer.scene.context._gl.MAX_TEXTURE_SIZE); }
 
   flyToBounds([w, s, e, n], h, duration = 1.5) {
     const C = window.Cesium;

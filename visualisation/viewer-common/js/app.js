@@ -26,8 +26,10 @@
 //   tilesLoaded() → bool
 //   credits() → html (or '' when the engine shows its own)
 //   webgl2 → bool
-//   capabilities → {boat: bool, …}         optional features (absent: none); with boat:
+//   capabilities → {boat: bool, flow: bool, …}   optional features (absent: none); with boat:
 //     startBoat(view), stopBoat(), boatState()   boat mode (giro3d/js/boat.js; view: boatView below)
+//   with flow: createFlowLayer(water, {width, height, maxSegments}) → {draw, clear, destroy}
+//     flow tracing (*/js/flowlayer.js, flowctl.js); the surfaces then have setFlow({…})
 //
 // window.__flooda5 exposes the viewer's state and window.__flooda5api a small
 // scripting interface (viewer-common/tools/smoke.mjs, the browser console).
@@ -49,6 +51,7 @@ import { LocalSource, ABOUT_URL, DEFAULTS_URL } from './local/source.js';
 import { urlFileName, resolveRunUrl } from './local/rangefile.js';
 import { parseSelection, heightSource } from './basemaps.js';
 import { loadBasemaps, basemapMenus, fillBasemapMenus, usableSelection } from './basemap-ui.js';
+import { FlowController } from './flowctl.js';
 
 /** Largest plausible vertical offset (m): geoid heights are about −107 to +86 m worldwide. */
 const MAX_OFFSET = 120;
@@ -332,6 +335,7 @@ export function startViewer(engine) {
     const t0 = performance.now();
     const mesh = parseMesh(await r.arrayBuffer());
     if (app.boat) await setBoat(false);
+    flow?.reset();                                       // (built on the old mesh and water)
     app.water?.destroy(); app.bed?.destroy();
     app.water = app.bed = null;
     app.cache.clear(); app.cellIds.clear();
@@ -946,6 +950,7 @@ export function startViewer(engine) {
     renderClassLegend();
     updateParams();
     updateTimeline();
+    flow?.refresh();                                     // (statistics: no flow)
   }
 
   function setPalette(name) {
@@ -1200,6 +1205,7 @@ export function startViewer(engine) {
     $('run-label').title = i.label || '';
     populateVars();
     if (!$('plot').hidden) populatePlotVars();
+    flow?.refresh();                                     // (has the run vel_u, vel_v?)
   }
 
   // -------------------------------------------------------------------------
@@ -1382,6 +1388,7 @@ export function startViewer(engine) {
       playTick(dt);
     }
     if (app.plot.series.length) updateMarkers();
+    flow?.tick(now);
     requestAnimationFrame(tick);
   }
 
@@ -1993,6 +2000,24 @@ export function startViewer(engine) {
     log,
   };
 
+  // -------------------------------------------------------------------------
+  // Flow tracing: particles on the water (flowctl.js, flow.js; an engine capability)
+  // -------------------------------------------------------------------------
+
+  const flowView = Object.create(boatView, {
+    water: { get: () => app.water },
+    vars: { get: () => app.info?.vars || [] },
+    isStatic: { get: () => isStatic(app.varName) },
+    runSpeed: { get: () => app.runRanges?.vars?.velocity?.p98 },
+    // the domain's centre at the water, and degrees per metre there (for the streaks' width on screen)
+    domainCentre: { get: () => {
+      if (!app.mesh) return null;
+      const [w, s, e, n] = meshBounds(app.mesh), lat = (s + n) / 2, k = 180 / Math.PI / 6371000;
+      return { lon: (w + e) / 2, lat, h: (finiteMedian(app.mesh.base) || 0) + app.offset, dlon: k / Math.cos(lat * Math.PI / 180), dlat: k };
+    } },
+  });
+  let flow = null;          // (created at boot, after the controls)
+
   async function setBoat(on) {
     on = !!on && !!engine.capabilities?.boat;
     if (on && !app.depth) { log('Boat mode: show a frame first.', 'warn'); on = false; }
@@ -2070,6 +2095,10 @@ export function startViewer(engine) {
     vars: () => availableVars(),
     setDepthBias: f => app.water?.setStyle({ depthBias: f }),
     play: () => startPlay(),
+    flow: {                    // flow tracing (engines with capabilities.flow): set({on, density, speed, trail}), state()
+      set: o => flow?.set(o || {}), state: () => flow?.state() ?? null, clear: () => flow?.api().clear(),
+      layer: () => flow?.api().layer(),
+    },
     boat: {                    // boat mode (engines with capabilities.boat)
       start: () => setBoat(true),
       stop: () => setBoat(false),
@@ -2124,6 +2153,7 @@ export function startViewer(engine) {
       await engine.init($('viewer'), app.cfg, log);
       status.webgl2 = engine.webgl2;
       $('boat-btn').hidden = !engine.capabilities?.boat;
+      flow = new FlowController(engine, flowView, { log, store });
       status.engine = engine.name;          // with its version, once loaded
       $('engine-label').textContent = engine.name;
       log(engine.name);
