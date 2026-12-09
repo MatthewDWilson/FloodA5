@@ -53,6 +53,13 @@ import { loadBasemaps, basemapMenus, fillBasemapMenus, usableSelection } from '.
 /** Largest plausible vertical offset (m): geoid heights are about −107 to +86 m worldwide. */
 const MAX_OFFSET = 120;
 
+/** The browser's frame cache, MB (?cachemb=N overrides): whole frames, 4 bytes a cell each. */
+const FRAME_CACHE_MB = 512;
+const frameCacheBytes = () => {
+  const v = +new URLSearchParams(location.search).get('cachemb');
+  return (v > 0 ? v : FRAME_CACHE_MB) * 2 ** 20;
+};
+
 /** A group's shared palettes without a server (the server offers them at /api/palettes). */
 const PALETTES_URL = new URL('../palettes.json', import.meta.url).href;
 
@@ -110,7 +117,7 @@ export function startViewer(engine) {
   const app = {
     cfg: null, info: null, mesh: null, centres: null, locator: null,
     water: null, bed: null, basemap: null, bedUser: null,
-    frames: new FrameList(), cache: new FrameCache(32), pending: new Map(),
+    frames: new FrameList(), cache: new FrameCache(32, frameCacheBytes()), pending: new Map(),
     current: -1, target: -1, live: true, complete: false, mode: null, wsDown: false,
     playing: false, scrubbing: false, autoplay: false,
     varName: 'depth', range: { mode: 'run', min: 0, max: 1 }, runRanges: null, rangesAt: -Infinity,

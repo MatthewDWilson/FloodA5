@@ -253,13 +253,15 @@ mutable struct VisServer
     last_push     :: Float64
     cache         :: Dict{Tuple{Int,String},Vector{Float32}}   # replay reads
     cache_order   :: Vector{Tuple{Int,String}}
-    cache_size    :: Int
+    cache_size    :: Int                    # at most this many frame × variable arrays…
     server        :: Any
     task          :: Union{Task,Nothing}
     shutdown      :: Base.Event
     ranges        :: Dict{Any,Any}          # run_ranges, by (wet, frames pushed, limits, hazard parameters)
     run           :: Dict{String,Any}       # /api/run (`set_run!`)
     stats         :: Dict{Any,Any}          # run_stats: (hazard parameters, frames pushed) → Task
+    cache_budget  :: Int                    # …within this many bytes (the 2 most recent kept whatever their size)
+    cache_bytes   :: Int                    # bytes in the cache now
 end
 
 _envnum(name, default) = something(tryparse(Float64, get(ENV, name, "")), default)
@@ -270,13 +272,14 @@ const _STATIC_DIRS = (VIEWERS..., "viewer-common")
 
 """
     start(; port = 8080, host = "127.0.0.1", viewer = "cesium", viz_dir, info = Dict(),
-          config = Dict(), min_interval = 1.0, frame_budget_mb = 1024) → VisServer
+          config = Dict(), min_interval = 1.0, frame_budget_mb = 1024, cache_budget_mb = 1024) → VisServer
 
 Start the server without blocking. `viewer` (`cesium` or `giro3d`) is the one
 `/` opens; both are served from `viz_dir` (`visualisation/`). `min_interval` (s, wall clock) thins live
 frames (`wants_frame`); `frame_budget_mb` bounds the live frames kept in
-memory. Their defaults can be set with the environment variables
-`FLOODA5_VIS_INTERVAL` and `FLOODA5_VIS_BUDGET_MB`. `info` describes the run
+memory; `cache_budget_mb` the frames a replay keeps read (at most 48 frame ×
+variable arrays). Their defaults can be set with the environment variables
+`FLOODA5_VIS_INTERVAL`, `FLOODA5_VIS_BUDGET_MB` and `FLOODA5_VIS_CACHE_MB`. `info` describes the run
 (`label`, `flow_model`, …) for `/api/info`;
 `config` adds viewer settings to `/api/config` (see `viewer_config`). The
 handlers run on the interactive thread pool when there is one (Julia 1.12
@@ -288,7 +291,8 @@ function start(; port::Int = 8080, host::AbstractString = "127.0.0.1",
                viz_dir::AbstractString = @__DIR__,
                info::AbstractDict = Dict{String,Any}(), config::AbstractDict = Dict{String,Any}(),
                min_interval::Real = _envnum("FLOODA5_VIS_INTERVAL", 1.0),
-               frame_budget_mb::Real = _envnum("FLOODA5_VIS_BUDGET_MB", 1024))
+               frame_budget_mb::Real = _envnum("FLOODA5_VIS_BUDGET_MB", 1024),
+               cache_budget_mb::Real = _envnum("FLOODA5_VIS_CACHE_MB", 1024))
     viewer in VIEWERS || error("VisServer: viewer must be one of $(join(VIEWERS, ", ")) (got $viewer)")
     s = VisServer(String(host), port, String(viz_dir), ReentrantLock(), nothing,
                   LiveFrames(round(Int, frame_budget_mb * 2^20)), false,
@@ -297,7 +301,7 @@ function start(; port::Int = 8080, host::AbstractString = "127.0.0.1",
                   Channel{String}[], Float64(min_interval), -Inf,
                   Dict{Tuple{Int,String},Vector{Float32}}(), Tuple{Int,String}[], 48,
                   nothing, nothing, Base.Event(), Dict{Any,Any}(),
-                  Dict{String,Any}(), Dict{Any,Any}())
+                  Dict{String,Any}(), Dict{Any,Any}(), round(Int, cache_budget_mb * 2^20), 0)
     _port_free(s.host, port) ||
         error("VisServer: port $port is already in use. Stop the other process or use --vis-port.")
     ready = Channel{Any}(1)
@@ -394,7 +398,7 @@ function set_replay!(s::VisServer, times::AbstractVector, vars::AbstractVector, 
     lock(s.lock) do
         s.frames = ReplayFrames(Float64.(times), String.(vars), read, series, stats)
         s.complete = true
-        empty!(s.cache); empty!(s.cache_order); empty!(s.ranges); empty!(s.stats)
+        empty!(s.cache); empty!(s.cache_order); s.cache_bytes = 0; empty!(s.ranges); empty!(s.stats)
         _broadcast!(s, (type = "reindex",))
         _broadcast!(s, (type = "complete", frames = length(times)))
     end
@@ -500,9 +504,10 @@ function _frame_data(s::VisServer, id::Int, var::String; params::HazardParams = 
     v = Vector{Float32}(f.read(id, var))
     lock(s.lock) do
         if !haskey(s.cache, key)
-            s.cache[key] = v; push!(s.cache_order, key)
-            while length(s.cache_order) > s.cache_size
-                delete!(s.cache, popfirst!(s.cache_order))
+            s.cache[key] = v; push!(s.cache_order, key); s.cache_bytes += sizeof(v)
+            while length(s.cache_order) > s.cache_size ||
+                  (s.cache_bytes > s.cache_budget && length(s.cache_order) > 2)
+                s.cache_bytes -= sizeof(pop!(s.cache, popfirst!(s.cache_order)))
             end
         end
     end

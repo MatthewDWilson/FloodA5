@@ -303,6 +303,43 @@ json_(port, path) = JSON3.read(String(get_(port, path).body))
         end
     end
 
+    @testset "replay cache: bounded in bytes" begin
+        port = free_port()
+        vis = VS.start(; port, cache_budget_mb = 3 * 1000 * 4 / 2^20)      # three frames of 1000 cells
+        try
+            @test vis.cache_budget == 12000 && vis.cache_size == 48
+            reads = Ref(0)
+            VS.set_replay!(vis, collect(0.0:60.0:600.0), ["water_depth", "velocity"],
+                           (k, v) -> (reads[] += 1; fill(Float32(k), 1000)))
+            for k in 1:11, v in ("water_depth", "velocity")
+                @test VS._frame_data(vis, k, v) == fill(Float32(k), 1000)
+                @test vis.cache_bytes == sum(sizeof, values(vis.cache)) <= 12000
+                @test length(vis.cache) == length(vis.cache_order) <= 3
+            end
+            @test length(vis.cache) == 3
+            @test vis.cache_order == [(10, "velocity"), (11, "water_depth"), (11, "velocity")]
+            n = reads[]; VS._frame_data(vis, 11, "water_depth"); @test reads[] == n        # still cached
+            VS._frame_data(vis, 1, "water_depth"); @test reads[] == n + 1                    # read again
+            tiny = VS.start(; port = free_port(), cache_budget_mb = 1e-6)                  # smaller than a frame: two kept
+            try
+                VS.set_replay!(tiny, [0.0, 1.0, 2.0], ["water_depth"], (k, v) -> fill(Float32(k), 1000))
+                for k in 1:3; VS._frame_data(tiny, k, "water_depth"); end
+                @test tiny.cache_order == [(2, "water_depth"), (3, "water_depth")] && tiny.cache_bytes == 8000
+                VS.set_replay!(tiny, [0.0], ["water_depth"], (k, v) -> Float32[1])
+                @test tiny.cache_bytes == 0 && isempty(tiny.cache)
+            finally
+                VS.stop(tiny)
+            end
+            withenv("FLOODA5_VIS_CACHE_MB" => "2") do
+                v2 = VS.start(; port = free_port())
+                @test v2.cache_budget == 2 * 2^20
+                VS.stop(v2)
+            end
+        finally
+            VS.stop(vis)
+        end
+    end
+
     @testset "hazard variables and statistics" begin
         port = free_port()
         vis = VS.start(; port)
