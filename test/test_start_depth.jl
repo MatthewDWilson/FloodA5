@@ -92,7 +92,7 @@ const S1 = joinpath(DIR, "s1.h5")
     @test info["vol_dropped_m3"] ≈ VOL_NAN rtol = 1e-12
     @test info["n_dropped_cells"] == 1
     @test info["vol_initial_m3"] ≈ VOL_RASTER - VOL_OUT - VOL_NAN rtol = 1e-12
-    @test sum(V0) == info["vol_initial_m3"]
+    @test sum(V0) ≈ info["vol_initial_m3"] rtol = 1e-13   # the model sums in its cell order, the file is in file order
     @test FO.run_info(S1)["initial"]["vol_initial_m3"] == info["vol_initial_m3"]
     # depth = V/A: the lake's level everywhere (cell areas: spherical vs the model's)
     @test maximum(abs.(level(S1, 1)[ok] .- ETA)) < 1e-6
