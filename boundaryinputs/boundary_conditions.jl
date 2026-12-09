@@ -282,18 +282,73 @@ function _sgs_boundary_slopes(cells, boundary_mask, zlow::Vector{Float64}, adj, 
     end
     out = fill(NaN, n)
     d2m = A5Grid._EARTH_R * π / 180.0
-    for i in bidx
-        r = 5.0 * sqrt(_area_or_one(A5Grid._polygon_area_m2(cells[i].boundary)))
+    # 0.10.0: the candidates j come from a grid of buckets over the boundary
+    # cells (was every boundary cell for every i: O(boundary²), minutes on a
+    # ragged catchment outline). The test on each candidate is the same, and
+    # so is the choice: the lowest zlow, the smallest index among equals (the
+    # first in bidx order, as the scan over bidx took it).
+    cand  = [j for j in bidx if isfinite(own[j])]
+    radii = [5.0 * sqrt(_area_or_one(A5Grid._polygon_area_m2(cells[i].boundary))) for i in bidx]
+    grid  = _bucket_grid(cells, cand, isempty(radii) ? NaN : _median(radii) / d2m)
+    for (k, i) in enumerate(bidx)
+        r = radii[k]
         lat0 = cells[i].center_lat; lon0 = cells[i].center_lon; mx = d2m * cosd(lat0)
         best = 0; zb = Inf
-        for j in bidx
-            isfinite(own[j]) || continue
-            hypot((cells[j].center_lon - lon0) * mx, (cells[j].center_lat - lat0) * d2m) <= r || continue
-            zlow[j] < zb && (best = j; zb = zlow[j])
+        rows, cols = grid === nothing ? (1:0, 1:0) : _bucket_range(grid, lon0, lat0, r / mx, r / d2m)
+        if grid === nothing || length(rows) * length(cols) > length(cand)
+            for j in cand                                  # the plain scan
+                hypot((cells[j].center_lon - lon0) * mx, (cells[j].center_lat - lat0) * d2m) <= r || continue
+                zlow[j] < zb && (best = j; zb = zlow[j])
+            end
+        else
+            for rw in rows, cl in cols
+                for j in get(grid.buckets, (rw, cl), _NO_CELLS)
+                    hypot((cells[j].center_lon - lon0) * mx, (cells[j].center_lat - lat0) * d2m) <= r || continue
+                    z = zlow[j]
+                    (z < zb || (z == zb && j < best)) && (best = j; zb = z)
+                end
+            end
         end
         best == 0 || (out[i] = max(own[best], 1e-4))
     end
     return out
+end
+
+const _NO_CELLS = Int[]
+
+_median(v) = (s = sort(v); m = length(s); isodd(m) ? s[(m + 1) ÷ 2] : 0.5 * (s[m ÷ 2] + s[m ÷ 2 + 1]))
+
+"""
+    _bucket_grid(cells, idx, Δ) → (; Δ, buckets) or nothing
+
+Cells `idx` (in that order) by square buckets of `Δ` degrees of their centre
+(`buckets[(row, col)]`, row from the latitude, col from the longitude).
+`nothing` if `Δ` or a centre is not usable (callers then scan every cell).
+"""
+function _bucket_grid(cells, idx::Vector{Int}, Δ::Float64)
+    (isfinite(Δ) && Δ > 1e-12) || return nothing
+    buckets = Dict{Tuple{Int,Int},Vector{Int}}()
+    for j in idx
+        lon = cells[j].center_lon; lat = cells[j].center_lat
+        (isfinite(lon) && isfinite(lat)) || return nothing
+        push!(get!(Vector{Int}, buckets, (floor(Int, lat / Δ), floor(Int, lon / Δ))), j)
+    end
+    return (; Δ, buckets)
+end
+
+"""
+    _bucket_range(grid, lon0, lat0, dlon, dlat) → (rows, cols)
+
+The buckets that hold every centre within `dlon`, `dlat` degrees of
+(lon0, lat0), with one bucket to spare on each side (rounding).
+"""
+function _bucket_range(grid, lon0, lat0, dlon, dlat)
+    Δ = grid.Δ
+    ok = isfinite(dlon) && isfinite(dlat) && isfinite(lon0) && isfinite(lat0) &&
+         abs(lon0) + dlon < 1e9 * Δ && abs(lat0) + dlat < 1e9 * Δ
+    ok || return (1:typemax(Int) ÷ 2, 1:1)          # too many: the caller scans
+    return (floor(Int, (lat0 - dlat) / Δ) - 1):(floor(Int, (lat0 + dlat) / Δ) + 1),
+           (floor(Int, (lon0 - dlon) / Δ) - 1):(floor(Int, (lon0 + dlon) / Δ) + 1)
 end
 
 function _build_ghost_edges(cells       :: Vector{A5Grid.A5Cell},
@@ -339,6 +394,16 @@ function _build_ghost_edges(cells       :: Vector{A5Grid.A5Cell},
     ghost_edges   = GhostEdge[]
     ghost_cell_bc = BCType[]
 
+    # The boundary cells' face widths, in edge order: one pass (0.10.0; was a
+    # scan of every edge per boundary cell, minutes on a raster mesh whose
+    # data edge has 15 000 cells)
+    bnd_widths = Dict{Int,Vector{Float64}}()
+    for e in 1:edges_list.n_edges
+        for c in (edges_list.cell_i[e], edges_list.cell_j[e])
+            boundary_mask[c] && push!(get!(bnd_widths, c, Float64[]), edges_list.width[e])
+        end
+    end
+
     # For each boundary cell, find which polygon sides are not shared with
     # any mesh neighbour and create a GhostEdge for each such side.
     for i in 1:n
@@ -378,12 +443,7 @@ function _build_ghost_edges(cells       :: Vector{A5Grid.A5Cell},
                                     bnd[nv][2] ≈ bnd[1][2] ? 1 : 0)
 
         # Mean edge width fallback (in case polygon analysis misidentifies sides)
-        existing_widths = Float64[]
-        for e in 1:edges_list.n_edges
-            if edges_list.cell_i[e] == i || edges_list.cell_j[e] == i
-                push!(existing_widths, edges_list.width[e])
-            end
-        end
+        existing_widths = get(bnd_widths, i, Float64[])
         mean_width = isempty(existing_widths) ? sqrt(A5Grid._polygon_area_m2(bnd)) :
                                                 sum(existing_widths) / length(existing_widths)
 

@@ -52,7 +52,7 @@ Bump PATCH for pure bug fixes with no behaviour/CLI change, MINOR for new
 features, flags, or intentional behaviour changes, and reserve 1.0.0 for
 the first release considered validated against real-world data.
 """
-const FLOODA5_VERSION = "0.10.1"
+const FLOODA5_VERSION = "0.10.2"
 
 # Guard against double-include when FloodModel.jl is included from a test
 # harness that has already loaded A5Grid or stubbed the vis modules.
@@ -188,13 +188,7 @@ Falls back to returning `id` unchanged whenever the hex round-trip isn't
 applicable, so every other backend's own ID scheme passes through
 unmodified rather than crashing here.
 """
-@inline function _norm_cell_id(id::AbstractString)::String
-    try
-        return A5Grid._to_hex(parse(UInt64, id, base=16))
-    catch
-        return String(id)
-    end
-end
+@inline _norm_cell_id(id::AbstractString)::String = A5Grid._norm_hex_id(id)   # 0.10.0: fast path
 
 # ---------------------------------------------------------------------------
 # Flow model types
@@ -1592,9 +1586,11 @@ end
 Haversine length in metres of the shared edge between two A5 pentagon cells.
 Returns NaN if no shared edge is found.
 """
-function _edge_length_m(bnd_i::Vector{Vector{Float64}},
-                         bnd_j::Vector{Vector{Float64}})::Float64
-    edge = A5Grid._shared_edge(bnd_i, bnd_j)
+_edge_length_m(bnd_i::Vector{Vector{Float64}}, bnd_j::Vector{Vector{Float64}})::Float64 =
+    _edge_length_m(A5Grid._shared_edge(bnd_i, bnd_j))
+
+# from the shared edge already found (or `nothing`), 0.10.0
+function _edge_length_m(edge::Union{Nothing,NTuple{4,Float64}})::Float64
     edge === nothing && return NaN
     lon1, lat1, lon2, lat2 = edge
     return A5Grid._haversine_m(lon1, lat1, lon2, lat2)
@@ -1689,10 +1685,16 @@ gradient.
   neighbour in that slot (from `_build_adjacency_matrix!`).
 - `cell_lons`, `cell_lats` — cell centre coordinates (degrees, EPSG:4326).
 """
-function _build_wlsq_weights!(wlsq_weights :: Matrix{Float64},
-                               adj_matrix   :: Matrix{Int},
-                               cell_lons    :: Vector{Float64},
-                               cell_lats    :: Vector{Float64})
+_build_wlsq_weights!(wlsq_weights :: Matrix{Float64}, adj_matrix :: Matrix{Int},
+                     cell_lons :: Vector{Float64}, cell_lats :: Vector{Float64}) =
+    _with_blas_threads(1) do   # 0.10.0: one BLAS thread (mesh/DiamondFlux.jl)
+        _build_wlsq_weights_impl!(wlsq_weights, adj_matrix, cell_lons, cell_lats)
+    end
+
+function _build_wlsq_weights_impl!(wlsq_weights :: Matrix{Float64},
+                                    adj_matrix   :: Matrix{Int},
+                                    cell_lons    :: Vector{Float64},
+                                    cell_lats    :: Vector{Float64})
     n      = length(cell_lons)
     max_nb = size(adj_matrix, 1)
     R      = A5Grid._EARTH_R
@@ -2017,6 +2019,8 @@ function _build_edge_list(cells       :: Vector{A5Cell},
     n    = length(cells)
     _norm(id) = _norm_cell_id(id)
     ids  = [_norm(c.id) for c in cells]
+    # each cell's vertices rounded once for the shared-edge search (0.10.0)
+    rnd  = [A5Grid._rounded_boundary(c.boundary) for c in cells]
 
     # Pre-size to worst case (5 edges per pentagon, each shared once = 5n/2)
     # +10% margin for boundary effects.  We compact at the end.
@@ -2070,7 +2074,8 @@ function _build_edge_list(cells       :: Vector{A5Cell},
             cj[e] = hi
 
             # ── Edge width ────────────────────────────────────────────────
-            w = _edge_length_m(cell_i.boundary, cell_j.boundary)
+            shared = A5Grid._shared_edge(cell_i.boundary, rnd[i], cell_j.boundary, rnd[j])
+            w = _edge_length_m(shared)
             ws[e] = isnan(w) ? sqrt(areas[i]) : w
 
             # ── Centre-to-centre distance ─────────────────────────────────
@@ -2084,7 +2089,7 @@ function _build_edge_list(cells       :: Vector{A5Cell},
             # together avoids running it twice per edge.  See
             # FloodA5_NonOrthogonal_Correction_Plan.md §5.1.
             ct, skx, sky = A5Grid._edge_geometry(
-                cell_i.boundary, cell_j.boundary,
+                shared,
                 cell_i.center_lon, cell_i.center_lat,
                 cell_j.center_lon, cell_j.center_lat)
             cts[e]     = isnan(ct) ? 1.0 : ct
@@ -2686,10 +2691,12 @@ function initialise_flow_model(mesh::A5Mesh,
     # The boundary inputs includes are loaded after InjectionPoint/RainPoint
     # are defined; _build_ghost_edges is defined in boundary_conditions.jl.
     @info "Building ghost edges (boundary BCs)..."
+    t_ghost = time()
     boundary_mask, ghost_edges, ghost_cell_bc =
         _build_ghost_edges(mesh.cells, adj, id_idx, edges,
                            elevations, sgs_tables, max_nb, ZeroGradient;
                            inward = open_boundary === :normal)
+    @info "  Ghost edges built in $(round(time() - t_ghost, digits = 1))s"
 
     volumes = zeros(Float64, n)
 

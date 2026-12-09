@@ -35,6 +35,28 @@ const DIAMOND_DEGENERATE_AREA_THRESHOLD = 1.0      # m^2; matches B3 audit-scrip
 const DIAMOND_DEGENERATE_REL = 1.0e-6
 
 """
+    _with_blas_threads(f, n)
+
+`f()` with BLAS on `n` threads, the previous count restored afterwards
+(0.10.0). The start-up builders `build_diamond_flux_table` and
+`_build_wlsq_weights!` make one tiny dense solve per vertex or cell; through
+multi-threaded OpenBLAS each call paid for the thread hand-off, which made
+them several to 40 times slower than on one thread, with the same results (a
+2×2 or 3×3 LAPACK solve is not split across threads). Nothing else in the
+model uses BLAS.
+"""
+function _with_blas_threads(f, n::Int)
+    n0 = LinearAlgebra.BLAS.get_num_threads()
+    n0 == n && return f()
+    LinearAlgebra.BLAS.set_num_threads(n)
+    try
+        return f()
+    finally
+        LinearAlgebra.BLAS.set_num_threads(n0)
+    end
+end
+
+"""
     VertexRecord
 
 One mesh vertex's B2 reconstruction data: η_v = dot(weights, η[cell_indices]).
@@ -266,7 +288,10 @@ frame (`dx_m`/`dy_m`), and that per-edge choice was made for EdgeList's
 different purpose (Q-centred / cell-momentum geometry), not because a
 single global frame is inadequate for this one.
 """
-function build_diamond_flux_table(cells::Vector{A5Cell}, edges::EdgeList)::DiamondFluxTable
+build_diamond_flux_table(cells::Vector{A5Cell}, edges::EdgeList)::DiamondFluxTable =
+    _with_blas_threads(() -> _build_diamond_flux_table(cells, edges), 1)   # 0.10.0
+
+function _build_diamond_flux_table(cells::Vector{A5Cell}, edges::EdgeList)::DiamondFluxTable
     n = length(cells)
     lon0 = mean(c.center_lon for c in cells)
     lat0 = mean(c.center_lat for c in cells)
@@ -283,11 +308,13 @@ function build_diamond_flux_table(cells::Vector{A5Cell}, edges::EdgeList)::Diamo
     # rounded to 1e-9° (≈ 0.1 mm) to identify the vertex; until 0.10.0 the rounded key
     # was also its position, an error of ~1e-4 of a 10 cm cell (F1/Q3).
     vertex_pos = Dict{Tuple{Float64,Float64}, Tuple{Float64,Float64}}()
+    # each cell's vertices rounded once: the keys here, `_shared_edge` below (0.10.0)
+    rnd = [A5Grid._rounded_boundary(c.boundary) for c in cells]
     for i in 1:n
-        for pt in cells[i].boundary
-            k = _key(pt[1], pt[2])
+        for (a, pt) in enumerate(cells[i].boundary)
+            k = rnd[i][a]                       # = _key(pt[1], pt[2])
             haskey(vertex_pos, k) || (vertex_pos[k] = (pt[1], pt[2]))
-            push!(get!(vertex_cells, k, Int[]), i)
+            push!(get!(Vector{Int}, vertex_cells, k), i)
         end
     end
     for (k, v) in vertex_cells
@@ -331,7 +358,7 @@ function build_diamond_flux_table(cells::Vector{A5Cell}, edges::EdgeList)::Diamo
         ci = edges.cell_i[e]
         cj = edges.cell_j[e]
 
-        shared = _shared_edge(cells[ci].boundary, cells[cj].boundary)
+        shared = _shared_edge(cells[ci].boundary, rnd[ci], cells[cj].boundary, rnd[cj])
         if shared === nothing
             va_keys[e] = (0.0, 0.0)
             vb_keys[e] = (0.0, 0.0)
