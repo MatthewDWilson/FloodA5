@@ -667,7 +667,7 @@ const _DROP_FLAGS = Set(["--meshgen", "--meshres", "--meshgen-cartesian", "--dx"
                          "--sgs-bins", "--sgs-samples", "--sgs-connectivity", "--sgs-sampling", "--mesh-only", "--output",
                          "--vis-port", "--embed-mesh"])
 const _VIS_MODES = Set(["cesium", "giro3d", "makie"])
-# Flags whose value is FILE[:NAME] (0.10.0): the input file is FILE
+# Flags whose value is FILE[:NAME] (0.11.2): the input file is FILE
 const _FILE_SPEC_FLAGS = Set(["--rainfall-series", "--rainfall-grid"])
 
 """
@@ -771,7 +771,7 @@ function rerun_argv(h5path::AbstractString; output::AbstractString,
         # Defaults change between versions (0.5.0: --flow-model sgs → standard):
         # pin the recorded flow model and scheme when the command line left them
         # to the default, so that the rerun is the recorded run; the same for
-        # the rain's interpolation in time (0.10.0, resolved from the file's unit).
+        # the rain's interpolation in time (0.11.2, resolved from the file's unit).
         given = Set(first.(_argv_items(argv)))
         opts = get(info, "options", Dict{String,Any}())
         for (flag, val) in (("--flow-model", get(info, "flow_model", get(opts, "flow_model", nothing))),

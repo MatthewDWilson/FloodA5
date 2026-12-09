@@ -1,6 +1,6 @@
 # boundaryinputs/rainfall.jl
 # --------------------------
-# Time-varying rainfall over the whole domain (0.10.0).
+# Time-varying rainfall over the whole domain (0.11.2).
 #
 #   RainfallSeries — spatially uniform rain from a time series
 #                    (--rainfall-series FILE[:SERIES]): LISFLOOD-FP .rain or
@@ -55,7 +55,7 @@ How rain values become rain rates:
   - `time_stamp`: `:interval_start` (a value's time is the start of its
     interval: LISFLOOD-FP) or `:interval_end` (not implemented);
   - `per`: the divisor to m or m/s (value / per; series use it, so mm/h is
-    divided by 3 600 000 as before 0.10.0).
+    divided by 3 600 000 as before 0.11.2).
 """
 struct RainConvention
     quantity   :: Symbol

@@ -90,7 +90,7 @@ end
     return nothing
 end
 
-# 0.10.0: time-varying rain (boundaryinputs/rainfall.jl). A uniform series adds
+# 0.11.2: time-varying rain (boundaryinputs/rainfall.jl). A uniform series adds
 # the step's depth (the exact integral of its rate) times the area, as --rainfall.
 function _device_rain!(dev::DeviceRun, r::RainfallSeries, t::Float64, dt::Float64)
     d = rain_depth(r, t, t + dt)

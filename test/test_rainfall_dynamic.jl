@@ -1,4 +1,4 @@
-# test/test_rainfall_dynamic.jl — time-varying rain (0.10.0;
+# test/test_rainfall_dynamic.jl — time-varying rain (0.11.2;
 # boundaryinputs/rainfall.jl, rainfall_grid.jl)
 #
 #   FLOODA5_NO_VIS=1 julia --project=. test/test_rainfall_dynamic.jl
@@ -22,7 +22,7 @@
 #     hold the start, --rerun reproduces the run bit for bit
 # D7  what the values are and how they vary in time (--rainfall-units,
 #     --rainfall-interp): (a) conventions and exact integrals of every mode,
-#     the series default unchanged, gridded step = the pre-0.10.0 grid code bit
+#     the series default unchanged, gridded step = the pre-0.11.2 grid code bit
 #     for bit, bad combinations refused; (b) runs: the volume over a run is the
 #     analytic integral for series × {rate linear, rate step, depth} and grid ×
 #     {rate linear, rate step, depth}; the device path, the run record, --rerun
@@ -392,7 +392,7 @@ const S7_DEPTH  = 6 + 30 + 10 * 300 / 480                                       
 _grid_linear(Q) = 360 * (Q[1] + Q[2]) / 2 + 540 * (Q[2] + Q[3]) / 2 + 300 * Q[3]
 _grid_step(Q)   = 360 * Q[1] + 540 * Q[2] + 300 * Q[3]
 
-# the pre-0.10.0 gridded step (one cached interval), for the bit-for-bit check
+# the pre-0.11.2 gridded step (one cached interval), for the bit-for-bit check
 function _old_grid_apply!(vol, area, g, t, dt)
     a, b = t, t + dt
     n = length(g.starts)
@@ -436,7 +436,7 @@ _want("D7a") && @testset "D7a — units and interpolation: conventions, exact in
     @test rain_convention("mm").to_si == 1e-3 && rain_convention("m").to_si == 1.0 &&
           rain_convention("kg m-2 s-1").to_si == 1e-3 && rain_convention("m/s").to_si == 1.0
 
-    # the series default: mm/h, linear — the rates as before 0.10.0, bit for bit
+    # the series default: mm/h, linear — the rates as before 0.11.2, bit for bit
     v = [6.0, 30.0, 10.0]
     r0 = read_rainfall_series(S7)
     @test r0.interp === :linear && r0.quantity === :rate && r0.rate == v ./ 3_600_000.0
@@ -494,7 +494,7 @@ _want("D7a") && @testset "D7a — units and interpolation: conventions, exact in
     @test_throws ArgumentError RainfallGrid(NetCDFRainSource(p; units = "mm"), m, s.cell_area; interp = :linear)
 
     # stepping the cells: per cell, the exact integral of the blend of the layers' cell
-    # rates (linear), and the pre-0.10.0 code bit for bit (step)
+    # rates (linear), and the pre-0.11.2 code bit for bit (step)
     R = [copy(_rain_cells!(gl, k)) for k in 1:3]
     for (g, exact) in ((gl, (R[1] .+ R[2]) ./ 2 .* 360 .+ (R[2] .+ R[3]) ./ 2 .* 540 .+ R[3] .* 300),
                        (gs, R[1] .* 360 .+ R[2] .* 540 .+ R[3] .* 300))
@@ -512,7 +512,7 @@ _want("D7a") && @testset "D7a — units and interpolation: conventions, exact in
     _, st = _dstate(StandardFlow()); fill!(st.volume, 0.0)
     _apply_rain!(st, gl, 450.0, 1e-3)                            # θ = (450 − 360) / 540
     @test st.volume ./ st.cell_area ./ 1e-3 ≈ R[2] .+ (R[3] .- R[2]) .* (90.0005 / 540) rtol = 1e-9
-    # step = the pre-0.10.0 gridded code, bit for bit (volumes and the accounting)
+    # step = the pre-0.11.2 gridded code, bit for bit (volumes and the accounting)
     _, sa = _dstate(StandardFlow()); _, sb = _dstate(StandardFlow())
     gs2 = _quiet(() -> RainfallGrid(NetCDFRainSource(p), m, sa.cell_area; interp = :step))
     for (t, dt) in [_steps(1200.0; seed = 2); [(1200.0, 300.0)]]

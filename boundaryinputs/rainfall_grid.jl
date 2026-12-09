@@ -1,6 +1,6 @@
 # boundaryinputs/rainfall_grid.jl
 # -------------------------------
-# Gridded rain (0.10.0): --rainfall-grid FILE.nc[:VARIABLE].
+# Gridded rain (0.11.2): --rainfall-grid FILE.nc[:VARIABLE].
 #
 # Two layers:
 #

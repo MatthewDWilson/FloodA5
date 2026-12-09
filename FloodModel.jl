@@ -2934,8 +2934,8 @@ end
 include(joinpath(@__DIR__, "boundaryinputs", "boundary_conditions.jl"))
 include(joinpath(@__DIR__, "boundaryinputs", "sources.jl"))
 include(joinpath(@__DIR__, "boundaryinputs", "timeseries_io.jl"))
-include(joinpath(@__DIR__, "boundaryinputs", "rainfall.jl"))        # 0.10.0: time-varying rain
-include(joinpath(@__DIR__, "boundaryinputs", "rainfall_grid.jl"))   # 0.10.0: gridded rain (netCDF)
+include(joinpath(@__DIR__, "boundaryinputs", "rainfall.jl"))        # 0.11.2: time-varying rain
+include(joinpath(@__DIR__, "boundaryinputs", "rainfall_grid.jl"))   # 0.11.2: gridded rain (netCDF)
 include(joinpath(@__DIR__, "boundaryinputs", "start_depth.jl"))     # --start-depth
 
 # ---------------------------------------------------------------------------
@@ -3639,7 +3639,7 @@ function _apply_sources_post!(state::FlowState, rainfall_rate::Float64, sources,
             _sync_cell_depth!(state, i, sgs)
         end
     end
-    if rainfall !== nothing                   # 0.10.0: time-varying rain (boundaryinputs/rainfall.jl)
+    if rainfall !== nothing                   # 0.11.2: time-varying rain (boundaryinputs/rainfall.jl)
         _apply_rain!(state, rainfall, t, dt)
         for i in eachindex(state.cell_ids)
             _sync_cell_depth!(state, i, sgs)
@@ -4355,12 +4355,12 @@ function run_flood_model(;
     backend           :: Symbol  = :cpu,      # WP5: :cpu | :gpu (CUDA) | :ka_cpu (device path on the CPU)
     precision         :: Symbol  = :float64,  # 0.6.0: :float64 | :float32 (gpu / ka_cpu; standard and swe)
     rainfall_rate     :: Float64 = 0.0,
-    rainfall_series   :: Union{String,Nothing} = nothing,  # 0.10.0: uniform rain series file (mm/h)
+    rainfall_series   :: Union{String,Nothing} = nothing,  # 0.11.2: uniform rain series file (mm/h)
     rainfall_series_name :: Union{String,Nothing} = nothing, # its series (.bdy with several)
-    rainfall_grid     :: Union{String,Nothing} = nothing,  # 0.10.0: gridded rain (netCDF)
+    rainfall_grid     :: Union{String,Nothing} = nothing,  # 0.11.2: gridded rain (netCDF)
     rainfall_grid_var :: Union{String,Nothing} = nothing,  # its variable (default: the only 3-D one)
-    rainfall_units    :: Union{String,Nothing} = nothing,  # 0.10.0: the series' / grid's unit (overrides the file)
-    rainfall_interp   :: Union{Symbol,Nothing} = nothing,  # 0.10.0: :linear | :step (default: linear for rates, step for depths)
+    rainfall_units    :: Union{String,Nothing} = nothing,  # 0.11.2: the series' / grid's unit (overrides the file)
+    rainfall_interp   :: Union{Symbol,Nothing} = nothing,  # 0.11.2: :linear | :step (default: linear for rates, step for depths)
     injection_specs   :: Vector{Tuple{Float64,Float64,Float64}} = Tuple{Float64,Float64,Float64}[],
     rainpoint_specs   :: Vector{Tuple{Float64,Float64,Float64}} = Tuple{Float64,Float64,Float64}[],
     # ── Dynamic inflow / boundary conditions (Feature 1 & 2) ───────────────
@@ -4735,7 +4735,7 @@ function run_flood_model(;
 
     # Resolve injection point specs (lon, lat, rate_m3s) → InjectionPoint structs
     t0_src = time()
-    # 0.10.0: time-varying rain (boundaryinputs/rainfall.jl)
+    # 0.11.2: time-varying rain (boundaryinputs/rainfall.jl)
     rain_obj = if rainfall_series !== nothing
         read_rainfall_series(rainfall_series; series = rainfall_series_name, units = rainfall_units,
                              interp = rainfall_interp)
@@ -4939,7 +4939,7 @@ function run_flood_model(;
             "rainfall_rate_m_per_s" => rainfall_rate,
             "rainfall_series" => rainfall_series, "rainfall_series_name" => rainfall_series_name,
             "rainfall_grid" => rainfall_grid, "rainfall_grid_var" => rainfall_grid_var,
-            # 0.10.0: as given (nothing: the file's / mm/h) and as resolved (the rerun pins it)
+            # 0.11.2: as given (nothing: the file's / mm/h) and as resolved (the rerun pins it)
             "rainfall_units" => rainfall_units,
             "rainfall_quantity" => rain_obj isa RainfallSeries ? string(rain_obj.quantity) :
                                    rain_obj isa RainfallGrid ? string(rain_grid_quantity(rain_obj.src)) : nothing,
@@ -6285,7 +6285,7 @@ function main(args=String[])
     precision === :float32 && backend === :cpu &&
         (println("ERROR: --precision float32 needs --backend gpu (or ka-cpu)\n"); print_help(1))
     rainfall_val, args = _pop_flag(args, "--rainfall")
-    # 0.10.0: --rainfall-series FILE[:SERIES] (uniform, time-varying; mm/h)
+    # 0.11.2: --rainfall-series FILE[:SERIES] (uniform, time-varying; mm/h)
     rain_series_val, args = _pop_flag(args, "--rainfall-series")
     rainfall_series, rainfall_series_name = rain_series_val === nothing ? (nothing, nothing) :
                                             FO.split_file_spec(rain_series_val)
@@ -6295,7 +6295,7 @@ function main(args=String[])
                                        FO.split_file_spec(rain_grid_val)
     count(!isnothing, (rainfall_val, rain_series_val, rain_grid_val)) <= 1 ||
         (println("ERROR: --rainfall, --rainfall-series and --rainfall-grid exclude each other\n"); print_help(1))
-    # 0.10.0: what the series' / grid's values are, and how they vary in time
+    # 0.11.2: what the series' / grid's values are, and how they vary in time
     rainfall_units, args = _pop_flag(args, "--rainfall-units")
     rain_interp_val, args = _pop_flag(args, "--rainfall-interp")
     (rainfall_units === nothing && rain_interp_val === nothing) || rain_series_val !== nothing ||
