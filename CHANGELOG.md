@@ -33,6 +33,16 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+### Added
+- Globe viewers (both engines): *Flow* in the Layers panel, particles moving with
+  `vel_u`/`vel_v` that leave fading white streaks on the water surface. It is off by
+  default, has *Density*, *Speed-up* and *Trail* sliders, and works paused, during smooth
+  playback, live and with local files. It is disabled without velocities or for
+  statistics. Shared logic in `viewer-common/js/flow.js` (CPU advection, tested in
+  `test/flow.test.js`) and `js/flowctl.js`; one trail layer per engine
+  (`*/js/flowlayer.js`). Scripts: `__flooda5api.flow.set/state`. USER_GUIDE §6.2;
+  costs in GLOBE_VIEWERS "Measurements".
+
 ## [0.13.2] — 2026-12-10
 
 Boat v2 (globe viewer, Giro3D boat mode; stage-3 plan R1–R4, decisions
