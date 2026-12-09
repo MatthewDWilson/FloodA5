@@ -163,6 +163,19 @@ scaling (§6.2) → volume update (a per-cell gather) → open-boundary outflow
 visits only faces that can change in the step (wet, or next to a wet cell),
 which is bit-identical to visiting all of them.
 
+**Reduction to Bates et al. (2010).** On an orthogonal square grid the
+diamond stencil is the two-point one (its vertex coefficients are 0), and
+`--scheme legacy --q-centre-theta 1` is Bates et al. (2010) eq. 9 with the
+Froude cap and the 1 mm face-depth threshold: two-point driving head,
+component friction, the face's own stored discharge. A stand-alone
+implementation of that equation (`test/bates2010_reference.jl`) and FloodA5
+agree to 7e-15 m in depth and 2e-14 m²/s in discharge over 500 steps of a wet
+38 × 38 problem at a fixed $`\Delta t`$ (`test/test_reduction_bates.jl`; the legacy
+per-face donor caps are in the step but do not bind). Two differences
+remain outside that test: `--cfl-mode legacy` takes the 99th-percentile
+depth, not the maximum of Bates et al.'s eq. 12; and with $`\theta < 1`$ the friction
+term uses the centred discharge (§8.2).
+
 **Evidence for the standard-flow defaults** (full records in §15 and
 `LEGACY.md`):
 - *Directional consistency.* In a frozen-coefficient uniform-flow test on A5
@@ -591,6 +604,12 @@ neighbouring faces on either side:
 ```math
 q^*_f = \theta q_f + (1 - \theta) \, (\hat{q}_a + \hat{q}_b)/2
 ```
+
+The friction term then uses $`\lvert q^*_f \rvert`$, where de Almeida et al. (2012, eq. 7)
+use the face's own $`\lvert q_f \rvert`$; with that one change, a stand-alone
+implementation of their scheme matches `--scheme legacy` ($`\theta = 0.9`$) on a
+square grid to 2e-15 m, and without it the two differ by 4e-5 m after 500
+steps (`test/test_reduction_bates.jl`).
 
 It is **off** under `--scheme recommended` ($`\theta = 1`$, since 0.3.0). It damps the
 discharge at a rate $`(1 - \theta)/\Delta t`$, so its effect grows as $`\Delta t`$ shrinks: results
