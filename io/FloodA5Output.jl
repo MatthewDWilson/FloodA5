@@ -20,6 +20,8 @@ Layout (format_version 2)
     /mesh                 static data, written once
       cell_ids, center_lons, center_lats, elevations, <static vars>   (as in format 1)
       cell_area           plan area (m²)
+      manning_n           Manning's n each cell uses (0.12.0: the friction raster or the
+                          mesh's friction column, else --manning-n)
       polygon_offsets     CSR offsets (n_cells+1, 0-based) into polygon_lon/lat
       polygon_lon, polygon_lat   cell polygon vertices, as stored in the mesh file
       neighbours          (n_cells × max_nb in C order) neighbour indices, 0-based, -1 = none
@@ -115,6 +117,7 @@ Create a format-2 output file (overwriting `path`) with its static parts.
 
 - `cells`: NamedTuple with `ids`, `center_lons`, `center_lats`, `elevations`,
   `static_vars` (Dict name → vector), `id_scheme`, and optionally `cell_area`,
+  `manning_n` (the n each cell uses, 0.12.0),
   `polygons` (per cell a vector of `[lon, lat]` vertices) and `neighbours`
   (max_nb × n_cells, 1-based, 0 = none) — all in the mesh file's cell order.
 - `run`: Dict of run metadata (see the module docstring); `argv` (vector of
@@ -196,13 +199,17 @@ function _write_mesh!(f, c, mesh_source)
     g["elevations"]  = c.elevations
     reserved = ("cell_ids", "center_lons", "center_lats", "elevations", "cell_area",
                 "polygon_offsets", "polygon_lon", "polygon_lat", "neighbours",
-                "edge_cells", "source")
+                "edge_cells", "source", "manning_n")
     for (name, vals) in c.static_vars
         (name == "elevation" || name in reserved) && continue
         g[name] = vals
     end
     if haskey(c, :cell_area) && c.cell_area !== nothing
         g["cell_area"] = c.cell_area
+    end
+    # 0.12.0: the Manning's n each cell uses (after the fallback to --manning-n)
+    if haskey(c, :manning_n) && c.manning_n !== nothing
+        g["manning_n"] = collect(Float64, c.manning_n)
     end
     if haskey(c, :polygons) && c.polygons !== nothing
         offs = Vector{Int64}(undef, n + 1); offs[1] = 0
@@ -416,13 +423,18 @@ end
     read_var(f, var) → Matrix{Float64}   (n_cells × n_frames)
 
 All frames of `var` at once. `initial_<name>` (e.g. `initial_volume`) reads
-the initial state's `<name>` (`read_initial`) as an n_cells × 1 matrix.
+the initial state's `<name>` (`read_initial`) as an n_cells × 1 matrix, and
+a static per-cell variable of `/mesh` (`mesh_vars`, e.g. `manning_n`) reads
+the same way.
 """
 function read_var(f::HDF5.File, var::AbstractString)
     if startswith(var, "initial_") && !(format_version(f) >= 2 && haskey(f["results"], var))
         v = read_initial(f, var[9:end])
         v === nothing && error("$(HDF5.filename(f)) has no initial $(var[9:end]) (the run started dry)")
         return reshape(v, :, 1)
+    end
+    if format_version(f) >= 2 && !haskey(f["results"], var) && var in mesh_vars(f)
+        return reshape(read_mesh_var(f, var), :, 1)        # a static per-cell variable
     end
     format_version(f) >= 2 && return read(f["results"][var])
     ks = _v1_keys(f)
@@ -456,6 +468,51 @@ function read_initial(f::HDF5.File, var::AbstractString = "volume")
     return read(f["initial"][var])
 end
 initial_info(f::HDF5.File) = haskey(f, "initial") ? attrs_dict(f["initial"]) : Dict{String,Any}()
+
+# /mesh datasets that are not per-cell scalar variables
+const _MESH_NOT_VARS = ("cell_ids", "polygon_offsets", "polygon_lon", "polygon_lat",
+                        "neighbours", "edge_cells", "source")
+
+"""
+    mesh_vars(f) → Vector{String}
+
+The static per-cell variables in `/mesh` (one value per cell, file order):
+`elevations`, `cell_area`, `manning_n` (0.12.0), the mesh's own columns
+(`friction`, `sgs_z_min`, …), `center_lons` / `center_lats`. Read one with
+`read_mesh_var` (or `read_var`, as an n_cells × 1 matrix).
+"""
+function mesh_vars(f::HDF5.File)
+    haskey(f, "mesh") || return String[]
+    g = f["mesh"]; n = length(g["cell_ids"])
+    out = String[]
+    for k in keys(g)
+        k in _MESH_NOT_VARS && continue
+        o = g[k]
+        o isa HDF5.Dataset || continue
+        sz = size(o)
+        (length(sz) == 1 && sz[1] == n && eltype(o) <: Real) && push!(out, k)
+    end
+    return sort(out)
+end
+
+"""
+    read_mesh_var(f, var) → Vector{Float64}
+
+A static per-cell variable of `/mesh` (`mesh_vars`), file order.
+"""
+function read_mesh_var(f::HDF5.File, var::AbstractString)
+    var in mesh_vars(f) || error("$(HDF5.filename(f)) has no per-cell /mesh variable '$var'")
+    return collect(Float64, read(f["mesh"][var]))
+end
+
+"""
+    manning_n(f) → Vector{Float64} or nothing
+
+The Manning's n each cell used (`/mesh/manning_n`, file order; since 0.12.0
+— `nothing` for earlier files).
+"""
+manning_n(f::HDF5.File) = (haskey(f, "mesh") && haskey(f["mesh"], "manning_n")) ?
+                          read_mesh_var(f, "manning_n") : nothing
 
 """`cell_table(f)` → (ids, lon, lat, elevation), file order."""
 cell_table(f::HDF5.File) = (ids = read(f["mesh/cell_ids"]), lon = read(f["mesh/center_lons"]),
@@ -619,7 +676,7 @@ end
 for fn in (:format_version, :n_frames, :frame_times, :frame_at, :frame_vars, :has_var,
            :read_frame, :read_var, :read_series, :cell_table, :cell_area, :cell_polygons,
            :cell_neighbours, :run_info, :mesh_info, :run_record, :read_statistics,
-           :read_initial, :initial_info)
+           :read_initial, :initial_info, :mesh_vars, :read_mesh_var, :manning_n)
     @eval $fn(path::AbstractString, args...) = _reader(f -> $fn(f, args...), path)
 end
 
@@ -779,6 +836,14 @@ function rerun_argv(h5path::AbstractString; output::AbstractString,
                             ("--rainfall-interp", get(opts, "rainfall_interp", nothing)))
             (val === nothing || isempty(string(val)) || flag in given || flag in over) && continue
             append!(out, [flag, string(val)])
+        end
+        # 0.12.0 changed the friction defaults (harmonic sampling, harmonic face
+        # n): a file from before records neither — pin the rules it ran with.
+        if !haskey(opts, "friction_face")
+            "--friction-face" in given || "--friction-face" in over ||
+                append!(out, ["--friction-face", "legacy"])
+            "--friction" in given && !("--friction-sampling" in given || "--friction-sampling" in over) &&
+                append!(out, ["--friction-sampling", "centroid"])
         end
         append!(out, extra)
         append!(out, ["--meshload", mesh])
