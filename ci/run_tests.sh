@@ -48,6 +48,7 @@ TESTS=(
   test/test_startup_equivalence.jl
   test/test_output_format.jl
   test/test_start_depth.jl
+  test/test_friction.jl
   test/test_analysis.jl
   test/test_replay.jl
   test/test_vis_server.jl

@@ -29,6 +29,7 @@ document keeps a line pointing to it.
   - H9 The SGS scheme up to 0.6.0 (pointer)
   - H10 Velocity computation (0.1.0 text)
   - H11 Mass balance and the per-edge donor cap (0.1.0 default; `--limiter legacy`)
+  - H11.5 Manning's n per cell and per face before 0.12.0 (0.1.0–0.11.x; `--friction-sampling centroid`, `--friction-face legacy`)
   - H12 Two-solver architecture summary (0.1.0–0.9.3 text)
   - H14 Mesh-backend generalisation and the Cartesian directional-bias finding (0.1.0)
   - H15 The development record (0.2.0–0.9.2)
@@ -57,6 +58,7 @@ document keeps a line pointing to it.
   - M6 Directional bias and its corrections: status before 0.2.0
   - M7 Boundary conditions and the adaptive time step as described up to 0.2.x
   - M8 Manning's roughness per edge, as stated to 0.9.3
+  - M9 Friction as described up to 0.11.x (superseded in 0.12.0)
 - **G — material from MESHES.md**
   - G1 Plan of the mesh-family work (0.7.1–0.9.3)
   - G2 A raster's nodata pixels as inert cells (0.2.0–0.10.x default; `--keep-nodata` since 0.11.0)
@@ -66,6 +68,7 @@ document keeps a line pointing to it.
   - Q3 Superseded wording and code sketches in A5_QUIRKS.md §2–§6 (to 0.9.3)
 - **U — material from USER_GUIDE.md**
   - U2 Thread count for mesh generation: the full note (written for 0.2.x; still the advice in 0.9.3)
+  - U3.3 The friction raster as described up to 0.11.x (superseded in 0.12.0)
   - U4.3a Directional-bias correction options, as first documented (0.2.x–0.3.0; superseded by the `--scheme` defaults in 0.3.0)
   - U5 Worked examples written for the defaults before 0.5.0 (0.1.x–0.4.x)
   - U8 Performance notes written before 0.7.0 (0.1.x–0.6.x)
@@ -520,6 +523,39 @@ conserved exactly regardless of whether this cap binds. With open
 (`ZeroGradient`) boundaries active (the default BC), mass balance is
 checked as $`\text{input\_vol} - \text{domain\_vol} - \text{vol\_removed} \approx 0`$, where `vol_removed`
 accumulates ghost-edge outflow (see `boundaryinputs/boundary_conditions.jl`).
+
+### H11.5 Manning's n per cell and per face before 0.12.0 (0.1.0–0.11.x; `--friction-sampling centroid`, `--friction-face legacy`)
+
+Replaced in 0.12.0 by HYDRAULICS.md §11.5 (the area-weighted harmonic mean per cell, Wilson and Atkinson 2007
+eq. 5, and the harmonic mean of the two cells' values at every face). Both rules are kept as options:
+`--friction-sampling centroid` and `--friction-face legacy`. With uniform $`n`$ the two face rules give
+bit-identical results.
+
+**Per cell.** A friction raster (`--friction`, a GeoTIFF of Manning's $`n`$) was sampled at each cell's centre
+when the flow model was set up (`initialise_flow_model`, `sample_dem_centroid!(mesh, FileDEM(path);
+var_name = "friction")`): the raster interpolated bilinearly between the four nearest pixel centres, or the
+value of the pixel holding the centre where one of the four was nodata. A cell whose centre fell outside the
+raster or on nodata, or whose value was NaN or not positive, took `--manning-n`. The sampled values (NaN gaps
+included) were left in the mesh's `friction` column, and a mesh that came with a `friction` column was used the
+same way; the raster was sampled again at the start of every run (it was not saved with a generated mesh). The
+output kept the mesh's `friction` column when the run used file cell order, and no record of the $`n`$ actually
+used.
+
+**Per face.** Each flow model formed a face's $`n`$ its own way:
+
+- standard flow: $`n_f = \min(n_i, n_j)`$, the smaller of the two cells' Manning coefficients (HYDRAULICS.md §1
+  up to 0.11.x: "$`n_f = \min(n_i, n_j)`$, the smaller of the two cells' Manning coefficients"; the kernels
+  `_bates_flux_limited*` called from `_face_flux_std!`, and the frozen `surfacewater/reference_steps.jl`);
+- SGS: $`n = \tfrac{1}{2}(n_i + n_j)`$ (HYDRAULICS.md §9.2 up to 0.11.x: "$`n`$ the arithmetic mean of the two
+  cells' Manning coefficients"; `_manning_flux_ra*` called from `_face_flux_sgs!`);
+- SWE: friction per cell with the cell's own $`n_i`$ (unchanged in 0.12.0); the eddy viscosity's friction
+  velocity at a face $`u_* = \sqrt{g} \cdot \tfrac{1}{2}(n_i + n_j) \cdot \bar{s} / h_f^{1/6}`$ (`_swe_face_k!`);
+- boundary (ghost) faces: the boundary cell's $`n`$ (unchanged in 0.12.0).
+
+The minimum in standard flow made the smoother of two cells control the face, so a rough cell next to a smooth
+one lost its roughness on every side it shared with one; the mean in SGS was the opposite bias of the series
+(harmonic) combination. The two local-inertial models therefore saw different roughness on the same mesh and
+raster.
 
 ### H12 Two-solver architecture summary (0.1.0–0.9.3 text)
 
@@ -2361,6 +2397,21 @@ global value at cells where the raster is finite.
 
 ---
 
+### M9 Friction as described up to 0.11.x (superseded in 0.12.0)
+
+Formerly METHODS.md §1.3 (last sentence), §2.2 and §3.2 (the face $`n`$). The current statement is METHODS.md
+§2.2; the formulation is in `LEGACY.md` §H11.5.
+
+> A mesh is generated once and reused: DEM elevations and the SGS tables are written into the mesh file
+> (`--meshout`), so a later `--meshload` needs no re-sampling. A friction raster is sampled at the start of
+> each run.
+
+> **2.2 Friction.** Manning's $`n`$ is uniform (`--manning-n`, default 0.03 $`\mathrm{s\,m^{-1/3}}`$) or sampled
+> from a GeoTIFF (`--friction`) at the cell centres, overriding the uniform value where the raster is finite.
+> The face value used by each flow model is given in §3.
+
+> (§3.2) … and $`n`$ the smaller of the two cells' Manning values.
+
 ## G. Material from MESHES.md
 
 Text that MESHES.md carried up to 0.9.3 and that now lives here: provenance of the mesh-family work;
@@ -2564,6 +2615,21 @@ The troubleshooting entry of the same guide (formerly §9) added: "This is a
 known interaction between Julia's garbage collector and the Python/GDAL
 bridge (`PyCall`) when a coordinate-transform call happens on a non-main
 thread."
+
+### U3.3 The friction raster as described up to 0.11.x (superseded in 0.12.0)
+
+Formerly USER_GUIDE.md §3.3, the `--friction` row of §4.3 and §5.9. The current text is USER_GUIDE.md §3.3; the
+formulation is in `LEGACY.md` §H11.5.
+
+> **3.3 Friction raster.** An optional per-cell Manning's roughness raster can be supplied via `--friction`.
+> The raster must be GDAL-readable. Cell values are sampled at cell centres. Cells where the raster is `NaN` or
+> outside the raster extent use the global `--manning-n` value (default 0.03 $`\text{s}/\text{m}^{1/3}`$).
+
+> | `--friction FILE` | — | Friction raster: per-cell Manning's n sampled at cell centres; overrides
+> `--manning-n` where the raster is finite. |
+
+> (§5.9) The friction raster should contain Manning's n values. Cells outside the raster extent, or where it is
+> NaN, use the global `--manning-n` value.
 
 ### U4.3a Directional-bias correction options, as first documented (0.2.x–0.3.0; superseded by the `--scheme` defaults in 0.3.0)
 

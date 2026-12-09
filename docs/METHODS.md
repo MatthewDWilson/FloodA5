@@ -95,7 +95,9 @@ Julia (`mesh/CartesianGrid.jl`). Mesh generation should run with `--threads 1`.
 
 A mesh is generated once and reused: DEM elevations and the SGS tables are
 written into the mesh file (`--meshout`), so a later `--meshload` needs no
-re-sampling. A friction raster is sampled at the start of each run.
+re-sampling. A friction raster given with the generation (`--friction`) is
+saved the same way, as the mesh's `friction` column; given at run time it is
+sampled then, and replaces the mesh's own.
 
 A5-specific behaviour — cell IDs, the pya5 0.x/1.x ID schemes and their
 migration, the resolution table — is in [A5_QUIRKS.md](A5_QUIRKS.md).
@@ -137,10 +139,18 @@ example) share exactly the same cells and beds.
 
 ### 2.2 Friction
 
-Manning's $`n`$ is uniform (`--manning-n`, default 0.03 $`\mathrm{s\,m^{-1/3}}`$) or sampled from a
-GeoTIFF (`--friction`) at the cell centres, overriding the uniform value
-where the raster is finite. The face value used by each flow model is given
-in §3.
+Manning's $`n`$ is uniform (`--manning-n`, default 0.03 $`\mathrm{s\,m^{-1/3}}`$) or comes from a raster
+of $`n`$ (`--friction`, any raster GDAL reads). Each cell takes the
+area-weighted harmonic mean of the pixels it covers (Wilson and Atkinson
+2007, eq. 5), $`n_i = A_i / \sum_p (a_{ip} / n_p)`$, with $`a_{ip}`$ the exact area of pixel $`p`$
+inside the cell (the raster → cell operator of `mesh/RasterCells.jl`) and
+$`A_i = \sum_p a_{ip}`$; nodata, NaN and non-positive pixels are left out of both sums,
+and a cell with no valid pixel takes `--manning-n`. `--friction-sampling
+centroid` takes the raster at the cell centre instead. A face takes the
+harmonic mean of its two cells' values, $`n_f = 2/(1/n_i + 1/n_j)`$ (exactly $`n_i`$
+when they are equal), in every flow model (`--friction-face`); a boundary
+face takes its cell's. The $`n`$ each cell used is in the output
+(`/mesh/manning_n`). `HYDRAULICS.md` §11.5 gives the reasoning.
 
 ### 2.3 Sub-grid tables (SGS meshes)
 
@@ -200,7 +210,7 @@ q \leftarrow \frac{q - g h_f \Delta t \, \partial\eta/\partial n}{1 + g h_f \Del
 ```
 
 with $`h_f = \max(\eta_i, \eta_j) - z_{\text{sill}}`$ the flow depth over the face's sill,
-$`z_{\text{sill}} = \max(z_i, z_j)`$, and $`n`$ the smaller of the two cells' Manning values.
+$`z_{\text{sill}} = \max(z_i, z_j)`$, and $`n`$ the harmonic mean of the two cells' Manning values (§2.2).
 A face whose $`h_f`$ is at most 1 mm is dry (its flux and stored momentum are
 zeroed), and $`\lvert q \rvert`$ is capped at Froude number 0.8. The face flux is $`Q = q \cdot w`$.
 
@@ -241,7 +251,7 @@ Q \leftarrow \frac{Q - g A \Delta t \, \Delta\eta / L}{1 + g \Delta t \, n^2 \lv
 ```
 
 with the flow area $`A`$ and radius $`R`$ from the face's table at the higher of the
-two levels, and $`n`$ the mean of the two cells' values. Under
+two levels, and $`n`$ the harmonic mean of the two cells' values (§2.2). Under
 `--scheme recommended` SGS uses vector friction, the positivity limiter
 (interior and open boundaries), normal-depth open boundaries, no Q-centring
 and no gradient correction, plus options of its own, all on by default:
@@ -438,6 +448,7 @@ description now lives.
 | ≤ 0.8.x | SGS sources added before the fluxes; with the flux update from 0.9.0 | HYDRAULICS §15.15 |
 | ≤ 0.9.1 | SGS tables only from the bilinear surface; pixel tables from 0.9.2 | HYDRAULICS §15.16 |
 | — | A statement that face Manning's $`n`$ is the mean of the two cells' values (true for SGS; standard flow uses the smaller value) | §M8 |
+| ≤ 0.11.x | Friction raster sampled at the cell centres at the start of each run; face $`n`$ the smaller of the two cells' in standard flow, the mean in SGS and the SWE eddy viscosity; from 0.12.0 the harmonic means (Wilson and Atkinson 2007) | §M9, §H11.5 |
 
 ---
 
@@ -477,6 +488,9 @@ description now lives.
   surface in the HLL-Riemann solver. *Shock Waves* 4, 25–34. *(HLLC.)*
 - Weller, H. (2014). Non-orthogonal version of the arbitrary polygonal C-grid and
   a new diamond grid. *Geoscientific Model Development* 7, 779–797.
+- Wilson, M.D., Atkinson, P.M. (2007). The use of remotely sensed land cover to
+  derive floodplain friction coefficients for flood inundation modelling.
+  *Hydrological Processes* 21, 3576–3586. https://doi.org/10.1002/hyp.6584
 - Mesh libraries: A5 DGGS, [a5geo.org](https://a5geo.org) (Python package
   `pya5`); H3 (Python package `h3` 4.x); DGGAL (Python package `dggal` 0.0.6)
   for IGEO7, ISEA3H, HEALPix and rHEALPix.

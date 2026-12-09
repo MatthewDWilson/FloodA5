@@ -7,6 +7,18 @@
 # exactly the result of the frozen reference (surfacewater/reference_steps.jl);
 # see test/test_wp4_stage2.jl.
 
+# ── Face Manning's n (0.12.0; FlowState.friction_face) ─────────────────────
+# `harm` (M.fharm) true: the harmonic mean of the two cells' n, the n of
+# uniform flow through the two halves of the face path in series — exactly
+# n_i when n_i == n_j, so that uniform-n runs are bit-identical to the legacy
+# rules (2/(2/n) is not always n in floating point). false: the rules before
+# 0.12.0, min(n_i, n_j) in standard flow (`_face_n_std`) and the arithmetic
+# mean in SGS and SWE's eddy viscosity (`_face_n_mean`). Generic in the
+# float type (literals in the arguments' type).
+@inline _face_n_harmonic(a, b) = a == b ? a : 2 / (1 / a + 1 / b)
+@inline _face_n_std(harm::Bool, a, b) = harm ? _face_n_harmonic(a, b) : min(a, b)
+@inline _face_n_mean(harm::Bool, a, b) = harm ? _face_n_harmonic(a, b) : oftype(a, 0.5) * (a + b)
+
 """
     StdOpts{GC, FF, MOM, QC, VF, POS, FIXB}
 
@@ -54,6 +66,7 @@ function _std_arrays(state::FlowState, ws::StepWorkspace, flux_prev)
             col_i = E.collinear_i, col_j = E.collinear_j, edges = _edge_view(E),
             elevation = state.elevation, volume = state.volume, cell_area = state.cell_area,
             water_depth = state.water_depth, manning_n = state.manning_n,
+            fharm = state.friction_face === :harmonic,
             qvec_u = state.qvec_u, qvec_v = state.qvec_v, grad_wse = state.grad_wse,
             flux = E.flux, flux_prev = flux_prev, edge_vol = ws.edge_vol,
             veta = ws.veta, vwet = ws.vwet, dtab = _dtab_view(state.diamond_table),
@@ -156,12 +169,12 @@ float type (0.6.0, surfacewater/precision.jl): T is M.flux's.
             h_flow = max(wse_ci, wse_cj) - sill
             Q, q_stored = _bates_flux_limited_corrected(
                 q_prev_eff, h_flow, dWSE_n, M.width[e], M.L[e],
-                min(M.manning_n[ci], M.manning_n[cj]), dt, depth_donor;
+                _face_n_std(M.fharm, M.manning_n[ci], M.manning_n[cj]), dt, depth_donor;
                 vol_limit_divisor = M.max_nb, q_t = q_t, vector_friction = VF)
         else
             Q, q_stored = _bates_flux_limited(
                 q_prev_eff, wse_ci, wse_cj, sill, M.width[e], M.L[e], M.cos_theta[e],
-                min(M.manning_n[ci], M.manning_n[cj]), dt, depth_donor;
+                _face_n_std(M.fharm, M.manning_n[ci], M.manning_n[cj]), dt, depth_donor;
                 vol_limit_divisor = M.max_nb, q_t = q_t, vector_friction = VF)
         end
         M.flux[e] = q_stored                   # Fix C
@@ -231,6 +244,7 @@ function _sgs_arrays(state::FlowState, ws::StepWorkspace)
             sill = E.sill, nf_x = E.nf_x, nf_y = E.nf_y, skew_x = E.skew_x, skew_y = E.skew_y,
             col_i = E.collinear_i, col_j = E.collinear_j, edges = _edge_view(E),
             elevation = state.elevation, volume = state.volume, manning_n = state.manning_n,
+            fharm = state.friction_face === :harmonic,
             qvec_u = state.qvec_u, qvec_v = state.qvec_v, grad_wse = state.grad_wse,
             tables = state.sgs_tables, slot_i = ws.slot_i, slot_j = ws.slot_j, wse = ws.wse,
             flux_Q = E.flux_Q, flux_Q_prev = ws.flux_prev, edge_vol = ws.edge_vol,
@@ -304,12 +318,12 @@ from the stage-1 loop body; bit-identical to it.
             dWSE_n   = M.cos_theta[e] * (wse_ci_eff - wse_cj_eff) - M.alpha * M.L[e] * Vhat_dot
             h_flow = wse_flow - z_sill
             _manning_flux_ra_corrected(Q_prev_eff, h_flow, A_edge, R_edge, dWSE_n, L_e,
-                                       0.5 * (M.manning_n[ci] + M.manning_n[cj]),
+                                       _face_n_mean(M.fharm, M.manning_n[ci], M.manning_n[cj]),
                                        dt; Q_t = Q_t, vector_friction = VF)
         else
             _manning_flux_ra(Q_prev_eff, wse_ci_eff, wse_cj_eff, z_sill, A_edge, R_edge,
                              L_e, ct_e,
-                             0.5 * (M.manning_n[ci] + M.manning_n[cj]),
+                             _face_n_mean(M.fharm, M.manning_n[ci], M.manning_n[cj]),
                              dt; Q_t = Q_t, vector_friction = VF)
         end
         crit = false

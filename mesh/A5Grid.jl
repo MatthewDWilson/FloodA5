@@ -92,6 +92,7 @@ export load_aoi, mesh_summary
 export _edge_geometry
 export RasterCellWeights, raster_grid, load_raster, raster_cell_weights
 export cell_integrals, cell_averages, raster_integral, pixel_coverage
+export cell_harmonic_means, friction_cells
 
 using PyCall
 using JSON3

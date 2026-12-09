@@ -239,7 +239,9 @@ family:
   raster's CRS (sparse CSR weights; polygons clipped per pixel row, sides
   integrated per column), applied to any layer by `cell_integrals` /
   `cell_averages`, conservative on any mesh; `raster_grid` / `load_raster`
-  (EPSG code for rasters without a CRS). Used by `--start-depth`.
+  (EPSG code for rasters without a CRS). Used by `--start-depth`; and by
+  `--friction` through `cell_harmonic_means` / `friction_cells` (Manning's
+  n per cell, the area-weighted harmonic mean, or `:centroid`).
 - **Geometry** — `_polygon_area_m2`, `_shared_edge`, `_edge_geometry` (face
   width, centre distance, oriented $`\cos\theta`$, face normal, in an equirectangular
   frame about the face), `_polygon_sides`, `boundary_side_slots`.
@@ -476,7 +478,7 @@ end
 
 The central mutable struct, built by `initialise_flow_model` and passed
 through the whole run. Arrays are in the simulation's cell order (Morton
-unless `--cell-order file`). All 43 fields, in order (the positional
+unless `--cell-order file`). All 44 fields, in order (the positional
 constructor's argument order; FloodModel.jl carries the full comments):
 
 ```julia
@@ -519,13 +521,14 @@ mutable struct FlowState
     cfl_mode       :: Symbol             # :legacy | :local
     cell_length    :: Vector{Float64}    # ℓ = 4A/P (m), for :local
     q_centre_mode  :: Symbol             # :legacy | :oriented | :consistent
-    # ── work arrays and further options (38–43) ─────────────────────────────
+    # ── work arrays and further options (38–44) ─────────────────────────────
     ws                :: StepWorkspace   # per-step scratch, sized lazily
     eta_filter_cs     :: Float64         # η filter C_s; 0 = off
     mom_damping_cs    :: Float64         # momentum damping C_m; 0 = off
     mom_damping_scale :: Symbol          # :wave | :flow
     swe               :: Union{Nothing,SWEWork}   # SWE geometry and work arrays
     open_boundary     :: Symbol          # :normal | :legacy
+    friction_face     :: Symbol          # :harmonic | :legacy (face Manning's n; 0.12.0)
 end
 ```
 
@@ -533,7 +536,8 @@ Under the default `--scheme recommended` (standard flow) the options are
 `gradient_correction = true`, `face_flux_method = :diamond_wetdry`,
 `friction_model = :vector`, `limiter = :positivity`, `cfl_mode = :local`,
 `momentum_model = :edge`, `q_centre_theta = 1.0`, `eta_filter_cs = 0.05`,
-`mom_damping_cs = 0`, `open_boundary = :normal`; for SGS see
+`mom_damping_cs = 0`, `open_boundary = :normal` (and, from `run_flood_model`,
+`friction_face = :harmonic`); for SGS see
 `scheme_options`. `initialise_flow_model`'s own keyword defaults, and the
 backward-compatible constructors, are the legacy values (test fixtures rely
 on them).
