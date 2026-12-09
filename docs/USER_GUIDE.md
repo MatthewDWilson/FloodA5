@@ -292,10 +292,27 @@ as an error if this is not acceptable.
 
 ### 3.3 Friction raster
 
-An optional per-cell Manning's roughness raster can be supplied via `--friction`.
-The raster must be GDAL-readable. Cell values are sampled at cell centres. Cells
-where the raster is `NaN` or outside the raster extent use the global `--manning-n`
-value (default 0.03 $`\text{s}/\text{m}^{1/3}`$).
+A raster of Manning's $`n`$ (`--friction`; GeoTIFF, ESRI ASCII grid or any raster
+GDAL reads) gives each cell the area-weighted harmonic mean of the pixels it
+covers, $`n_i = A_i / \sum_p (a_{ip} / n_p)`$ with $`a_{ip}`$ the area of pixel $`p`$ inside the cell
+(Wilson and Atkinson 2007, eq. 5, *Hydrological Processes* 21, 3576–3586,
+doi:10.1002/hyp.6584; `HYDRAULICS.md` §11.5). Pixels that are nodata, NaN or
+not positive are left out, so a cell the raster covers in part takes the mean
+of its covered part; cells with no valid pixel (outside the raster, or all
+nodata) use the global `--manning-n` (default 0.03 $`\text{s}/\text{m}^{1/3}`$).
+`--friction-sampling centroid` takes the raster at the cell centre instead
+(the rule before 0.12.0). A raster without a CRS (an ESRI ASCII grid without
+a `.prj`) needs `--friction-epsg CODE`.
+
+Given with mesh generation (`--meshgen…` and `--meshout`, with or without
+`--mesh-only`), the raster is sampled once and saved in the mesh's `friction`
+column, with its file name and the sampling in the mesh's metadata; later
+runs on that mesh use it without the raster. At run time `--friction`
+replaces the mesh's own column (the log says so).
+
+Each face takes the harmonic mean of its two cells' $`n`$ (`--friction-face
+harmonic`); `--friction-face legacy` keeps the rules before 0.12.0. The $`n`$ each
+cell used is written to the output, `/mesh/manning_n`.
 
 ### 3.3a Start depth raster
 
@@ -406,7 +423,10 @@ centres (a non-orthogonal mesh). Then add the DEM with `--meshload … --dem`
 | `--backend cpu\|gpu\|ka-cpu` | `cpu` | Where the time steps run (§2.3). |
 | `--precision float64\|float32` | `float64` | Working precision of the time steps; `float32` needs `--backend gpu` (or `ka-cpu`) and `standard` or `swe` (§2.3). |
 | `--manning-n N` | 0.03 | Global Manning's roughness coefficient ($`\text{s}/\text{m}^{1/3}`$). |
-| `--friction FILE` | — | Friction raster: per-cell Manning's n sampled at cell centres; overrides `--manning-n` where the raster is finite. |
+| `--friction FILE` | — | Raster of Manning's n (§3.3): each cell the area-weighted harmonic mean of its pixels (Wilson and Atkinson 2007, eq. 5); `--manning-n` where it gives none. With mesh generation the n is saved in the mesh; at run time it replaces the mesh's own. |
+| `--friction-sampling harmonic\|centroid` | `harmonic` | How a cell gets its n from the raster: `harmonic`, the area-weighted harmonic mean over the exact cell ∩ pixel areas; `centroid`, the raster interpolated at the cell centre (before 0.12.0). |
+| `--friction-epsg CODE` | the file's | EPSG code of the `--friction` raster's CRS, for a file that has none (an ESRI ASCII grid without a `.prj`). |
+| `--friction-face harmonic\|legacy` | `harmonic` | Manning's n of a face: the harmonic mean of the two cells', $`2/(1/n_i + 1/n_j)`$, in every flow model; `legacy`, the rules before 0.12.0 (the smaller of the two in standard flow, the mean in SGS and the SWE eddy viscosity). The same with uniform n. |
 | `--sim-duration S` | 3600 | Simulation duration in seconds. |
 | `--dt-max S` | 60 | Upper bound of the adaptive time step (s). The step itself follows from the CFL rule; the test cases use `--dt-max 10` (Carlisle) and `--dt-max 2` (small planar domains). |
 | `--courant C` | 0.7 (`sgs`: 0.5) | Courant number of the adaptive time step, in (0, 1]. SGS defaults to 0.5: at 0.7 its water surface in deep, fast channel flow breaks into cell-scale oscillations (0.7.0). |
@@ -771,8 +791,20 @@ julia --project=. --threads auto FloodModel.jl \
     --output friction_test.h5
 ```
 
-The friction raster should contain Manning's n values. Cells outside the
-raster extent, or where it is NaN, use the global `--manning-n` value.
+The friction raster should contain Manning's n values (§3.3). Cells outside
+the raster extent, or where it has no valid value, use the global
+`--manning-n` value. To keep the n with the mesh, give the raster when the
+mesh is generated:
+
+```bash
+julia --project=. --threads 1 FloodModel.jl \
+    --meshgen-dggs my_aoi.geojson --dggs igeo7 --dx 20 --dem my_dem.tif \
+    --friction land_cover_manning.tif --mesh-only --meshout my_mesh.parquet
+```
+
+Runs with `--meshload my_mesh.parquet` then use the saved n. Map the n a run
+used with the output's `manning_n` (`FO.manning_n(path)`, or
+`FO.read_var(path, "manning_n")`).
 
 ### 5.10 Reproduce, replay and view a run
 
@@ -1559,3 +1591,4 @@ What changed for users, by version (details: `CHANGELOG.md`).
 | 0.9.4 | Globe viewer (Giro3D): boat mode. | §6.2 |
 | 0.9.5 | Globe viewers: basemaps and terrain from `basemaps.json` and your own `basemaps.local.json`; keys by name. | §6.2 |
 | 0.11.0 | `--meshgen-cartesian raster.tif` leaves out the raster's nodata pixels and closes the sides that faced them (`--keep-nodata`: the former mesh). | §2.1, §3.5, §4.1; `LEGACY.md §G2` |
+| 0.12.0 | A friction raster gives each cell the area-weighted harmonic mean of its pixels (was: the value at the cell centre; `--friction-sampling centroid`), each face the harmonic mean of its two cells (was: per model; `--friction-face legacy`); saved in a generated mesh; the n used in the output (`/mesh/manning_n`). | §3.3, §4.3; `LEGACY.md §U3.3` |

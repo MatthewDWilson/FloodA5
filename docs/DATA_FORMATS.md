@@ -67,7 +67,7 @@ One float64 value per cell; `NaN` where not defined.
 | `elevation` | `--dem` (or the raster, raster-aligned meshes) | Cell bed elevation (m); `NaN` outside the DEM. |
 | `nodata_sides` | raster-aligned Cartesian generator (0.11.0) | The polygon sides that faced one of the raster's nodata pixels, which the generator dropped: a bit mask, bit k−1 set for side k (from vertex k to k+1 of the ring: 1 south, 2 east, 3 north, 4 west). The model closes these sides; a `--bc-file` feature or a `.bci` FREE point can open them (`MESHES.md` §2). Written only when some side is flagged. |
 | `dem_registration` | `--dem` (0.8.0) | 1: the elevations were sampled at the DEM's pixel centres, or are the raster's own pixels. A mesh with elevations but no such column was sampled half a pixel off (before 0.8.0): a warning is printed on `--meshload` — `LEGACY.md` §D2. |
-| `friction` | a mesh supplied with it, or `--friction RASTER` (sampled when the flow model is set up) | Manning's n per cell; used where finite and positive, else `--manning-n`. |
+| `friction` | `--friction RASTER` with mesh generation (0.12.0), or a mesh supplied with it | Manning's n per cell from a raster of n (§5b): the area-weighted harmonic mean of the pixels the cell covers, or with `--friction-sampling centroid` the value at the cell centre; `NaN` where the raster gives none. A run uses it where finite and positive, else `--manning-n`; `--friction` at run time replaces it (in memory and in the output; a loaded file is rewritten only to an explicit `--meshout`). |
 | `sgs_cell_area` | SGS build | Geodetic plan area of the cell polygon (m²) |
 | `sgs_z_min` | SGS build | Lowest ground of the cell, over its working grid and the profiles of its sides (m); the depth datum of SGS runs |
 | `sgs_z_max` | SGS build | Highest ground of the cell, likewise (m) |
@@ -120,6 +120,7 @@ The Parquet schema metadata carries a `flooda5` key with a JSON object:
 | `dggs_library`, `dggs_level`, `dggs_refinement_ratio`, `dggs_equal_area`, `dggs_system`, `dggs_interior_valence` | DGGS meshes other than A5 | The generating library, level, refinement ratio, equal-area flag, grid system and interior valence (`MESHES.md` §2) |
 | `target_dx_m` | the same, generated with `--dx` | The requested cell size (m) |
 | `dx_m`, `angle_deg`, `jitter`, `lloyd`, `seed`, `centre`, `clip`; `source` | planar families (as generated); `import` | The generator's parameters; the imported file's name |
+| `friction_source`, `friction_sampling`, `friction_epsg` | meshes saved with a `friction` column from `--friction` (0.12.0) | The raster's file name, the sampling (`harmonic` or `centroid`) and the EPSG code given for it (absent if the file had its own CRS) |
 
 Since 0.8.1 FloodA5 keeps these keys when it re-saves a mesh (after DEM
 sampling, SGS tables) and writes them to the output's `/mesh` attributes
@@ -162,6 +163,7 @@ t = FA.load_sgs_tables("mesh.parquet")       # the SGS volume/area tables
 | 0.8.1 | Mesh metadata kept through re-saves and written to the output | — |
 | 0.9.2 | `sgs_sampling` (pixel tables) | — |
 | 0.11.0 | `nodata_sides` (a raster's nodata pixels dropped); a `neighbours` list may be empty in any row, the first included | — |
+| 0.12.0 | `friction` saved at mesh generation (`--friction`), by the area-weighted harmonic mean; metadata `friction_source`, `friction_sampling`, `friction_epsg` | — |
 
 ---
 
@@ -210,8 +212,9 @@ used from it (cell elevations, SGS tables).
 | `cell_ids` | (n_cells,) | string | Cell IDs. Group attr `id_scheme` (§1); since 0.8.1 also the mesh file's other metadata as group attributes (`mesh_family`, `dggs_level`, …; booleans as 0/1) — `FO.mesh_info` |
 | `center_lons`, `center_lats` | (n_cells,) | float64 | Cell centre (degrees) |
 | `elevations` | (n_cells,) | float64 | Bed elevation (m); `NaN` if not sampled |
-| _static variables_ | (n_cells,) | float64 | The mesh's other per-cell scalars, e.g. `friction`, `sgs_z_min` |
+| _static variables_ | (n_cells,) | float64 | The mesh's other per-cell scalars, e.g. `friction` (the raster's values, gaps as `NaN`), `sgs_z_min` |
 | `cell_area` | (n_cells,) | float64 | Plan area (m²) |
+| `manning_n` | (n_cells,) | float64 | Manning's n each cell used ($`\text{s}/\text{m}^{1/3}`$; since 0.12.0, written for every run, uniform n included): the friction raster's or the mesh's `friction` value where finite and positive, else `--manning-n`. Faces combine the two cells' values (`HYDRAULICS.md` §11.5). `FO.manning_n` |
 | `polygon_offsets` | (n_cells+1,) | int64 | Cell *i*'s vertices are `polygon_lon/lat[offsets[i]:offsets[i+1]]` (0-based, CSR) |
 | `polygon_lon`, `polygon_lat` | (n_vertices,) | float64 | Polygon vertices as stored in the mesh file (degrees) |
 | `neighbours` | (n_cells, max_nb) | int32 | Neighbour cells in neighbour-list order, 0-based, `-1` = none |
@@ -316,6 +319,10 @@ polys = FO.cell_polygons("sim.h5")                         # 2 × n_vertices per
 info  = FO.run_info("sim.h5")                              # argv, options, git, inputs, summary
 st    = FO.read_statistics("sim.h5")                       # (stats, attrs) or nothing
 v0    = FO.read_initial("sim.h5", "volume")                # initial state (--start-depth) or nothing
+n     = FO.manning_n("sim.h5")                             # Manning's n per cell (0.12.0) or nothing
+FO.mesh_vars("sim.h5")                                     # static per-cell /mesh variables
+z     = FO.read_mesh_var("sim.h5", "elevations")           # one of them; read_var(…, "manning_n")
+                                                           #   gives it as n_cells × 1
 ```
 
 Every function also takes an open `HDF5.File`. Indices are 1-based. For
@@ -384,6 +391,7 @@ with h5py.File("sim.h5") as f:
 | 0.8.13 | `/statistics` | — |
 | 0.9.0 | `options` include `source_order` | — |
 | 0.11.1 | `/initial` (`--start-depth`); `/summary` attr `vol_initial_m3`, counted in the two errors | — |
+| 0.12.0 | `/mesh/manning_n`; `options` include `friction_sampling`, `friction_epsg`, `friction_face`. `--rerun` of a file without `friction_face` adds `--friction-face legacy` (and `--friction-sampling centroid` with `--friction`), the rules it ran with | — |
 
 ---
 
@@ -723,6 +731,17 @@ mesh). GDAL reads ASCII grids with decimals as Float32.
 The volumes are computed by `A5Grid.raster_cell_weights` /
 `cell_integrals` (`mesh/RasterCells.jl`): exact polygon ∩ pixel areas, for
 any mesh family, reusable for any per-pixel quantity on a pixel grid.
+
+## 5b. Friction raster (`--friction`)
+
+Manning's $`n`$ ($`\text{s}/\text{m}^{1/3}`$) as a single-band raster GDAL reads (GeoTIFF, ESRI ASCII
+grid, …), in any CRS; a file without one needs `--friction-epsg`
+(`--friction-sampling harmonic`; `centroid` then takes the coordinates as
+lon/lat, as before 0.12.0). Nodata, NaN and values ≤ 0 give no value. With
+`harmonic` (default) a cell's $`n`$ is $`A_i / \sum_p (a_{ip} / n_p)`$ over its valid pixels, from
+the same exact cell ∩ pixel areas as §5a (`A5Grid.friction_cells`,
+`cell_harmonic_means`; Wilson and Atkinson 2007, eq. 5). The raster is an
+input of the run (embedded in the output, used by `--rerun`).
 
 ---
 

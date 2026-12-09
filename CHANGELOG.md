@@ -88,6 +88,47 @@ fully resolves the bias on its own.
     are bit-identical. Tested by `test/test_rainfall_dynamic.jl` (CI; D7: the volume over a
     run is the analytic integral for series and grids in every mode); NCDatasets joins the
     CI environment (loaded only when `--rainfall-grid` is used).
+### Changed
+- ⚠ **Manning's n per cell from a raster: the area-weighted harmonic mean**
+  (Wilson & Atkinson 2007, eq. 5, *Hydrological Processes* 21, 3576–3586,
+  doi:10.1002/hyp.6584): $`n_i = A_i / \sum_p (a_{ip} / n_p)`$ over the exact cell ∩ pixel
+  areas of `mesh/RasterCells.jl` (`A5Grid.friction_cells`,
+  `cell_harmonic_means`). Nodata, NaN and $`n \le 0`$ pixels drop out of both
+  sums (a partly covered cell averages over its covered part); a cell with no
+  valid pixel keeps `--manning-n`; a cell over one value gets it exactly. Any
+  raster GDAL reads; `--friction-epsg CODE` for one without a CRS.
+  `--friction-sampling harmonic|centroid` (default `harmonic`; `centroid` is
+  the earlier value at the cell centre, bit for bit). Results change for
+  runs with `--friction`. HYDRAULICS §11.5; LEGACY §H11.5, §M9, §U3.3.
+- ⚠ **One face rule for Manning's n in every flow model: the harmonic mean**
+  $`2/(1/n_i + 1/n_j)`$, exactly $`n_i`$ when the two are equal — standard flow (was
+  $`\min(n_i, n_j)`$), SGS (was the mean) and the SWE eddy viscosity (was the mean),
+  on the CPU and the device backends (`_face_n_std` / `_face_n_mean`,
+  `surfacewater/kernels.jl`). SWE friction stays per cell; boundary faces keep
+  the cell's n. `--friction-face harmonic|legacy` (default `harmonic`;
+  `FlowState.friction_face`, field 44, `:legacy` for the 43-argument
+  constructor). Runs with uniform n are bit-identical (standard, SGS, SWE;
+  CPU and KADevice, Float64 and Float32); results change where n varies.
+  `initialise_flow_model` keeps its legacy keyword defaults
+  (`friction_sampling = :centroid`, `friction_face = :legacy`);
+  `run_flood_model` and the CLI default to `harmonic` for both.
+
+### Added
+- **The n each cell used in the output**: `/mesh/manning_n` (file order, after
+  the fallback to `--manning-n`; every run, uniform n too); `FO.manning_n`,
+  `FO.mesh_vars`, `FO.read_mesh_var`, and `FO.read_var(f, "manning_n")` for
+  any static per-cell `/mesh` variable (n_cells × 1). `io/variables.toml`
+  (`manning_n`) and `about.json`. The run's options record
+  `friction_sampling`, `friction_epsg`, `friction_face`; `--rerun` of a file
+  from before pins `--friction-face legacy` (and `--friction-sampling
+  centroid`).
+- **Friction saved into the mesh at generation**: `--friction` with
+  `--meshgen…` / `--meshout` samples the raster once into the mesh's
+  `friction` column, with `friction_source`, `friction_sampling` (and
+  `friction_epsg`) in its metadata; later runs use it without the raster. At
+  run time `--friction` replaces the mesh's own column (logged); a loaded mesh
+  file is rewritten only to an explicit `--meshout`.
+- Tests: `test/test_friction.jl` (CI).
 
 ## [0.11.1] — 2026-12-09
 

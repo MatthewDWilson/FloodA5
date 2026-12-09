@@ -23,7 +23,7 @@ FloodA5 has three flow models (`--flow-model`). All three run on any polygon
 mesh that satisfies the mesh contract (`docs/MESHES.md`; §14), on the CPU or
 a GPU (`--backend cpu|gpu|ka-cpu`), and share the sources, boundary
 conditions, Manning friction (uniform `--manning-n`, default 0.03, or a
-raster, `--friction`) and output.
+raster, `--friction`; per cell and per face §11.5) and output.
 
 | | **standard** (default) | **sgs** (opt-in) | **swe** |
 |---|---|---|---|
@@ -85,7 +85,7 @@ returns the legacy values, none of which it reads). The SGS Courant number
   Q-centring, momentum damping
 - §9 SGS (sub-grid sampling)
 - §10 SWE (full shallow-water equations)
-- Shared: §11 Boundaries, sources and mass balance · §12 Velocity output ·
+- Shared: §11 Boundaries, sources and mass balance (§11.5 bed roughness) · §12 Velocity output ·
   §13 References · §14 Mesh generality
 - History of the formulations · §15 Development record (index)
 
@@ -145,7 +145,8 @@ Q_f &= q_f \cdot w_f
 - $`\lvert q \rvert_f`$ is the **friction magnitude**: $`\sqrt{(q^*_f)^2 + q_t^2}`$, with $`q_t`$ the
   face-tangential discharge from the reconstructed cell vectors (vector
   friction, §7.4).
-- $`n_f = \min(n_i, n_j)`$, the smaller of the two cells' Manning coefficients.
+- $`n_f = 2/(1/n_i + 1/n_j)`$, the harmonic mean of the two cells' Manning
+  coefficients (§11.5; before 0.12.0 the smaller of the two, `--friction-face legacy`).
 - Friction is semi-implicit ($`\lvert q \rvert`$ from the previous step), so the friction term
   only ever brakes the flow. The exponent 10/3 is a floating-point literal.
 
@@ -670,8 +671,8 @@ Q \leftarrow \frac{Q - g A \Delta t \, \Delta\eta / L}{1 + g \Delta t \, n^2 \lv
 ```
 
 with $`A`$ and $`R`$ evaluated at the higher of the two cells' levels, $`\Delta\eta`$ the
-two-point level difference (sign convention of §2), $`n`$ the arithmetic mean of
-the two cells' Manning coefficients and $`\lvert Q \rvert`$ the vector magnitude with the
+two-point level difference (sign convention of §2), $`n`$ the harmonic mean of
+the two cells' Manning coefficients (§11.5; the arithmetic mean before 0.12.0) and $`\lvert Q \rvert`$ the vector magnitude with the
 tangential part from the cell vectors (vector friction, default). There is no
 Froude cap and no gradient correction by default; the momentum term is the
 face's own stored $`Q`$ ($`\theta = 1`$).
@@ -934,7 +935,7 @@ solvers.
   point is exactly Manning's normal flow; $`n`$ is the cell's own.
 - **Eddy viscosity** (`--swe-viscosity C_E`, default 0 = off):
   $`\nu_t = C_E \, h \, u_*`$, with $`u_* = \sqrt{g} \, n \lvert u \rvert / h^{1/6}`$, as a face-based momentum
-  diffusion. Typical rivers: 0.1–0.6.
+  diffusion ($`n`$ at a face: the harmonic mean of the two cells', §11.5). Typical rivers: 0.1–0.6.
 - **Wet/dry:** a cell is dry below 10⁻⁶ m (no momentum); velocities are
   desingularised, $`u = q h / \max(h^2, (10^{-3}\,\text{m})^2)`$. A negative volume after an
   update is clamped to zero and the volume added is counted and reported.
@@ -1065,6 +1066,49 @@ run reports the balance
 (and, for SWE, any volume added by clamping a negative cell). A `max(0, …)`
 floor on cell volumes is a last-resort guard that should not bind.
 
+### 11.5 Bed roughness: Manning's n per cell and per face
+
+**Per cell** (`--friction-sampling harmonic`, default). A raster of Manning's
+$`n`$ (`--friction`) gives each cell the area-weighted harmonic mean of the
+pixels it covers (Wilson and Atkinson 2007, eq. 5):
+
+```math
+n_i = \frac{A_i}{\sum_p a_{ip} / n_p}, \qquad A_i = \sum_p a_{ip}
+```
+
+with $`a_{ip}`$ the exact area of pixel $`p`$ inside cell $`i`$, measured in the
+raster's CRS (`mesh/RasterCells.jl`, the operator `--start-depth` uses).
+Pixels that are nodata, NaN or not positive drop out of both sums, so a cell
+the raster covers in part takes the mean over the covered part, and a cell
+with no valid pixel takes `--manning-n`. A cell whose valid pixels hold one
+value gets that value exactly. In friction-dominated uniform flow the
+discharge of a strip of bed is proportional to $`1/n`$, so the harmonic mean is
+the single $`n`$ that passes the flow of the pixels side by side across the
+cell; a sample at the cell centre (`--friction-sampling centroid`, the raster
+interpolated bilinearly between pixel centres, the rule before 0.12.0) sees
+one point of the land cover. The mesh's own `friction` column — saved when a
+mesh is generated with `--friction`, see `USER_GUIDE.md` §3.3 — is used the
+same way; `--friction` replaces it. The $`n`$ each cell used is written to the
+output (`/mesh/manning_n`).
+
+**Per face** (`--friction-face harmonic`, default). A face between cells $`i`$
+and $`j`$ takes
+
+```math
+n_f = \frac{2}{1/n_i + 1/n_j}
+```
+
+and exactly $`n_f = n_i`$ when $`n_i = n_j`$ (in floating point $`2/(2/n)`$ is not always $`n`$), so runs
+with uniform $`n`$ are bit-identical to those before 0.12.0. It is the $`n`$ of
+uniform flow through the two half-paths from centre to centre in series, and
+the same rule in every flow model: the standard face flux (§1), the SGS face
+(§9.2) and the SWE eddy viscosity (§10.1). SWE friction itself is
+cell-centred and uses the cell's own $`n_i`$, consistent with the per-cell value
+above. A boundary (ghost) face takes its cell's $`n`$. `--friction-face legacy`
+keeps each model's rule before 0.12.0: the smaller of the two values in
+standard flow, the arithmetic mean in SGS and in the SWE eddy viscosity
+(`LEGACY.md` §H11.5).
+
 ---
 
 ## 12. Velocity Output
@@ -1127,6 +1171,9 @@ directional bias. History: `LEGACY.md §H10`.
 - Weller, H. (2014). Non-orthogonal version of the arbitrary polygonal
   C-grid and a new diamond grid. *Geoscientific Model Development* 7,
   779-797.
+- Wilson, M.D., Atkinson, P.M. (2007). The use of remotely sensed land cover
+  to derive floodplain friction coefficients for flood inundation modelling.
+  *Hydrological Processes* 21, 3576-3586. https://doi.org/10.1002/hyp.6584
 - OpenFOAM User Guide, §4.5 Numerical Schemes (non-orthogonality limits).
 
 ---
@@ -1239,6 +1286,7 @@ Selectable earlier schemes: `--scheme v0.2` (the 0.2.x defaults) and
 | 0.8.0 | DEM sampled at pixel centres (was half a pixel off); SGS critical-flow limit; SGS table layout 4. | §H15.14 |
 | 0.9.0 | SGS sources added after the flux update (`--source-order post`). | §H15.15 |
 | 0.9.2 | SGS tables from the DEM's pixels on block-aligned Cartesian meshes (`--sgs-sampling pixels`). | §H15.16 |
+| 0.12.0 | Manning's $`n`$ per cell from a raster by the area-weighted harmonic mean (was: interpolated at the cell centre); per face the harmonic mean of the two cells' in every model (was: the smaller in standard flow, the mean in SGS and in the SWE eddy viscosity). | §H11.5 |
 
 ---
 
