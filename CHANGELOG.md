@@ -201,6 +201,28 @@ nodata pixels; no registered case is affected).
 - The connectivity check counted each component's cells in a separate pass over all cells
   (quadratic in the number of components) and listed every component; it now counts in one
   pass and lists the ten largest when there are more than twenty.
+### Performance
+- **Mesh GeoParquet load and save without JSON** (`mesh/mesh_io.py`; `A5Grid.load_mesh_columns`,
+  `mesh_from_columns`, `_save_mesh_geoparquet_columnar`), the loaded mesh identical (cells, values
+  bit for bit, neighbour lists slot for slot, Dict iteration orders, ID-scheme checks): pyarrow
+  columns go to Julia as raw arrays (IDs at a fixed width, neighbour IDs as row numbers from a hash
+  lookup, IDs that are not cells kept as text, polygon rings read from and written as WKB bytes),
+  no per-cell Python objects and no JSON of cells; a save is one pyarrow write (the metadata no
+  longer rewrites the file). IGEO7 Alzette (893,375 cells): load 28–50 s → 5–9 s (Julia peak 2.06 → 1.53 GiB, Python
+  1.8 → 0.8 GiB), save 73 s → 7 s (Python 3.4 → 1.1 GiB); a 4.68M-cell Cartesian mesh (Alzette,
+  10 m, nodata dropped): load 140 s → 48 s (Python 7.7 → 2.9 GiB), save 21 s (Python 2.0 GiB); the
+  10.6M-cell mesh with nodata kept: load 328 s → 62 s (Julia 12.9 → 10.4 GiB, Python 16.5 → 5.9 GiB).
+  The previous path is kept
+  as the reference (`io = :legacy`, `FLOODA5_MESH_IO=legacy`); `test/test_mesh_io.jl` (CI) checks
+  the two field by field on Cartesian (NaN cells; SGS tables), A5, Voronoi, Delaunay, H3 and IGEO7
+  meshes and odd files (IDs not in the file, null lists, no ID scheme, `a5-v0`), that both writers
+  write the same table (types, values, nulls, metadata), and the same initialised state.
+  Differences, all on files the legacy path mishandled: a list column is classified by its type
+  (the legacy loader looked at the first row, so a `neighbours` column whose first list is empty
+  lost the whole adjacency); numeric lists are padded to the longest list (the first row's length
+  before); the `neighbours` column is written when any cell has a list (the first cell before); and
+  non-ASCII cell IDs are written as they are (the legacy writer read its JSON in the locale's
+  encoding and garbled them on Windows).
 
 ## [0.10.2] — 2026-12-09
 
