@@ -44,6 +44,58 @@ fully resolves the bias on its own.
   5.92 Mm³ in the summary). The logs are now as the expected values were recorded; results
   are unchanged (`--info-steps` changes the log only). Case runs made with 0.10.1–0.12.1
   count as changed and are rerun. `test/test_cases.jl` C1.
+One coordinate operation per CRS ↔ WGS 84 for a whole mesh or run (result-changing for meshes and
+runs with rasters in a CRS whose datum shifts to WGS 84 cover only part of them — rebuild those
+meshes; British National Grid, and so every registered case, is unchanged to the bit).
+
+### Changed
+- ⚠ **One coordinate operation per CRS** (`mesh/CRSOps.jl`; `A5Grid.to_wgs84!`, `from_wgs84!`,
+  `pin_crs_op!`, `CRSOp`). GDAL/PROJ chose the datum transformation *per point*, by area of use.
+  For LUREF / Luxembourg TM (EPSG:2169) the transformations to WGS 84 cover lat 49.44–50.19; when
+  PROJ does not identify the raster's CRS with EPSG:2169 (the Alzette LiDAR DEM's GeoTIFF names it
+  "LUREF / Luxembourg TM + NG95 height"), points south of 49.44° N got a ballpark transformation
+  with no datum shift, ~150 m (105 m W, 117 m S) away. Now every CRS ↔ WGS 84 transformation — DEM
+  sampling (centroid and mean), SGS tables and pixel blocks, `raster_cell_weights` (friction, start
+  depth, rain grids), the DEM coverage check, raster-aligned Cartesian meshes, `--bc-epsg` — uses
+  one operation per CRS for the run: PROJ's first choice for the mesh's extent (the raster's for
+  `--meshgen-cartesian raster.tif`), the operation of pyproj's
+  `TransformerGroup(..., area_of_interest).transformers[0]`; lon/lat → CRS uses its inverse as
+  PROJ writes it. A ballpark first choice (an extent wholly outside every datum shift's area) gives
+  way to the nearest grid-free datum shift. The log names the operation, its accuracy and area of
+  use; **a warning** says how far (km, per side) the mesh or raster reaches beyond that area, where
+  the operation is extrapolated. Transforms run through PROJ directly (PROJ_jll, axes normalised,
+  a context and pipeline per task), which also makes `sample_dem_mean!` much faster on projected
+  DEMs (no GDAL transformation per cell: IGEO7 Alzette 402 s → 31 s).
+  - **Alzette 10 m raster-aligned Cartesian** (4,677,444 cells, nodata dropped): per point, 1,080
+    cells of 1,269 m² (pixels of 99.7 m²) in cell row 699 from the south and the 623,120 cells
+    from there southwards shifted by up to 157 m; pinned, every cell 99.66–99.67 m², no seam. The
+    elevations are the pixels' own either way (identical); the per-point mesh's centres also went
+    back to their own pixels per point (round trip consistent), so rasters sampled onto it read
+    the right pixels — its geometry and positions were wrong.
+  - **Alzette IGEO7 20 m** (893,375 cells, mean sampling): resampled pinned, 115,973 cells change
+    elevation — the 117,012 south of 49.44° N (mean |Δz| 4.87 m, median 2.97 m, p95 17.5 m, max
+    60.3 m) and 247 straddling it; 94,630 cells by more than 1 m, 33,931 by more than 5 m; 1,268
+    edge cells change between NaN and a value. Per point reproduces the file's elevations exactly.
+  - **Meshes made before this from rasters in such a CRS should be rebuilt**; a loaded mesh without
+    recorded operations gets a hint in the warning. `--crs-op per-point` (or
+    `FLOODA5_CRS_OP=per-point`) keeps the former per-point choice (LEGACY §G3).
+- `mesh/mesh_families.py import` transforms a projected file's polygons with one operation for
+  its extent (`mesh/crs_ops.py`, the same choice; `--crs-op per-point`: geopandas' `to_crs`).
+
+### Added
+- **The operations are recorded**: mesh metadata `crs_operations` (a JSON array: CRS, WKT2,
+  operation, PROJ pipelines both ways, accuracy, area of use, the extent chosen for; DATA_FORMATS
+  §1), registered again when a mesh is loaded; the output's `/run` attr `crs_operations` and
+  option `crs_op`, registered again by `--rerun`. `--crs-op pinned|per-point`.
+- Tests: `test/test_crs_ops.jl` (CI): a seamless raster-aligned mesh from an EPSG:2169 raster
+  straddling 49.44° N (row-to-row area change 4e-8; per point 5.9), round trip to the pixel
+  centres, a lon/lat mesh sampling the right pixels, agreement with pyproj's best operation
+  (< 1e-9°), BNG bit-identical both ways, records, save/load and `--rerun`.
+  `test/diag_crs_seam.jl` (the Alzette numbers above).
+
+### Fixed
+- `test/test_mesh_io.jl` R1/R2 `cartesian_nan` expected NaN cells from a raster whose nodata
+  pixels have been dropped by default since 0.11.0 (failed on 0.12.1): it keeps them now.
 
 ## [0.12.1] — 2026-12-10
 
