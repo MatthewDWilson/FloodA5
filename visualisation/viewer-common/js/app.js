@@ -33,7 +33,7 @@
 // scripting interface (viewer-common/tools/smoke.mjs, the browser console).
 
 import { parseMesh, decodeFloat32, FrameList, FrameCache, formatTime, PROTOCOL } from './protocol.js';
-import { CellLocator, cellCentres, meshBounds, finiteMedian, finiteQuantile,
+import { CellLocator, cellCentres, meshBounds, finiteMedian, finiteQuantile, surfaceBytes,
          cornerIndex, cornerValues, bedCornerValues, gradientSlots, surfaceGradients } from './geometry.js';
 import { cssGradient, colormapKey, colormapLabel } from './colormaps.js';
 import { initPalettes, isPalette, fillPaletteMenu, openPaletteEditor, paletteApi } from './palette-editor.js';
@@ -52,6 +52,13 @@ import { loadBasemaps, basemapMenus, fillBasemapMenus, usableSelection } from '.
 
 /** Largest plausible vertical offset (m): geoid heights are about −107 to +86 m worldwide. */
 const MAX_OFFSET = 120;
+
+/**
+ * Meshes larger than this (cells) are large for a browser without level of detail
+ * (projectinstructions/FloodA5_LargeMesh_Viewers_2026-12.md): a warning with the
+ * memory they take, and the bed off by default (it is shown on request).
+ */
+const LARGE_MESH_CELLS = 3_000_000;
 
 /** The browser's frame cache, MB (?cachemb=N overrides): whole frames, 4 bytes a cell each. */
 const FRAME_CACHE_MB = 512;
@@ -291,7 +298,7 @@ export function startViewer(engine) {
     if (!engine.photoreal(got)) $('terrain').value = sel.terrain;
     $('terrain').disabled = engine.photoreal(got);           // 3D tiles bring their own heights
     // the bed surface stands in for terrain on the flat basemaps
-    if (app.bed && app.bedUser === null) setBed(heightDatum(got) === 'flat', false);
+    if (app.bed && app.bedUser === null) setBed(heightDatum(got) === 'flat' && !largeMesh(), false);
     if (app.mesh) applyOffset();
     app.water?.setStyle(biasStyle(got));
     log(`Basemap: ${$('basemap').selectedOptions[0]?.textContent || sel.imagery}` +
@@ -315,6 +322,9 @@ export function startViewer(engine) {
   // Mesh and surfaces
   // -------------------------------------------------------------------------
 
+  /** Whether the mesh is large (LARGE_MESH_CELLS): the bed is then off unless asked for. */
+  const largeMesh = () => !!app.mesh && app.mesh.nCells > LARGE_MESH_CELLS;
+
   async function loadMesh() {
     const r = await fetchRetry('/api/mesh');
     if (r.status === 204) { log('Waiting for the mesh…'); return false; }
@@ -332,7 +342,14 @@ export function startViewer(engine) {
     const h0 = (finiteMedian(mesh.base) || 0) + app.offset;
     app.corners = null; app.gslots = null; app.cornerBuf = [null, null]; app.gradBuf = [null, null];
     app.slots = [null, null]; app.slotData = [null, null];
-    const bedOn = app.bedUser ?? heightDatum() === 'flat';
+    if (largeMesh()) {
+      const mb = surfaceBytes(mesh) / 2 ** 20;
+      status.largeMesh = { cells: mesh.nCells, surfaceMB: Math.round(mb) };
+      log(`Large mesh: ${mesh.nCells.toLocaleString()} cells. A surface takes about ${(mb / 1024).toFixed(1)} GB ` +
+          '(on the GPU, and as much again in the browser while it is built; CesiumJS: each surface shown); ' +
+          'the bed is off unless you show it (Layers).', 'warn');
+    } else status.largeMesh = null;
+    const bedOn = app.bedUser ?? (heightDatum() === 'flat' && !largeMesh());
     app.water = await engine.createSurface(mesh, { role: 'water', h0 });
     app.bed = await engine.createSurface(mesh, { role: 'bed', h0, show: bedOn });     // (CesiumJS: built when first shown)
     for (const t of ['water', 'bed']) {
