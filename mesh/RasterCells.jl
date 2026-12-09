@@ -163,6 +163,10 @@ function raster_cell_weights(mesh::A5Mesh, gt::AbstractVector{<:Real}, nx::Integ
     cell_area = zeros(n); outside = zeros(n)
     nt = Threads.nthreads()
     proj = String(proj)
+    # the CRS's one operation, chosen for the whole mesh before the tasks
+    # transform their blocks (0.13.0; mesh/CRSOps.jl)
+    pin_crs_op!(proj, mesh)
+    record_crs_ops!(mesh, proj)
     for lo in 1:chunk:n
         hi = min(n, lo + chunk - 1)
         # contiguous blocks of cells, one task each (own vertex transform and
@@ -446,6 +450,7 @@ function friction_cells(mesh::A5Mesh, path::AbstractString; sampling::Symbol = :
         proj = epsg === nothing ? String(r.proj) : _raster_proj(path, r.proj, epsg)
         lons = [c.center_lon for c in mesh.cells]
         lats = [c.center_lat for c in mesh.cells]
+        pin_crs_op!(proj, mesh); record_crs_ops!(mesh, proj)
         xs, ys = _reproject_to_dem(lons, lats, proj)
         vals = Vector{Float64}(undef, n)
         for i in 1:n

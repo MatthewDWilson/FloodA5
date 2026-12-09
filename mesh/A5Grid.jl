@@ -93,6 +93,8 @@ export _edge_geometry
 export RasterCellWeights, raster_grid, load_raster, raster_cell_weights
 export cell_integrals, cell_averages, raster_integral, pixel_coverage
 export cell_harmonic_means, friction_cells
+export to_wgs84!, from_wgs84!, crs_op_mode, set_crs_op_mode!, pin_crs_op!, crs_ops, crs_ops_json
+export reset_crs_ops!, register_crs_ops!, record_crs_ops!, CRSOp
 
 using PyCall
 using JSON3
@@ -477,6 +479,9 @@ function _crs_gis(wkt::String)
     crs
 end
 
+# One coordinate operation per CRS ↔ WGS 84 (0.13.0): to_wgs84!, from_wgs84!
+include("CRSOps.jl")
+
 """
     check_dem_coverage(mesh, dem_source) → NamedTuple
 
@@ -516,14 +521,10 @@ function check_dem_coverage(mesh::A5Mesh, dem_source::DEMSource)
             @warn "DEM has no CRS — assuming EPSG:4326 for coverage check."
             native_west, native_south, native_east, native_north
         else
-            src_crs = _crs_gis(proj)
-            wgs84   = _crs_gis(4326)
+            pin_crs_op!(proj, mesh)
             xs = [native_west, native_east, native_east, native_west]
             ys = [native_south, native_south, native_north, native_north]
-            zs = [0.0, 0.0, 0.0, 0.0]
-            ArchGDAL.createcoordtrans(src_crs, wgs84) do xform
-                ArchGDAL.transform!(xs, ys, zs, xform)
-            end
+            to_wgs84!(xs, ys, proj; what = "the DEM")
             minimum(xs), minimum(ys), maximum(xs), maximum(ys)
         end
 
@@ -601,15 +602,7 @@ function _reproject_to_dem(lons::Vector{Float64}, lats::Vector{Float64},
     if isempty(proj)
         return copy(lons), copy(lats)
     end
-    xs = copy(lons)
-    ys = copy(lats)
-    zs = zeros(length(xs))
-    wgs84   = _crs_gis(4326)
-    dem_crs = _crs_gis(proj)
-    ArchGDAL.createcoordtrans(wgs84, dem_crs) do xform
-        ArchGDAL.transform!(xs, ys, zs, xform)
-    end
-    xs, ys
+    return from_wgs84!(copy(lons), copy(lats), proj)
 end
 
 """
@@ -763,6 +756,7 @@ function sample_dem_centroid!(mesh::A5Mesh, dem_source::DEMSource;
     t0 = time()
 
     raster = _load_dem_raster(dem_path)
+    pin_crs_op!(raster.proj, mesh)
 
     # Reproject all cell centres in one batch
     lons = [c.center_lon for c in mesh.cells]
@@ -795,6 +789,7 @@ function sample_dem_centroid!(mesh::A5Mesh, dem_source::DEMSource;
           (n_oob > 0 ? "  ⚠ $n_oob outside extent" : "") *
           (n_nd  > 0 ? "  ⚠ $n_nd nodata"           : "")
 
+    record_crs_ops!(mesh, raster.proj)
     _store_elevation!(mesh, elevs, var_name)
     return mesh
 end
@@ -866,6 +861,7 @@ function sample_dem_mean!(mesh::A5Mesh, dem_source::DEMSource;
     t0 = time()
 
     raster = _load_dem_raster(dem_path)
+    pin_crs_op!(raster.proj, mesh)
 
     # Pre-generate Halton sequences once (reused for every cell via bbox scaling)
     h2 = _halton(2, n_samples, halton_seed)   # X offsets in [0,1)
@@ -913,17 +909,7 @@ function sample_dem_mean!(mesh::A5Mesh, dem_source::DEMSource;
         end
 
         # 4. Reproject surviving points to DEM native CRS
-        native_xs, native_ys = if isempty(raster.proj)
-            copy(in_lons), copy(in_lats)
-        else
-            xs = copy(in_lons);  ys = copy(in_lats);  zs = zeros(n_in)
-            wgs84   = _crs_gis(4326)
-            dem_crs = _crs_gis(raster.proj)
-            ArchGDAL.createcoordtrans(wgs84, dem_crs) do xform
-                ArchGDAL.transform!(xs, ys, zs, xform)
-            end
-            xs, ys
-        end
+        native_xs, native_ys = _reproject_to_dem(in_lons, in_lats, raster.proj)
 
         # 5. Sample raster and accumulate mean
         s    = 0.0
@@ -957,6 +943,7 @@ function sample_dem_mean!(mesh::A5Mesh, dem_source::DEMSource;
           (n_oob > 0 ? "  ⚠ $n_oob outside extent" : "") *
           (n_nd  > 0 ? "  ⚠ $n_nd no valid samples" : "")
 
+    record_crs_ops!(mesh, raster.proj)
     _store_elevation!(mesh, elevs, var_name)
     return mesh
 end
@@ -1628,6 +1615,8 @@ function mesh_from_columns(mc::MeshColumns, aoi_geojson::String = "", resolution
                             if !(String(k) in ("a5_id_scheme", "pya5_version")))
     # the vectors are the columns' own (MeshColumns is not used afterwards)
     mesh = A5Mesh(res, aoi_geojson, cells, mc.static_vars, mc.array_vars, adjacency, id_scheme, meta)
+    # 0.13.0: the coordinate operations the mesh was made with, for this run too
+    _register_mesh_crs_ops!(meta)
     _log_loaded(mc.scalar_cols, mc.array_cols, adjacency)
     return mesh
 end
@@ -1835,6 +1824,8 @@ with open(os.path.join(out, 'manifest.json'), 'w') as f:
                             if !(String(k) in ("a5_id_scheme", "pya5_version")))
 
     mesh = A5Mesh(res, aoi_geojson, cells, static_vars, array_vars, adjacency, id_scheme, meta)
+    # 0.13.0: the coordinate operations the mesh was made with, for this run too
+    _register_mesh_crs_ops!(meta)
 
     parts = String[]
     !isempty(scalar_cols) && push!(parts, "scalar: [$(join(scalar_cols, ", "))]")
@@ -2957,12 +2948,7 @@ function _pixel_blocks(mesh::A5Mesh, raster)
             cy[q] = gt[4] + (c + 0.5) * gt[5] + (r + 0.5) * gt[6]
         end
     end
-    if !isempty(raster.proj)
-        zz = zeros(tot)
-        ArchGDAL.createcoordtrans(_crs_gis(raster.proj), _crs_gis(4326)) do xform
-            ArchGDAL.transform!(cx, cy, zz, xform)
-        end
-    end
+    to_wgs84!(cx, cy, raster.proj; what = "the DEM's pixels")
     max_pixels = maximum((b[2] - b[1]) * (b[4] - b[3]) for b in block)
     @info "  Pixel sampling: $n cells, blocks of up to $max_pixels pixels " *
           "(corners within $(round(worst; sigdigits = 2)) pixel of the DEM's)"
@@ -3205,6 +3191,7 @@ function build_sgs_tables!(mesh::A5Mesh, dem_source::DEMSource;
     t0 = time()
 
     raster = _load_dem_raster(dem_path)
+    pin_crs_op!(raster.proj, mesh)
     lat_ref = sum(c.center_lat for c in mesh.cells) / n
 
     # DEM pixel size in metres. A geographic DEM (pixel < 1: degrees) is
@@ -3222,15 +3209,7 @@ function build_sgs_tables!(mesh::A5Mesh, dem_source::DEMSource;
     # DEM elevations at lon/lat points (NaN: no data)
     function _sample(lons::Vector{Float64}, lats::Vector{Float64})
         np = length(lons)
-        xs, ys = if isempty(raster.proj)
-            lons, lats
-        else
-            x = copy(lons); y = copy(lats); zz = zeros(np)
-            ArchGDAL.createcoordtrans(_crs_gis(4326), _crs_gis(raster.proj)) do xform
-                ArchGDAL.transform!(x, y, zz, xform)
-            end
-            x, y
-        end
+        xs, ys = isempty(raster.proj) ? (lons, lats) : _reproject_to_dem(lons, lats, raster.proj)
         z = Vector{Float64}(undef, np)
         for j in 1:np
             col_f, row_f = _affine_to_pixel(xs[j], ys[j], raster.gt)
@@ -3505,6 +3484,7 @@ function build_sgs_tables!(mesh::A5Mesh, dem_source::DEMSource;
     end
 
     # ── Store results ─────────────────────────────────────────────────────
+    record_crs_ops!(mesh, raster.proj)
     mesh.array_vars["sgs_elev_bins"]  = elev_bins_mat
     mesh.array_vars["sgs_vol_curve"]  = vol_curve_mat
     mesh.array_vars["sgs_area_curve"] = area_curve_mat
