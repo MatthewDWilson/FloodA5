@@ -706,7 +706,19 @@ mutable struct FlowState
     # neighbour at the cell's own depth (normal-depth free outflow); :legacy —
     # the water-surface slope from the most outward neighbour, as before 0.3.0.
     open_boundary     :: Symbol
+    # ── Face Manning's n (0.12.0) ──────────────────────────────────────────
+    # :harmonic — every flow model takes a face's n as the harmonic mean of
+    # its two cells', 2/(1/n_i + 1/n_j) (n_i when they are equal; the CLI
+    # default); :legacy — each model's rule before 0.12.0: min(n_i, n_j) in
+    # standard flow, (n_i + n_j)/2 in SGS and in SWE's eddy viscosity. Ghost
+    # faces take the boundary cell's n either way. Set via --friction-face;
+    # see `_face_n_std` / `_face_n_mean` (surfacewater/kernels.jl).
+    friction_face     :: Symbol
 end
+
+# 0.12.0: `friction_face` was appended as field 44. The 43-argument form
+# defaults it to :legacy (the face rules before 0.12.0; the same for uniform n).
+FlowState(args::Vararg{Any,43}) = FlowState(args..., :legacy)
 
 # ---------------------------------------------------------------------------
 # Backward-compatible FlowState constructor (cartesian-formulation branch)
@@ -1391,9 +1403,11 @@ function _write_mesh_metadata!(output::SimOutput, mesh::A5Mesh;
     n = length(mesh.cells)
     perm = output.perm
     cell_area = nothing
+    manning_n = nothing
     nbrs = nothing
     if state !== nothing
         cell_area = _to_file_order(output, state.cell_area)
+        manning_n = _to_file_order(output, state.manning_n)
         A = state.adj_matrix
         nbrs = zeros(Int, size(A, 1), n)
         for k in 1:n
@@ -1415,6 +1429,7 @@ function _write_mesh_metadata!(output::SimOutput, mesh::A5Mesh;
              # 0.8.1: the mesh file's other metadata (DGGS family, level, …)
              mesh_meta   = mesh.meta,
              cell_area   = cell_area,
+             manning_n   = manning_n,     # 0.12.0: the n each cell uses
              polygons    = [c.boundary for c in mesh.cells],
              neighbours  = nbrs)
     FO.create_output(output.path; flooda5_version = FLOODA5_VERSION, cells = cells,
@@ -2414,6 +2429,51 @@ snapshot (WP0 thread-safety rule).
 end
 
 # ---------------------------------------------------------------------------
+# Manning's n per cell (0.12.0)
+# ---------------------------------------------------------------------------
+
+"""
+    sample_friction!(mesh, path; sampling = :harmonic, epsg = nothing) → mesh
+
+Sample a raster of Manning's n onto `mesh` (`A5Grid.friction_cells`:
+`:harmonic`, Wilson & Atkinson 2007 eq. 5, or `:centroid`) into its
+`friction` column — replacing one the mesh had (`--friction` wins over the
+mesh's own) — and record the source in `mesh.meta` (`friction_source`,
+`friction_sampling`, `friction_epsg`), which a saved mesh keeps.
+"""
+function sample_friction!(mesh::A5Mesh, path::AbstractString; sampling::Symbol = :harmonic,
+                          epsg::Union{Integer,Nothing} = nothing)
+    haskey(mesh.static_vars, "friction") &&
+        @info "Friction: $(basename(path)) replaces the mesh's own friction column" *
+              (haskey(mesh.meta, "friction_source") ? " (from $(mesh.meta["friction_source"]))" : "")
+    mesh.static_vars["friction"] = friction_cells(mesh, path; sampling, epsg)
+    mesh.meta["friction_source"] = basename(path)
+    mesh.meta["friction_sampling"] = String(sampling)
+    if epsg === nothing
+        delete!(mesh.meta, "friction_epsg")
+    else
+        mesh.meta["friction_epsg"] = Int(epsg)
+    end
+    return mesh
+end
+
+"""
+    cell_manning_n(mesh, manning_n) → Vector{Float64}
+
+The n each cell uses: the mesh's `friction` column where it is finite and
+positive, else the global `manning_n` (`--manning-n`).
+"""
+function cell_manning_n(mesh::A5Mesh, manning_n::Float64)
+    n_vec = fill(manning_n, length(mesh.cells))
+    fr = get(mesh.static_vars, "friction", nothing)
+    fr === nothing && return n_vec
+    for i in eachindex(n_vec)
+        isfinite(fr[i]) && fr[i] > 0.0 && (n_vec[i] = fr[i])
+    end
+    return n_vec
+end
+
+# ---------------------------------------------------------------------------
 # Flow model initialisation
 # ---------------------------------------------------------------------------
 
@@ -2431,7 +2491,17 @@ test fixtures rely on; `run_flood_model` passes the values of the chosen scheme
 
 - `method`               — `StandardFlow()`, `SGSFlow()` or `SWEFlow()`
 - `manning_n`            — global Manning's roughness (default 0.03)
-- `friction_raster`      — path to a friction GeoTIFF; per-cell n overrides global value
+- `friction_raster`      — path to a raster of Manning's n (`sample_friction!`):
+                            per-cell n where it gives one, else `manning_n`.
+                            Without it, the mesh's own `friction` column, if any.
+- `friction_sampling`    — `:centroid` (default here: the rule before 0.12.0)
+                            or `:harmonic` (Wilson & Atkinson 2007, eq. 5;
+                            the command line's default)
+- `friction_epsg`        — the raster's CRS when the file has none
+- `friction_face`        — face n: `:legacy` (default here: min(n_i, n_j) in
+                            standard flow, the mean in SGS and SWE's eddy
+                            viscosity) or `:harmonic` (2/(1/n_i + 1/n_j) in
+                            every model; the command line's default)
 - `q_centre_theta`       — θ for the Q-centred spatial momentum smoothing
                             scheme (checkerboard suppression). Default 0.9
                             (LISFLOOD-FP standard). Set to 1.0 to disable.
@@ -2473,7 +2543,12 @@ function initialise_flow_model(mesh::A5Mesh,
                                 swe_order                 :: Int     = 2,
                                 swe_viscosity             :: Float64 = 0.0,
                                 swe_open_inflow           :: Bool    = false,
-                                open_boundary             :: Symbol  = :legacy)::FlowState
+                                open_boundary             :: Symbol  = :legacy,
+                                friction_sampling         :: Symbol  = :centroid,
+                                friction_epsg             :: Union{Integer,Nothing} = nothing,
+                                friction_face             :: Symbol  = :legacy)::FlowState
+    friction_face in (:harmonic, :legacy) ||
+        throw(ArgumentError("friction_face must be :harmonic or :legacy (got :$friction_face)"))
     friction_model in (:component, :vector) ||
         throw(ArgumentError("friction_model must be :component or :vector (got :$friction_model)"))
     momentum_model in (:edge, :cell, :blend) ||
@@ -2527,20 +2602,12 @@ function initialise_flow_model(mesh::A5Mesh,
     end
 
     # ── Manning's n ────────────────────────────────────────────────────────
-    n_vec = fill(manning_n, n)
+    # A friction raster (sampled now, into the mesh's `friction` column) or
+    # the mesh's own column; where neither gives a finite n > 0, the global n.
     if friction_raster !== nothing
-        @info "Sampling friction raster onto mesh..."
-        sample_dem_centroid!(mesh, FileDEM(friction_raster); var_name="friction")
-        fr = mesh.static_vars["friction"]
-        for i in 1:n
-            isfinite(fr[i]) && fr[i] > 0.0 && (n_vec[i] = fr[i])
-        end
-    elseif haskey(mesh.static_vars, "friction")
-        fr = mesh.static_vars["friction"]
-        for i in 1:n
-            isfinite(fr[i]) && fr[i] > 0.0 && (n_vec[i] = fr[i])
-        end
+        sample_friction!(mesh, friction_raster; sampling = friction_sampling, epsg = friction_epsg)
     end
+    n_vec = cell_manning_n(mesh, manning_n)
 
     # ── Cell areas ─────────────────────────────────────────────────────────
     # Always recompute cell areas from polygon boundaries rather than trusting
@@ -2832,6 +2899,7 @@ function initialise_flow_model(mesh::A5Mesh,
         momentum_damping_scale,
         nothing,
         open_boundary,
+        friction_face,
     )
     # R1: the shallow-water reference solver's geometry (needs the polygons)
     method isa SWEFlow &&
@@ -4323,6 +4391,9 @@ function run_flood_model(;
     sgs_critical     :: Bool    = true,     # 0.8.0: critical-flow limit on SGS faces
     manning_n        :: Float64 = 0.03,
     friction_source             = nothing,
+    friction_sampling :: Symbol  = :harmonic,  # 0.12.0: :harmonic (Wilson & Atkinson 2007, eq. 5) | :centroid
+    friction_epsg     :: Union{Int,Nothing} = nothing,  # the friction raster's CRS, if the file has none
+    friction_face     :: Symbol  = :harmonic,  # 0.12.0: face n, :harmonic | :legacy (min / mean per model)
     # ── Non-orthogonal gradient correction (flow-direction-fixes) ──────────
     # WP2b: these default to `scheme_options(scheme, flow_method)`; `nothing`
     # means "take the scheme's value".
@@ -4385,6 +4456,10 @@ function run_flood_model(;
 
     embed_mesh in (:full, :geometry) ||
         throw(ArgumentError("embed_mesh must be :full or :geometry (got :$embed_mesh)"))
+    friction_sampling in (:harmonic, :centroid) ||
+        throw(ArgumentError("friction_sampling must be :harmonic or :centroid (got :$friction_sampling)"))
+    friction_face in (:harmonic, :legacy) ||
+        throw(ArgumentError("friction_face must be :harmonic or :legacy (got :$friction_face)"))
     so = scheme_options(scheme, flow_method)
     gradient_correction = something(gradient_correction, so.gradient_correction)
     momentum_model      = something(momentum_model,      so.momentum_model)
@@ -4581,6 +4656,25 @@ function run_flood_model(;
         end
     end
 
+    # 3b. Friction raster (0.12.0): Manning's n per cell into the mesh's
+    #     `friction` column (file order), replacing one the mesh had. A mesh
+    #     generated now is saved with it (--meshout), so later runs use it
+    #     without resampling; a loaded one only to an explicit --meshout.
+    if friction_source !== nothing
+        sample_friction!(mesh, friction_source; sampling = friction_sampling, epsg = friction_epsg)
+        save_to = mesh_source[1] === :load ? mesh_source[3] : _mesh_save_path(mesh_source)
+        if save_to !== nothing && endswith(save_to, ".parquet")
+            @info "Re-saving mesh with friction to $save_to..."
+            save_mesh_geoparquet(mesh, save_to)
+            mesh_modified = true
+        end
+    elseif haskey(mesh.static_vars, "friction")
+        @info "Friction: the mesh's own friction column" *
+              (haskey(mesh.meta, "friction_source") ?
+               " (from $(mesh.meta["friction_source"]), $(get(mesh.meta, "friction_sampling", "?")) sampling)" : "") *
+              "; --manning-n $(manning_n) where it has no value"
+    end
+
     # 4. Log mesh summary (before run guard — always shown)
     @info mesh_summary(mesh)
 
@@ -4693,7 +4787,7 @@ function run_flood_model(;
     t0 = time()
     flow_state = initialise_flow_model(mesh, method_obj;
                                         manning_n                 = manning_n,
-                                        friction_raster           = friction_source,
+                                        friction_raster           = nothing,   # sampled in 3b
                                         q_centre_theta            = q_centre_theta,
                                         q_centre_mode      = q_centre_mode,
                                         gradient_correction       = gradient_correction,
@@ -4708,11 +4802,12 @@ function run_flood_model(;
                                         momentum_damping_scale    = momentum_damping_scale,
                                         open_boundary             = open_boundary,
                                         swe_order                 = swe_order,
-                                        swe_viscosity             = swe_viscosity)
+                                        swe_viscosity             = swe_viscosity,
+                                        friction_face             = friction_face)
     tl.flow_init = time() - t0
     @info "Flow model ready in $(_fmt_elapsed(tl.flow_init))  " *
           "(adjacency: $(length(flow_state.adjacency)) cells, " *
-          "Manning n = $(manning_n), q_centre_theta = $(q_centre_theta), " *
+          "Manning n = $(manning_n) (face rule $(friction_face)), q_centre_theta = $(q_centre_theta), " *
           "q_centre_mode = $(q_centre_mode), " *
           "gradient_correction = $(gradient_correction), " *
           "alpha = $(gradient_correction_alpha), " *
@@ -4932,6 +5027,8 @@ function run_flood_model(;
             "sgs_conveyance" => sgs_conveyance, "sgs_path" => sgs_path, "sgs_critical" => sgs_critical,
             "swe_order" => swe_order, "swe_viscosity" => swe_viscosity,
             "manning_n" => manning_n, "friction" => friction_source,
+            "friction_sampling" => friction_sampling, "friction_epsg" => friction_epsg,
+            "friction_face" => friction_face,
             "sim_duration" => sim_duration, "dt_max" => dt_max, "courant" => courant,
             "source_order" => source_order_r,
             "cell_order" => cell_order, "backend" => backend, "precision" => precision,
@@ -5260,9 +5357,35 @@ Flow model options:
                      critical depth below the upstream cell's level (a weir
                      or notch passes at most its weir discharge; the outflow
                      edges too). off: the local-inertial flux alone (0.7.x).
-  --manning-n N      Global Manning's roughness coefficient (default: 0.03).
-  --friction FILE    GeoTIFF friction raster. Per-cell Manning's n sampled at
-                     cell centres; overrides --manning-n where finite.
+  --manning-n N      Global Manning's roughness coefficient (default: 0.03);
+                     the n of cells that --friction (or the mesh's own
+                     friction column) gives no value.
+  --friction FILE    Raster of Manning's n (GeoTIFF, ESRI ASCII grid, any
+                     raster GDAL reads). Each cell gets the n of the pixels it
+                     covers (--friction-sampling); nodata, NaN and n <= 0
+                     pixels give none. With mesh generation (--meshgen…
+                     --meshout) the n is saved in the mesh's friction column,
+                     which later runs use; at run time --friction replaces a
+                     mesh's own column. The n each cell uses is written to the
+                     output (/mesh/manning_n).
+  --friction-sampling harmonic|centroid
+                     harmonic (default, 0.12.0): the area-weighted harmonic
+                     mean over the pixels the cell covers, from the exact
+                     cell ∩ pixel areas — Wilson & Atkinson (2007), eq. 5,
+                     Hydrological Processes 21, 3576–3586,
+                     doi:10.1002/hyp.6584; a partly covered cell averages over
+                     its covered part. centroid: the raster interpolated at
+                     the cell centre (before 0.12.0).
+  --friction-epsg CODE
+                     The CRS of the --friction raster when the file has none
+                     (an ESRI ASCII grid without a .prj). Example: 2169.
+  --friction-face harmonic|legacy
+                     Manning's n of a face between two cells. harmonic
+                     (default, 0.12.0): 2/(1/n_i + 1/n_j) in every flow model
+                     (exactly n_i when the two are equal). legacy: the rules
+                     before 0.12.0 — min(n_i, n_j) in standard flow, the mean
+                     in SGS and in SWE's eddy viscosity. Boundary faces take
+                     the cell's n either way; SWE friction is per cell.
   --q-centre-theta N Spatial momentum smoothing parameter θ for the
                      Q-centred scheme (checkerboard suppression).
                      Range [0.0, 1.0]. Default: from --scheme — 1.0 under
@@ -6017,6 +6140,9 @@ function main(args=String[])
     sgs_samples_val,  args = _pop_flag(args, "--sgs-samples")
     manning_n_val,    args = _pop_flag(args, "--manning-n")
     friction_val,     args = _pop_flag(args, "--friction")
+    friction_samp_val, args = _pop_flag(args, "--friction-sampling")
+    friction_epsg_val, args = _pop_flag(args, "--friction-epsg")
+    friction_face_val, args = _pop_flag(args, "--friction-face")
 
     # --q-centre-theta / --gradient-correction (flow-direction-fixes)
     # See FloodA5_NonOrthogonal_Correction_Plan.md §6, §7.
@@ -6052,6 +6178,23 @@ function main(args=String[])
     sgs_crit_val, args = _pop_flag(args, "--sgs-critical")
     sgs_critical = sgs_onoff("--sgs-critical", sgs_crit_val)
     manning_n    = manning_n_val    !== nothing ? parse(Float64, manning_n_val) : 0.03
+    # --friction-sampling harmonic|centroid, --friction-epsg CODE,
+    # --friction-face harmonic|legacy (0.12.0)
+    friction_val !== nothing && !isfile(friction_val) &&
+        (println("ERROR: --friction: file not found: $friction_val\n"); print_help(1))
+    friction_samp_val === nothing || friction_samp_val in ("harmonic", "centroid") ||
+        (println("ERROR: --friction-sampling requires 'harmonic' or 'centroid' (got '$friction_samp_val')\n");
+         print_help(1))
+    friction_sampling = friction_samp_val === nothing ? :harmonic : Symbol(friction_samp_val)
+    friction_samp_val !== nothing && friction_val === nothing &&
+        @warn "--friction-sampling has no effect without --friction"
+    friction_epsg_val !== nothing && friction_val === nothing &&
+        (println("ERROR: --friction-epsg is used with --friction\n"); print_help(1))
+    friction_epsg = friction_epsg_val !== nothing ? parse(Int, friction_epsg_val) : nothing
+    friction_face_val === nothing || friction_face_val in ("harmonic", "legacy") ||
+        (println("ERROR: --friction-face requires 'harmonic' or 'legacy' (got '$friction_face_val')\n");
+         print_help(1))
+    friction_face = friction_face_val === nothing ? :harmonic : Symbol(friction_face_val)
 
     q_centre_theta = q_centre_theta_val !== nothing ?
                      parse(Float64, q_centre_theta_val) : nothing    # nothing: from --scheme
@@ -6519,6 +6662,9 @@ function main(args=String[])
         sgs_critical    = sgs_critical,
         manning_n       = manning_n,
         friction_source = friction_source,
+        friction_sampling = friction_sampling,
+        friction_epsg   = friction_epsg,
+        friction_face   = friction_face,
         q_centre_theta            = q_centre_theta,
         gradient_correction       = gradient_correction,
         gradient_correction_alpha = gradient_correction_alpha,

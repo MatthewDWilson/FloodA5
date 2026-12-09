@@ -207,6 +207,7 @@ function _swe_args(state::FlowState; lev = AbsLevels())
     end
     return merge(rel, (lev = lev, V = state.volume, qx = state.qvec_u, qy = state.qvec_v, z = state.elevation,
             A = state.cell_area, nman = state.manning_n, d = state.water_depth,
+            fharm = state.friction_face === :harmonic,
             vu = state.vel_u, vv = state.vel_v, vel = state.velocity,
             ci = E.cell_i, cj = E.cell_j, w = E.width, L = E.L, sill = E.sill,
             adj = state.adj_matrix, W = state.wlsq_weights, nb = size(state.adj_matrix, 1),
@@ -355,7 +356,11 @@ end
             if a.ce > 0.0 && h[i] > SWE_HDRY && h[j] > SWE_HDRY
                 hf = min(h[i], h[j])
                 sp = 0.5 * (hypot(u[i], v[i]) + hypot(u[j], v[j]))
-                ustar = sqrt(_G) * 0.5 * (a.nman[i] + a.nman[j]) * sp / hf^(1.0 / 6.0)
+                # face n (0.12.0): harmonic mean, or the legacy arithmetic mean
+                # (kept as written before: the same for uniform n either way)
+                ustar = a.fharm ?
+                        sqrt(_G) * _face_n_harmonic(a.nman[i], a.nman[j]) * sp / hf^(1.0 / 6.0) :
+                        sqrt(_G) * 0.5 * (a.nman[i] + a.nman[j]) * sp / hf^(1.0 / 6.0)
                 k = a.ce * hf * ustar * hf / a.L[e]             # ν·h/L
                 a.T2[e] = k * (u[j] - u[i]); a.T3[e] = k * (v[j] - v[i])
             else

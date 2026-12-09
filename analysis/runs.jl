@@ -17,7 +17,7 @@ Mesh geometry in the output file's cell order.
 - `area` (m²): empty if unknown (format-1 file without a GeoParquet).
 - `polygons`: per cell a 2 × nv matrix of (lon, lat) vertices; empty if unknown.
 - `neighbours`: max_nb × n, 1-based, 0 = none; 0 × n if unknown.
-- `static`: other per-cell scalar variables (e.g. `sgs_z_min`, `friction`).
+- `static`: other per-cell scalar variables (e.g. `sgs_z_min`, `friction`; `manning_n`, the n each cell used, since 0.12.0).
 - `id_scheme`: "a5-v0", "a5-v1", "cartesian", … or "".
 """
 struct MeshGeom
