@@ -6,8 +6,9 @@
 // the water surface under the hull (the heights the water shader draws), the
 // plane fitted to it (heave, pitch, roll) and the drift with the cell velocity
 // (vel_u east, vel_v north) plus the user's thrust and helm. Here: the model
-// (Kenney's Watercraft Kit, CC0: ../models/), its placement in east-north-up
-// at the boat, the camera and the keys.
+// (a rescue RIB built in code: ./rib.js, its geometry in
+// viewer-common/js/boat-geometry.js), its placement in east-north-up at the
+// boat, the camera and the keys.
 //
 // The camera: up is the local geodetic normal every frame, its yaw is
 // relative to local east-north-up, behind and above the boat (drag to look
@@ -16,83 +17,20 @@
 // are disabled while the boat is out, and the camera they had is restored on
 // leaving (Esc).
 //
-// The boat reads the flow and never changes it.
+// The water inside the hull is hidden by a depth-only mask at the gunwale
+// (rib.js). The boat reads the flow and never changes it.
 
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { geodeticToEcef } from '../../viewer-common/js/geometry.js';
 import { BOAT_DEFAULTS, newBoat, stepBoat, sampleHull, waterLevelAt, startCell, relax, headingOf }
   from '../../viewer-common/js/boat-physics.js';
-import { planOutline, fanMesh } from '../../viewer-common/js/boat-geometry.js';
+import { buildRib } from './rib.js';
 
-const BOAT_MODEL = new URL('../models/boat-speed-a.glb', import.meta.url).href;
-const MODEL_LENGTH = 3.38;            // m, the model's (z extent)
-const DRAFT = 0.4;                    // m of the hull below the waterline (the boat as drawn)
 const DEG = Math.PI / 180;
-// The water inside the hull is hidden by a depth-only mask at the gunwale
-// (model units: the speedboat's deck outline and gunwale height).
-const MASK = { halfBeam: 0.72, zAft: -1.5, zBow: 1.35, y: 0.88 };
-/** renderOrder of the boat's parts and its mask: opaque, before the water (water.js: 2; three draws opaque before transparent). */
-const ORDER = { boat: 0, mask: 1.5 };
 const KEYS = {                        // code → [throttle, steer]
   KeyW: [1, 0], ArrowUp: [1, 0], KeyS: [-1, 0], ArrowDown: [-1, 0],
   KeyA: [0, -1], ArrowLeft: [0, -1], KeyD: [0, 1], ArrowRight: [0, 1],
 };
-
-let modelPromise = null;
-
-/** The boat model, scaled to the hull length, shaded without lights (loaded once). */
-function loadModel(length) {
-  if (!modelPromise) {
-    modelPromise = new GLTFLoader().loadAsync(BOAT_MODEL).then(gltf => {
-      const root = gltf.scene;
-      // Unlit, with a fixed shading baked into vertex colours: lights added to
-      // the scene would also reach the other entities' lit materials.
-      const light = new THREE.Vector3(-0.4, 1, 0.5).normalize();
-      root.traverse(o => {
-        if (!o.isMesh) return;
-        const g = o.geometry;
-        if (!g.getAttribute('normal')) g.computeVertexNormals();
-        const nrm = g.getAttribute('normal'), col = new Float32Array(3 * nrm.count);
-        for (let i = 0; i < nrm.count; i++) {
-          const s = 0.55 + 0.45 * Math.max(0, nrm.getX(i) * light.x + nrm.getY(i) * light.y + nrm.getZ(i) * light.z);
-          col[3 * i] = col[3 * i + 1] = col[3 * i + 2] = s;
-        }
-        g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-        const map = o.material.map || null;
-        o.material = new THREE.MeshBasicMaterial({ map, vertexColors: true, color: map ? 0xffffff : o.material.color });
-        o.renderOrder = ORDER.boat;
-      });
-      root.add(hullMask(planOutline(MASK.halfBeam, MASK.zAft, MASK.zBow, { bowStart: 0.4 }), MASK.y));
-      return root;
-    });
-  }
-  return modelPromise.then(root => {
-    const m = root.clone(true);
-    m.scale.setScalar(length / MODEL_LENGTH);
-    return m;
-  });
-}
-
-/**
- * The mask that keeps the water out of the hull: the deck's outline at the
- * gunwale, drawn into the depth buffer only (no colour), after the boat's own
- * parts (so they stay visible below it) and before the water, which is
- * transparent and so drawn after every opaque object: inside the hull the
- * water fails the depth test up to the gunwale. Water above the gunwale (a
- * swamped boat) still shows.
- */
-function hullMask(outline, y) {
-  const m = fanMesh(outline, y), g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(m.positions, 3));
-  g.setAttribute('normal', new THREE.BufferAttribute(m.normals, 3));
-  g.setIndex(new THREE.BufferAttribute(m.indices, 1));
-  g.computeBoundingSphere();
-  const mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.DoubleSide }));
-  mesh.name = 'flooda5-boat-mask';
-  mesh.renderOrder = ORDER.mask;
-  return mesh;
-}
 
 /** Local east, north, up (the geodetic normal) at (lon, lat), ECEF unit vectors. */
 function enu(lon, lat) {
@@ -145,7 +83,8 @@ export class BoatMode {
     }
     this.boat = newBoat(lon, lat, heading);
     this.cam.yaw = heading;
-    this.model = await loadModel(this.p.length);
+    this.rib = buildRib(inst.renderer, { length: this.p.length, beam: this.p.beam });
+    this.model = this.rib.root;
     this.object = new THREE.Group();
     this.object.name = 'flooda5-boat';
     this.object.visible = false;        // until placed (_place): not at the earth's centre meanwhile
@@ -176,6 +115,7 @@ export class BoatMode {
     this.hudEl?.remove();
     const inst = this.engine.instance, camera = inst.view.camera;
     inst.remove(this.object);
+    this.object.traverse(o => { if (o.isMesh) { o.geometry.dispose(); o.material.dispose(); } });
     camera.position.copy(this.saved.pos); camera.quaternion.copy(this.saved.quat); camera.up.copy(this.saved.up);
     camera.updateMatrixWorld(true);
     this.engine.controls.enabled = true;
@@ -282,7 +222,7 @@ export class BoatMode {
     if (now - (this.hudAt || 0) > 150) { this.hudAt = now; this._hudUpdate(); }
   }
 
-  /** The model at the boat: bow along the heading, tilted by pitch and roll, DRAFT below the water. */
+  /** The model at the boat: bow along the heading, tilted by pitch and roll, its waterline (y = 0) at the level. */
   _place(b, s) {
     const { east, north, up } = enu(b.lon, b.lat);
     const sh = Math.sin(b.heading), ch = Math.cos(b.heading);
@@ -296,9 +236,10 @@ export class BoatMode {
     // the model: +x to port, +y up, +z the bow
     const m = new THREE.Matrix4().makeBasis(r.clone().negate(), u, f);
     this.object.quaternion.setFromRotationMatrix(m);
-    this.object.position.copy(ecef(b.lon, b.lat, s.level)).addScaledVector(u, -DRAFT);
+    this.object.position.copy(ecef(b.lon, b.lat, s.level));
     this.object.updateMatrixWorld(true);
     this.object.visible = true;
+    this.rib.setEnvFrame(east, north, up);
     this.frameAxes = { east, north, up };
   }
 
