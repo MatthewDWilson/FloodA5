@@ -1442,7 +1442,7 @@ extra_cols = [c for c in gdf.columns if c not in BASE_COLS]
 scalar_cols, array_cols, strlist_cols = [], [], []
 for col in extra_cols:
     sample = gdf[col].iloc[0] if len(gdf) > 0 else None
-    if col == 'neighbours':        # even if the first cell has none (0.10.0)
+    if col == 'neighbours':        # even if the first cell has none (0.11.0)
         strlist_cols.append(col)
     elif hasattr(sample, '__len__') and not isinstance(sample, str):
         try:

@@ -223,16 +223,16 @@ points, so shared edges match exactly. IDs and adjacency follow the same
 row/column scheme as `generate_cartesian_mesh_bounds` (row 0 = southernmost;
 cells in row-major order from the south-west).
 
-**Nodata pixels** (0.10.0): a pixel with the raster's nodata value (or a
+**Nodata pixels** (0.11.0): a pixel with the raster's nodata value (or a
 non-finite value) is not made into a cell, so the domain ends at the data, as
 an AOI-clipped DGGS mesh does. The sides that faced one are recorded in
 `static_vars["nodata_sides"]`, a bit mask per cell (bit `k-1` set: side `k`,
 from boundary vertex `k` to `k+1`; `_nodata_side_closed`), and the
 flow model closes them (`_build_ghost_edges`): they stay the walls that the
-nodata cells' inert faces were before 0.10.0. The column is written only when
+nodata cells' inert faces were before 0.11.0. The column is written only when
 some side is flagged, so a raster without nodata gives the same mesh as
 before. `keep_nodata = true` (`--keep-nodata`) keeps every pixel as a cell,
-nodata ones with a NaN elevation (inert), as before 0.10.0.
+nodata ones with a NaN elevation (inert), as before 0.11.0.
 
 With `elevation = true` the raster's band-1 values become
 `static_vars["elevation"]` (nodata → NaN), so no DEM re-sampling is needed and
@@ -303,7 +303,7 @@ function generate_cartesian_mesh_raster(raster_path::String; elevation::Bool = t
         cells[idx] = A5Cell(id, 0, xs[k], ys[k], boundary)
         v = r.band[j + 1, i + 1]
         elev[idx] = _ok(v) ? v : NaN
-        # neighbours in the order south, north, west, east (as before 0.10.0)
+        # neighbours in the order south, north, west, east (as before 0.11.0)
         nbrs = String[]; m = 0
         if rw > 0;         _is_cell(rw - 1, j) ? push!(nbrs, _cell_id(rw - 1, j)) : (m |= 1); end
         if rw < nrows - 1; _is_cell(rw + 1, j) ? push!(nbrs, _cell_id(rw + 1, j)) : (m |= 4); end

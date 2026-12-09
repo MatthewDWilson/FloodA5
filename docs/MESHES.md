@@ -172,7 +172,7 @@ julia --project=. cases/scripts/average_dem.jl dem5.tif dem20.tif 20   # GDAL av
 julia --project=. --threads 1 FloodModel.jl --meshgen-cartesian dem20.tif --meshout cart20.parquet --mesh-only
 ```
 
-The raster's nodata pixels are not made into cells (0.10.0): the domain ends
+The raster's nodata pixels are not made into cells (0.11.0): the domain ends
 at the data, as an AOI-clipped mesh does, and a catchment DEM with a wide
 nodata margin costs only its data (Alzette, 10 m: 4.68 M of 10.64 M pixels).
 The sides that faced a nodata pixel are recorded per cell (`nodata_sides`,
@@ -188,7 +188,7 @@ julia --project=. cases/scripts/drop_nodata_cells.jl cart20.parquet cart20_data.
 ```
 
 `--keep-nodata` keeps the nodata pixels as cells with a NaN elevation, inert
-(the mesh before 0.10.0; LEGACY.md §G2). Results on the cells with data are
+(the mesh before 0.11.0; LEGACY.md §G2). Results on the cells with data are
 the same either way up to the scheme's treatment of a wall: some stencils
 counted an inert neighbour's zero-flux face where a dropped one is a closed
 boundary like any other (the cell-velocity fit of vector friction and the
@@ -431,4 +431,4 @@ the runtime end up in the process. 0.0.6 (pinned in `setup.jl` and
 | 0.8.1 | `--meshgen-dggs`; mesh metadata kept into the output; SGS tables on DGGS meshes and from `--meshload … --dem`; `mesh_families.py --clip` | — |
 | 0.8.2 | Benchmarks on eleven meshes (TEST_CASES §8, notebook 06) | — |
 | 0.9.2 | Pixel blocks for exact SGS tables (`block_dem.jl`, `--sgs-sampling pixels`), rotated DEMs (`rotate_dem.jl`), `drop_nodata_cells.jl` | — |
-| 0.10.0 | Raster-aligned Cartesian: nodata pixels dropped, the sides that faced them closed (`nodata_sides`); `--keep-nodata` for the former mesh | §G2 |
+| 0.11.0 | Raster-aligned Cartesian: nodata pixels dropped, the sides that faced them closed (`nodata_sides`); `--keep-nodata` for the former mesh | §G2 |

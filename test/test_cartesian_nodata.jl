@@ -1,13 +1,13 @@
 # test/test_cartesian_nodata.jl
 # -----------------------------
-# Raster-aligned Cartesian meshes and the raster's nodata pixels (0.10.0):
+# Raster-aligned Cartesian meshes and the raster's nodata pixels (0.11.0):
 # `generate_cartesian_mesh_raster` drops them by default and records the
 # sides that faced them (`static_vars["nodata_sides"]`), which the flow model
 # closes; `keep_nodata = true` (`--keep-nodata`) keeps them as NaN cells.
 #
 #   N1  dropped by default: one cell per pixel with data, adjacency among
 #       them only, the side flags exactly the sides facing a nodata pixel;
-#       kept with the option (the mesh before 0.10.0)
+#       kept with the option (the mesh before 0.11.0)
 #   N2  boundary types: sides that faced nodata are Closed, the raster's
 #       outer sides keep the default (open); the open ghost edges are those
 #       of the kept mesh, side for side
@@ -95,7 +95,7 @@ _state(m; kw...) = _quiet(() -> initialise_flow_model(m, StandardFlow(); OPTS...
         end
         @test length(MD.adjacency[c.id]) == count(((r2, j2),) -> _data(r2, j2), across)
     end
-    # kept: every pixel, nodata as NaN, no side flags — the mesh before 0.10.0
+    # kept: every pixel, nodata as NaN, no side flags — the mesh before 0.11.0
     @test length(MK.cells) == NX * NY
     @test count(isnan, MK.static_vars["elevation"]) == NX * NY - NDATA
     @test !haskey(MK.static_vars, "nodata_sides")
@@ -170,7 +170,7 @@ end
     @test _state(ml).ghost_cell_bc == _state(MD).ghost_cell_bc
     # drop_nodata_cells.jl on it: the same cells, the data edge opened
     q = joinpath(DIR, "open.parquet")
-    run(pipeline(`$(Base.julia_cmd()) --project=$(dirname(@__DIR__)) $(joinpath(@__DIR__, "..", "cases", "scripts", "drop_nodata_cells.jl")) $p $q`;
+    run(pipeline(`$(Base.julia_cmd()) --project=$(Base.active_project()) $(joinpath(@__DIR__, "..", "cases", "scripts", "drop_nodata_cells.jl")) $p $q`;
                  stdout = devnull, stderr = devnull))
     mo = _quiet(() -> load_mesh_geoparquet(q))
     @test length(mo.cells) == length(MD.cells) && !haskey(mo.static_vars, "nodata_sides")

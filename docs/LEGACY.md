@@ -59,7 +59,7 @@ document keeps a line pointing to it.
   - M8 Manning's roughness per edge, as stated to 0.9.3
 - **G — material from MESHES.md**
   - G1 Plan of the mesh-family work (0.7.1–0.9.3)
-  - G2 A raster's nodata pixels as inert cells (0.2.0–0.9.x default; `--keep-nodata` since 0.10.0)
+  - G2 A raster's nodata pixels as inert cells (0.2.0–0.10.x default; `--keep-nodata` since 0.11.0)
 - **Q — material from A5_QUIRKS.md**
   - Q1 The dual-sublattice bug and its first fix (2026-03; pya5 0.x)
   - Q2 Parent–child relationship and multi-resolution (AMR) plans ("Phase 3"; never implemented)
@@ -2364,7 +2364,7 @@ global value at cells where the raster is finite.
 ## G. Material from MESHES.md
 
 Text that MESHES.md carried up to 0.9.3 and that now lives here: provenance of the mesh-family work;
-since 0.10.0 the raster nodata cells of the former default.
+since 0.11.0 the raster nodata cells of the former default.
 
 ### G1 Plan of the mesh-family work (0.7.1–0.9.3)
 
@@ -2373,9 +2373,9 @@ results it planned for are MESHES.md §2–§5 and TEST_CASES.md §8.
 
 Plan and status of the mesh-family work: `docs/notes/MeshFamilies_DGGS_Plan_2026-11.md`.
 
-### G2 A raster's nodata pixels as inert cells (0.2.0–0.9.x default; `--keep-nodata` since 0.10.0)
+### G2 A raster's nodata pixels as inert cells (0.2.0–0.10.x default; `--keep-nodata` since 0.11.0)
 
-Formerly in MESHES.md §2 (raster-aligned Cartesian). Until 0.10.0
+Formerly in MESHES.md §2 (raster-aligned Cartesian). Until 0.11.0
 `--meshgen-cartesian raster.tif` made every pixel of the raster's rectangle a
 cell; a nodata pixel became a cell with a NaN elevation:
 
@@ -2385,7 +2385,7 @@ cell; a nodata pixel became a cell with a NaN elevation:
 
 An inert cell carries no flux on any of its faces, so the faces it shares with
 cells that have data are walls. `--keep-nodata` still builds this mesh. Since
-0.10.0 the default mesh leaves those pixels out and closes the sides that faced
+0.11.0 the default mesh leaves those pixels out and closes the sides that faced
 them (`nodata_sides`); the two agree on the cells with data except where a
 stencil of the scheme saw the inert neighbour, which on the kept mesh is a face
 with zero flux and on the default mesh a closed boundary side, as on any other

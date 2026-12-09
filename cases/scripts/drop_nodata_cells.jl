@@ -4,7 +4,7 @@
 #
 # Removes the cells without an elevation and the mesh's record of the sides
 # that faced nodata (`nodata_sides`), so that the domain's edge at the data is
-# an ordinary boundary: open unless --closed-boundaries. Since 0.10.0 a
+# an ordinary boundary: open unless --closed-boundaries. Since 0.11.0 a
 # raster-aligned Cartesian mesh (`--meshgen-cartesian dem.tif`) drops the
 # raster's nodata pixels itself and keeps the sides that faced them closed
 # (as the inert NaN cells it kept before held them); this script opens them.

@@ -1991,7 +1991,7 @@ function _check_mesh_connectivity(edges::EdgeList, n_cells::Int)::Vector{Int}
     end
 
     if comp_id > 1
-        # one pass (0.10.0: was a count per component, quadratic on a raster
+        # one pass (0.11.0: was a count per component, quadratic on a raster
         # mesh with many islands of data)
         comp_sizes = zeros(Int, comp_id)
         for c in component; comp_sizes[c] += 1; end
@@ -2693,7 +2693,7 @@ function initialise_flow_model(mesh::A5Mesh,
     # has all geometry ready without recomputation.
     # default_bc is ZeroGradient (open outflow) unless overridden by the caller
     # (e.g. via --closed-boundaries or a --bc-file). The sides a raster-aligned
-    # Cartesian mesh records as having faced a dropped nodata pixel (0.10.0,
+    # Cartesian mesh records as having faced a dropped nodata pixel (0.11.0,
     # static_vars["nodata_sides"]) start Closed.
     # The boundary inputs includes are loaded after InjectionPoint/RainPoint
     # are defined; _build_ghost_edges is defined in boundary_conditions.jl.
@@ -4244,7 +4244,7 @@ Main application entry point.
     comment), with square cells of approximately `dx_m` metres on a side.
     Given a raster (`.tif`, `.tiff`, `.asc`), one cell per pixel with data;
     `keep_nodata = true` (`--keep-nodata`) keeps the nodata pixels as inert
-    cells (0.10.0; `generate_cartesian_mesh_raster`).
+    cells (0.11.0; `generate_cartesian_mesh_raster`).
   - `(:generate_dggs, aoi_path, family, level_or_nothing, dx_or_nothing,
     output_path_or_nothing)` — a discrete-global-grid mesh (H3, IGEO7,
     ISEA3H, HEALPix, rHEALPix) via mesh/dggs_families.py (`mesh/DGGSGrid.jl`),
@@ -4271,7 +4271,7 @@ else 0.7; the numerical options left at `nothing` take the `scheme`'s values
 function run_flood_model(;
     mesh_source      :: Tuple,
     mesh_only        :: Bool    = false,
-    keep_nodata      :: Bool    = false,    # 0.10.0: raster Cartesian meshes keep nodata pixels as cells
+    keep_nodata      :: Bool    = false,    # 0.11.0: raster Cartesian meshes keep nodata pixels as cells
     vis_mode         :: Symbol  = :none,
     vis_port         :: Int     = 8080,
     dem_source                  = nothing,
@@ -4769,7 +4769,7 @@ function run_flood_model(;
             end
         end
         # Apply FREE and N/E/S/W handling (logs unsupported warnings). The
-        # FREE points' coordinates as the other entries' (0.10.0: they were
+        # FREE points' coordinates as the other entries' (0.11.0: they were
         # matched unconverted, i.e. as lon/lat, under --bc-epsg)
         if bc_epsg !== nothing
             bci_entries = [e.boundary_type == 'P' ?
@@ -5051,7 +5051,7 @@ Mesh options (choose one):
                      them as inert cells instead.
   --keep-nodata      With --meshgen-cartesian on a raster: keep the nodata
                      pixels as cells with a NaN elevation (inert; the mesh
-                     before 0.10.0).
+                     before 0.11.0).
   --dx       METRES  Cartesian cell size (required with --meshgen-cartesian).
                      Cells are exactly square in metres only at
                      --cartesian-lat-ref (default: the AOI's own
@@ -5835,7 +5835,7 @@ function main(args=String[])
     meshgen_cart_val, args = _pop_flag(args, "--meshgen-cartesian")
     dx_val,           args = _pop_flag(args, "--dx")
     cart_lat_ref_val, args = _pop_flag(args, "--cartesian-lat-ref")
-    # --keep-nodata (0.10.0): a raster's nodata pixels stay cells (NaN, inert)
+    # --keep-nodata (0.11.0): a raster's nodata pixels stay cells (NaN, inert)
     keep_nodata,      args = _pop_bool(args, "--keep-nodata")
 
     # --meshgen-dggs / --dggs (0.8.1): a discrete-global-grid mesh, at

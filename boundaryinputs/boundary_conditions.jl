@@ -208,7 +208,7 @@ Returns:
   ghost_cell_bc  :: Vector{BCType}    — BC type per ghost edge: default_bc, but
                                         Closed on the sides flagged in `nodata_sides`
 
-`nodata_sides` (keyword, 0.10.0): the mesh's per-cell bit mask of the sides
+`nodata_sides` (keyword, 0.11.0): the mesh's per-cell bit mask of the sides
 that faced a dropped nodata pixel (`static_vars["nodata_sides"]` of a
 raster-aligned Cartesian mesh; `_nodata_side_closed`), or `nothing`. Those
 ghost edges start Closed; the explicit boundary inputs applied after this
@@ -232,7 +232,7 @@ const INWARD_NB_COS = 0.5
     _nodata_side_closed(nodata_sides, i, k) → Bool
 
 Side `k` of cell `i` (from `boundary[k]` to `boundary[k+1]`) faced a nodata
-pixel that `generate_cartesian_mesh_raster` dropped (0.10.0): bit `k-1` of
+pixel that `generate_cartesian_mesh_raster` dropped (0.11.0): bit `k-1` of
 `nodata_sides[i]`, the mesh's `static_vars["nodata_sides"]` (`nothing`: no
 side flagged). `_build_ghost_edges` closes these sides, so that they stay the
 walls that the nodata cells' inert faces were.
@@ -586,7 +586,7 @@ function _build_ghost_edges(cells       :: Vector{A5Grid.A5Cell},
             g_slope = reg
             push!(ghost_edges,   GhostEdge(i, width, L, sill, 0.0, use_sgs,
                                             best_nb_idx, best_nb_L, gnx, gny, rx, ry, g_slot, g_slope))
-            # 0.10.0: a side that faced a dropped nodata pixel stays a wall
+            # 0.11.0: a side that faced a dropped nodata pixel stays a wall
             if _nodata_side_closed(nodata_sides, i, v1_idx)
                 push!(ghost_cell_bc, Closed); n_nodata += 1
             else
