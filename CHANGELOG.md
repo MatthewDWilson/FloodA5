@@ -33,6 +33,8 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+## [0.13.3] — 2026-12-10
+
 ### Added
 - Globe viewers (both engines): *Flow* in the Layers panel, particles moving with
   `vel_u`/`vel_v` that leave fading white streaks on the water surface. It is off by
