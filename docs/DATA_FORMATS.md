@@ -1075,8 +1075,9 @@ settings (e.g. `web_replay.jl --offset`, `--autoplay`), then the keys
 | `vertical_offset` | — | none | Offset (m) from model heights to ellipsoidal heights, used on basemaps with ellipsoidal heights (`web_replay.jl --offset`); without it the viewer estimates one per basemap and remembers it (`USER_GUIDE.md` §6.2) |
 | `autoplay` | — | `false` | Start playing a replay when the page opens (`web_replay.jl --autoplay`; the page's `?autoplay=1` overrides) |
 
-The page's own query parameters: `?basemap=`, `?autoplay=` and `?file=URL`
-(§6).
+The page's own query parameters: `?basemap=`, `?autoplay=`, `?file=URL`
+(§6) and `?cachemb=N` (the frames the page, and its local-file worker,
+keep: MB, default 512).
 
 The two keys are looked up (`io/FloodA5Keys.jl`) in the environment
 variable of that name, then in JSON key files: the file named by
@@ -1090,5 +1091,7 @@ it as a file, a static host does (the viewer then reads it directly).
 Server tuning (environment only): `FLOODA5_VIS_INTERVAL` (s of wall-clock
 time between kept live frames, default 1), `FLOODA5_VIS_BUDGET_MB` (memory
 for live frames, default 1024; beyond it every second frame is dropped,
-keeping the first and the last), `FLOODA5_VIS_LINGER` (stop serving this
+keeping the first and the last), `FLOODA5_VIS_CACHE_MB` (memory for the
+frames a replay has read from its file, default 1024, at most 48 frame ×
+variable arrays), `FLOODA5_VIS_LINGER` (stop serving this
 many seconds after a run instead of waiting for Ctrl-C).

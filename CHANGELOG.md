@@ -33,6 +33,37 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+Globe viewers on large meshes, clean-up (branch `wpv-large-1`; stages 0–1 of
+`projectinstructions/FloodA5_LargeMesh_Viewers_2026-12.md`). Viewer and replay
+server only: results, the protocol and every payload are unchanged
+(byte-identical, tested). At 10.6M cells (Giro3D, replay): first frame
+109 s → 27 s, browser memory 15.1 → 6.0 GB; numbers and commands in
+GLOBE_VIEWERS.md "Measurements".
+
+### Added
+- `test/vis_large_fixture.jl N`: an output of N square cells for the viewers
+  at scale (`--bench`: load and mesh-encoding times);
+  `viewer-common/tools/bench_geometry.mjs`: the browser's mesh work in node;
+  `smoke.mjs --mem`: page and browser-process memory.
+- A size guard: above 3M cells the viewer warns of the memory a surface takes
+  and starts with the bed off (shown on request).
+- Frame caches bounded in bytes: the page and its local-file worker 512 MB
+  (`?cachemb=N`), the replay server 1 GB (`FLOODA5_VIS_CACHE_MB`).
+
+### Changed
+- Giro3D: water and bed share one geometry; from 1M cells its CPU copies are
+  dropped once on the GPU. CesiumJS: the bed's model is built when it is
+  first shown, the surface straight into its GLB, given as bytes (no blob).
+- Typed arrays and selection for the colour-range quantiles and the median;
+  cell centres without per-vertex arrays; the cell locator (hover,
+  right-click) a CSR grid built on the first pick. Same answers (tested
+  against the code they replace).
+- The replay server encodes the mesh from CSR arrays into one buffer
+  (10.6M cells: 28 s and 10 GB allocated → 1.5 s and 1.7 GB) and answers
+  frames and statistics without copies.
+- Local files: the mesh is read in slices and handed to the page without a
+  copy; cell ids and centres are read per cell when asked for.
+
 ## [0.13.0] — 2026-12-10
 
 One coordinate operation per CRS for a whole mesh or run (MINOR, result-changing for meshes built or sampled from rasters whose CRS PROJ cannot identify, e.g. the Alzette GeoTIFFs; such meshes should be rebuilt. BNG/Carlisle and every registered case are bit-identical).

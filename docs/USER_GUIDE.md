@@ -931,7 +931,9 @@ depth-tested, so the photorealistic tiles (or terrain) hide it where the
 ground or a building is higher — wet cells partly under buildings show as
 water between them. *Depth × exaggeration* draws $`\text{bed} + \text{depth} \times N`$ instead
 (for flat basemaps). *Bed surface* draws the mesh elevations, coloured by
-height: the default on the flat basemaps, where there is no terrain. It has
+height: the default on the flat basemaps, where there is no terrain (except
+on meshes above 3 million cells: the page then warns of the memory a surface
+takes, and the bed waits until you show it; GLOBE_VIEWERS.md "Measurements"). It has
 its own colours: click its colour bar for a palette (default *terrain*),
 a range (*auto*: 1st–99th percentiles of the bed elevations, or *fixed*)
 and an opacity (below 1 the bed is translucent).

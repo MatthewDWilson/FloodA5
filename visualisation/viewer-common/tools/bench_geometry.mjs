@@ -70,7 +70,7 @@ function step(name, fn) {
   const ms = performance.now() - t;
   const now = process.memoryUsage().arrayBuffers;
   peak = Math.max(peak, now);
-  gc();
+  gc(); gc();          // (twice: a released ArrayBuffer's memory may only be counted free after a second pass)
   const kept = process.memoryUsage().arrayBuffers;
   rows.push({ step: name, ms: Math.round(ms), arrayBuffersMB: Math.round(MB(kept)), beforeGcMB: Math.round(MB(now)) });
   return r;

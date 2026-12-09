@@ -49,6 +49,66 @@ Smooth playback (0.9.3, CHANGELOG; headless Edge, `smoke.mjs`, 4 frames/s):
 60 fps on the 30k-cell A5 mesh and on the 582k-cell 5 m mesh, both engines;
 55–57 fps with the smooth surface on the 582k-cell mesh.
 
+### Large meshes
+
+Synthetic replays of 1M, 4.68M and 10.6M square cells (10 m, 4 frames;
+`test/vis_large_fixture.jl N`), before (0.10.1) and after the large-mesh
+clean-up (stages 0–1 of
+`projectinstructions/FloodA5_LargeMesh_Viewers_2026-12.md`); Xeon E-2278G,
+128 GB, RTX 4000 SFF Ada, headless Edge, OpenStreetMap, 2026-12-09.
+Below 3M cells the bed is shown (flat basemap), above it is off (size guard;
+before, it was on). The mesh payload (44 B a cell) is unchanged.
+
+Browser, replay server (`smoke.mjs --mem`: first frame from page start;
+mesh = `status.meshLoadMs`, decode and surfaces; ArrayBuffers = the page's
+typed arrays, not yet collected ones included; browser = private bytes of
+all the browser's processes at the end, and the sum of their peaks):
+
+| Cells | Engine | First frame | Mesh | ArrayBuffers | Browser (peak) |
+|---|---|---|---|---|---|
+| 1M | Giro3D | 24.0 → 13.3 s | 10.3 → 1.7 s | 432 → 110 MB | 2.0 (2.2) → 1.3 (1.6) GB |
+| 1M | CesiumJS | 16.9 → 12.1 s | 11.5 → 3.4 s | 410 → 260 MB | not measured → 1.9 (2.1) GB |
+| 4.68M | Giro3D | 70.4 → 20.5 s | 49.8 → 8.9 s | 1976 → 468 MB | 7.4 (7.7) → 3.0 (4.0) GB |
+| 4.68M | CesiumJS | 62.3 → 15.3 s | 50.3 → 6.5 s | 1884 → 1179 MB | 8.5 (10.1) → 3.8 (4.2) GB |
+| 10.6M | Giro3D | 109.5 → 27.1 s | 82.8 → 16.1 s | 4459 → 1063 MB | 15.1 (15.7) → 6.0 (8.0) GB |
+| 10.6M | CesiumJS | not run → 22.6 s | not run → 12.7 s | not run → 2658 MB | not run → 7.5 (7.9) GB |
+
+With the bed and both smooth surfaces on at 4.68M (after): Giro3D 5.7 GB
+(peak 6.4), CesiumJS 8.9 GB (peak 9.7; a second model for the bed).
+The GPU process holds most of it (10.6M: 4.5–4.6 GB after, 8.2 GB before).
+A local file (1M, Giro3D, `smoke.mjs --file`): open 19.4 → 9.9 s, mesh
+7.7 → 1.4 s, browser 2.8 (3.1) → 1.6 (2.1) GB.
+
+The browser's mesh work in node (`bench_geometry.mjs --grid N N`): before,
+water and bed each built with their GLB (`--glb`); after, one surface
+(Giro3D: shared and released, `--surfaces 1 --release`; CesiumJS:
+`--surfaces 1 --glb-inplace`), shown as Giro3D / CesiumJS. Load = parse to
+surfaces; kept = typed arrays after it; the peak includes the smooth
+surface's corner tables, which did not change (cornerIndex: 1.1 s at 1M,
+18 s at 10.6M):
+
+| Cells | Load | Kept | Peak | Quantiles + median | Locator (to the first pick) |
+|---|---|---|---|---|---|
+| 1M | 4.5 → 0.97 / 0.94 s | 385 → 63 / 78 MB | 668 → 282 / 297 MB | 0.94 → 0.07 s | 0.32 → 0.06 s |
+| 4.68M | 24.5 → 4.3 / 3.2 s | 1804 → 295 / 366 MB | 3126 → 1318 / 1390 MB | 5.7 → 0.25 s | 2.0 → 0.3 s |
+| 10.6M | 63.0 → 7.7 / 9.9 s | 4085 → 667 / 829 MB | 7077 → 2983 / 3145 MB | 16.6 → 0.6 s | 4.9 → 0.65 s |
+
+Replay server, `encode_mesh` (`vis_large_fixture.jl N --bench`): 1M 2.16 s
+and 929 MB allocated → 0.14 s and 160 MB; 4.68M 11.2 s and 4.3 GB → 0.70 s
+and 0.75 GB; 10.6M 28.4 s and 10.0 GB → 1.5 s and 1.7 GB.
+
+Commands (from the repository root; Git Bash):
+
+```bash
+julia --project=. test/vis_large_fixture.jl 4680000 --bench --payload mesh.bin   # the file: test/case_runs/vis_large/
+node --expose-gc --max-old-space-size=16000 visualisation/viewer-common/tools/bench_geometry.mjs \
+     --grid 2164 2164 --surfaces 1 --release --json            # or mesh.bin; --glb, --glb-inplace
+FLOODA5_NO_VIS=1 julia --project=. visualisation/web_replay.jl test/case_runs/vis_large/vis_large_4680000.h5 --port 8161 &
+node visualisation/viewer-common/tools/smoke.mjs --mem --settle 5 --timeout 600 \
+     --url "http://localhost:8161/viz/giro3d/index.html?basemap=osm"
+# a local file: web_replay.jl without a file, then smoke.mjs … --file RUN.h5
+```
+
 ## Differences
 
 | | CesiumJS | Giro3D |
