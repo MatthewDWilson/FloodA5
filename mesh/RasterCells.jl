@@ -381,3 +381,88 @@ function pixel_coverage(W::RasterCellWeights)
     end
     return c
 end
+
+"""
+    cell_harmonic_means(W, band; nodata = NaN) → Vector{Float64}
+
+The area-weighted harmonic mean of `band` over each cell,
+`a_i / Σ_p (|cell_i ∩ pixel_p| / v_p)` with `a_i = Σ_p |cell_i ∩ pixel_p|`,
+both sums over the cell's valid pixels only: pixels equal to `nodata`, not
+finite or ≤ 0 drop out of the sum and of the area, so a partly covered cell
+averages over its covered part. NaN for a cell with no valid pixel. A cell
+whose valid pixels all hold the same value gets exactly that value. Used
+for Manning's n (Wilson & Atkinson 2007, eq. 5: `friction_cells`).
+"""
+function cell_harmonic_means(W::RasterCellWeights, band::AbstractArray; nodata::Real = NaN)
+    length(band) == W.nx * W.ny ||
+        throw(DimensionMismatch("band has $(length(band)) values, the weights' raster $(W.nx)×$(W.ny)"))
+    nd = Float64(nodata)
+    n = length(W.ptr) - 1
+    out = fill(NaN, n)
+    ptr = W.ptr; pix = W.pix; w = W.w
+    Threads.@threads for i in 1:n
+        a = 0.0; s = 0.0; v1 = NaN; same = true
+        @inbounds for k in ptr[i]:(ptr[i + 1] - 1)
+            v = Float64(band[pix[k]])
+            (_is_valid(v, nd) && v > 0) || continue
+            a += w[k]; s += w[k] / v
+            isnan(v1) ? (v1 = v) : (same &= v == v1)
+        end
+        a > 0 && (out[i] = same ? v1 : a / s)
+    end
+    return out
+end
+
+"""
+    friction_cells(mesh, path; sampling = :harmonic, epsg = nothing) → Vector{Float64}
+
+Manning's n per cell of `mesh` from a raster of n (GeoTIFF, ESRI ASCII grid,
+… — anything GDAL opens); NaN where the raster gives no value (the caller
+falls back to the global n). `sampling`:
+
+- `:harmonic` — Wilson & Atkinson (2007), eq. 5: the area-weighted harmonic
+  mean over the pixels the cell covers, n_i = A_i / Σ_p (|cell_i ∩ pixel_p| / n_p),
+  with the exact overlap areas of `raster_cell_weights`
+  (`cell_harmonic_means`: nodata, NaN and n ≤ 0 pixels drop out of the sum
+  and the area). The harmonic mean is the n that passes the same uniform
+  flow as the pixels side by side (each strip's discharge ∝ 1/n).
+  Wilson, M.D., Atkinson, P.M. (2007), Hydrological Processes 21,
+  3576–3586, doi:10.1002/hyp.6584.
+- `:centroid` — the raster interpolated at the cell centre (bilinear between
+  pixel centres; `sample_dem_centroid!`), the rule before 0.12.0.
+
+`epsg` gives the raster's CRS (required by `:harmonic` when the file has
+none; `:centroid` then takes the coordinates as lon/lat, as before).
+"""
+function friction_cells(mesh::A5Mesh, path::AbstractString; sampling::Symbol = :harmonic,
+                        epsg::Union{Integer,Nothing} = nothing)
+    sampling in (:harmonic, :centroid) ||
+        throw(ArgumentError("friction sampling must be :harmonic or :centroid (got :$sampling)"))
+    isfile(path) || error("friction raster not found: $path")
+    n = length(mesh.cells)
+    t0 = time()
+    if sampling === :centroid
+        r = _load_dem_raster(String(path))
+        proj = epsg === nothing ? String(r.proj) : _raster_proj(path, r.proj, epsg)
+        lons = [c.center_lon for c in mesh.cells]
+        lats = [c.center_lat for c in mesh.cells]
+        xs, ys = _reproject_to_dem(lons, lats, proj)
+        vals = Vector{Float64}(undef, n)
+        for i in 1:n
+            col_f, row_f = _affine_to_pixel(xs[i], ys[i], r.gt)
+            vals[i] = _bilinear(r.band, col_f, row_f, r.nx, r.ny, r.nodata_val)
+        end
+    else
+        r = _load_dem_raster(String(path))
+        isempty(r.proj) && epsg === nothing &&
+            error("$(basename(path)) has no coordinate reference system (e.g. an ESRI ASCII grid " *
+                  "without a .prj file): give its EPSG code (--friction-epsg)")
+        proj = _raster_proj(path, r.proj, epsg)
+        W = raster_cell_weights(mesh, r.gt, r.nx, r.ny, proj)
+        vals = cell_harmonic_means(W, r.band; nodata = r.nodata_val)
+    end
+    nv = count(v -> isfinite(v) && v > 0, vals)
+    @info "Friction ($(sampling)): $(basename(path)) → $nv / $n cells with a value " *
+          "in $(round(time() - t0, digits = 2)) s"
+    return vals
+end
