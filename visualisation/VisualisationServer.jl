@@ -128,24 +128,21 @@ struct MeshPayload
     base      :: Vector{Float32}
 end
 
-# A cell ring as (lon, lat) vectors, without the closing repeat.
-function _ring(b::AbstractVector{<:AbstractVector})
-    return _open_ring(Float64[p[1] for p in b], Float64[p[2] for p in b])
-end
-_ring(m::AbstractMatrix) = size(m, 1) == 2 ? _open_ring(Float64.(m[1, :]), Float64.(m[2, :])) :
-                                             _open_ring(Float64.(m[:, 1]), Float64.(m[:, 2]))
-function _open_ring(lon::Vector{Float64}, lat::Vector{Float64})
-    n = length(lon)
-    (n > 1 && lon[1] == lon[n] && lat[1] == lat[n]) && (n -= 1)
-    return lon[1:n], lat[1:n]
-end
+# A cell ring's vertices: a vector of [lon, lat] points, or a 2×k (k×2) matrix.
+_ring_length(b::AbstractVector{<:AbstractVector}) = length(b)
+_ring_length(m::AbstractMatrix) = size(m, 1) == 2 ? size(m, 2) : size(m, 1)
+_ring_point(b::AbstractVector{<:AbstractVector}, j) = (Float64(b[j][1]), Float64(b[j][2]))
+_ring_point(m::AbstractMatrix, j) = size(m, 1) == 2 ? (Float64(m[1, j]), Float64(m[2, j])) :
+                                                     (Float64(m[j, 1]), Float64(m[j, 2]))
 
 """
     encode_mesh(rings, ids, elevation, base; lon = nothing, lat = nothing) → MeshPayload
 
 `rings[i]` is cell i's boundary: a vector of `[lon, lat]` points (an A5Mesh
-cell's `boundary`) or a 2×k matrix (`FA.MeshGeom.polygons`). `base` is the
-depth datum (see `depth_datum`). Centres default to the ring vertex means.
+cell's `boundary`) or a 2×k matrix (`FA.MeshGeom.polygons`); a closing
+repeat of the first vertex is dropped. `base` is the depth datum (see
+`depth_datum`). Centres default to the ring vertex means. The rings are
+gathered as CSR arrays and encoded by `encode_mesh_csr`.
 """
 function encode_mesh(rings::AbstractVector, ids::AbstractVector, elevation::AbstractVector,
                      base::AbstractVector; lon = nothing, lat = nothing)
@@ -153,32 +150,85 @@ function encode_mesh(rings::AbstractVector, ids::AbstractVector, elevation::Abst
     length(ids) == n == length(elevation) == length(base) ||
         error("encode_mesh: rings, ids, elevation and base must have the same length")
     n > 0 || error("encode_mesh: empty mesh")
-    rs = [_ring(r) for r in rings]
-    any(r -> length(r[1]) < 3, rs) && error("encode_mesh: a cell has fewer than 3 vertices")
-    nv = sum(r -> length(r[1]), rs)
-    lo_min = minimum(r -> minimum(r[1]), rs); lo_max = maximum(r -> maximum(r[1]), rs)
-    la_min = minimum(r -> minimum(r[2]), rs); la_max = maximum(r -> maximum(r[2]), rs)
+    offsets = Vector{Int}(undef, n + 1); offsets[1] = 0
+    for (i, r) in enumerate(rings)
+        offsets[i + 1] = offsets[i] + _ring_length(r)
+    end
+    vlon = Vector{Float64}(undef, offsets[end]); vlat = Vector{Float64}(undef, offsets[end])
+    for (i, r) in enumerate(rings), j in 1:(offsets[i + 1] - offsets[i])
+        vlon[offsets[i] + j], vlat[offsets[i] + j] = _ring_point(r, j)
+    end
+    return encode_mesh_csr(offsets, vlon, vlat, ids, elevation, base; lon, lat)
+end
+
+"""
+    encode_mesh_csr(offsets, vlon, vlat, ids, elevation, base; lon = nothing, lat = nothing) → MeshPayload
+
+`encode_mesh` from the polygons as CSR arrays (the output file's layout):
+cell i's vertices are `vlon/vlat[offsets[i]+1 : offsets[i+1]]` (`offsets`
+0-based, n + 1 of them); a closing repeat of the first vertex is dropped.
+Written straight into the payload's bytes, in two passes (the origin is the
+centre of all the vertices' box).
+"""
+function encode_mesh_csr(offsets::AbstractVector{<:Integer}, vlon::AbstractVector{<:Real},
+                         vlat::AbstractVector{<:Real}, ids::AbstractVector, elevation::AbstractVector,
+                         base::AbstractVector; lon = nothing, lat = nothing)
+    n = length(offsets) - 1
+    length(ids) == n == length(elevation) == length(base) ||
+        error("encode_mesh: rings, ids, elevation and base must have the same length")
+    n > 0 || error("encode_mesh: empty mesh")
+    # pass 1: each ring's length without its closing repeat, the vertices' box
+    len = Vector{Int32}(undef, n)
+    nv = 0
+    lo_min = la_min = Inf; lo_max = la_max = -Inf
+    @inbounds for i in 1:n
+        a = Int(offsets[i]) + 1; k = Int(offsets[i + 1]) - Int(offsets[i])
+        (k > 1 && vlon[a] == vlon[a + k - 1] && vlat[a] == vlat[a + k - 1]) && (k -= 1)
+        k < 3 && error("encode_mesh: a cell has fewer than 3 vertices")
+        len[i] = k; nv += k
+        for j in a:(a + k - 1)
+            x = Float64(vlon[j]); y = Float64(vlat[j])
+            lo_min = min(lo_min, x); lo_max = max(lo_max, x)
+            la_min = min(la_min, y); la_max = max(la_max, y)
+        end
+    end
     olon = (lo_min + lo_max) / 2; olat = (la_min + la_max) / 2
-    io = IOBuffer()
-    write(io, MESH_MAGIC, htol(MESH_VERSION), htol(UInt32(n)), htol(UInt32(nv)),
-          htol(Float64(olon)), htol(Float64(olat)))
-    off = UInt32(0)
-    write(io, htol(off))
-    for r in rs
-        off += UInt32(length(r[1])); write(io, htol(off))
-    end
-    for r in rs, x in r[1]
-        write(io, htol(Float32(x - olon)))
-    end
-    for r in rs, y in r[2]
-        write(io, htol(Float32(y - olat)))
-    end
+    # pass 2: the payload (layout: MeshPayload)
     elev32 = Float32.(elevation); base32 = Float32.(base)
-    for v in elev32; write(io, htol(v)); end
-    for v in base32; write(io, htol(v)); end
-    clon = lon === nothing ? [sum(r[1]) / length(r[1]) for r in rs] : Float64.(lon)
-    clat = lat === nothing ? [sum(r[2]) / length(r[2]) for r in rs] : Float64.(lat)
-    return MeshPayload(take!(io), n, String.(ids), clon, clat, elev32, base32)
+    bytes = Vector{UInt8}(undef, 32 + 4 * (n + 1) + 8 * nv + 8 * n)
+    GC.@preserve bytes begin
+        p = pointer(bytes)
+        put(o, x) = unsafe_store!(Ptr{typeof(x)}(p + o), htol(x))
+        for (k, c) in enumerate(MESH_MAGIC); put(k - 1, UInt8(c)); end
+        put(4, MESH_VERSION); put(8, UInt32(n)); put(12, UInt32(nv))
+        put(16, Float64(olon)); put(24, Float64(olat))
+        o_off = 32; o_lon = o_off + 4 * (n + 1); o_lat = o_lon + 4 * nv
+        o_elev = o_lat + 4 * nv; o_base = o_elev + 4 * n
+        put(o_off, UInt32(0))
+        v = 0
+        @inbounds for i in 1:n
+            a = Int(offsets[i])
+            for j in 1:len[i]
+                put(o_lon + 4v, Float32(Float64(vlon[a + j]) - olon))
+                put(o_lat + 4v, Float32(Float64(vlat[a + j]) - olat))
+                v += 1
+            end
+            put(o_off + 4i, UInt32(v))
+        end
+        @inbounds for i in 1:n
+            put(o_elev + 4(i - 1), elev32[i]); put(o_base + 4(i - 1), base32[i])
+        end
+    end
+    clon = lon === nothing ? _ring_means(offsets, len, vlon) : Float64.(lon)
+    clat = lat === nothing ? _ring_means(offsets, len, vlat) : Float64.(lat)
+    return MeshPayload(bytes, n, String.(ids), clon, clat, elev32, base32)
+end
+
+# Each ring's vertex mean (closing repeat dropped), summed as `sum` sums a Vector{Float64}.
+function _ring_means(offsets, len, x)
+    buf = Float64[]
+    return [(resize!(buf, len[i]); copyto!(buf, 1, x, Int(offsets[i]) + 1, len[i]); sum(buf) / len[i])
+            for i in eachindex(len)]
 end
 
 """
@@ -698,7 +748,7 @@ function file_stat(s::VisServer, name::AbstractString, p::HazardParams)
         Float64(get(at, "flood_depth", NaN)) == p.flood_depth || return nothing
     end
     length(v) == (s.mesh === nothing ? -1 : s.mesh.n_cells) || return nothing
-    return Vector{Float32}(v)
+    return v isa Vector{Float32} ? v : Vector{Float32}(v)      # (read-only: answered as it is)
 end
 
 function _broadcast!(s::VisServer, msg)
@@ -870,6 +920,10 @@ _text(status, msg) = HTTP.Response(status, ["Content-Type" => "text/plain; chars
 _binary(bytes) = HTTP.Response(200, ["Content-Type" => "application/octet-stream",
                                      "Cache-Control" => "no-store"], bytes)
 
+"Float32 values as little-endian bytes: the array's own memory on a little-endian host (no copy)."
+_le_bytes(v::Vector{Float32}) = ENDIAN_BOM == 0x04030201 ? reinterpret(UInt8, v) : collect(reinterpret(UInt8, htol.(v)))
+_le_bytes(v::AbstractVector) = _le_bytes(Vector{Float32}(v))
+
 function _host_ok(req::HTTP.Request)
     h = lowercase(HTTP.header(req, "Host", ""))
     name = startswith(h, "[") ? h[1:something(findfirst(']', h), length(h))] :
@@ -966,7 +1020,7 @@ function _route(s::VisServer, req::HTTP.Request)
                 id === nothing && return _text(400, "Bad frame id")
                 v = _frame_data(s, id, String(parts[4]); params = hazard_params(HTTP.queryparams(uri)))
                 v === nothing && return _text(404, "No frame $id variable $(parts[4])")
-                return _binary(collect(reinterpret(UInt8, htol.(v))))
+                return _binary(_le_bytes(v))
             end
         end
         if a == "ranges" && length(parts) == 2
@@ -983,7 +1037,7 @@ function _route(s::VisServer, req::HTTP.Request)
             v = file_stat(s, name, p)
             v === nothing && (v = get(run_stats(s, p), name, nothing))
             v === nothing && return _text(404, "No statistic $name for this run")
-            return _binary(collect(reinterpret(UInt8, htol.(v))))
+            return _binary(_le_bytes(v))
         end
         if a == "cell" && length(parts) == 3
             return _cell(s, tryparse(Int, parts[3]), HTTP.queryparams(uri))

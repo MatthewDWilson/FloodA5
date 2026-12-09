@@ -20,14 +20,33 @@ const FIXTURE = joinpath(@__DIR__, "..", "visualisation", "viewer-common", "test
 
 # Three cells: a closed square ring (vector of points), an open triangle, and a
 # pentagon given as a 2×k matrix (the HDF5 polygon layout).
-function small_mesh()
-    rings = Any[
+small_mesh() = VS.encode_mesh(small_mesh_rings(), ["c1", "c2", "c3"], [10.0, 11.5, NaN], [9.5, 11.5, 12.0])
+function small_mesh_rings()
+    return Any[
         [[172.0, -43.0], [172.001, -43.0], [172.001, -42.999], [172.0, -42.999], [172.0, -43.0]],
         [[172.001, -43.0], [172.002, -43.0], [172.0015, -42.999]],
         [172.002 172.003 172.0035 172.0025 172.0015;
          -43.0  -43.0   -42.9995 -42.999   -42.9995],
     ]
-    return VS.encode_mesh(rings, ["c1", "c2", "c3"], [10.0, 11.5, NaN], [9.5, 11.5, 12.0])
+end
+
+# the encoder before 0.10.2, for comparison
+include(joinpath(@__DIR__, "vis_encode_ref.jl"))
+
+# Random rings: points or matrices (2×k, k×2), open or closed, some of ≥ 16 vertices
+function random_rings(n; seed = 1)
+    st = Ref(UInt64(seed))                          # (an LCG: no Random in the CI environment)
+    rnd() = (st[] = st[] * 0x5851f42d4c957f2d + 0x14057b7ef767814f; (st[] >> 11) / 2.0^53)
+    rings = Any[]
+    for i in 1:n
+        k = (3, 4, 5, 6, 7, 17, 23)[1 + floor(Int, 7 * rnd())]; x0 = 6 + rnd(); y0 = 49 + rnd()
+        x = [x0 + 1e-3 * cos(2π * j / k) + 1e-9 * rnd() for j in 0:k-1]
+        y = [y0 + 1e-3 * sin(2π * j / k) for j in 0:k-1]
+        rnd() < 0.5 && (push!(x, x[1]); push!(y, y[1]))
+        f = 1 + floor(Int, 3 * rnd())
+        push!(rings, f == 1 ? [[x[j], y[j]] for j in eachindex(x)] : f == 2 ? permutedims(hcat(x, y)) : hcat(x, y))
+    end
+    return rings
 end
 
 # Little-endian readers over the payload
@@ -68,6 +87,31 @@ json_(port, path) = JSON3.read(String(get_(port, path).body))
         @test isfile(FIXTURE) && read(FIXTURE) == b
         @test_throws ErrorException VS.encode_mesh([[[0.0, 0.0], [1.0, 0.0]]], ["x"], [0.0], [0.0])
         @test_throws ErrorException VS.encode_mesh([[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]]], ["x", "y"], [0.0], [0.0])
+        @test_throws ErrorException VS.encode_mesh([[[0.0, 0.0], [1.0, 0.0], [0.0, 0.0]]], ["x"], [0.0], [0.0])   # closed: 2
+        @test_throws ErrorException VS.encode_mesh(Any[], String[], Float64[], Float64[])
+    end
+
+    @testset "mesh encoding: the bytes and centres of the encoder before 0.10.2 (CSR, one buffer)" begin
+        rings = small_mesh_rings()
+        want, wl, wa = ref_encode_mesh(rings, [10.0, 11.5, NaN], [9.5, 11.5, 12.0])
+        m = small_mesh()
+        @test m.bytes == want && m.lon == wl && m.lat == wa
+        for seed in 1:5
+            rings = random_rings(300; seed)
+            n = length(rings)
+            elev = [isodd(i) ? 100 + i / 7 : (i % 10 == 0 ? NaN : 90 - i / 3) for i in 1:n]
+            base = elev .- 0.5
+            want, wl, wa = ref_encode_mesh(rings, elev, base)
+            m = VS.encode_mesh(rings, string.(1:n), elev, base)
+            @test m.bytes == want
+            @test m.lon == wl && m.lat == wa                 # (bit for bit: the same sums)
+            @test all(i -> m.elevation[i] === Float32(elev[i]), 1:n)
+            # straight from CSR arrays (the output file's layout), centres given
+            offs = cumsum([0; [VS._ring_length(r) for r in rings]])
+            pts = [VS._ring_point(r, j) for r in rings for j in 1:VS._ring_length(r)]
+            m2 = VS.encode_mesh_csr(offs, first.(pts), last.(pts), string.(1:n), elev, base; lon = wl, lat = wa)
+            @test m2.bytes == want && m2.lon == wl
+        end
     end
 
     @testset "depth datum" begin
@@ -268,6 +312,8 @@ json_(port, path) = JSON3.read(String(get_(port, path).body))
             get_(port, "/api/frames/2/water_depth")
             @test reads[] == 1                       # cached
             @test get_(port, "/api/frames/4/water_depth").status == 404
+            # frames are answered from the cached array itself (no copy)
+            @test parent(VS._le_bytes(VS._frame_data(vis, 2, "water_depth"))) === vis.cache[(2, "water_depth")]
             @test json_(port, "/api/info")["mode"] == "replay"
             # series without a series reader: frame by frame (k, k+1, k+2 at cell 2 → k+1)
             sr = json_(port, "/api/series/1?var=water_depth")

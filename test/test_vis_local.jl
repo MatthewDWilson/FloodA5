@@ -14,11 +14,16 @@
 # - The viewer without a server: about.json is io/variables.toml, defaults.json
 #   is what the server's /api/config starts from (h5wasm_url, FLOODA5_H5WASM_URL).
 # - web_replay.jl without a file: a server with no run (config no_data).
+# - The mesh payload of output files (the fixture runs, a synthetic square
+#   grid of test/vis_large_fixture.jl) is byte for byte the one of the encoder
+#   before 0.10.2 (test/vis_encode_ref.jl).
 
 ENV["FLOODA5_NO_VIS"] = "1"
 using Test, HTTP, JSON3, Logging
 import TOML
 include(joinpath(@__DIR__, "vis_local_fixture.jl"))
+include(joinpath(@__DIR__, "vis_large_fixture.jl"))
+include(joinpath(@__DIR__, "vis_encode_ref.jl"))
 const VS = VisualisationServer
 const VC = joinpath(@__DIR__, "..", "visualisation", "viewer-common")
 
@@ -74,6 +79,20 @@ free_port_() = (s = HTTP.Sockets.listen(HTTP.Sockets.IPv4("127.0.0.1"), 0);
             ok || run(ignorestatus(addenv(cmd, "FLOODA5_LOCAL_FIXTURE" => fx)))    # show the failures
             @test ok
         end
+    end
+
+    @testset "mesh payload of output files: the encoder before 0.10.2's bytes" begin
+        large = write_vis_large(joinpath(dir, "vis_large_20000.h5"), 20_000; frames = 2)
+        for p in (joinpath(dir, "sgs_fixture.h5"), joinpath(dir, "depth_fixture.h5"), large)
+            run = FloodA5Analysis.load_run(p)
+            m = run.mesh
+            base = VS.depth_datum(run.flow_model, m.elevation, m.static)
+            want, _, _ = ref_encode_mesh(m.polygons, m.elevation, base)
+            got = VS.encode_mesh(m.polygons, m.ids, m.elevation, base; lon = m.lon, lat = m.lat)
+            @test got.bytes == want
+            @test got.n_cells == length(m.ids) && got.lon == m.lon
+        end
+        @test filesize(large) > 0 && FloodA5Output.run_info(large)["flooda5_version"] == "vis-large-fixture"
     end
 
     @testset "no server: about.json and defaults.json" begin
