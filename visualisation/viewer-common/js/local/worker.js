@@ -7,7 +7,7 @@
 //     requests (rangefile.js) when the server allows them, otherwise
 //     downloaded whole into memory.
 //
-// Messages in:  {op: 'open', file: File | url: string, h5wasmUrl, viewer}
+// Messages in:  {op: 'open', file: File | url: string, h5wasmUrl, viewer, cacheBytes (the frame cache's budget)}
 //                 → {op: 'open', ok, info} | {op: 'open', ok: false, error}
 //               {op: 'fetch', id, path}  → {id, status, json | bytes | text}
 //               {op: 'stats', id}        → {id, stats}   (a URL's requests and bytes so far)
@@ -30,7 +30,7 @@ async function loadH5wasm(h5wasmUrl) {
   ({ FS } = await h5wasm.ready);
 }
 
-async function open({ file: f, url, h5wasmUrl, viewer }) {
+async function open({ file: f, url, h5wasmUrl, viewer, cacheBytes }) {
   await loadH5wasm(h5wasmUrl);
   const dir = `/work${++n}`;            // each file its own directory: the previous stays usable until this one opens
   const c = { dir, kind: null, file: null };
@@ -61,7 +61,7 @@ async function open({ file: f, url, h5wasmUrl, viewer }) {
     } catch (e) {
       throw new Error(`${name}: not readable as HDF5 (${lastError || e?.message || e})`);
     }
-    c.run = new LocalRun(h5Reader(h5wasm, c.file), { name, viewer, source: url || name });
+    c.run = new LocalRun(h5Reader(h5wasm, c.file), { name, viewer, source: url || name, cacheBytes });
     release(cur);
     cur = c;
     const info = c.run.info();

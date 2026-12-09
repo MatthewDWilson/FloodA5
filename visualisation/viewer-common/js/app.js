@@ -1204,7 +1204,7 @@ export function startViewer(engine) {
     if (!app.cfg?.h5wasm_url) { log('Cannot open files: no h5wasm_url in the configuration', 'err'); return false; }
     const url = typeof what === 'string' ? what : null;
     const name = url ? urlFileName(url) : what.name;
-    const src = app.source || new LocalSource({ h5wasmUrl: app.cfg.h5wasm_url, viewer: viewerName(),
+    const src = app.source || new LocalSource({ h5wasmUrl: app.cfg.h5wasm_url, viewer: viewerName(), cacheBytes: frameCacheBytes(),
       onProgress: (loaded, total) => log(`${name}: ${mbText(loaded)}${total ? ` of ${mbText(total)}` : ''} downloaded…`) });
     log(url ? `Opening ${url} — read in this browser from its server…`
             : `Opening ${name} (${mbText(what.size)}) — read in this browser, not uploaded…`);
