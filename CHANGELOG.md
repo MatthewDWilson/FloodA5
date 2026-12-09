@@ -33,6 +33,46 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+## [0.11.0] — 2026-12-09
+
+Meshes from rasters end at the data (MINOR, result-changing on meshes built from a raster with
+nodata pixels; no registered case is affected).
+
+### Changed
+- ⚠ **Mesh generation: a raster's nodata pixels are dropped** (`--meshgen-cartesian
+  raster.tif`, `generate_cartesian_mesh_raster`). They were cells with a NaN elevation,
+  hydraulically inert, which cost memory, run time, output and viewer payload for nothing
+  (Alzette, 10 m: 5.97 M of 10.64 M cells). The domain now ends at the data, as an
+  AOI-clipped mesh does. The sides that faced a nodata pixel are recorded per cell
+  (`nodata_sides`, a bit mask of polygon sides; kept through GeoParquet and the output's
+  embedded mesh) and start **closed**, so they stay walls; the raster's outer sides keep the
+  default. Precedence: the default type, then those sides closed, then `.bci` FREE points and
+  `--bc-file` features (which can open them, e.g. FREE points along a catchment edge), then
+  `--closed-boundaries` (all closed). `--keep-nodata` builds the former mesh (LEGACY §G2);
+  `cases/scripts/drop_nodata_cells.jl` now also removes the `nodata_sides` record, so its
+  output has the data edge open, as before. A raster without nodata gives the same mesh as
+  before. **Results on the cells with data are not bit-identical** to the kept mesh's: some
+  stencils saw the inert neighbour as a zero-flux face where a dropped one is a closed side
+  like any other (vector friction's velocity fit and the output velocities, Q-centring with
+  θ < 1, the WLSQ and diamond gradients at the wall, the diamond's projection centre, the
+  legacy CFL's smallest cell, the legacy open boundary's neighbour, SWE's wall reflection).
+  On a synthetic 5 m catchment (37% nodata, 1 h of point inflow) the stored volume moved by
+  1.0e-3 (standard), 1.8e-3 (SWE), 9e-5 (SGS 25 m) and depths by < 4 cm in 10–15 cells at
+  the edge; with `--scheme legacy --q-centre-theta 1 --open-boundary normal` and a fixed Δt
+  the depths and volumes are bit-identical (`test/test_cartesian_nodata.jl`, CI). No case
+  is affected: no case raster has nodata. New flag `--keep-nodata` (a mesh-generation flag,
+  dropped by `--rerun`).
+
+### Fixed
+- GeoParquet: a mesh whose first cell has no neighbours (possible once nodata is dropped)
+  lost its whole `neighbours` column on save and load (the column type was guessed from the
+  first row); `neighbours` is now always a string-list column.
+- `.bci` FREE points were matched to boundary cells with unconverted coordinates under
+  `--bc-epsg` (the inflow points of the same file were converted).
+- The connectivity check counted each component's cells in a separate pass over all cells
+  (quadratic in the number of components) and listed every component; it now counts in one
+  pass and lists the ten largest when there are more than twenty.
+
 ## [0.10.2] — 2026-12-09
 
 ### Performance

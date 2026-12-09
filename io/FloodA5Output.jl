@@ -607,11 +607,12 @@ end
 extract_mesh(path::AbstractString, dir::AbstractString) = _reader(f -> extract_mesh(f, dir), path)
 
 # CLI flags (FloodModel.jl main) that rerun_argv must know about.
-const _BOOL_FLAGS = Set(["--closed-boundaries", "--dem-strict", "--limiter-stats", "--mesh-only"])
+const _BOOL_FLAGS = Set(["--closed-boundaries", "--dem-strict", "--limiter-stats", "--mesh-only",
+                         "--keep-nodata"])
 # Mesh-generation and output flags: dropped (the rerun loads the embedded mesh).
 const _DROP_FLAGS = Set(["--meshgen", "--meshres", "--meshgen-cartesian", "--dx",
                          "--meshgen-dggs", "--dggs",
-                         "--cartesian-lat-ref", "--meshout", "--meshload", "--dem",
+                         "--cartesian-lat-ref", "--keep-nodata", "--meshout", "--meshload", "--dem",
                          "--dem-method", "--dem-samples", "--dem-seed", "--dem-strict",
                          "--sgs-bins", "--sgs-samples", "--sgs-connectivity", "--sgs-sampling", "--mesh-only", "--output",
                          "--vis-port", "--embed-mesh"])

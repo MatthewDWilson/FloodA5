@@ -65,6 +65,7 @@ One float64 value per cell; `NaN` where not defined.
 | `cell_area` | DGGS and planar generators | Plan area (m²). Informational: the model computes areas from the polygons (or takes `sgs_cell_area`). |
 | `cell_size_m` | Cartesian generator | Cell edge length used to generate the mesh (m); for a raster-aligned mesh, the pixel size in the raster's CRS units. |
 | `elevation` | `--dem` (or the raster, raster-aligned meshes) | Cell bed elevation (m); `NaN` outside the DEM. |
+| `nodata_sides` | raster-aligned Cartesian generator (0.11.0) | The polygon sides that faced one of the raster's nodata pixels, which the generator dropped: a bit mask, bit k−1 set for side k (from vertex k to k+1 of the ring: 1 south, 2 east, 3 north, 4 west). The model closes these sides; a `--bc-file` feature or a `.bci` FREE point can open them (`MESHES.md` §2). Written only when some side is flagged. |
 | `dem_registration` | `--dem` (0.8.0) | 1: the elevations were sampled at the DEM's pixel centres, or are the raster's own pixels. A mesh with elevations but no such column was sampled half a pixel off (before 0.8.0): a warning is printed on `--meshload` — `LEGACY.md` §D2. |
 | `friction` | a mesh supplied with it, or `--friction RASTER` (sampled when the flow model is set up) | Manning's n per cell; used where finite and positive, else `--manning-n`. |
 | `sgs_cell_area` | SGS build | Geodetic plan area of the cell polygon (m²) |
@@ -160,6 +161,7 @@ t = FA.load_sgs_tables("mesh.parquet")       # the SGS volume/area tables
 | 0.2.0 | Cell-ID scheme recorded in the metadata (`a5-v0` → `a5-v1` with pya5 1.x; migration) | §D3 |
 | 0.8.1 | Mesh metadata kept through re-saves and written to the output | — |
 | 0.9.2 | `sgs_sampling` (pixel tables) | — |
+| 0.11.0 | `nodata_sides` (a raster's nodata pixels dropped); a `neighbours` list may be empty in any row, the first included | — |
 
 ---
 

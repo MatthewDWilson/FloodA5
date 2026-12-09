@@ -59,6 +59,7 @@ document keeps a line pointing to it.
   - M8 Manning's roughness per edge, as stated to 0.9.3
 - **G — material from MESHES.md**
   - G1 Plan of the mesh-family work (0.7.1–0.9.3)
+  - G2 A raster's nodata pixels as inert cells (0.2.0–0.10.x default; `--keep-nodata` since 0.11.0)
 - **Q — material from A5_QUIRKS.md**
   - Q1 The dual-sublattice bug and its first fix (2026-03; pya5 0.x)
   - Q2 Parent–child relationship and multi-resolution (AMR) plans ("Phase 3"; never implemented)
@@ -2362,7 +2363,8 @@ global value at cells where the raster is finite.
 
 ## G. Material from MESHES.md
 
-Text that MESHES.md carried up to 0.9.3 and that now lives here: provenance of the mesh-family work.
+Text that MESHES.md carried up to 0.9.3 and that now lives here: provenance of the mesh-family work;
+since 0.11.0 the raster nodata cells of the former default.
 
 ### G1 Plan of the mesh-family work (0.7.1–0.9.3)
 
@@ -2370,6 +2372,48 @@ Formerly the opening of MESHES.md, from its creation in 0.7.1. The plan is an in
 results it planned for are MESHES.md §2–§5 and TEST_CASES.md §8.
 
 Plan and status of the mesh-family work: `docs/notes/MeshFamilies_DGGS_Plan_2026-11.md`.
+
+### G2 A raster's nodata pixels as inert cells (0.2.0–0.10.x default; `--keep-nodata` since 0.11.0)
+
+Formerly in MESHES.md §2 (raster-aligned Cartesian). Until 0.11.0
+`--meshgen-cartesian raster.tif` made every pixel of the raster's rectangle a
+cell; a nodata pixel became a cell with a NaN elevation:
+
+> The raster's nodata pixels become inert cells. To end the domain at the data
+> instead (the sides they shared become boundary sides, open unless
+> `--closed-boundaries`): `cases/scripts/drop_nodata_cells.jl cart20.parquet cart20_data.parquet`.
+
+An inert cell carries no flux on any of its faces, so the faces it shares with
+cells that have data are walls. `--keep-nodata` still builds this mesh. Since
+0.11.0 the default mesh leaves those pixels out and closes the sides that faced
+them (`nodata_sides`); the two agree on the cells with data except where a
+stencil of the scheme saw the inert neighbour, which on the kept mesh is a face
+with zero flux and on the default mesh a closed boundary side, as on any other
+mesh (found while checking the change, 2026-12):
+
+- the cell-velocity fit (vector friction, `--friction-model vector`, and the
+  output velocities) includes the zero-flux face, i.e. a no-normal-flow
+  constraint, which a closed boundary side does not give;
+- Q-centring with `--q-centre-theta` below 1 averages over it;
+- the WLSQ gradient's weights include the inert neighbour, whose difference is
+  then skipped (a one-sided difference with the two-sided weight); the diamond
+  gradient falls back to the WLSQ path at a vertex of an inert cell;
+- the diamond gradient's projection is centred on the mean of all cell
+  centres, inert cells included (a global effect of the order of 1e-5 of the
+  face gradient on a 0.6 km domain);
+- `--cfl-mode legacy` takes the smallest cell, inert cells included;
+- `--open-boundary legacy` (the most outward neighbour) could pick an inert
+  neighbour, which meant flat extrapolation;
+- SWE leaves a face with an inert cell out altogether (no wall reflection of
+  the momentum towards it), where a closed side is a reflecting wall.
+
+With the standard engine at `--scheme legacy --q-centre-theta 1
+--open-boundary normal` (and with `--limiter hybrid`, or the η filter) the
+two meshes give bit-identical depths and volumes (`test/test_cartesian_nodata.jl`
+N4); with the defaults, on a synthetic 5 m catchment with 37% nodata and an
+hour of point inflow, the stored volume differed by 1.0e-3 (standard), 1.8e-3
+(SWE) and 9e-5 (SGS, 25 m pixel blocks), and depths by at most 4 cm in 10–15
+cells at the edge.
 
 ---
 

@@ -205,7 +205,15 @@ each missing neighbour slot.
 Returns:
   boundary_mask  :: BitVector         — true for each domain-edge cell
   ghost_edges    :: Vector{GhostEdge} — flat list of all ghost edges
-  ghost_cell_bc  :: Vector{BCType}    — BC type per ghost edge (default_bc for all)
+  ghost_cell_bc  :: Vector{BCType}    — BC type per ghost edge: default_bc, but
+                                        Closed on the sides flagged in `nodata_sides`
+
+`nodata_sides` (keyword, 0.11.0): the mesh's per-cell bit mask of the sides
+that faced a dropped nodata pixel (`static_vars["nodata_sides"]` of a
+raster-aligned Cartesian mesh; `_nodata_side_closed`), or `nothing`. Those
+ghost edges start Closed; the explicit boundary inputs applied after this
+(.bci FREE entries, --bc-file) can still open them, and --closed-boundaries
+closes every ghost edge.
 
 Ghost edge geometry:
   width — haversine length of the actual missing polygon side, identified by
@@ -219,6 +227,22 @@ Called once from initialise_flow_model after _build_edge_list.
 """
 # an inward neighbour must lie within acos(INWARD_NB_COS) of the inward normal
 const INWARD_NB_COS = 0.5
+
+"""
+    _nodata_side_closed(nodata_sides, i, k) → Bool
+
+Side `k` of cell `i` (from `boundary[k]` to `boundary[k+1]`) faced a nodata
+pixel that `generate_cartesian_mesh_raster` dropped (0.11.0): bit `k-1` of
+`nodata_sides[i]`, the mesh's `static_vars["nodata_sides"]` (`nothing`: no
+side flagged). `_build_ghost_edges` closes these sides, so that they stay the
+walls that the nodata cells' inert faces were.
+"""
+_nodata_side_closed(::Nothing, i::Integer, k::Integer) = false
+function _nodata_side_closed(nodata_sides::AbstractVector, i::Integer, k::Integer)
+    v = nodata_sides[i]
+    (isfinite(v) && 1 <= k <= 52) || return false
+    return isodd(round(Int, v) >> (k - 1))
+end
 
 """
     _thalweg_slope(i, cells, zlow, adj, id_idx; nsteps = 20) → Float64
@@ -359,7 +383,8 @@ function _build_ghost_edges(cells       :: Vector{A5Grid.A5Cell},
                               sgs_tables  :: AbstractVector,
                               n_sides     :: Int,
                               default_bc  :: BCType;
-                              inward      :: Bool = false
+                              inward      :: Bool = false,
+                              nodata_sides :: Union{AbstractVector,Nothing} = nothing
                               )::Tuple{BitVector, Vector{GhostEdge}, Vector{BCType}}
     n             = length(cells)
     use_sgs       = !isempty(sgs_tables)
@@ -393,6 +418,7 @@ function _build_ghost_edges(cells       :: Vector{A5Grid.A5Cell},
 
     ghost_edges   = GhostEdge[]
     ghost_cell_bc = BCType[]
+    n_nodata      = 0
 
     # The boundary cells' face widths, in edge order: one pass (0.10.0; was a
     # scan of every edge per boundary cell, minutes on a raster mesh whose
@@ -560,13 +586,19 @@ function _build_ghost_edges(cells       :: Vector{A5Grid.A5Cell},
             g_slope = reg
             push!(ghost_edges,   GhostEdge(i, width, L, sill, 0.0, use_sgs,
                                             best_nb_idx, best_nb_L, gnx, gny, rx, ry, g_slot, g_slope))
-            push!(ghost_cell_bc, default_bc)
+            # 0.11.0: a side that faced a dropped nodata pixel stays a wall
+            if _nodata_side_closed(nodata_sides, i, v1_idx)
+                push!(ghost_cell_bc, Closed); n_nodata += 1
+            else
+                push!(ghost_cell_bc, default_bc)
+            end
         end
     end
 
     n_ghost = length(ghost_edges)
     @info "Ghost edges: $n_ghost created for $n_boundary boundary cells " *
-          "(default BC: $default_bc)"
+          "(default BC: $default_bc)" *
+          (n_nodata > 0 ? "; $n_nodata of them Closed: they faced dropped nodata pixels" : "")
 
     return boundary_mask, ghost_edges, ghost_cell_bc
 end

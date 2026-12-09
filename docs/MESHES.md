@@ -57,8 +57,10 @@ geometry per face in an equirectangular projection about the face's
 mid-latitude (`A5Grid._edge_geometry`); cell areas and the cell length
 $`4 \cdot \text{area} / \text{perimeter}`$ used by the time step; boundary cells are those with an
 unshared polygon side, which get ghost edges for open/closed boundaries
-(METHODS.md §1.1, §6). Cells with a NaN elevation (outside the DEM, or a
-raster's nodata) are inert: their faces are walls. One consequence of the
+(METHODS.md §1.1, §6); sides listed in a mesh's `nodata_sides` column are
+closed (raster-aligned Cartesian, §2). Cells with a NaN elevation (outside
+the DEM, or a raster's nodata kept with `--keep-nodata`) are inert: their
+faces are walls. One consequence of the
 sphere: $`\sum w \, \hat{\mathbf{n}}`$ over a cell closes only to $`O(L/R \cdot \tan\varphi)`$ ($`L`$ the cell size,
 $`\varphi`$ the latitude) — about 1e-5 for 40 m cells at 55° N, and exact at the
 equator.
@@ -170,13 +172,32 @@ julia --project=. cases/scripts/average_dem.jl dem5.tif dem20.tif 20   # GDAL av
 julia --project=. --threads 1 FloodModel.jl --meshgen-cartesian dem20.tif --meshout cart20.parquet --mesh-only
 ```
 
-The raster's nodata pixels become inert cells. To end the domain at the data
-instead (the sides they shared become boundary sides, open unless
-`--closed-boundaries`):
+The raster's nodata pixels are not made into cells (0.11.0): the domain ends
+at the data, as an AOI-clipped mesh does, and a catchment DEM with a wide
+nodata margin costs only its data (Alzette, 10 m: 4.68 M of 10.64 M pixels).
+The sides that faced a nodata pixel are recorded per cell (`nodata_sides`,
+DATA_FORMATS §1) and are **closed** boundaries — walls, as the inert cells
+were — while the raster's outer sides keep the default (open unless
+`--closed-boundaries`). Explicit boundary inputs come after: a `--bc-file`
+feature or a `.bci` FREE point near such a side opens it (e.g. LISFLOOD-FP
+FREE points along a catchment edge), and `--closed-boundaries` closes every
+side. To open the whole data edge instead:
 
 ```bash
 julia --project=. cases/scripts/drop_nodata_cells.jl cart20.parquet cart20_data.parquet
 ```
+
+`--keep-nodata` keeps the nodata pixels as cells with a NaN elevation, inert
+(the mesh before 0.11.0; LEGACY.md §G2). Results on the cells with data are
+the same either way up to the scheme's treatment of a wall: some stencils
+counted an inert neighbour's zero-flux face where a dropped one is a closed
+boundary like any other (the cell-velocity fit of vector friction and the
+output velocities, Q-centring with `--q-centre-theta` below 1, the WLSQ and
+diamond gradients next to the wall; the diamond's projection centre, the mean
+of all cell centres; SWE's wall reflection). On a synthetic catchment (5 m,
+37% nodata, 1 h of point inflow, standard and SWE) the stored volume moved by
+1–2e-3 and depths by under 4 cm in 10–15 cells next to the edge; with those
+options off the runs are bit-identical (`test/test_cartesian_nodata.jl`).
 
 **Pixel blocks for exact SGS tables** (0.9.2). `cases/scripts/block_dem.jl`
 averages exact $`k \times k`$ blocks counted from the raster's own origin (pixels past
@@ -377,6 +398,10 @@ the runtime end up in the process. 0.0.6 (pinned in `setup.jl` and
   and closure, lake at rest under four solver options, mass conservation,
   import round trip), and the raster-aligned Cartesian grid on a British
   National Grid GeoTIFF (R).
+- `test/test_cartesian_nodata.jl` — a raster's nodata pixels: dropped by
+  default and kept with `keep_nodata`, the `nodata_sides` flags, closed
+  sides and unchanged outer sides, the GeoParquet round trip, a run
+  bit-identical on the cells with data, explicit inputs opening a side.
 - `test/test_dggs_meshes.jl` — DGGS families near Carlisle: generator (level
   choice, vertex snapping, reproducibility), geometry and closure, lake at
   rest under four solver options, mass conservation, HEALPix against
@@ -406,3 +431,4 @@ the runtime end up in the process. 0.0.6 (pinned in `setup.jl` and
 | 0.8.1 | `--meshgen-dggs`; mesh metadata kept into the output; SGS tables on DGGS meshes and from `--meshload … --dem`; `mesh_families.py --clip` | — |
 | 0.8.2 | Benchmarks on eleven meshes (TEST_CASES §8, notebook 06) | — |
 | 0.9.2 | Pixel blocks for exact SGS tables (`block_dem.jl`, `--sgs-sampling pixels`), rotated DEMs (`rotate_dem.jl`), `drop_nodata_cells.jl` | — |
+| 0.11.0 | Raster-aligned Cartesian: nodata pixels dropped, the sides that faced them closed (`nodata_sides`); `--keep-nodata` for the former mesh | §G2 |
