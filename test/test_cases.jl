@@ -31,6 +31,9 @@ ENV["FLOODA5_CASES_DIR"] = ROOT
             argv = FC.job_argv(c, j)
             @test !any(a -> occursin('{', a), argv)             # placeholders resolved
             @test count(==("--output"), argv) == 1              # only the runner's
+            # a progress line every 50 steps, as the log-based metrics were recorded (0.12.2)
+            k = findfirst(==("--info-steps"), argv)
+            @test k !== nothing && argv[k + 1] == "50"
             @test startswith(argv[end], FC.case_dir(c))
         end
         for p in c.prep

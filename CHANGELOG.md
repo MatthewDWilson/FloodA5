@@ -33,6 +33,18 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+## [0.12.2] — 2026-12-10
+
+### Fixed
+- The test-case runner gives every run `--info-steps 50` (unless the job sets it). Since
+  0.10.1 the log's progress lines came every 1000 steps instead of 50, and the metrics a
+  case reads from the log moved: the mass balance at the last step line (`vol_added_m3`,
+  `vol_removed_m3`, `mass_balance_log_rel`), arrival times and discharges from
+  `vol_removed` between lines (e.g. `carlisle`: `vol_added` 5.49 Mm³ from the log against
+  5.92 Mm³ in the summary). The logs are now as the expected values were recorded; results
+  are unchanged (`--info-steps` changes the log only). Case runs made with 0.10.1–0.12.1
+  count as changed and are rerun. `test/test_cases.jl` C1.
+
 ## [0.12.1] — 2026-12-10
 
 ### Performance
