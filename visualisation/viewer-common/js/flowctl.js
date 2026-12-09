@@ -11,7 +11,7 @@
 
 import {
   FLOW_DEFAULTS, FLOW_RANGES, tangentFrame, rasterizeCells, FlowParticles, typicalSpeed, flowSpeedup,
-  targetCount, fadeFactor, trailTextureSize, sliderValue, sliderPos,
+  targetCount, fadeFactor, trailTextureSize, sliderValue, sliderPos, planeLonLat, viewBlocks,
 } from './flow.js';
 
 const $ = id => document.getElementById(id);
@@ -31,6 +31,8 @@ export class FlowController {
       if (v >= FLOW_RANGES[k][0] && v <= FLOW_RANGES[k][1]) this.p[k] = v;
     }
     this.on = false;
+    this.wanted = store.get('flooda5.flow.on') === '1';   // (remembered; on once a run can show it)
+    this.viewAt = -Infinity; this.viewMs = null;
     this.raster = null; this.particles = null; this.layer = null; this.layerFor = null;
     this.flows = new Map();          // frame id → {u, v} | 'pending'
     this.lastFlow = null;
@@ -82,6 +84,7 @@ export class FlowController {
   /** The controls' state after the run, the variable or the mesh changed. */
   refresh() {
     this.why = this.unavailable();
+    if (!this.why && this.wanted && !this.on) { this.on = true; this.log?.('Flow: particles on.'); }
     const box = $('flow-on');
     box.disabled = !!this.why;
     box.checked = this.on;
@@ -104,7 +107,9 @@ export class FlowController {
     if (o.linePx > 0) this.p.linePx = +o.linePx;
     if (o.texSize > 0 && o.texSize !== this.p.texSize) { this.p.texSize = +o.texSize; this._dropLayer(); }
     if (o.on !== undefined) {
-      const on = !!o.on && !this.unavailable();
+      this.wanted = !!o.on;
+      this.store.set('flooda5.flow.on', this.wanted ? '1' : '0');
+      const on = this.wanted && !this.unavailable();
       if (on !== this.on) {
         this.on = on;
         if (on) this.log?.('Flow: particles on.');
@@ -183,6 +188,24 @@ export class FlowController {
     this.shown = false;
   }
 
+  /**
+   * The part of the raster on screen (viewBlocks, 4 times a second): the
+   * particles start there and are counted against its wet area.
+   */
+  _updateView(now) {
+    if (now - this.viewAt < 250) return;
+    this.viewAt = now;
+    const eng = this.engine, r = this.raster, P = this.particles, cv = eng.canvas;
+    if (!eng.project || !cv || !P) return;
+    const t0 = performance.now();
+    try {
+      const w = cv.clientWidth || cv.width, h = cv.clientHeight || cv.height;
+      const vb = viewBlocks(r, (x, y) => { const [lon, lat] = planeLonLat(r.frame, x, y); return eng.project(lon, lat, r.h0); }, w, h);
+      P.setView(vb.nVisible ? vb : null);      // (nothing found on screen: all, as with the whole domain)
+    } catch { /* keep the last */ }
+    this.viewMs = ema(this.viewMs, performance.now() - t0, 0.2);
+  }
+
   /** Metres per screen pixel at the domain (from the engine's projection; refreshed 4 times a second). */
   _metresPerPixel(now) {
     if (now - this.mppAt < 250 && this.mpp) return this.mpp;
@@ -215,6 +238,7 @@ export class FlowController {
     this._build();
     if (!this.particles) {
       this.particles = new FlowParticles(this.raster, { maxParticles: this.p.maxParticles, life: this.p.life });
+      this.viewAt = -Infinity;
     }
     this._ensureLayer();
     // velocities of the frame(s) shown
@@ -237,7 +261,8 @@ export class FlowController {
     P.vTyp = this.vTyp || 1;
     const k = flowSpeedup(this.raster, P.vTyp) * this.p.speed;
     if (Math.abs(k - this.k) > 1e-6 * k) { this.k = k; this._labels(); }
-    P.setTarget(fa ? targetCount(this.raster, P.wetPixelCount(), this.p.density, this.p.maxParticles) : 0);
+    this._updateView(now);
+    P.setTarget(fa ? targetCount(this.raster, P.wetPixelCount(), this.p.density, this.p.maxParticles, P.visiblePixelCount()) : 0);
     if (!this.seg || this.seg.length < 5 * P.target) this.seg = new Float32Array(5 * Math.max(P.target, 1024));
     const n = P.step(dt, k, this.seg);
     const t1 = performance.now();
@@ -263,6 +288,9 @@ export class FlowController {
       particles: P ? P.n : 0, target: P ? P.target : 0, segments: P ? P.stats.segments : 0,
       speedup: rd(this.k), vTyp: rd(this.vTyp), halfWidth: rd(this.halfWidth), metresPerPixel: rd(this.mpp),
       raster: r ? { nx: r.nx, ny: r.ny, pixel: rd(r.dx), ms: Math.round(r.ms) } : null,
+      inView: P ? { blocks: P.view ? P.view.nVisible : null, of: P.view ? P.view.bx * P.view.by : null,
+                    pixels: P.visiblePixelCount(), wetPixels: P.wetPixelCount() } : null,
+      viewMs: rd(this.viewMs), remembered: this.wanted,
       texture: this.texSize || null, frame: this.view.frameId ?? null,
       velocityFrame: this.lastFlow?.id ?? null, blend: this.view.blend ? rd(this.view.blend.w) : 0,
       stepMs: rd(this.t.stepMs), drawMs: rd(this.t.drawMs), fps: rd(this.t.fps),
