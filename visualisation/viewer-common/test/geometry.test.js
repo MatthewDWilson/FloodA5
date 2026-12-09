@@ -167,6 +167,138 @@ test('meshBounds and quantiles', () => {
   assert.equal(finiteQuantile([0, 10], 0.5), 5);
 });
 
+// The implementations before 0.10.2 (large meshes: typed arrays, a lazy CSR
+// locator): the new ones must answer exactly as these.
+const ref = {
+  cellCentres(mesh) {
+    const n = mesh.nVertices, lon = new Float64Array(n), lat = new Float64Array(n);
+    for (let v = 0; v < n; v++) { lon[v] = mesh.originLon + mesh.dlon[v]; lat[v] = mesh.originLat + mesh.dlat[v]; }
+    const cl = new Float64Array(mesh.nCells), ca = new Float64Array(mesh.nCells);
+    for (let i = 0; i < mesh.nCells; i++) {
+      const a = mesh.offsets[i], b = mesh.offsets[i + 1];
+      let sx = 0, sy = 0;
+      for (let v = a; v < b; v++) { sx += lon[v]; sy += lat[v]; }
+      cl[i] = sx / (b - a); ca[i] = sy / (b - a);
+    }
+    return { lon: cl, lat: ca };
+  },
+  median(values) {
+    const a = Array.from(values).filter(Number.isFinite).sort((x, y) => x - y);
+    if (a.length === 0) return NaN;
+    const m = a.length >> 1;
+    return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2;
+  },
+  quantile(values, q) {
+    const a = Array.from(values).filter(Number.isFinite).sort((x, y) => x - y);
+    if (a.length === 0) return NaN;
+    const p = Math.min(Math.max(q, 0), 1) * (a.length - 1);
+    const lo = Math.floor(p), hi = Math.ceil(p);
+    return a[lo] + (a[hi] - a[lo]) * (p - lo);
+  },
+  Locator: class {
+    constructor(mesh) {
+      this.mesh = mesh;
+      const { lon, lat } = ref.cellCentres(mesh);
+      const [x0, y0, x1, y1] = meshBounds(mesh);
+      const w = Math.max(x1 - x0, 1e-9), h = Math.max(y1 - y0, 1e-9);
+      const size = Math.max(Math.sqrt((w * h) / Math.max(mesh.nCells / 2, 1)), 1e-9);
+      this.x0 = x0; this.y0 = y0;
+      this.dx = Math.min(size, w); this.dy = Math.min(size, h);
+      this.nx = Math.ceil(w / this.dx) + 1; this.ny = Math.ceil(h / this.dy) + 1;
+      this.buckets = new Map();
+      for (let i = 0; i < mesh.nCells; i++) {
+        const k = this._key(this._bx(lon[i]), this._by(lat[i]));
+        let b = this.buckets.get(k);
+        if (!b) { b = []; this.buckets.set(k, b); }
+        b.push(i);
+      }
+    }
+    _bx(x) { return Math.min(this.nx - 1, Math.max(0, Math.floor((x - this.x0) / this.dx))); }
+    _by(y) { return Math.min(this.ny - 1, Math.max(0, Math.floor((y - this.y0) / this.dy))); }
+    _key(i, j) { return j * this.nx + i; }
+    find(lon, lat) {
+      const bi = this._bx(lon), bj = this._by(lat);
+      for (let j = bj - 2; j <= bj + 2; j++) {
+        for (let i = bi - 2; i <= bi + 2; i++) {
+          if (i < 0 || j < 0 || i >= this.nx || j >= this.ny) continue;
+          const b = this.buckets.get(this._key(i, j));
+          if (b) for (const c of b) if (new CellLocator(this.mesh).contains(c, lon, lat)) return c;
+        }
+      }
+      return -1;
+    }
+  },
+};
+
+// irregular polygons: a jittered grid of hexagon-like rings (shared corners moved at random)
+function jitterMesh(nx, ny, seed = 7) {
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const d = 0.0007, jx = [], jy = [];
+  for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) { jx.push((rnd() - 0.5) * 0.6 * d); jy.push((rnd() - 0.5) * 0.6 * d); }
+  const P = (i, j) => [i * d + jx[j * (nx + 1) + i], j * d + jy[j * (nx + 1) + i]];
+  const offsets = new Uint32Array(nx * ny + 1), dlon = [], dlat = [];
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    const c = j * nx + i, ring = [P(i, j), P(i + 1, j), P(i + 1, j + 1), P(i, j + 1)];
+    if (c % 3 === 0) ring.splice(2, 0, [(i + 1.2) * d, (j + 0.5) * d]);      // some pentagons (a corner of their own)
+    for (const [x, y] of ring) { dlon.push(x - nx * d / 2); dlat.push(y - ny * d / 2); }
+    offsets[c + 1] = offsets[c] + ring.length;
+  }
+  return { nCells: nx * ny, nVertices: dlon.length, originLon: 6.1, originLat: 49.6, offsets,
+           dlon: Float32Array.from(dlon), dlat: Float32Array.from(dlat),
+           elevation: Float32Array.from({ length: nx * ny }, () => (rnd() < 0.05 ? NaN : 200 + 30 * rnd())),
+           base: Float32Array.from({ length: nx * ny }, () => 199 + 30 * rnd()) };
+}
+
+test('cellCentres, finiteMedian, finiteQuantile: the same numbers as before (typed arrays, selection)', () => {
+  for (const m of [fixtureMesh(), gridMesh(13, 9), jitterMesh(37, 23)]) {
+    const a = cellCentres(m), b = ref.cellCentres(m);
+    assert.deepEqual(a.lon, b.lon); assert.deepEqual(a.lat, b.lat);
+    for (const v of [m.elevation, m.base]) {
+      assert.equal(finiteMedian(v), ref.median(v));
+      for (const q of [0, 0.01, 0.02, 0.1, 0.3, 0.5, 0.9, 0.99, 1, -1, 2]) assert.equal(finiteQuantile(v, q), ref.quantile(v, q));
+    }
+  }
+  let seed = 3;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let k = 0; k < 300; k++) {                             // sizes, duplicates, ±Infinity, NaN, plain arrays
+    const n = 1 + Math.floor(rnd() * (k < 200 ? 80 : 5000)), levels = 1 + Math.floor(rnd() * 20);
+    const x = Array.from({ length: n }, () => {
+      const r = rnd();
+      return r < 0.05 ? NaN : r < 0.07 ? Infinity : r < 0.09 ? -Infinity : Math.floor(rnd() * levels) * (k % 2 ? 1 : 0.37) - 3;
+    });
+    for (const v of [x, Float32Array.from(x), Float64Array.from(x)]) {
+      assert.equal(finiteMedian(v), ref.median(v), `median ${k}`);
+      for (const q of [0.01, 0.25, 0.5, 0.77, 0.99]) assert.equal(finiteQuantile(v, q), ref.quantile(v, q), `q ${q} ${k}`);
+    }
+  }
+  const sorted = Float64Array.from({ length: 10001 }, (_, i) => i), rev = sorted.slice().reverse();
+  assert.equal(finiteMedian(sorted), 5000); assert.equal(finiteMedian(rev), 5000);
+  assert.equal(finiteQuantile(rev, 0.0123), ref.quantile(rev, 0.0123));
+  assert.ok(Number.isNaN(finiteQuantile([], 0.5))); assert.ok(Number.isNaN(finiteMedian(new Float32Array(3).fill(NaN))));
+});
+
+test('CellLocator: lazy CSR grid, the same answers as the Map of arrays it replaced', () => {
+  for (const m of [fixtureMesh(), gridMesh(40, 7), gridMesh(30, 1), jitterMesh(61, 47), jitterMesh(150, 3, 11)]) {
+    const loc = new CellLocator(m), old = new ref.Locator(m);
+    assert.equal(loc.cells, null, 'built on the first find');
+    const [x0, y0, x1, y1] = meshBounds(m);
+    let seed = 5;
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const c = ref.cellCentres(m);
+    for (let i = 0; i < m.nCells; i++) assert.equal(loc.find(c.lon[i], c.lat[i]), old.find(c.lon[i], c.lat[i]));
+    assert.ok(loc.cells instanceof Uint32Array && loc.start instanceof Uint32Array);
+    for (let k = 0; k < 3000; k++) {                      // inside, near edges and corners, outside
+      const x = x0 + (x1 - x0) * (1.2 * rnd() - 0.1), y = y0 + (y1 - y0) * (1.2 * rnd() - 0.1);
+      assert.equal(loc.find(x, y), old.find(x, y), `point ${x},${y}`);
+    }
+    for (let v = 0; v < Math.min(m.nVertices, 400); v++) {   // exactly on vertices
+      const x = m.originLon + m.dlon[v], y = m.originLat + m.dlat[v];
+      assert.equal(loc.find(x, y), old.find(x, y));
+    }
+    assert.equal(loc.find(NaN, NaN), -1);
+  }
+});
+
 // ---------------------------------------------------------------------------
 // Smooth surface (0.8.14): shared corners and corner values
 // ---------------------------------------------------------------------------
