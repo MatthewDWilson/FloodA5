@@ -437,6 +437,36 @@ Selected with `--gradient-correction on --face-flux-method diamond-wetdry`
 `legacy` (§7.1) remain options; `--gradient-correction off` gives the
 uncorrected 0.1.0 kernel, $`(\eta_i - \eta_j)/(L \cos\theta)`$.
 
+*Exactness on every mesh family* (`test/test_face_gradient_families.jl`, CI).
+This test sets a linear water surface on ~40 m meshes of 14 families: the 12
+families plus `tri-right` and `tri-equi`, over 1.5 km at the equator. It
+compares each face-normal derivative with the exact value at the face
+midpoint, on interior faces:
+- **Diamond:** exact to round-off on every family (relative error
+  4e-14 – 1e-10), with no fallback vertex inside the domain.
+- **§7.1's WLSQ form:** exact to 3e-9 – 1e-8. That is the consistency of the
+  solver's local frames (the haversine $`L_f`$ against the equirectangular
+  projections), $`O((\text{domain}/R)^2)`$, not a fault of the gradient.
+- **Two-point form:** exact only on orthogonal meshes. Otherwise its error is
+  $`-\nabla\eta \cdot \hat{\mathbf{V}}_f`$, up to $`\lvert \nabla\eta \rvert \sin\theta_f`$: 8–16% of the
+  gradient on the DGGS hexagon meshes and HEALPix, 41–46% on A5, jittered
+  Voronoi and triangles with centroid centres.
+
+On a quadratic surface at 80, 40 and 20 m, measured as the face-width-weighted
+rms on A5, jittered Voronoi and Delaunay triangles:
+- the diamond and WLSQ forms converge at first order;
+- the two-point form does not converge (order 0);
+- on the Cartesian grid all three are exact.
+
+On faces narrower than about 2% of $`L_f`$ the diamond's error on a curved surface
+grows as $`h^2/w_f`$, because it divides the vertex values' error by the face
+width. Jittered Voronoi meshes without relaxation have such faces, a few
+centimetres wide. They carry almost no flux, which is why the measure is
+weighted by width.
+
+The test harness is `test/face_gradient_lib.jl`; the statistics are
+`FA.gradient_errors` and `FA.observed_order`.
+
 The diamond operator is not symmetric: alone, it lets a few deep-water grid
 modes grow slowly (0.14% per step on A5 at Courant 0.7, §15.6). The $`\eta`$ filter
 (§8.1) removes that growth (§15.8).
