@@ -33,6 +33,8 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+## [0.13.1] — 2026-12-10
+
 Globe viewers on large meshes, clean-up (branch `wpv-large-1`; stages 0–1 of
 `projectinstructions/FloodA5_LargeMesh_Viewers_2026-12.md`). Viewer and replay
 server only: results, the protocol and every payload are unchanged
