@@ -24,6 +24,8 @@
 #       gets the nearest datum shift, not the ballpark
 #   C7  records: mesh metadata `crs_operations`, kept through a GeoParquet
 #       save/load and registered again on load; the mode's validation
+#   C8  a run (friction raster in LUREF) records its operations in the run
+#       record and /mesh; --rerun reproduces it; --crs-op per-point differs
 #
 #   FLOODA5_NO_VIS=1 julia --project=. test/test_crs_ops.jl
 
@@ -235,6 +237,45 @@ end
     end
     @test A5Grid.crs_op_mode() == "pinned"
     @test "--crs-op" ∉ FO._BOOL_FLAGS && "--crs-op" ∉ FO._DROP_FLAGS     # a run option, kept for --rerun
+end
+
+@testset "C8 a run records its operations; --rerun uses them" begin
+    # a lon/lat mesh run with a friction raster in the straddling LUREF CRS
+    aoi = joinpath(DIR, "aoi8.geojson")
+    write(aoi, """{"type":"Polygon","coordinates":[[[6.0740,49.4360],[6.0840,49.4360],[6.0840,49.4440],[6.0740,49.4440],[6.0740,49.4360]]]}""")
+    nt = joinpath(DIR, "n.tif")
+    ArchGDAL.create(nt; driver = ArchGDAL.getdriver("GTiff"), width = NX, height = NY, nbands = 1, dtype = Float64) do ds
+        ArchGDAL.setgeotransform!(ds, [X0, PX, 0.0, Y0, 0.0, -PX])
+        ArchGDAL.setproj!(ds, PROJ_WKT)
+        ArchGDAL.write!(ds, [0.02 + 0.0005 * r for c in 1:NX, r in 1:NY], 1)
+    end
+    run!(args) = with_logger(NullLogger()) do
+        redirect_stdout(devnull) do
+            main(copy(args))
+        end
+    end
+    o1 = joinpath(DIR, "c8.h5"); o2 = joinpath(DIR, "c8_rerun.h5")
+    run!(["--meshgen-cartesian", aoi, "--dx", "40", "--flow-model", "standard", "--rainfall", "40",
+          "--friction", nt, "--sim-duration", "120", "--output", o1, "--output-interval", "60"])
+    ri = FO.run_info(o1)
+    rec = JSON3.read(ri["crs_operations"])
+    @test length(rec) == 1 && occursin("LUREF to WGS 84", rec[1]["operation"])
+    @test ri["options"]["crs_op"] == "pinned"
+    @test JSON3.read(FO.mesh_info(o1)["crs_operations"])[1]["pipeline"] == rec[1]["pipeline"]
+    run!(["--rerun", o1, "--output", o2])
+    @test FO.read_mesh_var(o1, "manning_n") == FO.read_mesh_var(o2, "manning_n")
+    @test FO.frame_times(o1) == FO.frame_times(o2) &&
+          all(v -> isequal(FO.read_var(o1, v), FO.read_var(o2, v)), FO.frame_vars(o1))
+    @test FO.run_info(o2)["crs_operations"] == ri["crs_operations"]
+    # per point: the cells south of 49.44° read another n
+    o3 = joinpath(DIR, "c8_pp.h5")
+    run!(["--meshgen-cartesian", aoi, "--dx", "40", "--flow-model", "standard", "--rainfall", "40",
+          "--friction", nt, "--sim-duration", "120", "--output", o3, "--output-interval", "60",
+          "--crs-op", "per-point"])
+    A5Grid.set_crs_op_mode!("")
+    @test FO.run_info(o3)["options"]["crs_op"] == "per-point" && FO.run_info(o3)["crs_operations"] == "[]"
+    n1 = FO.read_mesh_var(o1, "manning_n"); n3 = FO.read_mesh_var(o3, "manning_n")
+    @test count(n1 .!= n3) > 0
 end
 
 end
