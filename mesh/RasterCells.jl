@@ -14,8 +14,8 @@
 # (`cell_integrals`, `cell_averages`), a sparse product per layer.
 #
 # Method: exact polygon ∩ pixel clipping in the raster's own CRS. The cell
-# polygons' vertices are transformed (GDAL) to the raster's CRS and taken as
-# straight-sided polygons there — cells sharing a side share its two
+# polygons' vertices are transformed to the raster's CRS (one operation per
+# CRS, mesh/CRSOps.jl) and taken as straight-sided polygons there — cells sharing a side share its two
 # transformed vertices, so the transformed polygons tile the same region as
 # the mesh, without gaps or overlaps, and the pixels' covered areas sum to
 # the mesh's area. In pixel coordinates (the inverse geotransform: pixels are

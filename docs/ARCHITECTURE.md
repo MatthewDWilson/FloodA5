@@ -240,6 +240,16 @@ family:
 - **DEM sampling** — `check_dem_coverage`, `sample_dem_mean!` (Halton points
   in each polygon), `sample_dem_centroid!`, bilinear interpolation through
   pixel centres (ArchGDAL; query points reprojected to the DEM's CRS).
+- **Coordinate operations** (`mesh/CRSOps.jl`, included in the module;
+  0.13.0) — `to_wgs84!` / `from_wgs84!`, the one path between a CRS and
+  WGS 84 for every caller above and below (and `CartesianGrid.jl`, `--bc-epsg`):
+  one PROJ operation per CRS for the run (`CRSOp`, a process registry under a
+  lock, chosen for the mesh's or raster's extent: `pin_crs_op!`), run through
+  PROJ directly (PROJ_jll; a context and pipeline object per task), recorded
+  in `mesh.meta["crs_operations"]` (`record_crs_ops!`) and registered from a
+  loaded mesh or a `--rerun` (`register_crs_ops!`); `reset_crs_ops!` at the
+  start of `run_flood_model`. `--crs-op per-point` uses GDAL's per-point
+  choice instead (`MESHES.md` §2 "Coordinate transformations").
 - **Raster → cells** (`mesh/RasterCells.jl`, included in the module) —
   `raster_cell_weights`: the exact areas of every cell ∩ pixel in the
   raster's CRS (sparse CSR weights; polygons clipped per pixel row, sides
@@ -790,6 +800,7 @@ cell queries go through PyCall.
 | `mesh/a5_bridge.py` | `A5Grid.mesh_for_aoi` (`mesh_for_aoi`, `check`) | pya5 0.x or 1.x (one code path per major version), shapely, geopandas, pyarrow | A5 mesh, with neighbour lists and the ID scheme in the metadata |
 | `mesh/dggs_families.py` | `DGGSGrid.dggs_generate` | h3; dggal (IGEO7, ISEA3H, HEALPix, rHEALPix) | DGGS mesh; adjacency checked against the library's own |
 | `mesh/mesh_families.py` | the user, then `--meshload` | shapely, geopandas | planar meshes (`hex`, `rotcart`, `voronoi`, `import`) |
+| `mesh/crs_ops.py` | `mesh_families.py import` | pyproj, shapely | one coordinate operation to WGS 84 for a file's whole extent, as `mesh/CRSOps.jl` chooses it (0.13.0) |
 | `mesh/migrate_mesh_ids.py` | `julia setup.jl --migrate-meshes` | pya5 1.x | the same mesh with pya5 1.x IDs |
 | `mesh/mesh_io.py` | `A5Grid.load_mesh_columns` (`read`), `save_mesh_geoparquet` (`write`) | pyarrow, numpy; shapely and geopandas for polygons outside the fast paths and the GeoParquet metadata | a mesh's columns as raw arrays in a temporary directory, or the GeoParquet file from them |
 
@@ -833,10 +844,11 @@ for pya5 0.x: `LEGACY.md` §A3.
   file's order is kept for it.
 - **Open boundaries (Phase D)** run serially on the CPU in ghost-edge order;
   the order is part of the result (§6a).
-- **Mesh generation and DEM sampling** — use `--threads 1`. `sample_dem_mean!`
-  and `build_sgs_tables!` create GDAL coordinate transformations
-  (`ArchGDAL.createcoordtrans`) inside `Threads.@threads` loops while PyCall
-  is loaded, and a garbage collection on a non-main thread during such a call
+- **Mesh generation and DEM sampling** — use `--threads 1`. With
+  `--crs-op per-point`, `sample_dem_mean!` and `build_sgs_tables!` create GDAL
+  coordinate transformations (`ArchGDAL.createcoordtrans`) inside
+  `Threads.@threads` loops while PyCall is loaded (since 0.13.0 the default
+  runs PROJ pipelines made once per task instead, `mesh/CRSOps.jl`), and a garbage collection on a non-main thread during such a call
   has crashed with a low-level fault (`EXCEPTION_ACCESS_VIOLATION` from a
   PyCall finaliser). Two such loops were made serial (`_shared_edge`, the SGS
   edge-sill loop); the two above still run threaded and usually succeed with
