@@ -383,7 +383,7 @@ with h5py.File("sim.h5") as f:
 | 0.8.1 | Mesh metadata as `/mesh` attributes | — |
 | 0.8.13 | `/statistics` | — |
 | 0.9.0 | `options` include `source_order` | — |
-| 0.10.0 | `/initial` (`--start-depth`); `/summary` attr `vol_initial_m3`, counted in the two errors | — |
+| 0.11.1 | `/initial` (`--start-depth`); `/summary` attr `vol_initial_m3`, counted in the two errors | — |
 
 ---
 
