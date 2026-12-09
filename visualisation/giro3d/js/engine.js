@@ -91,7 +91,10 @@ export class Giro3DEngine {
     const loop = () => {
       this.controls.update();
       const alt = ecefToGeodetic(camera.position.x, camera.position.y, camera.position.z).h;
-      instance.view.minNearPlane = Math.min(Math.max(alt / 200, 0.5), 500);
+      // (View.minNearPlane = NaN would make camera.near NaN — Math.max(near, NaN) — and Giro3D's
+      // next update then warns "Invalid near plane distance: NaN": only finite values here)
+      if (Number.isFinite(alt)) instance.view.minNearPlane = Math.min(Math.max(alt / 200, 0.5), 500);
+      if (!Number.isFinite(camera.near)) camera.near = instance.view.minNearPlane;
       // the sky: the local vertical at the camera; gone above ~150 km (space: the atmosphere's halo)
       const u = this.sky.material.uniforms;
       u.uUp.value.set(camera.position.x / ELL_A2, camera.position.y / ELL_A2, camera.position.z / ELL_B2).normalize();

@@ -90,11 +90,13 @@ test('waterLevelAt: flat cells as the shader draws them (modes 0 and 1, offset, 
   const sd = waterLevelAt(v, dry.lon, dry.lat);
   assert.equal(sd.cell, 5); assert.equal(sd.wet, false); close(sd.level, 10 + 3, 1e-6);   // the bed
   assert.equal(waterLevelAt(v, 0, 0), null);
-  // aboveBed: a sub-grid channel cell whose level (9 + 0.5) is below its mean bed (10.2) is not afloat
+  // SGS: a sub-grid channel cell whose level (9 + 0.5) is below its mean bed (10.2) is afloat at that level
   m.elevation[2] = 10.2;
-  assert.equal(waterLevelAt(v, p.lon, p.lat).wet, true);
-  assert.equal(waterLevelAt({ ...v, aboveBed: true }, p.lon, p.lat).wet, false);
-  assert.equal(waterLevelAt({ ...v, aboveBed: true, mode: 1 }, p.lon, p.lat).wet, true);
+  const sg = waterLevelAt(v, p.lon, p.lat);
+  assert.equal(sg.wet, true); assert.equal(sg.subgrid, true); close(sg.level, 9 + 0.5 + 3, 1e-6);
+  const sx = waterLevelAt({ ...v, mode: 1 }, p.lon, p.lat);           // exaggerated: drawn above the bed
+  assert.equal(sx.wet, true); assert.ok(!sx.subgrid); close(sx.level, 10.2 + 0.5 * 10 + 3, 1e-6);
+  m.elevation[2] = 10;
 });
 
 test('waterLevelAt: smooth surface interpolates the fan (centre: own level, corners: the corner means)', () => {
@@ -248,4 +250,33 @@ test('smooth playback: the boat follows the blend of two frames as the shader dr
   close(waterLevelAt(sv, sw.lon, sw.lat).level, 0.02 * 10.5 + 0.98 * 10.3125, 1e-4);
   const out = { lon: c0.lon - 0.49 * m.d, lat: c0.lat - 0.49 * m.d };  // cell 0's outer corner: dry, then 9.5: the wet frame's
   close(waterLevelAt(sv, out.lon, out.lat).level, 0.02 * 9.25 + 0.98 * 9.5, 1e-4);
+});
+
+test('SGS: afloat in a sub-grid channel at the level drawn, and can drive along it', () => {
+  // a 5 × 3 grid; the middle row is a channel: water level 9.6 (base 9 + 0.6) under a mean bed of 10.5
+  const m = gridMesh(5, 3);
+  const depth = new Float32Array(m.nCells);
+  for (let i = 0; i < 5; i++) { depth[5 + i] = 0.6; m.elevation[5 + i] = 10.5; }
+  const ci = cornerIndex(m);
+  const values = cornerValues(ci, depth, m.base, m.elevation, null, 0.05).data;
+  const v = view(m, depth, { smooth: { corners: ci, values } });
+  const q = centreOf(m, 2, 1);
+  const s = waterLevelAt(v, q.lon, q.lat);
+  assert.equal(s.wet, true); assert.equal(s.subgrid, true); close(s.level, 9.6, 1e-6);
+  // toward the bank the drawn (smooth) surface goes to the corner means: only the channel's cells are wet there
+  const off = { lon: q.lon + 0.3 * m.d, lat: q.lat + 0.3 * m.d };
+  close(waterLevelAt(v, off.lon, off.lat).level, 9.6, 1e-6);
+  const h = sampleHull(v, q.lon, q.lat, Math.PI / 2, { ...BOAT_DEFAULTS, length: 4, beam: 2 });
+  assert.equal(h.afloat, true); close(h.level, 9.6, 1e-6);
+  // the start cell: the channel (0.6 m ≥ 0.5) — before 0.10.x it was refused
+  const cc = cellCentres(m);
+  assert.equal(startCell(depth, cc, 0.05, q.lon, q.lat), 7);
+  // drive east along the channel: it moves, stays wet
+  const b = newBoat(q.lon, q.lat, Math.PI / 2);
+  const env = {
+    isWet: (lon, lat) => { const w = waterLevelAt(v, lon, lat); return !!(w && w.wet); },
+    cellAt: (lon, lat) => v.locator.find(lon, lat), flowAt: () => [0, 0],
+  };
+  stepBoat(b, { throttle: 1, steer: 0 }, env, 1, BOAT_DEFAULTS);
+  assert.ok(b.lon > q.lon); assert.equal(b.grounded, false);
 });

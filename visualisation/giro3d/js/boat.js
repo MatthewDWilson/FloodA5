@@ -128,10 +128,8 @@ export class BoatMode {
     const v = this.view;
     if (!v.depth || !v.mesh) throw new Error('no frame shown');
     const c = v.centre();
-    // where the water is drawn above the bed (in a sub-grid channel it can be below the cell's mean bed)
-    const m = v.mesh, d = v.depth;
-    const cell = startCell(d, v.centres, v.wet, c?.lon, c?.lat, 0.5,
-                           i => !Number.isFinite(m.elevation[i]) || m.base[i] + d[i] >= m.elevation[i] + 0.2);
+    // (sub-grid channels count: the boat floats at their level, boat-physics.js waterLevelAt)
+    const cell = startCell(v.depth, v.centres, v.wet, c?.lon, c?.lat, 0.5);
     if (cell < 0) throw new Error('no wet cell in the frame shown');
     const lon = v.centres.lon[cell], lat = v.centres.lat[cell];
     const inst = this.engine.instance, camera = inst.view.camera;
@@ -150,6 +148,7 @@ export class BoatMode {
     this.model = await loadModel(this.p.length);
     this.object = new THREE.Group();
     this.object.name = 'flooda5-boat';
+    this.object.visible = false;        // until placed (_place): not at the earth's centre meanwhile
     this.object.add(this.model);
     await inst.add(this.object);
     // the globe controls hand over the camera
@@ -189,7 +188,7 @@ export class BoatMode {
     const b = this.boat, h = this.hull;
     return b && {
       lon: b.lon, lat: b.lat, heading: b.heading / DEG, ve: b.ve, vn: b.vn, speed: Math.hypot(b.ve, b.vn),
-      grounded: b.grounded, afloat: h?.afloat ?? null, cell: h?.cell ?? null, depth: h?.depth ?? null,
+      grounded: b.grounded, afloat: h?.afloat ?? null, cell: h?.cell ?? null, depth: h?.depth ?? null, subgrid: h?.subgrid ?? null,
       level: this.smooth.level, pitch: this.smooth.pitch / DEG, roll: this.smooth.roll / DEG,
       current: this._currentAt(b.lon, b.lat), flowFrame: this.lastFlow?.id ?? null, frame: this.view.frameId,
       blend: this.view.blend ? Math.round(this.view.blend.w * 1000) / 1000 : 0,
@@ -243,7 +242,7 @@ export class BoatMode {
   _sampleView() {
     const v = this.view;
     return { mesh: v.mesh, locator: v.locator, depth: v.depth, wet: v.wet, mode: v.mode, exag: v.exag,
-             offset: v.offset, smooth: v.smooth, blend: v.blend, aboveBed: true };     // (afloat only where the water is drawn above the bed)
+             offset: v.offset, smooth: v.smooth, blend: v.blend };
   }
 
   _input() {
@@ -299,6 +298,7 @@ export class BoatMode {
     this.object.quaternion.setFromRotationMatrix(m);
     this.object.position.copy(ecef(b.lon, b.lat, s.level)).addScaledVector(u, -DRAFT);
     this.object.updateMatrixWorld(true);
+    this.object.visible = true;
     this.frameAxes = { east, north, up };
   }
 
@@ -313,6 +313,7 @@ export class BoatMode {
     const dir = east.clone().multiplyScalar(Math.sin(c.yaw)).addScaledVector(north, Math.cos(c.yaw));
     const pos = target.clone().addScaledVector(dir, -c.dist * Math.cos(c.pitch)).addScaledVector(up, c.dist * Math.sin(c.pitch));
     const camera = this.engine.instance.view.camera;
+    if (!(Number.isFinite(pos.x) && Number.isFinite(pos.y) && Number.isFinite(pos.z))) return;
     camera.position.copy(pos);
     camera.up.copy(up);
     camera.lookAt(target);
