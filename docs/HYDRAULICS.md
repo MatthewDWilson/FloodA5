@@ -524,6 +524,17 @@ the four-fold anisotropy with component friction grows with refinement
 falls to isotropy at first order (+0.047 / +0.024 / +0.012). Vector friction
 does nothing on A5 with the two-point gradient: both corrections are needed.
 
+*On every mesh family* (`test/test_frozen_isotropy_families.jl`, CI): the
+same test on the 14 meshes of §7.2 (~40 m, at the equator), bearings 0–75°.
+- **`--scheme recommended`** is isotropic on all of them: mean deflection
+  ≤ 0.001°, per-cell rms ≤ 0.009° and a conductance ratio of 1.0000.
+- **`--scheme v0.2`** (θ = 0.9 consistent Q-centring) leaves up to 1° on
+  Voronoi meshes and H3.
+- **`--scheme legacy`** is biased on every family, by 5.2° on regular
+  hexagons to 21–25° on triangles. On the four-direction meshes (Cartesian,
+  rotated Cartesian, rHEALPix) it gives exactly the theoretical 12.4° at these
+  bearings and a ratio of $`2^{1/4}`$.
+
 ---
 
 ## 8. Damping: η Filter, Q-centring and Momentum Damping
