@@ -231,6 +231,12 @@ family:
 - **I/O** — `load_mesh_geoparquet`, `save_mesh_geoparquet` (keeps the
   `flooda5` schema metadata, `mesh.meta`), `save_mesh_geojson`,
   `mesh_summary`; ID-scheme checks (`a5_id_scheme`, `check_id_scheme`).
+  GeoParquet goes through `mesh/mesh_io.py` as raw arrays:
+  `load_mesh_columns` → `MeshColumns` (flat arrays in file order, neighbour
+  IDs as row numbers, IDs not in the file kept as text) → `mesh_from_columns`
+  → `A5Mesh`; saving is the reverse (`_save_mesh_geoparquet_columnar`). The
+  previous JSON path stays as the reference (`io = :legacy`,
+  `FLOODA5_MESH_IO=legacy`; `test/test_mesh_io.jl`).
 - **DEM sampling** — `check_dem_coverage`, `sample_dem_mean!` (Halton points
   in each polygon), `sample_dem_centroid!`, bilinear interpolation through
   pixel centres (ArchGDAL; query points reprojected to the DEM's CRS).
@@ -785,6 +791,7 @@ cell queries go through PyCall.
 | `mesh/dggs_families.py` | `DGGSGrid.dggs_generate` | h3; dggal (IGEO7, ISEA3H, HEALPix, rHEALPix) | DGGS mesh; adjacency checked against the library's own |
 | `mesh/mesh_families.py` | the user, then `--meshload` | shapely, geopandas | planar meshes (`hex`, `rotcart`, `voronoi`, `import`) |
 | `mesh/migrate_mesh_ids.py` | `julia setup.jl --migrate-meshes` | pya5 1.x | the same mesh with pya5 1.x IDs |
+| `mesh/mesh_io.py` | `A5Grid.load_mesh_columns` (`read`), `save_mesh_geoparquet` (`write`) | pyarrow, numpy; shapely and geopandas for polygons outside the fast paths and the GeoParquet metadata | a mesh's columns as raw arrays in a temporary directory, or the GeoParquet file from them |
 
 A5-specific conventions (16-digit zero-padded hex IDs and `_norm_cell_id`,
 the dual sublattice, compact `grid_disk` results, pya5 0.x and 1.x) are in

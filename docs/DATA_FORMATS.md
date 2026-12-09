@@ -27,17 +27,21 @@ mesh contract, `MESHES.md` §1; this section lists the columns. Extension
 
 The model saves a mesh with `--meshout FILE.parquet`, and re-saves that file
 after DEM sampling (`--dem`) and after building SGS tables; every save goes
-through the same Python serialiser (`mesh_to_geoparquet` in
-`mesh/a5_bridge.py`, geopandas) and writes a WGS 84 `.prj` file beside the
-`.parquet`. `--meshload FILE.parquet` reads any family; everything after
-loading is the same for all of them.
+through the same writer (`mesh/mesh_io.py`: the columns as arrays, one pyarrow
+table; WKB and the GeoParquet metadata as geopandas writes them) and writes a
+WGS 84 `.prj` file beside the `.parquet`. `--meshload FILE.parquet` reads any
+family with the same script (pyarrow; the columns go to Julia as raw arrays,
+neighbour IDs as row numbers); everything after loading is the same for all
+of them. `FLOODA5_MESH_IO=legacy` selects the previous reader and writer
+(per-cell JSON), kept as the reference the columnar ones are tested against
+(`test/test_mesh_io.jl`).
 
 ### Geometry column
 
 | Property | Value |
 |---|---|
 | Column name | `geometry` |
-| Encoding | WKB via geopandas |
+| Encoding | WKB (2-D, little-endian), GeoParquet `geo` metadata as geopandas writes it |
 | CRS | EPSG:4326 (WGS 84, longitude/latitude) — for every family, including raster-aligned Cartesian meshes (their corners are transformed from the raster's CRS) |
 | Shape | Exterior ring of the cell's corner vertices, closed (first vertex repeated). A5: pentagons (5 + 1 coordinate pairs); Cartesian: squares (4 + 1, counter-clockwise); hexagons, Voronoi cells and DGGS cells: as many corners as the cell has. Orientation is free (`MESHES.md` §1). |
 
@@ -146,6 +150,8 @@ sgs_vol = tbl["sgs_vol_curve"].to_pylist()   # list of lists (one per cell)
 
 ```julia
 mesh = A5Grid.load_mesh_geoparquet("mesh.parquet")   # the model's loader (uses FloodA5's Python)
+mc   = A5Grid.load_mesh_columns("mesh.parquet")      # the same file as flat arrays (MeshColumns):
+# ids, centres, ring coordinates and offsets, the columns, neighbour rows
 # mesh.static_vars["elevation"]          → Vector{Float64}
 # mesh.array_vars["sgs_vol_curve"]       → Matrix{Float64} (n_bins × n_cells)
 
