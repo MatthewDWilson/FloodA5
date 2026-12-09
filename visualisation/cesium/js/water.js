@@ -141,6 +141,7 @@ export class SurfaceLayer {
     const model = await C.Model.fromGltfAsync({
       gltf,
       basePath: `flooda5-surface-${++modelSeq}/`,
+      releaseGltfJson: true,            // (unique models: CesiumJS need not keep the glTF once loaded)
       modelMatrix: C.Matrix4.fromTranslation(new C.Cartesian3(...centre)),
       upAxis: C.Axis.Z,
       forwardAxis: C.Axis.X,
