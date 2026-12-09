@@ -119,11 +119,14 @@ function _raster_meshes()
     coarse = write_tif(joinpath(DIR, "coarse.tif"), z, 338500.0, 557800.0, 10.0; nodata = -9999.0)
     zf = [10.0 + 0.006 * c - 0.004 * r + 0.3 * rand(rng) for c in 0:69, r in 0:49]
     fine = write_tif(joinpath(DIR, "fine.tif"), zf, 338500.0, 557800.0, 2.0)
-    m = _quiet(() -> generate_cartesian_mesh_raster(coarse))
+    # nodata kept as NaN cells (--keep-nodata, the mesh before 0.11.0)
+    m = _quiet(() -> generate_cartesian_mesh_raster(coarse; keep_nodata = true))
     m.static_vars["friction"] = [isodd(i) ? 0.03 : Inf for i in eachindex(m.cells)]
+    # nodata dropped (the default since 0.11.0): the nodata_sides column (UInt8)
+    md = _quiet(() -> generate_cartesian_mesh_raster(coarse))
     ms = _quiet(() -> generate_cartesian_mesh_raster(coarse))
     _quiet(() -> build_sgs_tables!(ms, FileDEM(fine); sampling = :pixels, n_bins = 8))
-    return m, ms
+    return m, md, ms
 end
 
 const AOI = """{"type": "Feature", "properties": {}, "geometry": {"type": "Polygon",
@@ -146,8 +149,8 @@ function _dggs(name)
 end
 
 const FILES = Pair{String,String}[]
-let (m, ms) = _raster_meshes()
-    for (name, mm) in (("cartesian_nan", m), ("cartesian_sgs", ms))
+let (m, md, ms) = _raster_meshes()
+    for (name, mm) in (("cartesian_nan", m), ("cartesian_dropped", md), ("cartesian_sgs", ms))
         f = joinpath(DIR, "$name.parquet")
         _save(mm, f, :legacy)                       # written as before this change
         push!(FILES, name => f)
@@ -169,6 +172,8 @@ HAVE_DGGAL ? push!(FILES, "igeo7" => _dggs("igeo7")) : @warn "test_mesh_io: dgga
     ref = _load(f, :legacy)
     @test length(ref.cells) > 0
     name == "cartesian_nan" && @test count(isnan, ref.static_vars["elevation"]) >= 4
+    name == "cartesian_dropped" && @test !any(isnan, ref.static_vars["elevation"]) &&
+                                         any(!iszero, ref.static_vars["nodata_sides"])
     name == "cartesian_sgs" && @test haskey(ref.array_vars, "sgs_elev_bins")
     name == "voronoi" && @test length(unique(length(c.boundary) for c in ref.cells)) > 1
     # R1: load
