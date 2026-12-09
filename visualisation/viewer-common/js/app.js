@@ -325,8 +325,9 @@ export function startViewer(engine) {
     const h0 = (finiteMedian(mesh.base) || 0) + app.offset;
     app.corners = null; app.gslots = null; app.cornerBuf = [null, null]; app.gradBuf = [null, null];
     app.slots = [null, null]; app.slotData = [null, null];
+    const bedOn = app.bedUser ?? heightDatum() === 'flat';
     app.water = await engine.createSurface(mesh, { role: 'water', h0 });
-    app.bed = await engine.createSurface(mesh, { role: 'bed', h0 });
+    app.bed = await engine.createSurface(mesh, { role: 'bed', h0, show: bedOn });     // (CesiumJS: built when first shown)
     for (const t of ['water', 'bed']) {
       s0(t).setStyle({ shade: app.shade[t] });
       if (app.smooth[t]) await setSmooth(t, true, false);
@@ -339,7 +340,7 @@ export function startViewer(engine) {
                          mode: +$('display-mode').value, exag: +$('exag').value });
     const borders = $('show-borders').checked ? 1 : 0;
     app.water.setStyle({ borders }); app.bed.setStyle({ borders });
-    setBed(app.bedUser ?? heightDatum() === 'flat', false);
+    setBed(bedOn, false);
     status.meshCells = mesh.nCells;
     status.meshLoadMs = performance.now() - t0;          // download excluded: decode + surfaces
     if (performance.memory) status.heapMB = Math.round(performance.memory.usedJSHeapSize / 2 ** 20);

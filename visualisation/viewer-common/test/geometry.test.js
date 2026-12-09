@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { parseMesh } from '../js/protocol.js';
 import {
-  geodeticToEcef, ecefToGeodetic, buildSurface, buildGlb, packCellValues, packStatic, packedSize,
+  geodeticToEcef, ecefToGeodetic, buildSurface, buildGlb, buildSurfaceGlb, surfaceBytes, packCellValues, packStatic, packedSize,
   CellLocator, cellCentres, meshBounds, finiteMedian, finiteQuantile, WGS84_A, WGS84_B,
   cornerIndex, cornerValues, bedCornerValues, gradientSlots, surfaceGradients,
 } from '../js/geometry.js';
@@ -112,6 +112,34 @@ test('buildGlb writes a well-formed GLB', () => {
   const bin = 28 + jlen, iv = json.bufferViews[3];
   const idx = new Uint32Array(glb.buffer.slice(glb.byteOffset + bin + iv.byteOffset, glb.byteOffset + bin + iv.byteOffset + iv.byteLength));
   assert.deepEqual(Array.from(idx), Array.from(s.indices));
+});
+
+// a GLB's JSON (parsed) and BIN chunk
+function glbParts(glb) {
+  const dv = new DataView(glb.buffer, glb.byteOffset, glb.byteLength);
+  assert.equal(dv.getUint32(0, true), 0x46546c67);
+  assert.equal(dv.getUint32(8, true), glb.byteLength);
+  const jlen = dv.getUint32(12, true), blen = dv.getUint32(20 + jlen, true);
+  assert.equal(jlen % 4, 0);
+  assert.equal(28 + jlen + blen, glb.byteLength);
+  return { json: JSON.parse(new TextDecoder().decode(glb.subarray(20, 20 + jlen))), bin: glb.subarray(28 + jlen) };
+}
+
+test('buildSurfaceGlb: the surface built inside the GLB — the content of buildGlb(buildSurface())', () => {
+  const ci = m => cornerIndex(m).vertexCorner;
+  for (const [m, h0] of [[fixtureMesh(), 0], [gridMesh(9, 4), 37.5], [jitterMesh(20, 11), -3]]) {
+    for (const corner of [null, ci(m)]) {
+      const s = buildSurface(m, h0), a = glbParts(buildGlb(s, corner));
+      const r = buildSurfaceGlb(m, h0, corner), b = glbParts(r.glb);
+      assert.deepEqual(b.json, a.json);
+      assert.ok(Buffer.from(b.bin).equals(Buffer.from(a.bin)), 'BIN chunk byte for byte');
+      assert.deepEqual(r.centre, s.centre); assert.deepEqual(r.min, s.min); assert.deepEqual(r.max, s.max);
+    }
+  }
+  const m = fixtureMesh();
+  assert.equal(surfaceBytes(m), 20 * (m.nVertices + m.nCells) + 12 * m.nVertices);
+  const s = buildSurface(m, 0);
+  assert.equal(surfaceBytes(m), s.positions.byteLength + s.cell.byteLength + s.edge.byteLength + s.indices.byteLength);
 });
 
 test('packCellValues: four cells per texel, non-finite → 0', () => {
