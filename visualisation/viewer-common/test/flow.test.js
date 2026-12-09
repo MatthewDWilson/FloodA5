@@ -4,7 +4,7 @@ import { buildSurface, geodeticToEcef } from '../js/geometry.js';
 import { metresPerDegree } from '../js/boat-physics.js';
 import {
   FLOW_DEFAULTS, FLOW_REF_COUNT, FLOW_GLSL, rng, tangentFrame, planeXY, rasterizeCells, typicalSpeed, flowSpeedup,
-  targetCount, fadeFactor, FlowParticles, trailTextureSize,
+  targetCount, fadeFactor, FlowParticles, trailTextureSize, planeLonLat, viewBlocks, FLOW_VIEW_MIN,
 } from '../js/flow.js';
 
 // A parsed-mesh-like grid of nx × ny square cells, d degrees apart (as in geometry.test.js)
@@ -235,6 +235,67 @@ test('still water draws nothing; brightness fades in, out and with the speed', (
   slow.setTarget(1000);
   const m = slow.step(0.05, 10, out);
   for (let s = 0; s < m; s++) assert.ok(out[5 * s + 4] <= 0.05 / 0.1 + 1e-6);
+});
+
+test('in view: particles start only on screen, those leaving it start again inside; denser when zoomed in', () => {
+  const { r, p, f } = setup({ nx: 30, ny: 10, u: 1 });
+  // planeLonLat inverts planeXY (to well under a pixel here)
+  for (const [x, y] of [[0, 0], [120, -40], [-90, 30]]) {
+    const [lon, lat] = planeLonLat(f, x, y), [x1, y1] = planeXY(f, lon, lat);
+    close(x1, x, 0.01, 'x'); close(y1, y, 0.01, 'y');
+  }
+  // a screen of 1 px per metre showing the west third of the raster
+  const top = r.y0 + r.height, proj = (x, y) => ({ x: x - r.x0, y: top - y });
+  const third = r.width / 3, vb = viewBlocks(r, proj, third, r.height);
+  assert.ok(!vb.all && vb.nVisible > 0 && vb.nVisible < vb.bx * vb.by);
+  const xEdge = r.x0 + Math.ceil(third / (vb.bs * r.dx) + 1e-9) * vb.bs * r.dx + 1e-6;
+  for (let j = 0; j < vb.by; j++) {
+    for (let i = 0; i < vb.bx; i++) {
+      const xa = r.x0 + i * vb.bs * r.dx;
+      assert.equal(vb.mask[j * vb.bx + i], xa <= r.x0 + third ? 1 : 0, `block ${i}, ${j}`);
+    }
+  }
+  // the whole raster on screen (or a screen inside it all): as with no view
+  const whole = viewBlocks(r, proj, r.width, r.height);
+  assert.ok(whole.all && whole.pixels === r.nx * r.ny);
+  assert.equal(p.setView(whole), false);                 // (all in view: nothing changes)
+  const all = p.wetPixelCount();
+  assert.equal(targetCount(r, all, 1, 50000, p.visiblePixelCount()), targetCount(r, all, 1, 50000));
+  const zoom = viewBlocks(r, (x, y) => ({ x: (x - r.x0 - r.width / 2) * 100, y: (r.y0 + r.height / 2 - y) * 100 }), 400, 300);
+  assert.ok(zoom.nVisible >= 1 && zoom.nVisible <= 4, 'a screen inside one block: that block (and neighbours touched)');
+  // in view: spawned there; flowing east out of it, they start again inside
+  assert.equal(p.setView(vb), true);
+  assert.equal(p.visiblePixelCount(), vb.pixels);
+  assert.ok(p.wetPixelCount() < all && p.wetPixelCount() > 0);
+  const tView = targetCount(r, p.wetPixelCount(), 1, 50000, p.visiblePixelCount());
+  close(tView, targetCount(r, all, 1, 50000), 1, 'all wet: the same density per visible area');
+  p.vTyp = 1; p.setTarget(2000);
+  const out = new Float32Array(5 * 2000);
+  let respawned = 0;
+  for (let k = 0; k < 60; k++) {
+    const before = p.stats.spawned;
+    p.step(0.05, 20, out);                                // 1 m/s × 20 × 0.05 s: a metre a step (one past the edge, then out)
+    respawned += p.stats.spawned - before;
+    for (let i = 0; i < p.n; i++) assert.ok(p.x[i] >= r.x0 && p.x[i] <= xEdge + 1.001, `particle ${i} at ${p.x[i] - r.x0} of ${xEdge - r.x0}`);
+  }
+  assert.ok(respawned > 500, `left the view and started again: ${respawned}`);
+  // the view back to all: they spread over the whole raster again
+  assert.equal(p.setView(null), true);
+  for (let k = 0; k < 200; k++) p.step(0.05, 20, out);
+  let east = 0;
+  for (let i = 0; i < p.n; i++) if (p.x[i] > xEdge) east++;
+  assert.ok(east > p.n / 3, `east of the old view: ${east} of ${p.n}`);
+  // targetCount: a smaller visible area, the same wet share, the same count (denser on screen);
+  // the floor: at most 1/FLOW_VIEW_MIN times the whole-view density
+  const R = { nx: 100, ny: 100 };
+  assert.equal(targetCount(R, 500, 1, 1e9, 1000), targetCount(R, 5000, 1, 1e9));
+  assert.equal(targetCount(R, 10, 1, 1e9, 10), Math.round(FLOW_REF_COUNT * 10 / (1e4 * FLOW_VIEW_MIN)));
+  // fewer wanted: dropped at random, not the last rows
+  p.setTarget(4000); for (let k = 0; k < 40; k++) p.step(0.05, 20, out);
+  p.setTarget(1000); p.step(0.05, 20, out);
+  let north = 0;
+  for (let i = 0; i < p.n; i++) if (p.y[i] > r.y0 + r.height / 2) north++;
+  assert.ok(p.n === 1000 && north > 300 && north < 700, `northern half kept: ${north} of ${p.n}`);
 });
 
 test('deterministic for a seed', () => {

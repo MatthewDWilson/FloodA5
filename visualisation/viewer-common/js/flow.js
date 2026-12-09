@@ -176,10 +176,74 @@ export function flowSpeedup(raster, vTyp) {
   return diag / 40 / Math.max(vTyp, 0.01);
 }
 
-/** Particles wanted: density × FLOW_REF_COUNT × the wet fraction of the raster, capped. */
-export function targetCount(raster, wetPixels, density, maxParticles = FLOW_DEFAULTS.maxParticles) {
-  const frac = wetPixels / Math.max(raster.nx * raster.ny, 1);
+/**
+ * The smallest share of the raster that counts as the visible area in
+ * targetCount: zoomed in further, the particles stop getting denser (at most
+ * 1/FLOW_VIEW_MIN = 64 times the density of the whole-domain view).
+ */
+export const FLOW_VIEW_MIN = 1 / 64;
+
+/**
+ * Particles wanted: density × FLOW_REF_COUNT × the wet fraction of the
+ * visible area (wetPixels: the wet pixels in view; visiblePixels: the pixels
+ * in view, the whole raster by default, at least FLOW_VIEW_MIN of it), capped.
+ */
+export function targetCount(raster, wetPixels, density, maxParticles = FLOW_DEFAULTS.maxParticles, visiblePixels = null) {
+  const all = Math.max(raster.nx * raster.ny, 1);
+  const vis = visiblePixels === null ? all : Math.min(all, Math.max(visiblePixels, all * FLOW_VIEW_MIN, 1));
+  const frac = Math.min(wetPixels / vis, 1);
   return Math.max(0, Math.min(maxParticles, Math.round(density * FLOW_REF_COUNT * frac)));
+}
+
+/**
+ * (x, y) in the plane of `frame` → [lon, lat] (degrees; local radii of
+ * curvature at the frame's origin: for telling what is on screen, not exact).
+ */
+export function planeLonLat(frame, x, y) {
+  const a = 6378137, e2 = 6.69437999014e-3, s = Math.sin(frame.lat0 * DEG), w = 1 - e2 * s * s;
+  const rn = a / Math.sqrt(w), rm = a * (1 - e2) / (w * Math.sqrt(w));
+  return [frame.lon0 + x / ((rn + frame.h0) * Math.cos(frame.lat0 * DEG)) / DEG, frame.lat0 + y / (rm + frame.h0) / DEG];
+}
+
+/**
+ * Which blocks of the raster are on screen: blocks of `bs` pixels (about
+ * `blocks` along the longer side), each visible when the screen box of its
+ * projected corners meets the viewport (w × h; corners off the globe or
+ * behind the camera left out). `project(x, y)` → {x, y} screen pixels or
+ * null, for a point of the plane. Conservative: a block partly in view, or
+ * containing the whole view, counts.
+ * @returns {{bs, bx, by, mask: Uint8Array, nVisible, pixels, all}} mask[by·bx + bi];
+ *   pixels: raster pixels in visible blocks; all: every block visible.
+ */
+export function viewBlocks(raster, project, w, h, blocks = 48) {
+  const { nx, ny, x0, y0, dx, dy } = raster;
+  const bs = Math.max(1, Math.ceil(Math.max(nx, ny) / blocks));
+  const bx = Math.ceil(nx / bs), by = Math.ceil(ny / bs);
+  const cx = new Float64Array((bx + 1) * (by + 1)), cy = new Float64Array(cx.length), ok = new Uint8Array(cx.length);
+  for (let j = 0; j <= by; j++) {
+    for (let i = 0; i <= bx; i++) {
+      const q = j * (bx + 1) + i, p = project(x0 + Math.min(i * bs, nx) * dx, y0 + Math.min(j * bs, ny) * dy);
+      if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) { cx[q] = p.x; cy[q] = p.y; ok[q] = 1; }
+    }
+  }
+  const mask = new Uint8Array(bx * by);
+  let nVisible = 0, pixels = 0;
+  for (let j = 0; j < by; j++) {
+    for (let i = 0; i < bx; i++) {
+      let xa = Infinity, xb = -Infinity, ya = Infinity, yb = -Infinity, k = 0;
+      for (const q of [j * (bx + 1) + i, j * (bx + 1) + i + 1, (j + 1) * (bx + 1) + i, (j + 1) * (bx + 1) + i + 1]) {
+        if (!ok[q]) continue;
+        k++;
+        if (cx[q] < xa) xa = cx[q]; if (cx[q] > xb) xb = cx[q];
+        if (cy[q] < ya) ya = cy[q]; if (cy[q] > yb) yb = cy[q];
+      }
+      if (k && xb >= 0 && xa <= w && yb >= 0 && ya <= h) {
+        mask[j * bx + i] = 1; nVisible++;
+        pixels += (Math.min((i + 1) * bs, nx) - i * bs) * (Math.min((j + 1) * bs, ny) - j * bs);
+      }
+    }
+  }
+  return { bs, bx, by, mask, nVisible, pixels, all: nVisible === bx * by };
 }
 
 /** Fade of a mark per step of dt seconds for a trail of `trail` seconds (5 % left after it). */
@@ -208,7 +272,8 @@ export class FlowParticles {
     this.nCells = 0;
     this.ub = null; this.vb = null; this.wetb = null;     // blended per cell
     this.grid = null;                                     // blended per pixel (setField)
-    this.wetList = new Int32Array(0); this.nWet = 0;      // wet pixels
+    this.wetList = new Int32Array(0); this.nWet = 0;      // wet pixels (in view)
+    this.view = null;                                     // viewBlocks' result (null: all in view)
     this.dead = new Int32Array(0);
     this.steps = 0; this.nDead = 0;
     // Run the step's loop once with no particles, so that V8 has seen the code after it: compiled while
@@ -245,32 +310,69 @@ export class FlowParticles {
       if (u1 && v1) { a += (u1[c] - a) * w; b += (v1[c] - b) * w; }
       ub[c] = Number.isFinite(a) ? a : 0; vb[c] = Number.isFinite(b) ? b : 0;
     }
-    // per pixel (u, v), interleaved; u NaN where dry or outside: what the step reads (memory in the order
-    // of the places, two cache lines a particle — reading the per-cell arrays at random was 3–4× slower)
-    const cell = this.r.cell, m = cell.length;
+    this._fillGrid();
+    if (wetChanged) this._wetPixels();
+    return true;
+  }
+
+  /**
+   * The part of the raster in view (viewBlocks' result; null: all of it).
+   * Particles start only there, and those that leave it start again inside
+   * (out of view reads as dry). Returns whether anything changed.
+   */
+  setView(view) {
+    if (view && view.all) view = null;
+    const a = this.view;
+    if (a === view || (a && view && a.bs === view.bs && a.bx === view.bx && a.by === view.by &&
+        a.mask.every((m, i) => m === view.mask[i]))) return false;
+    this.view = view;
+    if (this.fieldKey) { this._fillGrid(); this._wetPixels(); }
+    return true;
+  }
+
+  /** Raster pixels in view (for targetCount). */
+  visiblePixelCount() { return this.view ? this.view.pixels : this.r.nx * this.r.ny; }
+
+  /** A mask per raster pixel of the view (null: all in view). */
+  _pixelView() {
+    const V = this.view;
+    if (!V) return null;
+    const { nx, ny } = this.r, m = nx * ny;
+    if (!this.pixView || this.pixView.length !== m) this.pixView = new Uint8Array(m);
+    const pv = this.pixView, bs = V.bs;
+    for (let j = 0; j < ny; j++) {
+      const row = Math.floor(j / bs) * V.bx;
+      for (let i = 0; i < nx; i++) pv[j * nx + i] = V.mask[row + Math.floor(i / bs)];
+    }
+    return pv;
+  }
+
+  // per pixel (u, v), interleaved; u NaN where dry, outside or out of view: what the step reads (memory in
+  // the order of the places, two cache lines a particle — reading the per-cell arrays at random was 3–4× slower)
+  _fillGrid() {
+    const cell = this.r.cell, m = cell.length, { ub, vb, wetb } = this, pv = this._pixelView();
     if (!this.grid || this.grid.length !== 2 * m) this.grid = new Float32Array(2 * m);
     const g = this.grid;
     for (let q = 0; q < m; q++) {
       const c = cell[q];
-      if (c >= 0 && wetb[c]) { g[2 * q] = ub[c]; g[2 * q + 1] = vb[c]; } else { g[2 * q] = NaN; g[2 * q + 1] = 0; }
+      if (c >= 0 && wetb[c] && (!pv || pv[q])) { g[2 * q] = ub[c]; g[2 * q + 1] = vb[c]; } else { g[2 * q] = NaN; g[2 * q + 1] = 0; }
     }
-    if (wetChanged) this._wetPixels(f);
-    return true;
   }
 
-  /** The pixels wet in either frame (spawn candidates; checked again when used). */
-  _wetPixels(f) {
-    const { cell } = this.r, m = cell.length, d0 = f.depth, d1 = this.fieldKey[3], wet = f.wet;
+  /** The pixels in view wet in either frame (spawn candidates; checked again when used). */
+  _wetPixels() {
+    const { cell } = this.r, m = cell.length, K = this.fieldKey, d0 = K[0], d1 = K[3], wet = K[7];
+    const pv = this.view ? this.pixView : null;
     if (this.wetList.length !== m) this.wetList = new Int32Array(m);
     let k = 0;
     for (let p = 0; p < m; p++) {
       const c = cell[p];
-      if (c >= 0 && (d0[c] >= wet || (d1 && d1[c] >= wet))) this.wetList[k++] = p;
+      if (c >= 0 && (!pv || pv[p]) && (d0[c] >= wet || (d1 && d1[c] >= wet))) this.wetList[k++] = p;
     }
     this.nWet = k;
   }
 
-  /** Wet pixels now (blended): for the particle count. */
+  /** Wet pixels in view now (either frame of a blend): for the particle count. */
   wetPixelCount() { return this.nWet; }
 
   /** The number of particles wanted (they are added or dropped in step). */
@@ -371,7 +473,14 @@ export class FlowParticles {
       this._grow(this.target);
       const add = this.n === 0 ? this.target : Math.min(this.target - this.n, Math.max(500, Math.ceil(this.target / 20)));
       for (let q = 0; q < add; q++) { if (!this.spawn(this.n, true)) break; this.n++; }
-    } else if (this.target < this.n) this.n = this.target;
+    } else if (this.target < this.n) {
+      // fewer: drop ones at random (the last ones are the northern rows, after _sortByRow)
+      const X = this.x, Y = this.y, A = this.age, L = this.life, rand = this.random;
+      while (this.n > this.target) {
+        const i = Math.floor(rand() * this.n), j = --this.n;
+        X[i] = X[j]; Y[i] = Y[j]; A[i] = A[j]; L[i] = L[j];
+      }
+    }
     if (++this.steps % 20 === 1) this._sortByRow();
     const m = advect(this, dt, k, out || EMPTY);
     // (here, not at the end of advect: code there that a step may not reach kept V8 deoptimising it)
