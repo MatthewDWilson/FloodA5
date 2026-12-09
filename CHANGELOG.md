@@ -456,6 +456,16 @@ One coordinate operation per CRS for a whole mesh or run (MINOR, result-changing
   non-ASCII cell IDs are written as they are (the legacy writer read its JSON in the locale's
   encoding and garbled them on Windows).
 
+### Fixed
+- **The channel cases run with `--info-steps 50`** (`channel`, `channel_series`,
+  `mesh_families_channel`).
+  - Their `outflow` metric is read from the log's mass-balance lines (`FA.log_outflow`).
+  - Since 0.10.1 the default is a line every 1000 steps, so the 900 s window often held no
+    line (NaN) or different samples.
+  - Found by checking 0.12.0's standard tier on the 9950X3D against the 0.10.0 values:
+    every other metric of every case matched exactly.
+  - Flow results are unchanged and the recorded values still hold.
+
 ## [0.12.0] — 2026-12-09
 
 Manning's n from a raster by Wilson & Atkinson (2007), eq. 5, and one face rule for every flow model (MINOR, result-changing for runs with a friction raster; runs with uniform n, so every registered case, are bit-identical).
