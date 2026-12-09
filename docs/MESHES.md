@@ -229,7 +229,8 @@ hexagons (side `--dx`), rotated Cartesian (`--angle`), Voronoi cells of
 jittered lattice points (`--jitter`; `--lloyd N` relaxes them towards a
 centroidal tessellation; `--centre generator` makes every face orthogonal to
 its centre line, `centroid` does not), three triangle families, and `import` of any polygon
-GeoParquet/GeoJSON/GeoPackage (reprojected to EPSG:4326). They cover the AOI's
+GeoParquet/GeoJSON/GeoPackage (reprojected to EPSG:4326 with one operation,
+"Coordinate transformations" below). They cover the AOI's
 bounding box (or `--bbox`) in a local plane; `--clip` (with `--aoi`) keeps the
 cells that meet the AOI polygon instead, as the global grids do — for an AOI
 that is not a lon/lat box, such as a projected rectangle whose bounding box
@@ -271,6 +272,57 @@ samples the elevations and builds the tables in one pass. A loaded mesh that
 already has elevations refuses `--dem` (no silent overwrite), so start from
 the mesh as generated. The default tables sample a bilinear surface through
 the DEM's pixel centres on a working grid per cell (HYDRAULICS §9.1).
+
+### Coordinate transformations
+
+Meshes are in longitude/latitude (WGS 84); rasters (DEM, friction, start
+depth, rain grids) and `--bc-epsg` points are in their own CRS. Between a CRS
+and WGS 84 FloodA5 uses **one coordinate operation per CRS** for a whole mesh
+or run (0.13.0; `mesh/CRSOps.jl`, `A5Grid.to_wgs84!` / `from_wgs84!`):
+
+- the operation is PROJ's first choice for the extent it is first needed
+  for — the mesh's (its cell polygons' lon/lat box), or the raster's when the
+  mesh is made from it (`--meshgen-cartesian raster.tif`): the first of
+  `proj_create_operations` for that area of interest, operations whose grids
+  are not installed left out. It is the operation of
+  `pyproj.transformer.TransformerGroup(crs, "EPSG:4326", always_xy=True,
+  area_of_interest=…).transformers[0]`;
+- if that is a *ballpark* transformation (no datum shift) because the extent
+  lies wholly outside every datum shift's area of use, the grid-free datum
+  shift whose area is nearest is used instead, extrapolated;
+- lon/lat → CRS uses that operation's inverse as PROJ writes it, so where
+  PROJ would have chosen the same operation the results are PROJ's own, to
+  the bit (British National Grid: "OSGB36 to WGS 84 (6)" covers Great
+  Britain, and Carlisle meshes and results are unchanged);
+- every point of every raster in that CRS goes through the same operation;
+  a CRS given in another form (`EPSG:2169` for `--bc-epsg`, the DEM's own WKT)
+  is matched to it when PROJ finds the two equivalent.
+
+The log names the operation, its accuracy and area of use. **A warning** says
+when the mesh or raster reaches beyond that area, by how many km on which
+side: no single accurate operation covers it, and the chosen one is
+extrapolated there (for a Helmert-type datum shift the error grows slowly with
+the distance, typically well under a metre within ~10 km; not guaranteed). An
+operation based on a grid fails outside its grid: the run stops and says so.
+
+Why (0.13.0): PROJ, and GDAL with it, otherwise chooses the operation **per
+point** by area of use. For LUREF / Luxembourg TM (EPSG:2169) the datum shifts
+to WGS 84 cover lat 49.44–50.19 only; when PROJ cannot identify the raster's
+CRS with EPSG:2169 (a GeoTIFF whose CRS is named "LUREF / Luxembourg TM + NG95
+height", as the Alzette LiDAR DEM's), points south of 49.44° N got a ballpark
+transformation, ~150 m (105 m W, 117 m S) from the datum-shifted ones. A
+raster-aligned mesh of such a raster had a row of stretched cells at 49.44° N
+and everything south of it shifted; a lon/lat mesh sampled the raster ~150 m
+off there. **Meshes built from rasters in such a CRS before 0.13.0 should be
+rebuilt.** `--crs-op per-point` (or `FLOODA5_CRS_OP=per-point`) restores the
+per-point choice (`LEGACY.md §G3`).
+
+The operation is recorded: in the mesh's metadata (`crs_operations`,
+DATA_FORMATS §1), which a run that loads the mesh registers and uses for the
+same CRS, and in the output's run record (DATA_FORMATS §2), which `--rerun`
+registers. `mesh/mesh_families.py import` transforms the polygons of a file in
+a projected CRS by the same rule (`mesh/crs_ops.py`; `--crs-op per-point`
+there too) and records the operation in the mesh.
 
 ### Levels near flood-model cell sizes (at 54.9° N, −2.9° E)
 
@@ -432,3 +484,4 @@ the runtime end up in the process. 0.0.6 (pinned in `setup.jl` and
 | 0.8.2 | Benchmarks on eleven meshes (TEST_CASES §8, notebook 06) | — |
 | 0.9.2 | Pixel blocks for exact SGS tables (`block_dem.jl`, `--sgs-sampling pixels`), rotated DEMs (`rotate_dem.jl`), `drop_nodata_cells.jl` | — |
 | 0.11.0 | Raster-aligned Cartesian: nodata pixels dropped, the sides that faced them closed (`nodata_sides`); `--keep-nodata` for the former mesh | §G2 |
+| 0.13.0 | One coordinate operation per CRS ↔ WGS 84 (was: PROJ's choice per point, which put a seam in meshes of rasters whose CRS's datum shifts cover part of their extent); `crs_operations` in the mesh; `--crs-op per-point` for the former | §G3 |

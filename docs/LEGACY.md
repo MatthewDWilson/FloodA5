@@ -62,6 +62,7 @@ document keeps a line pointing to it.
 - **G — material from MESHES.md**
   - G1 Plan of the mesh-family work (0.7.1–0.9.3)
   - G2 A raster's nodata pixels as inert cells (0.2.0–0.10.x default; `--keep-nodata` since 0.11.0)
+  - G3 Coordinate operations chosen per point (to 0.12.x; `--crs-op per-point` since 0.13.0)
 - **Q — material from A5_QUIRKS.md**
   - Q1 The dual-sublattice bug and its first fix (2026-03; pya5 0.x)
   - Q2 Parent–child relationship and multi-resolution (AMR) plans ("Phase 3"; never implemented)
@@ -2465,6 +2466,30 @@ N4); with the defaults, on a synthetic 5 m catchment with 37% nodata and an
 hour of point inflow, the stored volume differed by 1.0e-3 (standard), 1.8e-3
 (SWE) and 9e-5 (SGS, 25 m pixel blocks), and depths by at most 4 cm in 10–15
 cells at the edge.
+
+### G3 Coordinate operations chosen per point (to 0.12.x; `--crs-op per-point` since 0.13.0)
+
+Until 0.13.0 every transformation between a raster's CRS and WGS 84 was a
+GDAL coordinate transformation (`ArchGDAL.createcoordtrans`, axes in GIS
+order) made for the call, with GDAL's default selection: PROJ's candidate
+operations for the CRS pair, and for each point the best one whose area of
+use contains it. Where a CRS's datum shifts to WGS 84 cover only part of a
+raster, the points outside got PROJ's fallback. For LUREF / Luxembourg TM
+(EPSG:2169; "LUREF to WGS 84 (3)/(4)", lon 5.73–6.53, lat 49.44–50.19) the
+fallback was a ballpark transformation (no datum shift) whenever PROJ could not
+identify the raster's CRS with EPSG:2169 — as for the Alzette LiDAR DEM, whose
+GeoTIFF names its horizontal CRS "LUREF / Luxembourg TM + NG95 height" — about
+150 m (105 m W, 117 m S) from the datum shift. Found in 0.12.1 on the Alzette
+10 m raster-aligned Cartesian mesh: a row of 2,440 stretched cells of about
+1,270 m² (pixels of 100 m²) in cell row 699 from the south (raster row 3662
+from the top), faces at cos θ 0.77, and the cells south of it shifted by
+~150 m; a lon/lat mesh (IGEO7, 20 m) sampled the DEM ~150 m off south of
+49.44° N. Elevations of a raster-aligned mesh were the pixels' own and right;
+the round trip CRS → lon/lat → CRS used the ballpark both ways and came back
+to the same pixel, so rasters sampled onto that mesh were also read at the
+right pixels — its geometry (areas, lengths, normals at the seam) and its
+positions were wrong. `--crs-op per-point` (FLOODA5_CRS_OP=per-point) still
+makes these transformations.
 
 ---
 

@@ -52,7 +52,7 @@ Bump PATCH for pure bug fixes with no behaviour/CLI change, MINOR for new
 features, flags, or intentional behaviour changes, and reserve 1.0.0 for
 the first release considered validated against real-world data.
 """
-const FLOODA5_VERSION = "0.12.2"
+const FLOODA5_VERSION = "0.13.0"
 
 # Guard against double-include when FloodModel.jl is included from a test
 # harness that has already loaded A5Grid or stubbed the vis modules.
@@ -4371,6 +4371,10 @@ else 0.7; the numerical options left at `nothing` take the `scheme`'s values
 (`scheme_options`). (Until 0.9.7 the keywords defaulted to `:sgs` and Courant
 0.7.)
 """
+# --rerun (0.13.0): the recorded run's coordinate operations (`crs_operations`
+# in its run record), registered by run_flood_model after its reset
+const _RERUN_CRS_OPS = Ref{String}("")
+
 function run_flood_model(;
     mesh_source      :: Tuple,
     mesh_only        :: Bool    = false,
@@ -4452,7 +4456,10 @@ function run_flood_model(;
     info_steps        :: Int = 1000,          # steps between the progress lines (--info-steps)
     # ── Run record in the output (0.4.0) ─────────────────────────────────
     run_argv          :: Vector{String} = String[],  # the command line, for --rerun
-    embed_mesh        :: Symbol = :full)              # :full | :geometry
+    embed_mesh        :: Symbol = :full,              # :full | :geometry
+    # 0.13.0: coordinate operations CRS ↔ WGS 84 — "pinned" (one per CRS) or
+    # "per-point" (before 0.13.0); nothing: FLOODA5_CRS_OP or "pinned"
+    crs_op            :: Union{String,Nothing} = nothing)
 
     embed_mesh in (:full, :geometry) ||
         throw(ArgumentError("embed_mesh must be :full or :geometry (got :$embed_mesh)"))
@@ -4476,6 +4483,13 @@ function run_flood_model(;
     boundary_limiter    = something(boundary_limiter, scheme_boundary_limiter(scheme, flow_method))
 
     @info "=== FloodA5 ===" FLOODA5_VERSION Dates.now()
+    # 0.13.0: one coordinate operation per CRS ↔ WGS 84 for the whole run
+    # (mesh/CRSOps.jl); a loaded mesh's recorded ones are registered again
+    crs_op === nothing || set_crs_op_mode!(crs_op)
+    reset_crs_ops!()
+    isempty(_RERUN_CRS_OPS[]) || register_crs_ops!(_RERUN_CRS_OPS[])   # --rerun: the recorded ones
+    crs_op_mode() == "pinned" ||
+        @info "Coordinate transformations: per point (--crs-op per-point, the behaviour before 0.13.0)"
     @info "Vis mode    : $vis_mode"
     _check_precision(precision, backend, flow_method)      # 0.6.0: refuse before any work
     count((rainfall_rate > 0.0, rainfall_series !== nothing, rainfall_grid !== nothing)) <= 1 ||
@@ -5053,13 +5067,17 @@ function run_flood_model(;
             "dem" => dem_source === nothing ? nothing : dem_source.path,
             "dem_method" => dem_method, "dem_samples" => dem_samples,
             "halton_seed" => halton_seed, "sgs_bins" => sgs_bins, "sgs_samples" => sgs_samples,
-            "embed_mesh" => embed_mesh)
+            "embed_mesh" => embed_mesh, "crs_op" => crs_op_mode())
+        # 0.13.0: the coordinate operations of this run (also in the mesh's
+        # metadata, which the output's /mesh keeps: a rerun registers them)
+        record_crs_ops!(mesh_file)
         run = FO.provenance(@__DIR__)
         merge!(run, Dict{String,Any}(
             "argv" => run_argv, "options" => options, "cwd" => pwd(),
             "backend" => string(backend), "precision" => string(precision),
             "threads" => Threads.nthreads(),
             "cell_order" => string(cell_order), "flow_model" => string(flow_method),
+            "crs_operations" => crs_ops_json(),
             "started_utc" => FO._nowutc()))
         run_inputs = _run_inputs(friction_source, inflow_specs, inflow_bci_path,
                                  inflow_bdy_path, bc_file_path; rainfall_series, rainfall_grid,
@@ -5255,6 +5273,13 @@ Mesh options (choose one):
   --keep-nodata      With --meshgen-cartesian on a raster: keep the nodata
                      pixels as cells with a NaN elevation (inert; the mesh
                      before 0.11.0).
+  --crs-op MODE      Coordinate transformations between a raster's CRS (and
+                     --bc-epsg) and WGS 84: pinned (default) — one operation
+                     per CRS, PROJ's best for the mesh's extent, recorded in
+                     the mesh and output, a warning where the extent reaches
+                     beyond its area of use; per-point — PROJ's choice per
+                     point (before 0.13.0; a seam where a datum shift's area
+                     of use ends). Also FLOODA5_CRS_OP.
   --dx       METRES  Cartesian cell size (required with --meshgen-cartesian).
                      Cells are exactly square in metres only at
                      --cartesian-lat-ref (default: the AOI's own
@@ -5969,33 +5994,18 @@ end
     _convert_coords_to_lonlat(x, y, epsg) → (lon, lat)
 
 Convert projected coordinates (x=easting, y=northing) in the given EPSG CRS
-to WGS 84 decimal degrees using ArchGDAL coordinate transform.
-Used when --bc-epsg is specified for .bci files with projected coordinates.
-
-Mirrors the `_crs_gis` / `_reproject_to_dem` pattern used in A5Grid.jl:
-  • `ArchGDAL.GDAL.osrsetaxismappingstrategy(crs, OAMS_TRADITIONAL_GIS_ORDER)`
-    forces x=easting/longitude, y=northing/latitude on both CRS objects,
-    overriding GDAL ≥ 3 behaviour that otherwise honours the official
-    EPSG:4326 (lat, lon) axis order.
-  • `ArchGDAL.createcoordtrans` is called with a do-block; it does not return
-    a usable object when called without one (MethodError in ArchGDAL 0.10.x).
+to WGS 84 decimal degrees, with the run's one coordinate operation for that
+CRS (`A5Grid.to_wgs84!`, mesh/CRSOps.jl; GDAL's per-point choice under
+`--crs-op per-point`). Used when --bc-epsg is specified for .bci files with
+projected coordinates.
 """
 function _convert_coords_to_lonlat(x::Float64, y::Float64, epsg::Int)
     try
-        # Build CRS objects with traditional (x=lon/easting, y=lat/northing)
-        # axis order — identical to A5Grid._crs_gis().
-        src_crs = ArchGDAL.importEPSG(epsg)
-        ArchGDAL.GDAL.osrsetaxismappingstrategy(
-            src_crs, ArchGDAL.GDAL.OAMS_TRADITIONAL_GIS_ORDER)
-
-        dst_crs = ArchGDAL.importEPSG(4326)
-        ArchGDAL.GDAL.osrsetaxismappingstrategy(
-            dst_crs, ArchGDAL.GDAL.OAMS_TRADITIONAL_GIS_ORDER)
-
-        xs = [x];  ys = [y];  zs = [0.0]
-        ArchGDAL.createcoordtrans(src_crs, dst_crs) do xform
-            ArchGDAL.transform!(xs, ys, zs, xform)
-        end
+        # 0.13.0: the CRS's one operation for the run (mesh/CRSOps.jl; the
+        # DEM's when it is the same CRS); GDAL's per-point choice under
+        # --crs-op per-point
+        xs = [x];  ys = [y]
+        to_wgs84!(xs, ys, "EPSG:$epsg"; what = "the boundary points")
         lon_out, lat_out = xs[1], ys[1]
 
         # Sanity check — if still out of WGS84 range something is wrong.
@@ -6074,7 +6084,13 @@ function main(args=String[])
         end
         new_args = FO.rerun_argv(h5; output = out, workdir = mktempdir(), overrides = overrides)
         @info "Re-running $h5 → $out" new_args
-        return main(new_args)
+        # 0.13.0: the run's coordinate operations, used again (run_flood_model)
+        _RERUN_CRS_OPS[] = string(get(ri, "crs_operations", ""))
+        try
+            return main(new_args)
+        finally
+            _RERUN_CRS_OPS[] = ""
+        end
     end
     run_argv = String.(copy(args))   # recorded in the output (before flags are consumed)
 
@@ -6114,6 +6130,10 @@ function main(args=String[])
     cart_lat_ref_val, args = _pop_flag(args, "--cartesian-lat-ref")
     # --keep-nodata (0.11.0): a raster's nodata pixels stay cells (NaN, inert)
     keep_nodata,      args = _pop_bool(args, "--keep-nodata")
+    # --crs-op pinned|per-point (0.13.0): coordinate operations CRS ↔ WGS 84
+    crs_op_val,       args = _pop_flag(args, "--crs-op")
+    crs_op_val === nothing || crs_op_val in ("pinned", "per-point") ||
+        (println("ERROR: --crs-op must be pinned or per-point (got $crs_op_val)\n"); print_help(1))
 
     # --meshgen-dggs / --dggs (0.8.1): a discrete-global-grid mesh, at
     # --meshres N or at the level nearest --dx metres (mesh/DGGSGrid.jl)
@@ -6646,6 +6666,7 @@ function main(args=String[])
         mesh_source     = mesh_source,
         mesh_only       = mesh_only,
         keep_nodata     = keep_nodata,
+        crs_op          = crs_op_val,
         vis_mode        = vis_mode,
         vis_port        = vis_port,
         dem_source      = dem_source,

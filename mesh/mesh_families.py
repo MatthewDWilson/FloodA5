@@ -27,7 +27,9 @@ A5 and Cartesian:
               default) or circumcentres (--centre circumcentre, refused unless
               every triangle is strictly acute)
     import    any polygon GeoParquet/GeoJSON (--input), reprojected to
-              EPSG:4326 if it has a CRS; centres are polygon centroids
+              EPSG:4326 if it has a CRS (one operation for every vertex,
+              recorded as crs_operations; --crs-op per-point: PROJ's choice
+              per point, before 0.13.0); centres are polygon centroids
 
 hex/rotcart/voronoi cover the AOI's bounding box (or --bbox) in a local
 equirectangular plane about its centre: hex and rotcart keep whole cells whose
@@ -336,12 +338,15 @@ def write_mesh(cells_xy, plane, out_path, family, extra_md):
             "mean_area_m2": float(np.mean([c["cell_area"] for c in cells]))}
 
 
-def import_polygons(path):
-    """Read any polygon file; return (cells_xy, plane) with centroid centres."""
+def import_polygons(path, crs_op="pinned"):
+    """Read any polygon file; return (cells_xy, plane, crs record or None) with
+    centroid centres. A CRS other than WGS 84 is transformed with one
+    operation for every vertex (crs_ops.py; ``crs_op="per-point"``: PROJ's
+    choice per point, ``to_crs``, the behaviour before FloodA5 0.13.0)."""
     import geopandas as gpd
+    from crs_ops import to_wgs84
     gdf = gpd.read_file(path) if not path.endswith(".parquet") else gpd.read_parquet(path)
-    if gdf.crs is not None and gdf.crs.to_epsg() != 4326:
-        gdf = gdf.to_crs(4326)
+    gdf, rec = to_wgs84(gdf, crs_op)
     gdf = gdf.explode(index_parts=False)
     gdf = gdf[gdf.geometry.geom_type == "Polygon"]
     minx, miny, maxx, maxy = gdf.total_bounds
@@ -354,7 +359,7 @@ def import_polygons(path):
         ring = list(zip(x.tolist(), y.tolist()))
         c = shapely.Polygon(ring).centroid
         cells.append(((c.x, c.y), ring))
-    return cells, plane
+    return cells, plane, rec
 
 
 def main(argv=None):
@@ -373,14 +378,19 @@ def main(argv=None):
                     help="tri-right: every square split the same way, or alternating")
     ap.add_argument("--clip", action="store_true",
                     help="keep the cells intersecting the --aoi polygon (default: cover its bounding box)")
+    ap.add_argument("--crs-op", choices=["pinned", "per-point"], default="pinned",
+                    help="import: one coordinate operation to WGS 84 for every vertex (default), or "
+                         "PROJ's choice per point (before FloodA5 0.13.0)")
     ap.add_argument("--out", required=True)
     args = ap.parse_args(argv)
     try:
         if args.family == "import":
             if not args.input:
                 raise ValueError("import needs --input FILE")
-            cells, plane = import_polygons(args.input)
+            cells, plane, rec = import_polygons(args.input, args.crs_op)
             md = {"source": os.path.basename(args.input)}
+            if rec is not None:
+                md["crs_operations"] = json.dumps([rec])
         else:
             if not (args.aoi or args.bbox):
                 raise ValueError("give --aoi FILE or --bbox LON0,LAT0,LON1,LAT1")

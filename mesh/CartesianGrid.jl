@@ -275,12 +275,10 @@ function generate_cartesian_mesh_raster(raster_path::String; elevation::Bool = t
         k = nk + i * ncols + j + 1
         xs[k] = x0 + (j + 0.5) * px; ys[k] = y0 + (i + 0.5) * py
     end
-    if !isempty(r.proj)
-        zs = zeros(length(xs))
-        ArchGDAL.createcoordtrans(A5Grid._crs_gis(r.proj), A5Grid._crs_gis(4326)) do xform
-            ArchGDAL.transform!(xs, ys, zs, xform)
-        end
-    end
+    # one operation for every point (0.13.0; mesh/CRSOps.jl): with GDAL's
+    # per-point choice a raster straddling the edge of its datum shift's area
+    # of use got a seam of stretched cells there
+    A5Grid.to_wgs84!(xs, ys, r.proj; what = "the raster")
     corner(i, j) = (k = i * (ncols + 1) + j + 1; [xs[k], ys[k]])
 
     _cell_id(rw::Int, c::Int) = A5Grid._to_hex((UInt64(rw) << 32) | UInt64(c))
@@ -320,5 +318,7 @@ function generate_cartesian_mesh_raster(raster_path::String; elevation::Bool = t
                        "$(count(!iszero, nd_sides)) cells closed where they faced them)" : "$n cells") *
           " (pixel $(abs(px)) × $(abs(py)) in the raster CRS" *
           (elevation ? "; elevation from the raster" : "") * ")"
-    return A5Mesh(0, "", cells, sv, Dict{String,Matrix{Float64}}(), adjacency, "cartesian")
+    m = A5Mesh(0, "", cells, sv, Dict{String,Matrix{Float64}}(), adjacency, "cartesian")
+    A5Grid.record_crs_ops!(m, r.proj)
+    return m
 end
