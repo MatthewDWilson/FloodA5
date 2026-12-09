@@ -51,6 +51,7 @@ TESTS=(
   test/test_gradient_direction.jl
   test/test_face_gradient_families.jl
   test/test_frozen_isotropy_families.jl
+  test/test_conservation_families.jl
   test/test_open_boundary.jl
   test/test_startup_equivalence.jl
   test/test_prepare_mesh.jl

@@ -313,7 +313,10 @@ itself has no numerical dissipation; friction and the $`\eta`$ filter (§8.1)
 provide it.
 
 `--cfl-mode legacy` (the 0.1.0 rule, $`\sqrt{\text{smallest cell area}}`$ with the
-99th-percentile wet depth) remains selectable (`LEGACY.md §H5`).
+99th-percentile wet depth) remains selectable (`LEGACY.md §H5`). On triangles it
+is unstable at the default Courant number: $`\sqrt{A}`$ is 1.14 (equilateral) to 1.21 (right) times a triangle's
+hydraulic diameter, so round-off grows until a lake at rest moves by 0.7–0.9 m
+within 200 steps (it holds at Courant 0.3; `test/test_conservation_families.jl`).
 
 ---
 
@@ -1106,6 +1109,17 @@ run reports the balance
 
 (and, for SWE, any volume added by clamping a negative cell). A `max(0, …)`
 floor on cell volumes is a last-resort guard that should not bind.
+
+*Lake at rest and mass on every mesh family* (`test/conservation_lib.jl`,
+`test/test_conservation_families.jl`; the fourteen ~40 m meshes of §7.2, every
+boundary closed, Courant 0.7). A still surface over an uneven bed with a dry
+island stays at rest under `--scheme recommended`: after 200 steps the level
+has moved by at most 7e-15 m, no face carries more than 9e-11 m²/s and the
+island stays dry. In 500 steps of sloshing (the surface tilted by ±0.2 m, the
+shoreline moving over the island) the stored volume is unchanged to 7e-16
+relative and no cell goes negative, under every scheme. `--scheme v0.2` keeps
+the lake to 5e-15 m except on jittered Voronoi cells (4e-6 m, which the
+$`\eta`$ filter removes); `--scheme legacy` loses it on triangles (§5).
 
 ### 11.5 Bed roughness: Manning's n per cell and per face
 
