@@ -33,6 +33,62 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+## [0.11.2] — 2026-12-09
+
+### Added
+- **Rain varying in time** (`boundaryinputs/rainfall.jl`, `rainfall_grid.jl`):
+  - `--rainfall-series FILE[:SERIES]`: uniform rain against time from a LISFLOOD-FP
+    `.rain` file, a `.bdy` file (SERIES picks one of several) or a two-column CSV (time in
+    s, value); by default rates in mm/h, linear between the times, the end rates held
+    outside them, as LISFLOOD-FP's `rainfall` keyword. LISFLOOD-FP samples the rate at the
+    start of a step; FloodA5 adds the exact integral over the step.
+  - `--rainfall-grid FILE.nc[:VARIABLE]`: gridded rain from netCDF (x, y, time in any
+    order; CRS, units and time unit from the file). Depths per interval (mm, m, kg m-2)
+    follow LISFLOOD-FP's dynamic-rain convention: a layer stamped $`t_k`$ is the depth over
+    $`[t_k, t_{k+1})`$, applied as a constant rate; the last layer at the rate over the
+    previous interval's length, held after it; no rain before the first time. Rates
+    (mm/h, mm/s, kg m-2 s-1, m/s) are by default the rate at $`t_k`$, the cells' rates
+    blended linearly between layers (below). Mapped onto
+    the cells once with the raster → cell operator ($`r_i = \sum_p r_p \lvert \text{cell}_i \cap \text{pixel}_p \rvert / A_i`$),
+    so the cells receive the raster's rain over the mesh exactly; cells outside the raster
+    or on nodata get none (a warning gives the count). The rates of an interval are computed
+    when a step first needs it (a lookup on t, no forward-only state) and, on a device
+    backend, uploaded in its precision at a run's first step and when the interval changes.
+    Readers turn a file into rate fields per layer (`AbstractRainGridSource`,
+    `RainConvention`); accumulations since a reference time (ERA5-Land `tp`) and GRIB
+    (AIFS) are left as hooks.
+  - **Rates or depths, for both inputs**: `--rainfall-units U` says what the values are,
+    overriding the file (a grid's `units` attribute; mm/h for a series): `mm`, `m`,
+    `kg m-2` — depths per interval, LISFLOOD-FP's dynamic rain (**use them to benchmark
+    against LISFLOOD-FP**); `mm/h`, `mm/s`, `kg m-2 s-1`, `m/s` — rates (**recommended**
+    otherwise). A series with `--rainfall-units mm` is a depth per interval like a grid layer
+    (constant rate over $`[t_k, t_{k+1})`$, the last at the previous interval's rate, held).
+  - **Interpolation in time**: `--rainfall-interp linear|step`. Rates default to `linear`:
+    the rate at each time, linear between, the first and last held outside; for a grid the
+    cell rate is the linear blend of the two bracketing layers' cell rates (cached; on the
+    device two slots), and each step adds the exact integral (trapezoids split at the layer
+    times). `step`: each rate held until the next time, none before the first. Depths per
+    interval are always `step`; `linear` with depths is refused with a message saying why.
+    Gridded rates were applied as `step` before this option: `--rainfall-interp step`
+    reproduces that bit for bit (an unreleased change of default). The series default
+    (mm/h, linear) is unchanged, bit for bit.
+  - The run record keeps `rainfall_units` (as given), `rainfall_quantity` and
+    `rainfall_interp` (as resolved); `--rerun` pins the resolved interpolation
+    (DATA_FORMATS §3.6).
+  - The units matter: `rain_wrf1p3_24h_from_14jul18.nc` (the LISFLOOD-FP 8.3 Alzette test)
+    holds 6-hour depths in mm, about 25 mm over 24 h, as its metadata and LISFLOOD-FP read
+    it; read as mm/h it would be about 3 to 6 times more (USER_GUIDE §4.4, DATA_FORMATS §3.6).
+  - Both: every step adds the exact integral of the rain over the step, so the volume the
+    steps add (`vol_applied`) equals the input the mass balance integrates analytically
+    (`vol_added`); both `--source-order`s, all backends (Float32 included); in the run
+    record (options, inputs; a netCDF file over 64 MB is referenced, not embedded) and
+    reproduced by `--rerun`. With `--start-depth` the mass balance adds the initial
+    volume. The three rain flags exclude each other; `--rainfall-units` and
+    `--rainfall-interp` need one of the last two. Without them results
+    are bit-identical. Tested by `test/test_rainfall_dynamic.jl` (CI; D7: the volume over a
+    run is the analytic integral for series and grids in every mode); NCDatasets joins the
+    CI environment (loaded only when `--rainfall-grid` is used).
+
 ## [0.11.1] — 2026-12-09
 
 ### Added

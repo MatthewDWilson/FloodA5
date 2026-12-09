@@ -43,7 +43,7 @@ importable for any run, whatever the mesh family.
 | `mesh/mesh_families.py` | Planar meshes: hexagons, rotated Cartesian, Voronoi (jittered, centroidal), imported polygons |
 | `mesh/migrate_mesh_ids.py` | A5 meshes from pya5 0.x IDs to 1.x IDs (`julia setup.jl --migrate-meshes`) |
 | `surfacewater/` | Physics and kernels: see §2 |
-| `boundaryinputs/` | Sources (`sources.jl`), boundary conditions (`boundary_conditions.jl`), hydrograph readers (`timeseries_io.jl`), the initial depth raster (`start_depth.jl`) |
+| `boundaryinputs/` | Sources (`sources.jl`), boundary conditions (`boundary_conditions.jl`), hydrograph readers (`timeseries_io.jl`), rain varying in time (`rainfall.jl`, `rainfall_grid.jl`), the initial depth raster (`start_depth.jl`) |
 | `io/FloodA5Output.jl` | Module `FloodA5Output` (`FO`): HDF5 output format 2, writer and reader, run record, `--rerun` |
 | `io/FloodA5Keys.jl` | Access keys (Cesium ion, Google tiles) from the environment or `keys.json` |
 | `io/variables.toml` | Descriptions of the output and viewer variables (one source for the viewers, plots, notebooks) |
@@ -180,7 +180,7 @@ then the types `FlowMethod`, `EdgeList`; `mesh/DiamondFlux.jl`,
 `BCType`, `GhostEdge`, the source types, `FlowState`; the mesh-geometry and
 initialisation functions; `surfacewater/flow2d.jl`;
 `boundaryinputs/boundary_conditions.jl`, `sources.jl`, `timeseries_io.jl`,
-`start_depth.jl`;
+`rainfall.jl`, `rainfall_grid.jl`, `start_depth.jl`;
 the step functions; then `surfacewater/reference_steps.jl`,
 `limiter_stats.jl`, `kernels.jl`, `eta_filter.jl`, `momentum_damping.jl`,
 `swe_reference.jl`, `std_device.jl`, `sgs_device.jl`, `device_run.jl`.
@@ -316,6 +316,18 @@ GeoParquet meshes in the contract; `a5_cell_geometry.py` and
 - **`timeseries_io.jl`** — `AbstractTimeSeriesReader`, `LisfloodBDYReader`,
   `TwoColumnCSVReader`, `auto_timeseries_reader`, `read_timeseries`,
   `parse_bci_file` (DATA_FORMATS.md §3).
+- **`rainfall.jl`** — rain varying in time: `AbstractRainfall` (applied by
+  `run_simulation!` through `_apply_rain!`, `_device_rain!`, accounted by
+  `rain_step_volume` and `rain_cumulative_volume`, the exact integrals);
+  the conventions shared by series and grids (`RainConvention`,
+  `rain_convention`: a unit → depth per interval or rate; `rain_interp`:
+  linear or step, `--rainfall-units`, `--rainfall-interp`);
+  `RainfallSeries` (`--rainfall-series`, `read_rainfall_series`).
+- **`rainfall_grid.jl`** — gridded rain (`--rainfall-grid`): sources that
+  give a rate field per layer (`AbstractRainGridSource`, `NetCDFRainSource`)
+  and `RainfallGrid`, which maps them onto the cells with
+  `A5Grid.raster_cell_weights` and applies them stepwise or blended linearly
+  in time (DATA_FORMATS.md §3.5).
 - **`start_depth.jl`** — `--start-depth`: `start_depth_volumes` (cell
   volumes from a depth raster through `raster_cell_weights`) and
   `apply_start_depth!` (sets `state.volume` and the depth from it; cells

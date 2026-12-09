@@ -90,14 +90,66 @@ end
     return nothing
 end
 
+# 0.11.2: time-varying rain (boundaryinputs/rainfall.jl). A uniform series adds
+# the step's depth (the exact integral of its rate) times the area, as --rainfall.
+function _device_rain!(dev::DeviceRun, r::RainfallSeries, t::Float64, dt::Float64)
+    d = rain_depth(r, t, t + dt)
+    d > 0.0 && foreach_index!(dev.be, length(_dev_V(dev)), _rain_k!, _dev_V(dev), _dev_A(dev), d)
+    return nothing
+end
+
+# Gridded rain: the cells' rates of a layer, in the backend's precision,
+# uploaded at a run's first step (rain_reset! at its start) and whenever the
+# layers change (two device slots, as the host cache). Step: a step adds
+# r_i·s·A_i for each interval it overlaps by s; linear: (r_ik·sa + r_ik2·sb)·A_i
+# for each piece between layer times (boundaryinputs/rainfall_grid.jl).
+@inline function _rain_field_k!(i, V, A, r, s)
+    @inbounds V[i] += r[i] * s * A[i]
+    return nothing
+end
+@inline function _rain_field2_k!(i, V, A, ra, sa, rb, sb)
+    @inbounds V[i] += (ra[i] * sa + rb[i] * sb) * A[i]
+    return nothing
+end
+function _dev_rain_layer!(dev::DeviceRun, r::RainfallGrid, k::Int, keep::Int)
+    j, load = _rain_slot(r.k_dev, k, keep)
+    if load
+        h = _precision(dev.be).(_rain_cells!(r, k; keep))
+        r.dev_rate[j] === nothing ? (r.dev_rate[j] = to_device(dev.be, h)) : copyto!(r.dev_rate[j], h)
+        r.k_dev[j] = k
+    end
+    return r.dev_rate[j]
+end
+function _device_rain!(dev::DeviceRun, r::RainfallGrid, t::Float64, dt::Float64)
+    V = _dev_V(dev)
+    if r.interp === :step
+        _foreach_interval(r, t, t + dt) do k, s
+            foreach_index!(dev.be, length(V), _rain_field_k!, V, _dev_A(dev), _dev_rain_layer!(dev, r, k, 0), s)
+        end
+        return nothing
+    end
+    _foreach_linear(r.starts, t, t + dt) do k, sa, k2, sb
+        ra = _dev_rain_layer!(dev, r, k, k2)
+        if k2 == 0
+            foreach_index!(dev.be, length(V), _rain_field_k!, V, _dev_A(dev), ra, sa)
+        else
+            rb = _dev_rain_layer!(dev, r, k2, k)
+            foreach_index!(dev.be, length(V), _rain_field2_k!, V, _dev_A(dev), ra, sa, rb, sb)
+        end
+    end
+    return nothing
+end
+
 # the volume a point source adds over [t, t + dt], or nothing (as apply_source!)
 _src_volume(s::InflowPoint, t, dt) = (Q = _interp_hydrograph(s.t_s, s.Q_m3s, t); Q > 0.0 ? Q * dt : nothing)
 _src_volume(s::Union{InjectionPoint, RainPoint}, t, dt) = s.rate_m3s * dt
 
-"Uniform rainfall and point sources over [t, t + dt], as in run_simulation!."
-function _device_sources!(dev::DeviceRun, rainfall_rate::Float64, sources, t::Float64, dt::Float64)
+"Uniform rainfall, time-varying rain (`rainfall`) and point sources over [t, t + dt], as in run_simulation!."
+function _device_sources!(dev::DeviceRun, rainfall_rate::Float64, sources, t::Float64, dt::Float64;
+                          rainfall = nothing)
     V = _dev_V(dev)
     rainfall_rate > 0.0 && foreach_index!(dev.be, length(V), _rain_k!, V, _dev_A(dev), rainfall_rate * dt)
+    rainfall === nothing || _device_rain!(dev, rainfall, t, dt)
     isempty(sources) && return nothing
     for (k, s) in enumerate(sources)
         v = _src_volume(s, t, dt)
