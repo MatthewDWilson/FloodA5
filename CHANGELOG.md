@@ -33,6 +33,8 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+## [0.13.2] — 2026-12-10
+
 Boat v2 (globe viewer, Giro3D boat mode; stage-3 plan R1–R4, decisions
 2026-12-02 and 2026-12-09). Viewer only: runs and results unchanged.
 
