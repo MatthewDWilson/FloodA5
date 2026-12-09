@@ -33,6 +33,50 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+Boat v2 (globe viewer, Giro3D boat mode; stage-3 plan R1–R4, decisions
+2026-12-02 and 2026-12-09). Viewer only: runs and results unchanged.
+
+### Added
+- **The rescue RIB**, built in code, replaces the Kenney speedboat: a deep-V
+  hull lofted from cross-sections, the safety-orange collar swept along a U,
+  a black rubbing strake, centre console with windscreen and wheel, jockey
+  seat, A-frame with a blue light, and an outboard engine and propeller as
+  their own nodes; physically based materials lit by an environment map of
+  their own (no scene lights); ~17.6k triangles, 5.5 m × 2.3 m
+  (`BOAT_DEFAULTS` length and beam; were 4.4 m × 1.9 m, the hull's sample
+  points too). Geometry in `viewer-common/js/boat-geometry.js` (pure,
+  `test/boat-geometry.test.js`: size, closed collar, normals, mask), the
+  three.js nodes in `giro3d/js/rib.js`. The Kenney files
+  (`visualisation/giro3d/models/`) are removed.
+- The water is kept out of the hull: a depth-only mask at the collar's top,
+  drawn after the boat and before the (transparent) water.
+- Effects (`viewer-common/js/boat-effects.js`, pure, `test/boat-effects.test.js`):
+  the outboard turns with the helm (±30°), trims out when planing and tilts
+  up in shallow water or aground; the propeller turns with the throttle; the
+  hull trims bow-up with speed (most at the hump) and heels into turns; a
+  wake on the drawn water (`giro3d/js/wake.js`) — a foam band from the stern
+  widening and fading over 20 s, and at speed the two Kelvin arms (19.47°,
+  placed at speed × age × tan 19.47° from where they were made) — that drifts
+  with the current and follows the water level and smooth playback's blend.
+- Engine sound, synthesised with Web Audio (`viewer-common/js/boat-sound.js`),
+  pitch and loudness with the throttle; **off by default**, switched on in the
+  boat read-out or with M (browsers start audio only from a user's gesture).
+
+### Changed
+- ⚠ Boat on SGS runs: where a sub-grid cell's water level is below its mean
+  bed (a channel narrower than the cell), the boat now floats at that level
+  (it was refused there: `aboveBed` is gone); the start cell is the nearest
+  with 0.5 m of water, such channels included (decision 2026-12-02).
+
+### Fixed
+- Giro3D's "Invalid near plane distance: NaN" while the boat is out: the
+  engine sets `View.minNearPlane` only from a finite camera altitude and
+  resets a non-finite `camera.near` (a NaN there is kept by
+  `Math.max(near, NaN)` and reported at the next update); the boat is hidden
+  until first placed and never moves the camera to a non-finite position.
+  (Not reproduced headless while fixing: the guards cover the only path to a
+  NaN near plane we found.)
+
 ## [0.13.1] — 2026-12-10
 
 Globe viewers on large meshes, clean-up (branch `wpv-large-1`; stages 0–1 of

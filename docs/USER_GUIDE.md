@@ -1201,9 +1201,9 @@ or a run that has finished, opens at the first frame. The pointer's latitude and
 longitude show at the bottom-right edge of the map, and the top bar gives the
 viewer's FloodA5 version.
 
-**Boat mode** (Giro3D only, since 0.9.4; a test of what three.js makes
-possible). *Boat* (beside *Home view*; shown only by engines that offer it)
-puts a small boat on the water of the frame shown — at the wet cell with at
+**Boat mode** (Giro3D only, since 0.9.4; boat v2, unreleased: the rescue
+RIB). *Boat* (beside *Home view*; shown only by engines that offer it) puts
+a 5.5 m rescue RIB on the water of the frame shown — at the wet cell with at
 least 0.5 m of water nearest the centre of the view — and a camera behind
 and above it at ground level:
 
@@ -1211,6 +1211,7 @@ and above it at ground level:
 |---|---|
 | W, ↑ / S, ↓ | throttle ahead / astern (top speed through still water 8 m/s; the read-out shows *ahead* / *astern*) |
 | A, ← / D, → | steer to port / starboard |
+| M (or *engine sound* in the read-out) | engine sound on / off (off at the start) |
 | drag | look around the boat (double-click: behind it again) |
 | wheel | camera distance (4–400 m) |
 | Esc (or *Boat* again) | leave: the camera and the globe controls as they were |
@@ -1222,16 +1223,31 @@ surface* the smooth one; while playing smoothly, the blend of two frames), pitch
 water under its bow, stern and sides, and drifts with the cell's velocity
 (`vel_u`, `vel_v`: the run must have them; blended like the depths) plus its own thrust — over two
 seconds it takes up the current's speed. It stays on cells that are wet
-(depth $`\ge`$ *Wet if depth ≥*) with the water drawn above the cell's bed (in a
-sub-grid channel the level can be below the cell's mean bed, the water hidden
-under the bed surface); at the edge of the water it stops, or slides along
-the bank, and the read-out says *aground*. Left dry by falling water it waits
-for the water, or can be poled into a wet neighbour. It works while the run
-plays (the flow changes with the frames) and when paused. The boat only
-reads the flow: nothing it does changes the run. The model is Kenney's
-*Watercraft Kit* speedboat (CC0, `visualisation/giro3d/models/`).
-Not yet: water hidden inside the hull, wakes, particles in the flow; the
-camera can end up behind trees and buildings of the 3D tiles.
+(depth $`\ge`$ *Wet if depth ≥*); on a sub-grid (SGS) cell whose water
+level is below the cell's mean bed (a channel narrower than the cell) it
+floats at that level, under the bed surface where that is shown. At the
+edge of the water it stops, or slides along the bank, and the read-out says
+*aground*. Left dry by falling water it waits for the water, or can be
+poled into a wet neighbour. It works while the run plays (the flow changes
+with the frames) and when paused. The boat only reads the flow: nothing it
+does changes the run.
+
+The RIB is built in code (no model files): a deep-V hull, the orange
+inflatable collar, a centre console with windscreen and wheel, a seat, an
+A-frame with a blue light and an outboard engine. The water is kept out of
+the hull up to the collar's top (on a coarse, stepped water surface a
+higher neighbouring cell can still show over the deck). The outboard turns
+with the helm (up to 30°), trims out at speed and tilts up in water under
+0.6 m or aground; the propeller turns with the throttle; the hull rises bow
+up as it speeds up (most at about 3.5 m/s through the water, less once
+planing) and heels into turns. Behind it a wake lies on the drawn water: a
+band of foam from the stern that widens and fades over 20 s, and at speed
+(from 2.5 m/s through the water) the two arms of a Kelvin wake, 19.5° to
+either side; the wake drifts with the current and follows the water level
+as the frames change. The engine sound is synthesised in the browser (Web
+Audio), higher and louder with the throttle; it starts only when switched
+on. Not yet: particles in the flow; the camera can end up behind trees and
+buildings of the 3D tiles.
 
 **Basemaps and terrain** (since 0.9.5). The *Basemap* menu chooses the
 imagery and *Terrain* the ground under it (3D tiles bring their own, so
