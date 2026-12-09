@@ -1407,13 +1407,266 @@ function _load_from_geojson(path::String, aoi_geojson::String, resolution::Int):
 end
 
 """
-    _load_from_geoparquet(path, aoi_geojson, resolution) → A5Mesh
+    _load_from_geoparquet(path, aoi_geojson, resolution; io = mesh_io_mode()) → A5Mesh
 
 Load mesh from GeoParquet. Reads all extra columns beyond the base set as
 static variables, so elevation (and future fields like friction, porosity)
 are automatically restored from a previously saved mesh.
+
+`io = :columnar` (the default): the columns as raw arrays
+([`load_mesh_columns`](@ref), then [`mesh_from_columns`](@ref)). `io =
+:legacy`: the previous loader (ids and neighbour lists through JSON), kept as
+the reference the columnar loader is checked against
+(test/test_mesh_io.jl); `FLOODA5_MESH_IO=legacy` in the environment selects it.
 """
-function _load_from_geoparquet(path::String, aoi_geojson::String, resolution::Int)::A5Mesh
+function _load_from_geoparquet(path::String, aoi_geojson::String, resolution::Int;
+                               io::Symbol = mesh_io_mode())::A5Mesh
+    io === :legacy && return _load_from_geoparquet_legacy(path, aoi_geojson, resolution)
+    io === :columnar || throw(ArgumentError("mesh I/O mode must be :columnar or :legacy (got :$io)"))
+    return mesh_from_columns(load_mesh_columns(path), aoi_geojson, resolution; source = path)
+end
+
+"""
+    mesh_io_mode() → :columnar | :legacy
+
+The GeoParquet mesh reader/writer used by default: `:columnar`, or `:legacy`
+when the environment sets `FLOODA5_MESH_IO=legacy` (the reference path, 0.10.2
+and before).
+"""
+function mesh_io_mode()
+    v = lowercase(strip(get(ENV, "FLOODA5_MESH_IO", "columnar")))
+    v == "legacy" && return :legacy
+    v in ("columnar", "") && return :columnar
+    throw(ArgumentError("FLOODA5_MESH_IO must be columnar or legacy (got \"$v\")"))
+end
+
+"""
+    MeshColumns
+
+A GeoParquet mesh as flat arrays, in the file's row order — what
+[`load_mesh_columns`](@ref) reads, without per-cell objects. `n` cells:
+
+  cell_id       n ids (as text, exactly as stored)
+  resolution    n
+  center        2 × n (lon; lat)
+  ring_start    n + 1: cell i's exterior ring is `coords[:, ring_start[i]+1:ring_start[i+1]]`
+  coords        2 × n_coords (lon; lat), the rings as stored (closing vertex included)
+  scalar_cols, static_vars   the scalar columns (Float64, null → NaN), file order
+  array_cols, array_lens, array_vars   the numeric list columns (L × n, NaN-padded;
+                a column whose lists are all empty has L = 0 and no matrix)
+  has_neighbours  the file has a `neighbours` column (list of strings)
+  nb_count      n: the length of cell i's list (-1: null, no list)
+  nb_start      n + 1: cell i's entries are `nb_index[nb_start[i]+1:nb_start[i+1]]`
+  nb_index      each neighbour entry, slot for slot: the row of the cell with that
+                id (> 0), or `-k` for `nb_extras[k]`, an id that is not a cell of
+                the file
+  nb_extras     those ids
+  id_scheme     the recorded `a5_id_scheme` (nothing if none)
+  meta          the file's whole `flooda5` metadata
+"""
+struct MeshColumns
+    cell_id::Vector{String}
+    resolution::Vector{Int}
+    center::Matrix{Float64}
+    ring_start::Vector{Int}
+    coords::Matrix{Float64}
+    scalar_cols::Vector{String}
+    static_vars::Dict{String,Vector{Float64}}
+    array_cols::Vector{String}
+    array_lens::Vector{Int}
+    array_vars::Dict{String,Matrix{Float64}}
+    has_neighbours::Bool
+    nb_count::Vector{Int}
+    nb_start::Vector{Int}
+    nb_index::Vector{Int}
+    nb_extras::Vector{String}
+    id_scheme::Union{Nothing,String}
+    meta::Dict{String,Any}
+end
+
+const MESH_IO_SCRIPT = "mesh_io.py"
+
+# The bridge's Python as a subprocess (no PyCall: thread-safe), with the
+# messages of a failure.
+function _run_mesh_io(args::Vector{String}, what::String)
+    @ensure_python
+    errbuf = IOBuffer()
+    try
+        run(pipeline(Cmd(Cmd([PYTHON_CMD[], MESH_IO_SCRIPT, args...]); dir = BRIDGE_DIR),
+                     stdout = devnull, stderr = errbuf))
+    catch e
+        error("$what failed: $(String(take!(errbuf)))")
+    end
+    return nothing
+end
+
+_rd_raw(dir, name, ::Type{T}, dims...) where {T} =
+    read!(joinpath(dir, name), Array{T}(undef, dims...))
+
+# n strings stored at a fixed width w (NUL-padded) with their byte lengths
+function _fixed_strings(bytes::Vector{UInt8}, lens::Vector{Int}, w::Int)
+    n = length(lens)
+    out = Vector{String}(undef, n)
+    GC.@preserve bytes for i in 1:n
+        out[i] = unsafe_string(pointer(bytes, (i - 1) * w + 1), lens[i])
+    end
+    return out
+end
+
+"""
+    load_mesh_columns(path) → MeshColumns
+
+Read a GeoParquet mesh's columns as flat arrays (mesh/mesh_io.py: pyarrow,
+shapely; raw arrays, no JSON of cells, no per-cell objects). Neighbour ids
+become row indices; see [`MeshColumns`](@ref).
+"""
+function load_mesh_columns(path::String)::MeshColumns
+    path_abs = abspath(path)
+    out_dir  = mktempdir()
+    try
+        _run_mesh_io(["read", path_abs, out_dir], "Reading GeoParquet")
+        man = JSON3.read(read(joinpath(out_dir, "manifest.json"), String), Dict)
+        n   = Int(man["n"]); w = Int(man["id_width"])
+        scalar_cols = String[String(k) for k in man["scalar_cols"]]
+        array_cols  = String[String(k) for k in man["array_cols"]]
+        array_lens  = Int[Int(x) for x in man["array_lens"]]
+        ncoords     = Int(man["n_coords"])
+
+        ids    = _fixed_strings(_rd_raw(out_dir, "ids.bin", UInt8, n * w),
+                                _rd_raw(out_dir, "id_len.bin", Int, n), w)
+        res    = _rd_raw(out_dir, "resolution.bin", Int, n)
+        center = _rd_raw(out_dir, "center.bin", Float64, 2, n)
+        coords = _rd_raw(out_dir, "coords.bin", Float64, 2, ncoords)
+        counts = _rd_raw(out_dir, "counts.bin", Int, n)
+        ring_start = Vector{Int}(undef, n + 1); ring_start[1] = 0
+        for i in 1:n
+            ring_start[i+1] = ring_start[i] + counts[i]
+        end
+
+        static_vars = Dict{String,Vector{Float64}}(
+            col => _rd_raw(out_dir, "s$(k-1).bin", Float64, n) for (k, col) in enumerate(scalar_cols))
+        array_vars = Dict{String,Matrix{Float64}}(
+            col => _rd_raw(out_dir, "a$(k-1).bin", Float64, array_lens[k], n)
+            for (k, col) in enumerate(array_cols) if array_lens[k] > 0)
+
+        has_nb = Bool(man["neighbours"])
+        nb_count = has_nb ? _rd_raw(out_dir, "nb_count.bin", Int, n) : Int[]
+        nb_start = zeros(Int, has_nb ? n + 1 : 0)
+        for i in 1:(has_nb ? n : 0)
+            nb_start[i+1] = nb_start[i] + max(nb_count[i], 0)
+        end
+        nb_index = has_nb ? _rd_raw(out_dir, "nb_index.bin", Int, nb_start[end]) : Int[]
+        n_ex = Int(man["n_extras"]); ew = Int(man["extras_width"])
+        extras = n_ex == 0 ? String[] :
+            _fixed_strings(_rd_raw(out_dir, "extras.bin", UInt8, n_ex * ew),
+                           _rd_raw(out_dir, "extras_len.bin", Int, n_ex), ew)
+
+        sch  = get(man, "id_scheme", nothing)
+        meta = get(man, "meta", Dict{String,Any}())   # as parsed (the legacy loader's Dict)
+        return MeshColumns(ids, res, center, ring_start, coords, scalar_cols, static_vars,
+                           array_cols, array_lens, array_vars, has_nb, nb_count, nb_start,
+                           nb_index, extras, sch === nothing ? nothing : String(sch), meta)
+    finally
+        rm(out_dir; recursive = true, force = true)
+    end
+end
+
+"""
+    mesh_from_columns(mc, aoi_geojson = "", resolution = 0; source = "mesh") → A5Mesh
+
+The `A5Mesh` of a [`MeshColumns`](@ref): cells (with their boundary vectors),
+static and array variables, the adjacency Dict (neighbour ids as stored,
+slot for slot), the ID scheme (checked against the installed pya5, guessed
+with a warning when the file records none) and the metadata — as the legacy
+loader built them.
+"""
+function mesh_from_columns(mc::MeshColumns, aoi_geojson::String = "", resolution::Int = 0;
+                           source::AbstractString = "mesh")::A5Mesh
+    ids = mc.cell_id; nc = length(ids)
+    elev = get(mc.static_vars, "elevation", nothing)
+    cells = Vector{A5Cell}(undef, nc)
+    co = mc.coords; rs = mc.ring_start; rv = mc.resolution; ce = mc.center
+    Threads.@threads for i in 1:nc     # one slot per iteration
+        @inbounds begin
+            off = rs[i]
+            bnd = [[co[1, off + k], co[2, off + k]] for k in 1:(rs[i+1] - off)]
+            cells[i] = A5Cell(ids[i], rv[i], ce[1, i], ce[2, i], bnd,
+                              elev === nothing ? NaN : elev[i])
+        end
+    end
+    res = resolution > 0 ? resolution : (isempty(cells) ? 0 : cells[1].resolution)
+
+    # The Dict is built as the legacy loader built it — the lists inserted in
+    # row order into a Dict without a size hint (JSON3's parse of the
+    # manifest), then copied in that Dict's iteration order — so that it
+    # iterates in the same order (Dicts in the model state keep it).
+    adjacency = Dict{String,Vector{String}}()
+    if mc.has_neighbours
+        rows = Dict{String,Vector{String}}()
+        ex = mc.nb_extras; ix = mc.nb_index
+        @inbounds for i in 1:nc
+            mc.nb_count[i] < 0 && continue
+            a = mc.nb_start[i]; b = mc.nb_start[i+1]
+            v = Vector{String}(undef, b - a)
+            for k in 1:(b - a)
+                x = ix[a + k]
+                v[k] = x > 0 ? ids[x] : ex[-x]
+            end
+            rows[ids[i]] = v
+        end
+        for (k, v) in rows
+            adjacency[k] = v
+        end
+    end
+    if !isempty(adjacency)
+        @info "Loaded adjacency for $(length(adjacency)) cells from parquet neighbours column"
+    end
+
+    id_scheme = _resolve_id_scheme(mc.id_scheme, cells, source)
+    meta = Dict{String,Any}(String(k) => (v isa AbstractString ? String(v) : v)
+                            for (k, v) in mc.meta
+                            if !(String(k) in ("a5_id_scheme", "pya5_version")))
+    # the vectors are the columns' own (MeshColumns is not used afterwards)
+    mesh = A5Mesh(res, aoi_geojson, cells, mc.static_vars, mc.array_vars, adjacency, id_scheme, meta)
+    _log_loaded(mc.scalar_cols, mc.array_cols, adjacency)
+    return mesh
+end
+
+# Cell-ID scheme: recorded in the file since WP-M1 (2026-10) by every
+# generator. A file without one predates that — a pya5 0.7.x A5 mesh
+# ("a5-v0") or a Cartesian mesh (resolution 0) — and is guessed, with a
+# warning: a mesh written by other software would be guessed wrongly.
+function _resolve_id_scheme(sch, cells, path)
+    id_scheme = if sch !== nothing
+        String(sch)
+    else
+        guess = (!isempty(cells) && all(c -> c.resolution == 0, cells)) ? "cartesian" : "a5-v0"
+        @warn "$path records no cell-ID scheme (written before 2026-10, or not by FloodA5): " *
+              "assuming \"$guess\". Re-save it with FloodA5 to record one."
+        guess
+    end
+    check_id_scheme(id_scheme, path)
+    return id_scheme
+end
+
+function _log_loaded(scalar_cols, array_cols, adjacency)
+    parts = String[]
+    !isempty(scalar_cols) && push!(parts, "scalar: [$(join(scalar_cols, ", "))]")
+    !isempty(array_cols)  && push!(parts, "arrays: [$(join(array_cols, ", "))]")
+    !isempty(adjacency)   && push!(parts, "adjacency: $(length(adjacency)) cells")
+    isempty(parts) || @info "Loaded mesh — $(join(parts, ", "))"
+    return nothing
+end
+
+"""
+    _load_from_geoparquet_legacy(path, aoi_geojson, resolution) → A5Mesh
+
+The loader of 0.10.2 and before (cell ids, resolutions and neighbour lists
+through a JSON manifest; geopandas) — the reference for the columnar loader
+(test/test_mesh_io.jl). Select it with `io = :legacy` or
+`FLOODA5_MESH_IO=legacy`.
+"""
+function _load_from_geoparquet_legacy(path::String, aoi_geojson::String, resolution::Int)::A5Mesh
     @ensure_python
     # Resolve to absolute path before handing to the Python subprocess.
     # The bridge runs with dir=BRIDGE_DIR (mesh/), so relative paths would be
@@ -1592,13 +1845,14 @@ with open(os.path.join(out, 'manifest.json'), 'w') as f:
 end
 
 """
-    load_mesh_geoparquet(path) → A5Mesh
+    load_mesh_geoparquet(path; io = mesh_io_mode()) → A5Mesh
 
 Load a previously saved mesh from a GeoParquet file.
-Static variables (elevation, etc.) are restored automatically.
+Static variables (elevation, etc.) are restored automatically. `io`: see
+[`_load_from_geoparquet`](@ref).
 """
-function load_mesh_geoparquet(path::String)::A5Mesh
-    return _load_from_geoparquet(path, "", 0)
+function load_mesh_geoparquet(path::String; io::Symbol = mesh_io_mode())::A5Mesh
+    return _load_from_geoparquet(path, "", 0; io = io)
 end
 
 # ---------------------------------------------------------------------------
@@ -1622,8 +1876,120 @@ are written as Float64 columns.  Array-valued variables (SGS hypsometric
 curves, edge sills) are written as Arrow list columns — each cell stores a
 variable-length Float64 array in a single column, which GeoParquet/Arrow
 supports natively.  Both types are automatically restored on load.
+
+`io = :columnar` (the default): the columns go to mesh/mesh_io.py as
+raw arrays and are written in one pass (`_save_mesh_geoparquet_columnar`);
+`io = :legacy` (or `FLOODA5_MESH_IO=legacy`): the previous writer, through a
+JSON file of per-cell dicts (`_save_mesh_geoparquet_legacy`, the reference).
 """
-function save_mesh_geoparquet(mesh::A5Mesh, path::String)
+function save_mesh_geoparquet(mesh::A5Mesh, path::String; io::Symbol = mesh_io_mode())
+    io === :legacy && return _save_mesh_geoparquet_legacy(mesh, path)
+    io === :columnar || throw(ArgumentError("mesh I/O mode must be :columnar or :legacy (got :$io)"))
+    return _save_mesh_geoparquet_columnar(mesh, path)
+end
+
+# Strings as int64 offsets (n + 1, from 0) and their bytes, for pyarrow.
+function _write_strings(dir::String, stem::String, strs)
+    n = 0; nb = 0
+    for s in strs
+        n += 1; nb += ncodeunits(s)
+    end
+    offs = Vector{Int64}(undef, n + 1); data = Vector{UInt8}(undef, nb)
+    offs[1] = 0; k = 0; o = 0
+    for s in strs
+        m = ncodeunits(s)
+        GC.@preserve s data unsafe_copyto!(pointer(data, o + 1), pointer(s), m)
+        o += m; k += 1; offs[k+1] = o
+    end
+    write(joinpath(dir, stem * "_data.bin"), data)
+    write(joinpath(dir, stem * "_off.bin"), offs)
+    return n
+end
+
+_finite_or_nan(v) = [isfinite(x) ? Float64(x) : NaN for x in v]
+
+"""
+    _save_mesh_geoparquet_columnar(mesh, path)
+
+The GeoParquet writer: the mesh's columns as raw arrays, written by
+mesh/mesh_io.py as one pyarrow table in one pass — no per-cell dicts, no
+JSON. The file holds what the legacy writer wrote: the same columns, types
+and values (non-finite static and array values as null), neighbour lists
+looked up by the normalised and the raw id, the `flooda5` metadata. One
+difference: the `neighbours` column is written when any cell has a list (the
+legacy writer looked at the first cell only).
+"""
+function _save_mesh_geoparquet_columnar(mesh::A5Mesh, path::String)
+    mkpath(dirname(path) == "" ? "." : dirname(path))
+    cells = mesh.cells; n = length(cells)
+    dir = mktempdir()
+    try
+        _write_strings(dir, "ids", (c.id for c in cells))
+        write(joinpath(dir, "resolution.bin"), Int64[c.resolution for c in cells])
+        cen = Matrix{Float64}(undef, 2, n)
+        counts = Vector{Int64}(undef, n)
+        for (i, c) in enumerate(cells)
+            cen[1, i] = c.center_lon; cen[2, i] = c.center_lat
+            counts[i] = length(c.boundary)
+        end
+        write(joinpath(dir, "center.bin"), cen)
+        write(joinpath(dir, "counts.bin"), counts)
+        coords = Vector{Float64}(undef, 2 * sum(counts; init = 0))
+        k = 0
+        for c in cells, v in c.boundary
+            coords[k+1] = Float64(v[1]); coords[k+2] = Float64(v[2]); k += 2
+        end
+        write(joinpath(dir, "coords.bin"), coords)
+        coords = nothing
+        scalar_cols = collect(keys(mesh.static_vars))
+        for (k, col) in enumerate(scalar_cols)
+            write(joinpath(dir, "s$(k-1).bin"), _finite_or_nan(mesh.static_vars[col]))
+        end
+        array_cols = collect(keys(mesh.array_vars))
+        array_lens = Int[size(mesh.array_vars[col], 1) for col in array_cols]
+        for (k, col) in enumerate(array_cols)
+            write(joinpath(dir, "a$(k-1).bin"), _finite_or_nan(mesh.array_vars[col]))
+        end
+        # neighbour lists, by the normalised or the raw id (as the legacy writer)
+        adj = mesh.adjacency
+        nbrs = Vector{Union{Nothing,Vector{String}}}(undef, n)
+        for (i, c) in enumerate(cells)
+            nbrs[i] = isempty(adj) ? nothing : get(adj, _to_hex_safe(c.id), get(adj, c.id, nothing))
+        end
+        has_nb = any(!isnothing, nbrs)
+        if has_nb
+            write(joinpath(dir, "nb_count.bin"), Int64[v === nothing ? 0 : length(v) for v in nbrs])
+            _write_strings(dir, "nb", (s for v in nbrs if v !== nothing for s in v))
+        end
+        man = Dict{String,Any}("n" => n, "scalar_cols" => scalar_cols, "array_cols" => array_cols,
+                               "array_lens" => array_lens, "neighbours" => has_nb,
+                               "id_scheme" => mesh.id_scheme, "meta" => mesh.meta)
+        write(joinpath(dir, "manifest.json"), JSON3.write(man))
+        tmp_out = joinpath(dir, "out.parquet")
+        _run_mesh_io(["write", dir, tmp_out], "Writing GeoParquet")
+        cp(tmp_out, path; force = true)
+    finally
+        rm(dir; recursive = true, force = true)
+    end
+    endswith(path, ".parquet") && _write_prj_sidecar(path)
+    info_parts = String[]
+    !isempty(mesh.static_vars) &&
+        push!(info_parts, "static: [$(join(keys(mesh.static_vars), ", "))]")
+    !isempty(mesh.array_vars) &&
+        push!(info_parts, "arrays: [$(join(keys(mesh.array_vars), ", "))]")
+    @info "Saved $(length(mesh.cells)) cells to $path (GeoParquet)" *
+          (isempty(info_parts) ? "" : " — " * join(info_parts, ", "))
+    return nothing
+end
+
+"""
+    _save_mesh_geoparquet_legacy(mesh, path)
+
+The writer of 0.10.2 and before (per-cell dicts through a JSON file to
+a5_bridge.mesh_to_geoparquet, then a second write for the metadata) — the
+reference for the columnar writer (test/test_mesh_io.jl).
+"""
+function _save_mesh_geoparquet_legacy(mesh::A5Mesh, path::String)
     @ensure_python
     mkpath(dirname(path) == "" ? "." : dirname(path))
 
