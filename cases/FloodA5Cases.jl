@@ -162,8 +162,20 @@ end
 _subst(v::Vector{String}, c::Case) = [_subst(s, c) for s in v]
 job_output(c::Case, j::Job) = joinpath(case_dir(c), "runs", j.name * ".h5")
 job_log(c::Case, j::Job) = joinpath(case_dir(c), "runs", j.name * ".log")
-"The full FloodModel.jl argument list of a job, as recorded in its output."
-job_argv(c::Case, j::Job) = vcat(_subst(j.args, c), ["--output", job_output(c, j)])
+"""
+The full FloodModel.jl argument list of a job, as recorded in its output.
+
+The runner adds `--info-steps 50` unless the job sets it: the metrics that come
+from a run's log (the mass balance at its last step line, arrival times and
+discharges from `vol_removed` between step lines) were recorded with a line every
+50 steps, the model's default before 0.10.1 (now 1000). The log only; results are
+the same for any value.
+"""
+function job_argv(c::Case, j::Job)
+    a = _subst(j.args, c)
+    any(x -> x in ("--info-steps", "--infosteps"), a) || (a = vcat(a, ["--info-steps", "50"]))
+    return vcat(a, ["--output", job_output(c, j)])
+end
 
 # ───────────────────────────────── commands ────────────────────────────────
 

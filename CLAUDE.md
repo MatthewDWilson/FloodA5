@@ -12,7 +12,7 @@ A5 pentagonal DGGS (plus a Cartesian backend). The core is a flat script,
 Physics plan of record: `projectinstructions/FloodA5_Review_and_ForwardPlan_2026-10.md`
 (work packages WP0–WP7). Branch per work package (CI runs on `main`, `wp*` and
 `maint-*` pushes); every merged PR bumps the version and is tagged
-(`VERSIONING.md`). Status (2026-12-10): 0.12.1 — the default engine is
+(`VERSIONING.md`). Status (2026-12-10): 0.12.2 — the default engine is
 `--flow-model standard` (SGS opt-in; `swe` a full option). Before: WP0–WP5, the SWE engine, the
 Δt-consistent 0.3.0 scheme, CPU/GPU backends, the channel series, output
 format 2 (0.4.0). The **consolidation** phase
@@ -125,6 +125,7 @@ is smooth or checkerboarded by round-off (known limitation, HYDRAULICS §9.7;
 0.11.2: rain varying in time — `--rainfall-series` (uniform) and `--rainfall-grid` (netCDF, through the raster → cell operator); `--rainfall-units` (depths per interval as LISFLOOD-FP, or rates) and `--rainfall-interp linear|step`; exact integral per step.
 0.12.0 (friction): Manning's n per cell from a raster as the area-weighted harmonic mean (Wilson & Atkinson 2007, eq. 5; `--friction-sampling harmonic|centroid`), the harmonic mean of the two cells on every face (`--friction-face harmonic|legacy`; equal n passes through, so uniform-n runs are unchanged), the n used in `/mesh/manning_n`, and the n saved into the mesh at generation.
 0.12.1: mesh GeoParquet load and save without JSON (columnar, `mesh/mesh_io.py`; `FLOODA5_MESH_IO=legacy` the old path), bit-identical meshes; Alzette 4.68M cells load 140 → 48 s.
+0.12.2: the case runner passes `--info-steps 50` (log-based case metrics were recorded with a line every 50 steps).
 Next and open findings: `projectinstructions/PROJECT_STATE.md`
 "Pending Work → Current plan". Physics results: `docs/HYDRAULICS.md` §15
 (§15.11 the 0.3.0 defaults, §15.12 channel series, §15.13–15.16 SGS). SGS meshes
