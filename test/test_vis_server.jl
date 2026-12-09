@@ -250,8 +250,8 @@ json_(port, path) = JSON3.read(String(get_(port, path).body))
             r = get_(port, "/viz/viewer-common/js/app.js")
             @test r.status == 200 && occursin("javascript", HTTP.header(r, "Content-Type"))
             # boat mode (0.9.4; boat v2: the RIB is built in code, no model files): the boat's modules
-            for f in ("giro3d/js/boat.js", "giro3d/js/rib.js", "viewer-common/js/boat-physics.js",
-                      "viewer-common/js/boat-geometry.js")
+            for f in ("giro3d/js/boat.js", "giro3d/js/rib.js", "giro3d/js/wake.js", "viewer-common/js/boat-physics.js",
+                      "viewer-common/js/boat-geometry.js", "viewer-common/js/boat-effects.js", "viewer-common/js/boat-sound.js")
                 r = get_(port, "/viz/$f")
                 @test r.status == 200 && occursin("javascript", HTTP.header(r, "Content-Type"))
             end
