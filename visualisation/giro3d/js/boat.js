@@ -23,11 +23,17 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { geodeticToEcef } from '../../viewer-common/js/geometry.js';
 import { BOAT_DEFAULTS, newBoat, stepBoat, sampleHull, waterLevelAt, startCell, relax, headingOf }
   from '../../viewer-common/js/boat-physics.js';
+import { planOutline, fanMesh } from '../../viewer-common/js/boat-geometry.js';
 
 const BOAT_MODEL = new URL('../models/boat-speed-a.glb', import.meta.url).href;
 const MODEL_LENGTH = 3.38;            // m, the model's (z extent)
 const DRAFT = 0.4;                    // m of the hull below the waterline (the boat as drawn)
 const DEG = Math.PI / 180;
+// The water inside the hull is hidden by a depth-only mask at the gunwale
+// (model units: the speedboat's deck outline and gunwale height).
+const MASK = { halfBeam: 0.72, zAft: -1.5, zBow: 1.35, y: 0.88 };
+/** renderOrder of the boat's parts and its mask: opaque, before the water (water.js: 2; three draws opaque before transparent). */
+const ORDER = { boat: 0, mask: 1.5 };
 const KEYS = {                        // code → [throttle, steer]
   KeyW: [1, 0], ArrowUp: [1, 0], KeyS: [-1, 0], ArrowDown: [-1, 0],
   KeyA: [0, -1], ArrowLeft: [0, -1], KeyD: [0, 1], ArrowRight: [0, 1],
@@ -55,7 +61,9 @@ function loadModel(length) {
         g.setAttribute('color', new THREE.BufferAttribute(col, 3));
         const map = o.material.map || null;
         o.material = new THREE.MeshBasicMaterial({ map, vertexColors: true, color: map ? 0xffffff : o.material.color });
+        o.renderOrder = ORDER.boat;
       });
+      root.add(hullMask(planOutline(MASK.halfBeam, MASK.zAft, MASK.zBow, { bowStart: 0.4 }), MASK.y));
       return root;
     });
   }
@@ -64,6 +72,26 @@ function loadModel(length) {
     m.scale.setScalar(length / MODEL_LENGTH);
     return m;
   });
+}
+
+/**
+ * The mask that keeps the water out of the hull: the deck's outline at the
+ * gunwale, drawn into the depth buffer only (no colour), after the boat's own
+ * parts (so they stay visible below it) and before the water, which is
+ * transparent and so drawn after every opaque object: inside the hull the
+ * water fails the depth test up to the gunwale. Water above the gunwale (a
+ * swamped boat) still shows.
+ */
+function hullMask(outline, y) {
+  const m = fanMesh(outline, y), g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(m.positions, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(m.normals, 3));
+  g.setIndex(new THREE.BufferAttribute(m.indices, 1));
+  g.computeBoundingSphere();
+  const mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.DoubleSide }));
+  mesh.name = 'flooda5-boat-mask';
+  mesh.renderOrder = ORDER.mask;
+  return mesh;
 }
 
 /** Local east, north, up (the geodetic normal) at (lon, lat), ECEF unit vectors. */
