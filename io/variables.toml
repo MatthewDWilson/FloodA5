@@ -49,6 +49,26 @@ unit = "m"
 definition = "Ground elevation of the cell, sampled from the DEM at pixel centres (since 0.8.0), in the DEM's vertical datum."
 viewer = "Drawn as the bed surface (on by default on the flat basemaps) with its own palette, range and opacity."
 
+# --- The initial state (written once, /initial; runs that do not start dry) ---
+
+[variables.initial_volume]
+label = "Initial volume"
+unit = "m³"
+definition = "Water stored in the cell at the start of the run (t = 0), from the start depth raster (--start-depth): the sum over the raster's pixels of depth × the area of the pixel inside the cell, so the total is what the raster holds over the mesh, whatever the mesh."
+notes = [
+  "Areas are measured in the raster's coordinate reference system; nodata, NaN and negative depths count as 0.",
+  "Cells with no bed elevation stay dry; the volume the raster puts on them is reported in the output (/initial, vol_dropped_m3) and not added.",
+  "Absent when the run starts dry.",
+]
+
+[variables.initial_water_depth]
+label = "Initial water depth"
+unit = "m"
+definition = "Water depth of the cell at the start of the run, from its initial volume as the model derives depth from volume: the volume over the cell's area, or for the sub-grid (SGS) model the level its elevation–volume table gives that volume, less the cell's lowest elevation."
+notes = [
+  "The run's first output frame (t = 0) holds the same state.",
+]
+
 # --- Hazard to people (analysis/hazard.jl; derived from depth and speed) ---
 
 [variables.depth_velocity]

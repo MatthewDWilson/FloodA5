@@ -184,6 +184,7 @@ Files of FloodA5 ≤ 0.3.x (format 1) are read by the same functions
 /mesh             static mesh data, including the mesh file itself
 /results          the time series: one dataset per variable
 /statistics       statistics over the run (since 0.8.13)
+/initial          the initial state, when the run does not start dry (--start-depth)
 /summary          attrs written when the run ends (absent if it did not finish)
 ```
 
@@ -197,7 +198,7 @@ Files of FloodA5 ≤ 0.3.x (format 1) are read by the same functions
 | `git_diff` | dataset, text | The uncommitted patch (only when `git_dirty`) |
 | `project`, `manifest` | datasets, text | `Project.toml` and `Manifest.toml` of the active environment (exact package versions) |
 | `julia_version`, `hostname`, `cwd`, `backend`, `precision` (since 0.6.0), `threads`, `cell_order`, `flow_model`, `started_utc` | attrs | Environment and run settings |
-| `inputs/NN/` | groups | One per input file the run read (`--friction`, `--inflow-point` hydrographs, `--inflow-bci` and its `.bdy`, `--bc-file`). Attrs `role`, `flag`, `argv_value` (as written in `argv`; empty for a `.bdy` found next to the `.bci`), `original_path`, `sha256`, `size`, `embedded`; dataset `bytes` (the file) when `embedded`. Files over 64 MB are referenced by path and checksum only. |
+| `inputs/NN/` | groups | One per input file the run read (`--friction`, `--inflow-point` hydrographs, `--inflow-bci` and its `.bdy`, `--bc-file`, `--start-depth`). Attrs `role`, `flag`, `argv_value` (as written in `argv`; empty for a `.bdy` found next to the `.bci`), `original_path`, `sha256`, `size`, `embedded`; dataset `bytes` (the file) when `embedded`. Files over 64 MB are referenced by path and checksum only. |
 
 The DEM is not stored: the mesh (below) already holds what the simulation
 used from it (cell elevations, SGS tables).
@@ -263,11 +264,30 @@ written before 0.8.13, from its frames (attr `added_by` instead of
 `flooda5_version`). Read with `FO.read_statistics(f)` → `(stats, attrs)` or
 `nothing`; `run_info` includes the attrs as `statistics`.
 
+### `/initial`
+
+A run that does not start dry (`--start-depth`, `USER_GUIDE.md` §3.3a)
+records its initial state once, per cell (n_cells,), file order, float64:
+`volume` (m³) and `water_depth` (m), as the model set them — the volume
+$`V_i = \sum_p d_p \, \lvert \text{cell}_i \cap \text{pixel}_p \rvert`$ from the depth raster,
+the depth from it. The run's first frame (at $`t = 0`$) holds the same state, so cells
+wet from the start have `time_first_flooded` 0 in `/statistics`. Attrs:
+`source` (`start_depth`), `raster` (path), `epsg` (the `--start-depth-epsg`
+given, −1 if none), `vol_initial_m3` (the start volume, $`\sum_i V_i`$),
+`vol_raster_m3` (what the whole raster holds, depth × pixel area),
+`vol_outside_mesh_m3` (the part of it outside the mesh), `vol_dropped_m3` and
+`n_dropped_cells` (what fell on cells that cannot hold water — NaN bed
+elevation, or no SGS table — and is not added), `n_wet_cells`. Read with
+`FO.read_initial(f, "volume")` (`nothing` for a run that started dry),
+`FO.read_var(f, "initial_volume")` (the same as an n_cells × 1 matrix) and
+`FO.initial_info(f)` (the attrs; `run_info` includes them as `initial`).
+
 ### `/summary`
 
 Attrs `completed`, `n_frames`, `n_steps`, `wall_simulation_s`,
 `wall_first5_steps_s` (since 0.6.0: device set-up and the first five steps —
-on a GPU mostly kernel compilation), `wall_since_start_s`, `vol_added_m3`,
+on a GPU mostly kernel compilation), `wall_since_start_s`, `vol_initial_m3`
+(the water at $`t = 0`$; 0 for a run that starts dry), `vol_added_m3`,
 `vol_removed_m3`, `vol_domain_m3`, `mass_balance_error_m3`,
 `vol_applied_m3`, `conservation_error_m3`, `finished_utc`.
 
@@ -276,9 +296,10 @@ on a GPU mostly kernel compilation), `wall_since_start_s`, `vol_added_m3`,
   actually added ($`\sum \text{rate} \cdot \Delta t`$, rates evaluated at the start of each step).
   They differ by the sources' first-order time integration (a few % on a
   steep 10-minute hydrograph ramp; negligible for constant rates).
-- `conservation_error_m3` = applied − in domain − removed: conservation
-  alone (round-off). `mass_balance_error_m3` = added − in domain − removed,
-  as in the run log, includes the time-integration difference.
+- `conservation_error_m3` = initial + applied − in domain − removed:
+  conservation alone (round-off). `mass_balance_error_m3` = initial + added −
+  in domain − removed, as in the run log, includes the time-integration
+  difference.
 
 ### Reading in Julia
 
@@ -294,6 +315,7 @@ cells = FO.cell_table("sim.h5")                            # ids, lon, lat, elev
 polys = FO.cell_polygons("sim.h5")                         # 2 × n_vertices per cell
 info  = FO.run_info("sim.h5")                              # argv, options, git, inputs, summary
 st    = FO.read_statistics("sim.h5")                       # (stats, attrs) or nothing
+v0    = FO.read_initial("sim.h5", "volume")                # initial state (--start-depth) or nothing
 ```
 
 Every function also takes an open `HDF5.File`. Indices are 1-based. For
@@ -361,6 +383,7 @@ with h5py.File("sim.h5") as f:
 | 0.8.1 | Mesh metadata as `/mesh` attributes | — |
 | 0.8.13 | `/statistics` | — |
 | 0.9.0 | `options` include `source_order` | — |
+| 0.11.1 | `/initial` (`--start-depth`); `/summary` attr `vol_initial_m3`, counted in the two errors | — |
 
 ---
 
@@ -552,6 +575,25 @@ AOI; a Cartesian mesh covers the AOI's bounding box; the planar families
 cover the bounding box, or with `--clip` keep the cells that intersect the
 AOI (`MESHES.md` §2). An AOI must not cross the antimeridian or contain a
 pole (`MESHES.md` §1).
+
+---
+
+## 5a. Start depth raster (`--start-depth`)
+
+The water depth at $`t = 0`$, in metres, as a single-band raster GDAL
+reads: a GeoTIFF or an ESRI ASCII grid (a LISFLOOD-FP `.wd` file is one:
+header `ncols`, `nrows`, `xllcorner`, `yllcorner`, `cellsize`,
+`NODATA_value`, then the rows from north to south). Its CRS is the file's
+(GeoTIFF, or a `.prj` next to an ASCII grid) or `--start-depth-epsg`; a
+raster with neither is refused. Any CRS: projected (areas in its linear
+unit, converted to m²) or geographic (north-up; spherical pixel areas).
+Nodata, NaN and negative values count as 0; the raster need not cover the
+mesh, nor the mesh the raster (the output reports the volume outside the
+mesh). GDAL reads ASCII grids with decimals as Float32.
+
+The volumes are computed by `A5Grid.raster_cell_weights` /
+`cell_integrals` (`mesh/RasterCells.jl`): exact polygon ∩ pixel areas, for
+any mesh family, reusable for any per-pixel quantity on a pixel grid.
 
 ---
 

@@ -90,6 +90,8 @@ export cell_to_boundary, cell_to_lonlat, lonlat_to_cell
 export cell_to_children, cell_to_parent, get_resolution, grid_disk_neighbours
 export load_aoi, mesh_summary
 export _edge_geometry
+export RasterCellWeights, raster_grid, load_raster, raster_cell_weights
+export cell_integrals, cell_averages, raster_integral, pixel_coverage
 
 using PyCall
 using JSON3
@@ -3210,5 +3212,8 @@ function sgs_table(mesh::A5Mesh, i::Int)::SGSTable
             _face_C_uniform(fcol("sgs_face_A"), fcol("sgs_face_P")),
     )
 end
+
+# Conservative raster → cell mapping (start depth, gridded rainfall, …)
+include("RasterCells.jl")
 
 end # module A5Grid

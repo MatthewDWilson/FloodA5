@@ -43,7 +43,7 @@ importable for any run, whatever the mesh family.
 | `mesh/mesh_families.py` | Planar meshes: hexagons, rotated Cartesian, Voronoi (jittered, centroidal), imported polygons |
 | `mesh/migrate_mesh_ids.py` | A5 meshes from pya5 0.x IDs to 1.x IDs (`julia setup.jl --migrate-meshes`) |
 | `surfacewater/` | Physics and kernels: see §2 |
-| `boundaryinputs/` | Sources (`sources.jl`), boundary conditions (`boundary_conditions.jl`), hydrograph readers (`timeseries_io.jl`) |
+| `boundaryinputs/` | Sources (`sources.jl`), boundary conditions (`boundary_conditions.jl`), hydrograph readers (`timeseries_io.jl`), the initial depth raster (`start_depth.jl`) |
 | `io/FloodA5Output.jl` | Module `FloodA5Output` (`FO`): HDF5 output format 2, writer and reader, run record, `--rerun` |
 | `io/FloodA5Keys.jl` | Access keys (Cesium ion, Google tiles) from the environment or `keys.json` |
 | `io/variables.toml` | Descriptions of the output and viewer variables (one source for the viewers, plots, notebooks) |
@@ -179,7 +179,8 @@ then the types `FlowMethod`, `EdgeList`; `mesh/DiamondFlux.jl`,
 `surfacewater/swe_types.jl`, `precision.jl`, `backend.jl`; `StepWorkspace`,
 `BCType`, `GhostEdge`, the source types, `FlowState`; the mesh-geometry and
 initialisation functions; `surfacewater/flow2d.jl`;
-`boundaryinputs/boundary_conditions.jl`, `sources.jl`, `timeseries_io.jl`;
+`boundaryinputs/boundary_conditions.jl`, `sources.jl`, `timeseries_io.jl`,
+`start_depth.jl`;
 the step functions; then `surfacewater/reference_steps.jl`,
 `limiter_stats.jl`, `kernels.jl`, `eta_filter.jl`, `momentum_damping.jl`,
 `swe_reference.jl`, `std_device.jl`, `sgs_device.jl`, `device_run.jl`.
@@ -233,6 +234,12 @@ family:
 - **DEM sampling** — `check_dem_coverage`, `sample_dem_mean!` (Halton points
   in each polygon), `sample_dem_centroid!`, bilinear interpolation through
   pixel centres (ArchGDAL; query points reprojected to the DEM's CRS).
+- **Raster → cells** (`mesh/RasterCells.jl`, included in the module) —
+  `raster_cell_weights`: the exact areas of every cell ∩ pixel in the
+  raster's CRS (sparse CSR weights; polygons clipped per pixel row, sides
+  integrated per column), applied to any layer by `cell_integrals` /
+  `cell_averages`, conservative on any mesh; `raster_grid` / `load_raster`
+  (EPSG code for rasters without a CRS). Used by `--start-depth`.
 - **Geometry** — `_polygon_area_m2`, `_shared_edge`, `_edge_geometry` (face
   width, centre distance, oriented $`\cos\theta`$, face normal, in an equirectangular
   frame about the face), `_polygon_sides`, `boundary_side_slots`.
@@ -309,6 +316,10 @@ GeoParquet meshes in the contract; `a5_cell_geometry.py` and
 - **`timeseries_io.jl`** — `AbstractTimeSeriesReader`, `LisfloodBDYReader`,
   `TwoColumnCSVReader`, `auto_timeseries_reader`, `read_timeseries`,
   `parse_bci_file` (DATA_FORMATS.md §3).
+- **`start_depth.jl`** — `--start-depth`: `start_depth_volumes` (cell
+  volumes from a depth raster through `raster_cell_weights`) and
+  `apply_start_depth!` (sets `state.volume` and the depth from it; cells
+  that cannot hold water stay dry and are reported).
 
 ### `io/`
 

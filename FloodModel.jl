@@ -52,7 +52,7 @@ Bump PATCH for pure bug fixes with no behaviour/CLI change, MINOR for new
 features, flags, or intentional behaviour changes, and reserve 1.0.0 for
 the first release considered validated against real-world data.
 """
-const FLOODA5_VERSION = "0.11.0"
+const FLOODA5_VERSION = "0.11.1"
 
 # Guard against double-include when FloodModel.jl is included from a test
 # harness that has already loaded A5Grid or stubbed the vis modules.
@@ -1263,18 +1263,19 @@ mutable struct TimingLog
     visualiser   :: Float64
     n_steps      :: Int        # simulation step count (filled by run_simulation!)
     # Mass balance fields (filled by run_simulation! on completion)
-    vol_added    :: Float64    # cumulative volume injected (m³)
+    vol_added    :: Float64    # cumulative volume injected (m³), vol_initial not included
     vol_removed  :: Float64    # cumulative outflow through ghost edges (m³)
     vol_domain   :: Float64    # volume remaining in domain at end (m³)
-    mb_err       :: Float64    # vol_added - vol_domain - vol_removed (m³)
+    mb_err       :: Float64    # vol_initial + vol_added - vol_domain - vol_removed (m³)
     vol_applied  :: Float64    # volume the time stepping actually added (Σ source·dt, m³).
                                # vol_added is the exact time integral of the inputs, so
                                # vol_applied - vol_added is the sources' time-integration error
     first_steps  :: Float64    # wall time of device set-up and the first 5 steps (s): the
                                # compilation of the step, on a GPU of its kernels (0.6.0)
+    vol_initial  :: Float64    # water in the domain at t = 0 (m³; --start-depth, else 0)
 end
 TimingLog() = TimingLog(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-                        0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+                        0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
 
 function _fmt_elapsed(s::Float64)::String
     s < 0.0005 && return "< 1 ms"
@@ -1337,14 +1338,16 @@ function _print_timing_summary(tl      :: TimingLog,
     end
 
     # Mass balance section
-    if tl.vol_added > 0.0 || tl.vol_domain > 0.0
+    if tl.vol_added > 0.0 || tl.vol_domain > 0.0 || tl.vol_initial > 0.0
         println("Mass Balance")
         println(sep)
+        tl.vol_initial > 0.0 && _mb_row(w, "Initial volume", tl.vol_initial, "m³")
         _mb_row(w, "Volume added",    tl.vol_added,   "m³")
         _mb_row(w, "Volume removed",  tl.vol_removed, "m³")
         _mb_row(w, "Volume in domain",tl.vol_domain,  "m³")
         abs_err = abs(tl.mb_err)
-        pct_err = tl.vol_added > 0.0 ? abs(tl.mb_err) / tl.vol_added * 100.0 : 0.0
+        v_in    = tl.vol_added + tl.vol_initial
+        pct_err = v_in > 0.0 ? abs(tl.mb_err) / v_in * 100.0 : 0.0
         println(rpad("Mass balance error", w) * "  " *
                 lpad(_si_fmt(abs_err, "m³"), 12) * "  " *
                 lpad("(" * string(round(pct_err, sigdigits=3)) * "%)", 8))
@@ -2931,6 +2934,7 @@ end
 include(joinpath(@__DIR__, "boundaryinputs", "boundary_conditions.jl"))
 include(joinpath(@__DIR__, "boundaryinputs", "sources.jl"))
 include(joinpath(@__DIR__, "boundaryinputs", "timeseries_io.jl"))
+include(joinpath(@__DIR__, "boundaryinputs", "start_depth.jl"))     # --start-depth
 
 # ---------------------------------------------------------------------------
 # Ghost-edge flux application (Phase D of step_standard! / step_sgs!)
@@ -3708,7 +3712,9 @@ function run_simulation!(state            :: FlowState,
                          sgs_diag                                   = nothing,
                          timing           :: Union{TimingLog, Nothing} = nothing,
                          backend          :: ComputeBackend = CPUThreads(),
-                         info_steps       :: Int = 1000)
+                         info_steps       :: Int = 1000,
+                         vol_initial      :: Float64 = 0.0,
+                         initial_frame    :: Bool    = false)
     info_steps >= 1 || throw(ArgumentError("info_steps must be ≥ 1 (got $info_steps)"))
     t    = 0.0
     step = 0
@@ -3730,6 +3736,13 @@ function run_simulation!(state            :: FlowState,
     if output.enabled && output.frame_count == 0 && !_fresh_output(output.path)
         mkpath(dirname(abspath(output.path)))
         _write_mesh_metadata!(output, mesh; state)
+    end
+
+    # --start-depth: the initial state is the first output frame (t = 0), so
+    # cells wet from the start have their first flooding at t = 0
+    if initial_frame && output.enabled && output.frame_count == 0
+        use_swe ? _swe_velocity!(state) : _compute_velocity!(state)
+        _write_frame!(output, state, 0.0)
     end
 
     # WP5: on a device backend the state lives on the device during the run
@@ -3906,7 +3919,7 @@ function run_simulation!(state            :: FlowState,
                     state.vel_u,
                     state.vel_v,
                     t;
-                    vol_added   = _vis_vol_added,
+                    vol_added   = _vis_vol_added + vol_initial,
                     vol_domain  = _vis_vol_domain,
                     vol_removed = state.vol_removed,
                     n_wet       = _vis_n_wet,
@@ -3930,13 +3943,13 @@ function run_simulation!(state            :: FlowState,
             n_wet     = count(>(1e-4), state.water_depth)
             max_depth = isempty(state.water_depth) ? 0.0 :
                         something(maximum(v for v in state.water_depth if isfinite(v); init=0.0), 0.0)
-            # Mass balance: input_vol = domain_vol + vol_removed (open BCs)
+            # Mass balance: vol_initial + input_vol = domain_vol + vol_removed (open BCs)
             # For closed-boundary runs vol_removed stays 0 and mb_err ≈ 0.
             input_vol  = total_cumulative_input(merged_sources, rainfall_rate,
                                                  state.cell_area, t)
             domain_vol = sum(v for v in state.volume if isfinite(v); init=0.0)
             nan_vols   = count(isnan, state.volume)
-            mb_err     = input_vol - domain_vol - state.vol_removed
+            mb_err     = vol_initial + input_vol - domain_vol - state.vol_removed
             nan_warn   = nan_vols > 0 ? "  ⚠ NaN_cells=$nan_vols" : ""
             @info "  step=$(lpad(step,5))  t=$(round(t,digits=1))s  dt=$(round(dt,digits=2))s  wet=$n_wet  max_depth=$(round(max_depth,digits=3))m  domain_vol=$(round(domain_vol,digits=1))m³  vol_removed=$(round(state.vol_removed,digits=1))m³  mb_err=$(round(mb_err,digits=1))m³$nan_warn"
         end
@@ -3947,7 +3960,8 @@ function run_simulation!(state            :: FlowState,
         timing.vol_added   = total_cumulative_input(merged_sources, rainfall_rate, state.cell_area, t)
         timing.vol_domain  = sum(v for v in state.volume if isfinite(v); init = 0.0)
         timing.vol_removed = state.vol_removed
-        timing.mb_err      = timing.vol_added - timing.vol_domain - timing.vol_removed
+        timing.vol_initial = vol_initial
+        timing.mb_err      = vol_initial + timing.vol_added - timing.vol_domain - timing.vol_removed
         timing.vol_applied = vol_applied
     end
     use_swe && @info "SWE: volume added by clamping negative cells: " *
@@ -4028,7 +4042,7 @@ function _vis_run_record(run::AbstractDict, inputs, mesh, mesh_path, state, outp
 end
 
 """
-    _run_inputs(friction, inflow_specs, bci, bdy, bc_file) → Vector{NamedTuple}
+    _run_inputs(friction, inflow_specs, bci, bdy, bc_file; start_depth) → Vector{NamedTuple}
 
 The input files a run read (other than the mesh and DEM, which the embedded
 mesh supersedes), with the argument value each was given as, for the
@@ -4036,7 +4050,7 @@ output's run record and `--rerun`. A .bdy found next to the .bci file
 (no `--inflow-bdy`) has an empty argument value.
 """
 function _run_inputs(friction_source, inflow_specs, inflow_bci_path, inflow_bdy_path,
-                     bc_file_path)
+                     bc_file_path; start_depth = nothing)
     inputs = NamedTuple[]
     add(role, flag, v, p) = any(i -> i.path == p && i.flag == flag, inputs) ||
                             push!(inputs, (role = role, flag = flag, argv_value = v, path = p))
@@ -4060,6 +4074,7 @@ function _run_inputs(friction_source, inflow_specs, inflow_bci_path, inflow_bdy_
         end
     end
     bc_file_path !== nothing && add("boundary-condition file", "--bc-file", bc_file_path, bc_file_path)
+    start_depth isa AbstractString && add("start depth raster", "--start-depth", start_depth, start_depth)
     return inputs
 end
 """
@@ -4329,6 +4344,9 @@ function run_flood_model(;
     bc_file_path      :: Union{String,Nothing} = nothing,
     closed_boundaries :: Bool   = false,
     bc_epsg           :: Union{Int,Nothing} = nothing,
+    # ── Initial state ────────────────────────────────────────────────────
+    start_depth_source :: Union{String,Nothing} = nothing,   # depth raster (m) at t = 0
+    start_depth_epsg   :: Union{Int,Nothing}    = nothing,   # its CRS, if the file has none
     # ── Legacy output params ─────────────────────────────────────────────
     output_path       :: Union{String,Nothing} = nothing,
     output_interval   :: Float64 = 60.0,
@@ -4537,6 +4555,7 @@ function run_flood_model(;
                 !isempty(rainpoint_specs) ||
                 !isempty(inflow_specs)    ||
                 inflow_bci_path !== nothing ||
+                start_depth_source !== nothing ||
                 !closed_boundaries         # open BCs allow outflow without inflow
     if !mesh_only && !has_water
         @info "No water source provided (rainfall=0, no inflow). " *
@@ -4666,6 +4685,14 @@ function run_flood_model(;
           (momentum_damping > 0.0 ? "; momentum_damping = $(momentum_damping) ($(momentum_damping_scale))" : "") *
           (boundary_limiter === :legacy ? "" : "; boundary_limiter = $(boundary_limiter)") *
           "; open_boundary = $(open_boundary))"
+
+    # Initial water from a depth raster (--start-depth): cell volumes from the
+    # pixels' depths over each cell (A5Grid.raster_cell_weights), in simulation order
+    start = nothing
+    if start_depth_source !== nothing
+        start = apply_start_depth!(flow_state, mesh, method_obj, start_depth_source; epsg = start_depth_epsg)
+    end
+    vol_initial = start === nothing ? 0.0 : start.vol_initial
 
     # Resolve injection point specs (lon, lat, rate_m3s) → InjectionPoint structs
     t0_src = time()
@@ -4862,6 +4889,7 @@ function run_flood_model(;
             "inflow_bci" => inflow_bci_path, "inflow_bdy" => inflow_bdy_path,
             "bc_file" => bc_file_path, "closed_boundaries" => closed_boundaries,
             "bc_epsg" => bc_epsg, "output_interval" => output_interval,
+            "start_depth" => start_depth_source, "start_depth_epsg" => start_depth_epsg,
             "stats_interval" => stats_interval, "flood_depth" => flood_depth,
             "info_steps" => info_steps,
             "mesh_source" => string.(collect(mesh_source)),
@@ -4877,12 +4905,24 @@ function run_flood_model(;
             "cell_order" => string(cell_order), "flow_model" => string(flow_method),
             "started_utc" => FO._nowutc()))
         run_inputs = _run_inputs(friction_source, inflow_specs, inflow_bci_path,
-                                 inflow_bdy_path, bc_file_path)
+                                 inflow_bdy_path, bc_file_path; start_depth = start_depth_source)
         sim_output.enabled && _write_mesh_metadata!(sim_output, mesh_file;
             state       = flow_state,
             run         = run,
             inputs      = run_inputs,
             mesh_source = _run_mesh_source(mesh_source, mesh_file, mesh_modified, embed_mesh))
+        # the initial state, per cell (file order) and in total
+        if sim_output.enabled && start !== nothing
+            FO.write_initial!(sim_output.path,
+                ("volume"      => _to_file_order(sim_output, flow_state.volume),
+                 "water_depth" => _to_file_order(sim_output, flow_state.water_depth)),
+                Dict{String,Any}("source" => "start_depth", "raster" => abspath(start_depth_source),
+                                 "epsg" => something(start_depth_epsg, -1),
+                                 "vol_initial_m3" => start.vol_initial, "vol_raster_m3" => start.vol_raster,
+                                 "vol_outside_mesh_m3" => start.vol_raster - start.vol_mesh,
+                                 "vol_dropped_m3" => start.vol_dropped, "n_dropped_cells" => start.n_dropped,
+                                 "n_wet_cells" => start.n_wet))
+        end
         if vis !== nothing
             mesh_path = (mesh_source[1] === :load && !mesh_modified) ? mesh_source[2] :
                         _mesh_save_path(mesh_source)
@@ -4926,17 +4966,21 @@ function run_flood_model(;
                       sgs_diag      = sgs_diag,
                       timing        = tl,
                       backend       = compute,
-                      info_steps    = info_steps)
+                      info_steps    = info_steps,
+                      vol_initial   = vol_initial,
+                      initial_frame = start !== nothing)
     tl.simulation = time() - t0
     sim_output.enabled && FO.write_summary!(sim_output.path, Dict{String,Any}(
         "completed" => true, "n_frames" => sim_output.frame_count, "n_steps" => tl.n_steps,
         "wall_simulation_s" => tl.simulation, "wall_since_start_s" => time() - t_total,
         "wall_first5_steps_s" => tl.first_steps,     # set-up and compilation of the step (0.6.0)
+        "vol_initial_m3" => tl.vol_initial,
         "vol_added_m3" => tl.vol_added, "vol_removed_m3" => tl.vol_removed,
         "vol_domain_m3" => tl.vol_domain, "mass_balance_error_m3" => tl.mb_err,
-        # conservation alone: what the stepping added vs what is stored and left
+        # conservation alone: what the run started with and the stepping added vs
+        # what is stored and left
         "vol_applied_m3" => tl.vol_applied,
-        "conservation_error_m3" => tl.vol_applied - tl.vol_domain - tl.vol_removed))
+        "conservation_error_m3" => tl.vol_initial + tl.vol_applied - tl.vol_domain - tl.vol_removed))
 
     # 10. Notify visualiser that the simulation is done, then keep alive for replay
     if vis !== nothing && _web_vis(vis_mode)
@@ -5436,6 +5480,23 @@ Boundary condition options:
                      (easting/northing) in the given EPSG code, converting to
                      lon/lat internally. Default: decimal degrees WGS 84.
                      Example: --bc-epsg 27700  (British National Grid)
+
+Initial state:
+  --start-depth FILE Start from the water depth (m) in a raster instead of a
+                     dry domain: GeoTIFF, ESRI ASCII grid (e.g. a LISFLOOD-FP
+                     .wd file) or any raster GDAL reads. Each cell gets the
+                     volume the raster holds over it, sum of depth × area of
+                     cell ∩ pixel (exact polygon clipping in the raster's CRS),
+                     so the start volume is the same on any mesh covering the
+                     same ground; the depth follows from the volume (SGS:
+                     through the cell's level–volume table). Nodata, NaN and
+                     negative depths count as 0; cells with NaN elevation stay
+                     dry. The initial state is written as an output frame at
+                     t = 0 and as /initial (docs/DATA_FORMATS.md §2).
+  --start-depth-epsg CODE
+                     The CRS of the --start-depth raster when the file has
+                     none (an ESRI ASCII grid without a .prj); a raster without
+                     a CRS is refused otherwise. Example: 2169 (LUREF).
 
 Visualisation options:
   --vis [MODE]       Enable visualisation (off by default).
@@ -6246,6 +6307,15 @@ function main(args=String[])
     bc_epsg_val, args = _pop_flag(args, "--bc-epsg")
     bc_epsg = bc_epsg_val !== nothing ? parse(Int, bc_epsg_val) : nothing
 
+    # --start-depth FILE [--start-depth-epsg CODE]  (initial water depth raster)
+    start_depth_val, args = _pop_flag(args, "--start-depth")
+    start_depth_epsg_val, args = _pop_flag(args, "--start-depth-epsg")
+    start_depth_val !== nothing && !isfile(start_depth_val) &&
+        (println("ERROR: --start-depth: file not found: $start_depth_val\n"); print_help(1))
+    start_depth_epsg_val !== nothing && start_depth_val === nothing &&
+        (println("ERROR: --start-depth-epsg is used with --start-depth\n"); print_help(1))
+    start_depth_epsg = start_depth_epsg_val !== nothing ? parse(Int, start_depth_epsg_val) : nothing
+
     # --embed-mesh full|geometry (0.4.0)
     embed_val, args = _pop_flag(args, "--embed-mesh")
     embed_mesh = embed_val === nothing ? :full : Symbol(embed_val)
@@ -6369,6 +6439,8 @@ function main(args=String[])
         bc_file_path     = bc_file_val,
         closed_boundaries = closed_boundaries,
         bc_epsg          = bc_epsg,
+        start_depth_source = start_depth_val,
+        start_depth_epsg   = start_depth_epsg,
         output_path      = output_val,
         output_interval  = output_interval,
         stats_interval   = stats_interval,

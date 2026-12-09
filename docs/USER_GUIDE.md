@@ -297,6 +297,34 @@ The raster must be GDAL-readable. Cell values are sampled at cell centres. Cells
 where the raster is `NaN` or outside the raster extent use the global `--manning-n`
 value (default 0.03 $`\text{s}/\text{m}^{1/3}`$).
 
+### 3.3a Start depth raster
+
+A run starts dry unless `--start-depth FILE` gives the water depth (m) at
+$`t = 0`$ as a raster: a GeoTIFF, an ESRI ASCII grid (e.g. a LISFLOOD-FP
+`.wd` file) or anything else GDAL reads. Each cell gets the volume the
+raster holds over it,
+
+```math
+V_i = \sum_p d_p \, \lvert \text{cell}_i \cap \text{pixel}_p \rvert ,
+```
+
+with the areas of the cell polygons' overlaps with the pixels measured
+exactly in the raster's own coordinate reference system (the polygons'
+vertices are transformed to it). The start volume is therefore what the
+raster holds over the mesh, the same on any mesh that covers the same
+ground; the cells' depths follow from their volumes as in the run (volume
+over cell area; SGS: the level of the cell's elevation–volume table).
+Nodata, NaN and negative depths count as 0; cells without a bed elevation
+stay dry. The log and the output (`/initial`, [DATA_FORMATS.md](DATA_FORMATS.md) §2)
+report what the raster holds in all, what lies outside the mesh and what
+fell on dry-only cells.
+
+A raster without a coordinate reference system (an ASCII grid without a
+`.prj`) needs `--start-depth-epsg CODE` and is refused without it. The
+model's cell areas are on a sphere, so where they differ from the areas in
+the raster's CRS (about 0.3% at 50° latitude, the ellipsoid) the start
+depths differ by as much while the volume is the raster's.
+
 ### 3.4 Hydrograph files
 
 Time-varying inflows are specified as two-column CSV files (`t_s, Q_m3s`) or
@@ -481,6 +509,13 @@ centre is nearest the given point.
 | `--closed-boundaries` | off | Treat all domain-edge cells as closed walls (no outflow). Overrides `--bc-file`. Useful for mass-balance benchmarking. |
 | `--bc-epsg CODE` | WGS 84 | Treat coordinates in `--inflow-bci` files as projected (easting/northing) in the given EPSG code, converting to longitude/latitude internally. Example: `--bc-epsg 27700` for British National Grid. |
 
+### 4.5a Initial state options
+
+| Flag | Default | Description |
+|---|---|---|
+| `--start-depth FILE` | dry | Start from the water depth (m) in a raster (§3.3a): each cell gets the volume of depth × area of its overlap with each pixel, so the start volume is the raster's over the mesh on any mesh. The initial state is the output's first frame (at $`t = 0`$, so cells wet from the start have their first flooding at 0) and its `/initial` group; the mass balance counts it. |
+| `--start-depth-epsg CODE` | the file's | EPSG code of the `--start-depth` raster's CRS, for a file that has none (an ESRI ASCII grid without a `.prj`). Example: `--start-depth-epsg 2169` (LUREF, Luxembourg). |
+
 ### 4.6 Output options
 
 | Flag | Default | Description |
@@ -495,8 +530,9 @@ centre is nearest the given point.
 
 The log prints a line per output snapshot (step, time, $`\Delta t`$, wet cells,
 maximum depth, domain volume, volume removed, `mb_err` in m³) and, at the
-end, a timing report and the mass balance (volume added, removed, in the
-domain, and the error in m³ and as a percentage of the volume added).
+end, a timing report and the mass balance (initial volume with
+`--start-depth`, volume added, removed, in the domain, and the error in m³
+and as a percentage of the initial and added volume).
 
 ### 4.7 Visualisation options
 

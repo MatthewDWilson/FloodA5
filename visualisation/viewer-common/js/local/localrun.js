@@ -363,6 +363,7 @@ export class LocalRun {
     info.mesh_source = r.has('/mesh/source') ? r.attrs('/mesh/source') : {};
     info.summary = r.has('/summary') ? r.attrs('/summary') : {};
     if (r.has('/statistics')) info.statistics = r.attrs('/statistics');
+    if (r.has('/initial')) info.initial = r.attrs('/initial');    // --start-depth
     // run_record(info; mesh, n_cells, cell_area, times)
     const rec = {};
     for (const [k, v] of Object.entries(info)) if (!['project', 'manifest', 'git_diff'].includes(k)) rec[k] = v;

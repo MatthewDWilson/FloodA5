@@ -32,6 +32,9 @@ Layout (format_version 2)
       <var>               (n_frames × n_cells in C order; n_cells × n_frames in Julia)
                           water_depth, volume, saturation, velocity, vel_u, vel_v;
                           flux_Q (n_edges) only for SGS R-A runs
+    /initial              the initial state, when the run did not start dry
+                          (--start-depth): volume, water_depth (n_cells) and attrs
+                          (source, raster, vol_initial_m3, …)
     /summary              attrs, written when the run ends: completed, n_steps, …
 
 Chunks are one frame × up to 4096 cells (deflate 4, as format 1): a frame is a
@@ -297,6 +300,31 @@ function write_summary!(path::AbstractString, summary::AbstractDict)
 end
 
 """
+    write_initial!(path, vars, attrs::AbstractDict)
+
+Write the run's initial state (`/initial`, a run that does not start dry:
+`--start-depth`): `vars` is an iterable of `name => vector` (per cell, file
+order; FloodModel.jl writes `volume`, m³, and `water_depth`, m), `attrs`
+say where it came from and its totals. Read with `read_initial`, or
+`read_var(f, "initial_<name>")`.
+"""
+function write_initial!(path::AbstractString, vars, attrs::AbstractDict)
+    h5open(path, "r+") do f
+        haskey(f, "initial") && delete_object(f, "initial")
+        g = create_group(f, "initial")
+        for (k, v) in attrs
+            attributes(g)[String(k)] = v isa Symbol ? String(v) : v
+        end
+        for (name, data) in vars
+            n = length(data)
+            write(create_dataset(g, String(name), Float64, (n,); chunk = (min(max(n, 1), CELL_CHUNK),),
+                                 filters = _filters()), collect(Float64, data))
+        end
+    end
+    return nothing
+end
+
+"""
     write_statistics!(path, stats::AbstractDict, attrs::AbstractDict)
 
 Write the statistics over the run that the model gathers while it runs
@@ -387,9 +415,15 @@ end
 """
     read_var(f, var) → Matrix{Float64}   (n_cells × n_frames)
 
-All frames of `var` at once.
+All frames of `var` at once. `initial_<name>` (e.g. `initial_volume`) reads
+the initial state's `<name>` (`read_initial`) as an n_cells × 1 matrix.
 """
 function read_var(f::HDF5.File, var::AbstractString)
+    if startswith(var, "initial_") && !(format_version(f) >= 2 && haskey(f["results"], var))
+        v = read_initial(f, var[9:end])
+        v === nothing && error("$(HDF5.filename(f)) has no initial $(var[9:end]) (the run started dry)")
+        return reshape(v, :, 1)
+    end
     format_version(f) >= 2 && return read(f["results"][var])
     ks = _v1_keys(f)
     return reduce(hcat, (read(f["frames"][k][var]) for k in ks))
@@ -408,6 +442,20 @@ function read_series(f::HDF5.File, var::AbstractString, cells::AbstractVector{<:
     return permutedims(read_var(f, var)[cells, :])
 end
 read_series(f::HDF5.File, var::AbstractString, cell::Integer) = vec(read_series(f, var, [cell]))
+
+"""
+    read_initial(f, var = "volume") → Vector{Float64} or nothing
+
+The run's initial state (`/initial`, `--start-depth`): `volume` (m³) or
+`water_depth` (m) per cell, file order; `nothing` if the run started dry.
+`initial_info(f)` gives its attributes (source, raster, `vol_initial_m3`,
+`vol_raster_m3`, `vol_outside_mesh_m3`, `vol_dropped_m3`, …; empty if none).
+"""
+function read_initial(f::HDF5.File, var::AbstractString = "volume")
+    (haskey(f, "initial") && haskey(f["initial"], var)) || return nothing
+    return read(f["initial"][var])
+end
+initial_info(f::HDF5.File) = haskey(f, "initial") ? attrs_dict(f["initial"]) : Dict{String,Any}()
 
 """`cell_table(f)` → (ids, lon, lat, elevation), file order."""
 cell_table(f::HDF5.File) = (ids = read(f["mesh/cell_ids"]), lon = read(f["mesh/center_lons"]),
@@ -473,6 +521,7 @@ function run_info(f::HDF5.File)
     d["mesh_source"] = haskey(f["mesh"], "source") ? attrs_dict(f["mesh/source"]) : Dict{String,Any}()
     d["summary"] = haskey(f, "summary") ? attrs_dict(f["summary"]) : Dict{String,Any}()
     haskey(f, "statistics") && (d["statistics"] = attrs_dict(f["statistics"]))
+    haskey(f, "initial") && (d["initial"] = attrs_dict(f["initial"]))
     return d
 end
 
@@ -569,7 +618,8 @@ end
 
 for fn in (:format_version, :n_frames, :frame_times, :frame_at, :frame_vars, :has_var,
            :read_frame, :read_var, :read_series, :cell_table, :cell_area, :cell_polygons,
-           :cell_neighbours, :run_info, :mesh_info, :run_record, :read_statistics)
+           :cell_neighbours, :run_info, :mesh_info, :run_record, :read_statistics,
+           :read_initial, :initial_info)
     @eval $fn(path::AbstractString, args...) = _reader(f -> $fn(f, args...), path)
 end
 
