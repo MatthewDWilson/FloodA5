@@ -38,7 +38,9 @@ fully resolves the bias on its own.
   `vel_u`/`vel_v` that leave fading white streaks on the water surface. It is off by
   default, has *Density*, *Speed-up* and *Trail* sliders, and works paused, during smooth
   playback, live and with local files. It is disabled without velocities or for
-  statistics. Shared logic in `viewer-common/js/flow.js` (CPU advection, tested in
+  statistics. Particles start only in the view (density relative to the wet area in view,
+  at most 64 times the whole-domain density), so close-ups get denser streaks. The box and
+  the sliders are remembered in the browser. Shared logic in `viewer-common/js/flow.js` (CPU advection, tested in
   `test/flow.test.js`) and `js/flowctl.js`; one trail layer per engine
   (`*/js/flowlayer.js`). Scripts: `__flooda5api.flow.set/state`. USER_GUIDE §6.2;
   costs in GLOBE_VIEWERS "Measurements".

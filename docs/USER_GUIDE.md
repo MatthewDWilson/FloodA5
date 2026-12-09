@@ -985,23 +985,27 @@ traces the flow with particles that leave fading white streaks on the
 water surface, over whatever colours are shown, as in animated wind maps.
 The particles move with the cells' velocities (`vel_u`, `vel_v`, bilinear
 between neighbouring wet cells; while playing smoothly, blended like the
-depths), start at random places in the water, live about three seconds and
-start again elsewhere when they leave the water. Slow water gives fainter
-streaks. *Density* scales the number of particles (1× is about 80 000 if
-the whole domain were wet, in proportion to the wet area; at most 250 000);
+depths), start at random places in the water on screen, live about three
+seconds and start again elsewhere on screen when they leave the water or
+the view. Zoomed in, the same number of particles covers a smaller area, so
+the streaks are denser (up to 64 times the density of the whole-domain
+view). Slow water gives fainter streaks. *Density* scales the number of
+particles (1× is about 80 000 if all of the view were wet, in proportion
+to the wet area in view; at most 250 000);
 *Speed-up* is how many times faster than the water the particles move
 (chosen so that water at the run's typical speed, its 98th percentile,
 crosses a fortieth of the domain in a second; the slider scales it,
 0.05–20×); *Trail* is how long a streak takes to fade (0.2–8 s, default
-1.5 s). The three sliders are remembered in the browser. It works when
+1.5 s). The box and the three sliders are remembered in the browser: with
+*Flow* left on, it is on again for the next run that has velocities. It works when
 paused, during playback, while following a running model and with local
 files. The box is disabled (the tooltip says why) when the run has no
 velocities or a statistic over the run is shown. The streaks are drawn
 into a texture laid over the domain (4096 texels along its longer side),
-so close up they are blurred and, since the particles cover the whole
-domain, sparse. The particles are moved on the CPU: at the default density
-(20–25 000 particles on the 30 000-cell A5 Carlisle run at its peak) this
-costs 1.3–2 ms per drawn frame, plus about 1 ms to draw the streaks;
+so close up they are blurred. The particles are moved on the CPU: at the
+default density (19 000 particles on the 30 000-cell A5 Carlisle run at
+its peak in the whole-domain view, 27–31 000 in a close-up of the river)
+this costs 1.4–2 ms per drawn frame, plus about 1 ms to draw the streaks;
 70 000 particles cost 5–8 ms (measurements:
 docs/GLOBE_VIEWERS.md). Scripts: `window.__flooda5api.flow.set({ on, density,
 speed, trail })` and `.flow.state()`.

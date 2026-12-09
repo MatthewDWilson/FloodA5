@@ -40,7 +40,12 @@ the passes into three.js render targets; CesiumJS with its renderer's
 `DrawCommand`s, `Framebuffer`s and `Texture`s (private API, issued in the
 compute pass), the texture handed to the water's `CustomShader`. Drawn on
 the water surface, the streaks are hidden where the water is (by terrain
-or buildings) and never by the water.
+or buildings) and never by the water. The particles start only on screen:
+four times a second `flowctl.js` projects the corners of blocks of the
+raster (about 48 along its longer side) with the engine's `project`, and
+the blocks that meet the viewport are the view (`flow.js` `viewBlocks`);
+out of view reads as dry, so particles leaving it start again inside, and
+the count follows the wet share of the view.
 
 ## Measurements
 
@@ -136,9 +141,11 @@ two GPU passes (GPU time not measured), both averaged over frames:
 | Default density, frame 46 (18,700 particles) | move 1.3–1.7 ms, draw 1.0–1.3 ms, 60 fps | move 1.3–1.6 ms, draw 1.4 ms, 60 fps |
 | Density 3, frame 101 (69,000) | move 5.3 ms, draw 1.7 ms, 60 fps | move 7.3 ms, draw 1.8 ms, 57 fps |
 | Density 6, frame 101 (138,000) | move 11.5 ms, draw 1.7 ms, 59 fps | move 11.4 ms, draw 2.1 ms, 53 fps |
+| Default density, close-up of the river (the smoke test's `flyTo`; frame 46) | 26,700 particles in 146 of 1,276 blocks: move 1.8 ms, draw 0.9 ms, 60 fps | 30,800 in 83 blocks: move 2.0 ms, draw 1.3 ms, 60 fps |
 | Density 3, smooth playback (73,600) | move 6.6 ms, draw 0.8 ms, 60 fps | move 8.1 ms, draw 2.2 ms, 56 fps |
 
-A step costs 55–75 ns a particle in Node (`flow.js` alone) and 75–100 ns in
+Finding the view costs 2.4–3.5 ms (CesiumJS) and 1.4–2 ms (Giro3D) four
+times a second. A step costs 55–75 ns a particle in Node (`flow.js` alone) and 75–100 ns in
 the browser, so 50,000 particles cost 4–5 ms a frame on the CPU. The
 default density, scaled by the wet area, stays well under that. Moving the
 particles on the GPU (positions in a float texture) or in a worker is the
