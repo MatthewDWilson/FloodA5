@@ -232,6 +232,39 @@ The default changed from `sgs` to `standard` in 0.5.0 (see §10).
 | `--precision float32` | With `--backend gpu`, for `standard` and `swe` (not `sgs`): fluxes and momentum in single precision, volumes and mass totals in double, so mass is conserved as in Float64 and depths agree with it to about $`10^{-6}`$ m over short runs. About twice the Float64 rate on GPUs with slow double-precision arithmetic, from about $`10^{6}`$ cells (standard) and $`2.5 \cdot 10^{5}`$ cells (SWE) (`ARCHITECTURE.md` §6a). Output files stay Float64. |
 | `--backend ka-cpu` | The GPU code path on the CPU, for testing. |
 
+### 2.4 The prepared mesh (`X.prep.h5`)
+
+Before it runs, the model derives what it needs from the mesh alone: cell
+areas, the edge list and its geometry, the boundary edges, the gradient and
+momentum weights, the diamond face-gradient table. On a large mesh that
+takes minutes. The first run on a mesh (or mesh generation to a `.parquet`
+file, or `--meshload X.parquet --mesh-only`) writes it to `X.prep.h5`
+beside the mesh file; later runs on the same mesh read it in seconds.
+Results are the same either way, bit for bit.
+
+The file is used only if it matches the mesh file's bytes (its SHA-256),
+the code that prepares meshes, the Julia version and the cell order of the
+run (spatial, or the file's for SWE, `--scheme legacy` and
+`--cell-order file`; a file holds both once both have been used).
+Otherwise the run prepares the mesh again, says why in the log and writes
+the file anew — so after updating FloodA5 the first run on each mesh may
+take longer. It is a cache: delete it at will. The output's run record says
+what happened (`prep_status`: `hit`, `built`, `memory`, `off`;
+`DATA_FORMATS.md` §8).
+
+| Flag | Effect |
+|---|---|
+| `--prep auto` (default) | Use the file when it matches, else prepare and write it |
+| `--no-prep` (`--prep off`) | Prepare in memory; no file read or written |
+| `--prep-rebuild` (`--prep rebuild`) | Prepare and write the file whatever it holds |
+| `--prep-file FILE` | Use FILE instead of `X.prep.h5` beside the mesh (e.g. on a faster or writable disk) |
+
+To prepare a mesh ahead of its runs (e.g. on a cluster's login node):
+`julia --project=. FloodModel.jl --meshload X.parquet --mesh-only`. The
+file takes about as much disk as the mesh file or more (0.7–1 KB per cell
+per cell order). If it cannot be written (a read-only folder), the run warns
+and goes on without it.
+
 ---
 
 ## 3. Preparing Your Inputs
@@ -390,7 +423,8 @@ Exactly one of `--meshgen`, `--meshgen-cartesian`, `--meshgen-dggs` and
 | `--cartesian-lat-ref DEG` | Reference latitude for the `--dx` metres→degrees conversion of a lon/lat Cartesian grid (default: the AOI bounding box's mid-latitude). Cells are exactly square in metres only at this latitude. Only with `--meshgen-cartesian`. |
 | `--meshout FILE` | Save the mesh to `.parquet` (GeoParquet, recommended) or `.geojson` (`--meshgen-dggs`: `.parquet` only). With `--meshload`, a mesh that the run changes (DEM sampled, SGS tables built) is saved here — or, without `--meshout`, back into the loaded file. |
 | `--meshload FILE` | Load a saved GeoParquet mesh of any family — A5, Cartesian, DGGS, the planar families of `mesh/mesh_families.py`, or your own (`MESHES.md` §1). The mesh's metadata (family, DGGS level, …) is kept when it is re-saved and is written to the output (`/mesh` attributes). |
-| `--mesh-only` | Generate (or load), sample the DEM, build SGS tables if `--flow-model sgs`, save, and exit without simulating. |
+| `--mesh-only` | Generate (or load), sample the DEM, build SGS tables if `--flow-model sgs`, save, write the prepared mesh (§2.4) of a mesh saved as GeoParquet, and exit without simulating. |
+| `--prep auto\|off\|rebuild`, `--no-prep`, `--prep-rebuild`, `--prep-file FILE` | The prepared mesh `X.prep.h5` beside the mesh file (§2.4): used when it matches, else written (`auto`, default); not used (`off`); written again (`rebuild`); kept elsewhere (`--prep-file`). |
 
 Planar families are generated outside `FloodModel.jl`, with FloodA5's Python:
 

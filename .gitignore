@@ -45,3 +45,7 @@ keys.json
 
 # determinism check output (test/check_determinism.jl)
 det_t*.txt
+
+# Prepared meshes (fast start-up stage C): written beside mesh files
+*.prep.h5
+*.prep.h5.tmp-*

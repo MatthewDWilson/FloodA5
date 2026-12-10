@@ -9,7 +9,8 @@
 # structs (`ghost_edges[].width`). Floating-point values are hashed by their
 # bits, so equal digests mean `===` element by element (NaN payloads and
 # signed zeros included); Dicts are hashed in iteration order, so equal
-# digests also mean the same iteration order.
+# digests also mean the same iteration order (`state_digests_unordered`: in
+# sorted key order).
 #
 # Used by test/startup_snapshot.jl (a state built by one version of the code
 # against another) and test/test_startup_equivalence.jl. Pure Julia: needs
@@ -23,10 +24,13 @@ _feed!(ctx, x::AbstractString) = (_feed!(ctx, ncodeunits(x)); SHA.update!(ctx, V
 _feed!(ctx, x::Enum) = _feed!(ctx, Int(x))
 _feed!(ctx, x::Function) = _feed!(ctx, string(nameof(x)))
 _feed!(ctx, x::Union{Tuple,NamedTuple}) = foreach(v -> _feed!(ctx, v), x)
+# (`state_digests_unordered`: Dicts in sorted key order — the same contents
+# whatever their iteration order)
+const _SORTED_DICTS = Ref(false)
 function _feed!(ctx, x::AbstractDict)
     _feed!(ctx, length(x))
-    for (k, v) in x
-        _feed!(ctx, k); _feed!(ctx, v)
+    for k in (_SORTED_DICTS[] ? sort!(collect(keys(x))) : keys(x))
+        _feed!(ctx, k); _feed!(ctx, x[k])
     end
 end
 _feed!(ctx, x::BitArray) = (_feed!(ctx, size(x)); _feed!(ctx, collect(x)))
@@ -92,6 +96,24 @@ function _walk!(out, x, path)
         push!(out, path => _digest(x))
     end
     return out
+end
+
+"""
+    state_digests_unordered(x; path = "state")
+
+`state_digests` with every Dict hashed in sorted key order: equal digests
+mean equal contents bit for bit, whatever order the Dicts iterate in (a
+prepared file rebuilds its Dicts — the adjacency, the diamond vertex table —
+with the same entries, not always in the same order; no step reads that
+order).
+"""
+function state_digests_unordered(x; path::String = "state")
+    _SORTED_DICTS[] = true
+    try
+        return state_digests(x; path)
+    finally
+        _SORTED_DICTS[] = false
+    end
 end
 
 "Paths whose digests differ between two `state_digests` lists (and paths in only one)."

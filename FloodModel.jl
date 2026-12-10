@@ -2497,6 +2497,8 @@ cell_manning_n(mesh::A5Mesh, manning_n::Float64) =
 # ---------------------------------------------------------------------------
 # Fast start-up stage B: PreparedMesh, prepare_mesh, assemble_state
 include(joinpath(@__DIR__, "mesh", "prepare", "prepared_mesh.jl"))
+# Fast start-up stage C: the prepared mesh in a file beside the mesh (io/FloodA5Prep.jl)
+include(joinpath(@__DIR__, "mesh", "prepare", "prepared_file.jl"))
 
 
 """
@@ -4326,11 +4328,12 @@ or the loaded file re-saved in place). Otherwise — generated and not saved
 as GeoParquet — a copy is saved to a temporary file to embed.
 """
 function _run_mesh_source(mesh_source::Tuple, mesh_file, mesh_modified::Bool,
-                          embed_mesh::Symbol)
-    p = (mesh_source[1] === :load && !mesh_modified) ? mesh_source[2] :
-        _mesh_save_path(mesh_source)
-    if p !== nothing && endswith(lowercase(p), ".parquet") && isfile(p)
-        return (embed = embed_mesh, path = p, original_path = p, kind = "file")
+                          embed_mesh::Symbol; prep::AbstractDict = Dict{String,Any}())
+    p = _run_mesh_file(mesh_source, mesh_modified)
+    if p !== nothing
+        # the checksum the run's prepared mesh computed for the same file (stage C)
+        sha = get(prep, "mesh_path", "") == abspath(p) ? prep["mesh_sha256"] : nothing
+        return (embed = embed_mesh, path = p, original_path = p, kind = "file", sha256 = sha)
     end
     embed_mesh === :full ||
         return (embed = embed_mesh, path = nothing, original_path = nothing, kind = "unsaved")
@@ -4338,6 +4341,40 @@ function _run_mesh_source(mesh_source::Tuple, mesh_file, mesh_modified::Bool,
     @info "Saving a copy of the mesh to embed in the output..."
     save_mesh_geoparquet(mesh_file, tmp)
     return (embed = :full, path = tmp, original_path = nothing, kind = "resaved")
+end
+
+"""
+    _run_mesh_file(mesh_source, mesh_modified) → path or nothing
+
+The GeoParquet file that holds exactly the mesh the run uses (in the file's
+cell order): a loaded mesh the run did not change, or the file a generated or
+changed mesh was saved to (`_mesh_save_path`); `nothing` if there is none.
+The run's prepared mesh (stage C) and its output's `/mesh/source` key on it.
+"""
+function _run_mesh_file(mesh_source::Tuple, mesh_modified::Bool)
+    p = (mesh_source[1] === :load && !mesh_modified) ? mesh_source[2] : _mesh_save_path(mesh_source)
+    return p !== nothing && endswith(lowercase(p), ".parquet") && isfile(p) ? String(p) : nothing
+end
+
+"""
+    _prepare_mesh_file(mesh, mesh_path; spatial, mode, prep_file) → record or nothing
+
+Make sure the prepared file of `mesh` (file order; `mesh_path` its
+GeoParquet file) holds the cell order a run would use — spatial or the
+file's — without running (`--mesh-only`, mesh generation): fast start-up
+stage C. `mode` `:auto` refreshes it only if it is not valid, `:rebuild`
+always.
+"""
+function _prepare_mesh_file(mesh::A5Mesh, mesh_path::Union{String,Nothing};
+                            spatial::Bool, mode::Symbol, prep_file = nothing)
+    if mesh_path === nothing
+        @info "Prepared mesh: none (the mesh is not saved as GeoParquet)"
+        return nothing
+    end
+    perm = spatial && length(mesh) > 1 ? spatial_cell_order(mesh) : Int[]
+    m = isempty(perm) ? mesh : permute_mesh(mesh, perm)
+    _, rec = prepared_mesh_for_run(m, mesh_path; perm, mode, prep_file)
+    return rec
 end
 
 """
@@ -4712,7 +4749,10 @@ function run_flood_model(;
     embed_mesh        :: Symbol = :full,              # :full | :geometry
     # 0.13.0: coordinate operations CRS ↔ WGS 84 — "pinned" (one per CRS) or
     # "per-point" (before 0.13.0); nothing: FLOODA5_CRS_OP or "pinned"
-    crs_op            :: Union{String,Nothing} = nothing)
+    crs_op            :: Union{String,Nothing} = nothing,
+    # fast start-up stage C: the prepared mesh file (X.parquet → X.prep.h5)
+    prep              :: Symbol = :auto,                  # :auto | :off (--no-prep) | :rebuild
+    prep_file         :: Union{String,Nothing} = nothing) # --prep-file (default beside the mesh)
 
     embed_mesh in (:full, :geometry) ||
         throw(ArgumentError("embed_mesh must be :full or :geometry (got :$embed_mesh)"))
@@ -4981,12 +5021,24 @@ function run_flood_model(;
                 inflow_bci_path !== nothing ||
                 start_depth_source !== nothing ||
                 !closed_boundaries         # open BCs allow outflow without inflow
+    # Fast start-up stage C: a mesh generated here, or any mesh with --mesh-only,
+    # gets its prepared file (in the cell order these options would run in)
+    # before the run exits without simulating
+    prep in (:auto, :off, :rebuild) ||
+        throw(ArgumentError("prep must be :auto, :off or :rebuild (got :$prep)"))
+    # (not a closure: it would capture `mesh`, reassigned below, and box it)
+    prep_exit = prep !== :off && (mesh_only || mesh_source[1] !== :load)
+    prep_spatial = cell_order === :spatial && (q_centre_mode !== :legacy || q_centre_theta == 1.0)
     if !mesh_only && !has_water
+        prep_exit && _prepare_mesh_file(mesh, _run_mesh_file(mesh_source, mesh_modified);
+                                        spatial = prep_spatial, mode = prep, prep_file)
         @info "No water source provided (rainfall=0, no inflow). " *
               "Mesh saved and ready. Re-run with --rainfall <mm/hr> to simulate."
         return nothing
     end
     if mesh_only && flow_method !== :sgs
+        prep_exit && _prepare_mesh_file(mesh, _run_mesh_file(mesh_source, mesh_modified);
+                                        spatial = prep_spatial, mode = prep, prep_file)
         @info "Mesh-only run complete (--mesh-only flag set). Exiting without simulation."
         return nothing
     end
@@ -5027,6 +5079,8 @@ function run_flood_model(;
 
     # 5c. Deferred mesh-only exit (after SGS tables built and saved)
     if mesh_only
+        prep_exit && _prepare_mesh_file(mesh, _run_mesh_file(mesh_source, mesh_modified);
+                                        spatial = prep_spatial, mode = prep, prep_file)
         @info "Mesh-only run complete (--mesh-only --flow-model sgs). " *
               "SGS tables built and saved. Exiting without simulation."
         return nothing
@@ -5076,25 +5130,37 @@ function run_flood_model(;
     courant = courant !== nothing ? Float64(courant) : flow_method === :sgs ? SGS_DEFAULT_COURANT : 0.7
     @info "Initialising flow model ($(flow_method)) on $(length(mesh)) cells..."
     t0 = time()
-    flow_state = initialise_flow_model(mesh, method_obj;
-                                        manning_n                 = manning_n,
-                                        friction_raster           = nothing,   # sampled in 3b
-                                        q_centre_theta            = q_centre_theta,
-                                        q_centre_mode      = q_centre_mode,
-                                        gradient_correction       = gradient_correction,
-                                        gradient_correction_alpha = gradient_correction_alpha,
-                                        momentum_model            = momentum_model,
-                                        face_flux_method          = face_flux_method,
-                                        friction_model            = friction_model,
-                                        limiter                   = limiter,
-                                        cfl_mode                  = cfl_mode,
-                                        eta_filter                = eta_filter,
-                                        momentum_damping          = momentum_damping,
-                                        momentum_damping_scale    = momentum_damping_scale,
-                                        open_boundary             = open_boundary,
-                                        swe_order                 = swe_order,
-                                        swe_viscosity             = swe_viscosity,
-                                        friction_face             = friction_face)
+    init_opts = (q_centre_theta = q_centre_theta, q_centre_mode = q_centre_mode,
+                 gradient_correction = gradient_correction,
+                 gradient_correction_alpha = gradient_correction_alpha,
+                 momentum_model = momentum_model, face_flux_method = face_flux_method,
+                 friction_model = friction_model, limiter = limiter, cfl_mode = cfl_mode,
+                 eta_filter = eta_filter, momentum_damping = momentum_damping,
+                 momentum_damping_scale = momentum_damping_scale, open_boundary = open_boundary,
+                 swe_order = swe_order, swe_viscosity = swe_viscosity, friction_face = friction_face)
+    prep_rec = Dict{String,Any}("status" => "off")
+    flow_state = if prep === :off
+        # --no-prep: the reference path (prepare_mesh + assemble_state in one)
+        initialise_flow_model(mesh, method_obj; manning_n = manning_n,
+                              friction_raster = nothing, init_opts...)   # friction sampled in 3b
+    else
+        # Fast start-up stage C: the mesh's part from its prepared file (or
+        # prepared now and written there), the options' part assembled here —
+        # the same state as initialise_flow_model, bit for bit
+        _check_init_options(method_obj; q_centre_mode, momentum_model, face_flux_method,
+                            friction_model, limiter, cfl_mode, eta_filter, momentum_damping,
+                            momentum_damping_scale, gradient_correction, open_boundary, friction_face)
+        method_obj isa SWEFlow && _check_swe_options(swe_order, swe_viscosity)
+        method_obj isa SGSFlow && _check_sgs_layout(mesh)
+        pm, prep_rec = prepared_mesh_for_run(mesh, _run_mesh_file(mesh_source, mesh_modified);
+                                             perm = cell_perm, mode = prep, prep_file,
+                                             diamond = face_flux_method in (:diamond, :diamond_wetdry),
+                                             swe = method_obj isa SWEFlow)
+        sgs_tables, sgs_sills = method_obj isa SGSFlow ? sgs_flow_tables(mesh, pm) : (SGSTable[], nothing)
+        assemble_state(pm, method_obj; manning_n = manning_n,
+                       friction = get(mesh.static_vars, "friction", nothing),
+                       sgs_tables, sgs_edge_sills = sgs_sills, init_opts..., share = true)
+    end
     tl.flow_init = time() - t0
     @info "Flow model ready in $(_fmt_elapsed(tl.flow_init))  " *
           "(adjacency: $(length(flow_state.adjacency)) cells, " *
@@ -5390,6 +5456,7 @@ function run_flood_model(;
             "started_utc" => FO._nowutc()))
         # a run that writes checkpoints: their run_uuid, in the output too
         ckpt_on && (run["run_uuid"] = _new_run_uuid())
+        merge!(run, _prep_run_attrs(prep_rec))     # stage C: the prepared mesh (prep_*)
         run_inputs = _run_inputs(friction_source, inflow_specs, inflow_bci_path,
                                  inflow_bdy_path, bc_file_path; rainfall_series, rainfall_grid,
                                  start_depth = start_depth_source)
@@ -5397,7 +5464,8 @@ function run_flood_model(;
             state       = flow_state,
             run         = run,
             inputs      = run_inputs,
-            mesh_source = _run_mesh_source(mesh_source, mesh_file, mesh_modified, embed_mesh))
+            mesh_source = _run_mesh_source(mesh_source, mesh_file, mesh_modified, embed_mesh;
+                                           prep = prep_rec))
         # the initial state, per cell (file order) and in total
         if sim_output.enabled && start !== nothing
             FO.write_initial!(sim_output.path,
@@ -5659,6 +5727,19 @@ Mesh options (choose one):
                      (A5, another global grid, Cartesian, or a planar family
                      from mesh/mesh_families.py); from here on all are
                      handled alike.
+  --prep auto|off|rebuild
+                     The prepared mesh (docs/USER_GUIDE.md §2.4): what the
+                     model derives from a mesh before it runs (edges,
+                     boundary, gradient weights, diamond table, …), kept in
+                     X.prep.h5 beside the mesh file X.parquet. auto (default):
+                     use it when it matches the mesh file, this code and
+                     Julia, else prepare the mesh and write it. off: prepare
+                     in memory, no file (same results). rebuild: prepare and
+                     write it again. Generating a mesh to a .parquet file, and
+                     --mesh-only, write it too.
+  --no-prep          = --prep off
+  --prep-rebuild     = --prep rebuild
+  --prep-file FILE   The prepared file to use (default: beside the mesh).
 
 DEM options:
   --dem      FILE    GeoTIFF elevation file. Samples DEM and bakes elevation
@@ -6985,6 +7066,20 @@ function main(args=String[])
     # --closed-boundaries  (treat all boundary cells as closed walls)
     closed_boundaries, args = _pop_bool(args, "--closed-boundaries")
 
+    # --prep auto|off|rebuild, --no-prep, --prep-rebuild, --prep-file PATH
+    # (fast start-up stage C: the prepared mesh beside the mesh file)
+    prep_val,      args = _pop_flag(args, "--prep")
+    no_prep,       args = _pop_bool(args, "--no-prep")
+    prep_rebuild,  args = _pop_bool(args, "--prep-rebuild")
+    prep_file_val, args = _pop_flag(args, "--prep-file")
+    prep_val === nothing || prep_val in ("auto", "off", "rebuild") ||
+        (println("ERROR: --prep must be auto, off or rebuild (got $prep_val)\n"); print_help(1))
+    count((prep_val !== nothing, no_prep, prep_rebuild)) <= 1 ||
+        (println("ERROR: --prep, --no-prep and --prep-rebuild exclude each other\n"); print_help(1))
+    prep = no_prep ? :off : prep_rebuild ? :rebuild : Symbol(something(prep_val, "auto"))
+    prep === :off && prep_file_val !== nothing &&
+        (println("ERROR: --prep-file is not used with --no-prep\n"); print_help(1))
+
     # Validate mesh source
     has_gen      = meshgen_val !== nothing
     has_gen_cart = meshgen_cart_val !== nothing
@@ -7121,6 +7216,8 @@ function main(args=String[])
         checkpoint_path  = ckpt_path_val,
         run_argv         = run_argv,
         embed_mesh       = embed_mesh,
+        prep             = prep,
+        prep_file        = prep_file_val,
     )
 end
 

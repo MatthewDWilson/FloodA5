@@ -20,6 +20,13 @@
 #       mode, both open-boundary rules, diamond / legacy face gradients, cell
 #       momentum, both face friction rules, a friction column and a friction
 #       raster; SWE (both orders, viscosity, open inflow); SGS (each scheme).
+#       Stage C (the prepared file): the same `PreparedMesh` written to a
+#       prepared file and read back (`_prepared_record` → `PREP.write_variant`
+#       → `PREP.read_variant` → `_prepared_from_record`) is the one prepared,
+#       and every state assembled from it is the reference's — bit for bit,
+#       the Dicts (adjacency, diamond vertex table) by contents
+#       (`state_digests_unordered`: a rebuilt Dict need not iterate in the
+#       same order; nothing reads that order).
 #   T2  the builders the split changed, called as before (tests and scripts
 #       use them): `_build_edge_list` with and without SGS sills,
 #       `_build_ghost_edges` with and without SGS tables, `_build_swe_work`
@@ -190,6 +197,15 @@ const N_STATES = Ref(0)
     pm_mesh = deepcopy(base)
     pm = _quiet(() -> prepare_mesh(pm_mesh))
     pm_digest = state_digests(pm; path = "pm")
+    # stage C: through a prepared file (both cell orders in one file)
+    pfile = joinpath(DIR, "$name.prep.h5")
+    key = PREP.PrepKey("sha-$name", 0, "$name.parquet", "digest")
+    variant = order === :file ? "file" : "spatial"
+    PREP.write_variant(pfile, key, variant, _prepared_record(pm))
+    @test PREP.check(pfile, key, variant) == (true, "valid")
+    @test PREP.file_info(pfile)["variants"] == (order === :file ? ["file"] : ["spatial", "file"])
+    pm_rt = _prepared_from_record(PREP.read_variant(pfile, variant))
+    @test state_digests_unordered(pm_rt; path = "pm") == state_digests_unordered(pm; path = "pm")
     @test pm.n_cells == length(base.cells) && pm.n_edges == length(pm.edge_cell_i)
     @test length(pm.ghost_cell) == length(pm.ghost_nb_in) == length(pm.ghost_nodata)
     @test pm.has_sgs == haskey(base.array_vars, "sgs_elev_bins")
@@ -217,6 +233,13 @@ const N_STATES = Ref(0)
         oka = dr == da
         oka || @info "$name/$order/$cname: assemble_state differs" digest_diff(dr, da)
         @test oka
+        # … and from the prepared mesh read back from its file
+        drr = state_digests_unordered(ref)
+        dar = state_digests_unordered(_quiet(() -> assemble_state(pm_rt, method; _assemble_opts(opts)...,
+                                                                  friction = fr, sg...)))
+        okr = drr == dar
+        okr || @info "$name/$order/$cname: assemble_state of the prepared file differs" digest_diff(drr, dar)
+        @test okr
         N_STATES[] += 1
     end
     @test state_digests(pm; path = "pm") == pm_digest       # assembling left it as it was

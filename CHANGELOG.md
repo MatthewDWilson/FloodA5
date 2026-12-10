@@ -33,6 +33,59 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+## [0.15.0] — 2026-12-11
+
+Fast start-up stage C: the prepared mesh kept in a file beside the mesh, `X.prep.h5` (MINOR: a new file, written by default next to GeoParquet meshes; results unchanged).
+
+### Added
+- Fast start-up, stage C: the **prepared mesh** kept in a file beside the
+  mesh (`X.parquet` → `X.prep.h5`; `io/FloodA5Prep.jl`,
+  `mesh/prepare/prepared_file.jl`; DATA_FORMATS.md §8, USER_GUIDE.md §2.4).
+  What `prepare_mesh` computes — cell areas, the edge and ghost-edge
+  geometry, connectivity, WLSQ and momentum weights, the CFL length, the
+  diamond table and the SWE face geometry — is written by the first run on a
+  mesh and read by later runs instead of being computed again; the options'
+  part (`assemble_state`) runs as before. Results unchanged, bit for bit (with
+  or without the file, cold or warm). **New files are written next to mesh
+  files by default** (git-ignored: `*.prep.h5`): by a run on a mesh saved as
+  GeoParquet, by mesh generation to a `.parquet` file and by
+  `--meshload X --mesh-only` (which builds or refreshes it and exits). The
+  file is used only when its key matches: the SHA-256 of the mesh file's
+  bytes (shared with the output's `/mesh/source`), `PREP_LAYOUT`, the Julia
+  version, the cell order (`spatial` or `file`, a group each, written when
+  first needed) and a **builder digest** — the SHA-256 of the source of
+  `prepare_mesh` and of every function of the code base it reaches, followed
+  through the lowered code (closures, keyword bodies, constructors,
+  `Module.f`), with the constants they read; any edit to that code makes
+  older files misses. A run also checks that the file's cells are the mesh's.
+  A miss is logged with its reason and the file rewritten atomically
+  (`.tmp-<pid>` and a rename; the other cell order carried over); if it
+  cannot be written or renamed (read-only folder; Windows, another process
+  reading it), the run warns and goes on in memory. Flags `--prep auto`
+  (default) `| off | rebuild`, `--no-prep`, `--prep-rebuild`,
+  `--prep-file FILE`; `run_flood_model(; prep, prep_file)`. `--rerun` drops
+  them (a rerun prepares its extracted mesh afresh). The run record gets
+  `prep_status` (`hit`, `built`, `memory`, `off`), `prep_path`,
+  `prep_variant`, `prep_reason`, `prep_seconds`, `prep_mesh_sha256`,
+  `prep_builder_digest`, `prep_layout` (`/run` attributes). The run still
+  loads the `A5Mesh` (stage E removes that). Flow initialisation, `-t 4`
+  (`--meshload X --rainfall 10 --sim-duration 1`): Carlisle res-20
+  (472,681 cells) 14.1 s without the file, 22.6 s cold (building and
+  writing it, 4.8 s), 4.1 s warm (3.5 s of it reading the file, checksum and
+  digest included); IGEO7 Alzette (893,375 cells) 36.0 / 46.2 / 6.7 s. Files:
+  388 MiB and 873 MiB for one cell order (about 0.9–1 KB per cell, beside
+  68 MB and 98 MB mesh files). Tests: `test/test_prepare_mesh.jl`
+  T1 now also assembles every state from the prepared mesh written and read
+  back (equal to the frozen reference bit for bit; the adjacency and diamond
+  vertex Dicts by contents — `state_digests_unordered`, as a rebuilt Dict
+  need not iterate in the same order, which nothing reads); new
+  `test/test_prepared_file.jl` (CI): no file, cold and warm runs identical
+  (standard, SWE, SGS, a mesh generated in the run, `--rerun`), mesh
+  generation and `--mesh-only` writing it, invalidation (changed mesh file,
+  digest, checksum, layout, a truncated or foreign file, an unwritable
+  location, a file held open, two processes rebuilding it at once) and the
+  digest following code edits.
+
 ## [0.14.4] — 2026-12-11
 
 Checkpoint/restart step 3: the flags that write checkpoints, `--checkpoint-every` and `--checkpoint-at` (PATCH; off by default, results unchanged).

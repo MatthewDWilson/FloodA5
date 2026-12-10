@@ -175,6 +175,19 @@ without `_orient_collinear!`-style signs.
   a running sum, workspace contents a later step reads, output/statistics
   position) goes into `_snapshot_state` / `_restore_state!` (and, on a device,
   `_device_sync_ckpt!`); `test/test_checkpoint.jl` checks the round trip.
+- Prepared mesh (`X.prep.h5` beside `X.parquet`; `io/FloodA5Prep.jl`,
+  `mesh/prepare/prepared_file.jl`, DATA_FORMATS §8): runs read it when its
+  key matches — the mesh file's SHA-256, `PREP_LAYOUT`, Julia, the cell
+  order and the *builder digest*, the source of every code-base function
+  reached from `prepare_mesh` (and the record functions) through lowered
+  code. Code that produces prepared data but is reached otherwise (a method
+  added to a Base/package function, a function held in a global, Python)
+  escapes the digest: an edit to it leaves stale files valid. Keep builder
+  code in the code base's own functions called from `prepare_mesh`; if that
+  is impossible, bump `PREP_LAYOUT` with the change. A new `PreparedMesh`
+  field needs nothing else (stored by name; T1 in `test/test_prepare_mesh.jl`
+  round-trips it) if `_put!` can store its type. `--no-prep` is the
+  reference path; file behaviour is tested in `test/test_prepared_file.jl`.
 - Full simulations: `julia --project=. --threads auto FloodModel.jl --help`.
   Mesh *generation* (`--meshgen`) should use `--threads 1` (PyCall/GDAL hazard).
 - Large data lives in `test/carlisle`, `test/planar_embankment`, `test/square`
