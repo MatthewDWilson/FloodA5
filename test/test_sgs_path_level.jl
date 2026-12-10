@@ -27,7 +27,7 @@ using Test, Logging
 const _AOI = """{"type":"Feature","properties":{},"geometry":{"type":"Polygon",
   "coordinates":[[[172.610,-43.515],[172.630,-43.515],[172.630,-43.500],[172.610,-43.500],[172.610,-43.515]]]}}"""
 const _MESH = A5Grid.mesh_for_aoi(_AOI, 16)
-_quiet(f) = with_logger(f, SimpleLogger(stderr, Logging.Warn))
+_quiet(f) = with_logger(f, SimpleLogger(stderr, Logging.Error))
 
 # A state on synthetic partly wet tables: ground from z to z + 2 m, wetted
 # area from 5% to the whole cell, the wetted-area centroid moving from an
