@@ -207,7 +207,7 @@ end
 """
     _device_sync_vis!(dev, state, stage)
 
-What the live web viewer reads, and no more (0.14.3): the depth and the
+What the live web viewer reads, and no more (0.15.1): the depth and the
 discharges the cell speeds come from (`_compute_velocity!`: the edge flux,
 SGS `flux_Q`; `_swe_velocity!`: the cell discharges). A Float32 device array
 goes through a host buffer of its own type kept in `stage` (a Dict, reused

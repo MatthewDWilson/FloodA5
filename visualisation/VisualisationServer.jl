@@ -42,7 +42,7 @@
 # guard against DNS rebinding: /api/config can hold a Cesium ion token), and
 # the server listens on 127.0.0.1 only.
 #
-# Live frames (0.14.3, projectinstructions/FloodA5_LargeMesh_Viewers_2026-12.md
+# Live frames (0.15.1, projectinstructions/FloodA5_LargeMesh_Viewers_2026-12.md
 # §4) are taken only while a viewer is connected (a WebSocket client; the
 # first frame always, and one at once when a client connects), at most one
 # per `interval` seconds of wall-clock time: `min_interval`, or more where
@@ -346,7 +346,7 @@ mutable struct VisServer
     stats         :: Dict{Any,Any}          # run_stats: (hazard parameters, frames pushed) → Task
     cache_budget  :: Int                    # …within this many bytes (the 2 most recent kept whatever their size)
     cache_bytes   :: Int                    # bytes in the cache now
-    # live pacing (0.14.3): frames only while a client is connected, at most
+    # live pacing (0.15.1): frames only while a client is connected, at most
     # max_overhead of the wall time (`wants_frame`, `frame_cost!`)
     n_clients     :: Int                    # WebSocket clients connected
     want_now      :: Bool                   # a client connected since the last frame: one at once

@@ -1210,7 +1210,7 @@ sees nothing new until it opens the WebSocket.
 | 0.8.13 | Replays serve the file's `/statistics` | — |
 | 0.8.15 | `?file=URL` (range requests); `palettes.json` in the repository (before: git-ignored, template `palettes.example.json`) | — |
 | 0.9.5 | Basemap files (`basemaps.json`, `basemaps.local.json`), `/api/basemaps`; configuration `default_terrain`, `basemap_keys`, and `default_basemap` as `imagery+terrain` | — |
-| 0.14.3 | Live: frames only while a WebSocket client is connected, paced by their cost; `frame_interval` in `/api/info`; on meshes above 1M cells `water_depth` and `velocity` only | — |
+| 0.15.1 | Live: frames only while a WebSocket client is connected, paced by their cost; `frame_interval` in `/api/info`; on meshes above 1M cells `water_depth` and `velocity` only | — |
 
 ---
 

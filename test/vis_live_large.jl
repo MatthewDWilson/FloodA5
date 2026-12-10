@@ -24,7 +24,7 @@
 #                   the page does); smoke: the browser (--smoke)
 #   --smoke "ARGS"  run smoke.mjs --url URL --mem ARGS (e.g. "--timeout 600
 #                   --settle 20") as soon as the address is printed
-#   --legacy        the live path before 0.14.3: the server listening (and
+#   --legacy        the live path before 0.15.1: the server listening (and
 #                   the address printed) before set-up, one yield per step, a
 #                   full sync and five variables per frame, no pacing; use it
 #                   with --server for the old server
@@ -174,7 +174,7 @@ function main()
     info = Dict("label" => "vis_live_large $N", "flow_model" => "standard")
     vis = LEGACY ? VS.start(; port = PORT, viewer = "giro3d", info) :
                    VS.start(; port = PORT, viewer = "giro3d", info, listen = false)
-    LEGACY && announce!(vis)                    # (before 0.14.3: printed at start)
+    LEGACY && announce!(vis)                    # (before 0.15.1: printed at start)
 
     # set-up: the mesh, then work that never yields (mesh load, adjacency, edges, device)
     t0 = time()

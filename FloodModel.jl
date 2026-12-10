@@ -52,7 +52,7 @@ Bump PATCH for pure bug fixes with no behaviour/CLI change, MINOR for new
 features, flags, or intentional behaviour changes, and reserve 1.0.0 for
 the first release considered validated against real-world data.
 """
-const FLOODA5_VERSION = "0.15.0"
+const FLOODA5_VERSION = "0.15.1"
 
 # Guard against double-include when FloodModel.jl is included from a test
 # harness that has already loaded A5Grid or stubbed the vis modules.
@@ -4224,7 +4224,7 @@ function run_simulation!(state            :: FlowState,
         LIMITER_STATS[] && _lstats_step!(t)                 # D1b (--limiter-stats)
         # Visualiser frame due? The web viewer takes frames only while a
         # viewer is connected, thinned by wall-clock time and paced by their
-        # cost (0.14.3, `wants_frame`/`frame_cost!`), so its copies and the
+        # cost (0.15.1, `wants_frame`/`frame_cost!`), so its copies and the
         # device sync happen only for frames it keeps. (Velocities are
         # diagnostics: computing them less often changes no result.)
         web_vis = vis !== nothing && _web_vis(vis_mode)
@@ -4702,7 +4702,7 @@ function run_flood_model(;
     keep_nodata      :: Bool    = false,    # 0.11.0: raster Cartesian meshes keep nodata pixels as cells
     vis_mode         :: Symbol  = :none,
     vis_port         :: Int     = 8080,
-    vis_open         :: Bool    = false,    # 0.14.3: open the web viewer in the browser when it listens (--open)
+    vis_open         :: Bool    = false,    # 0.15.1: open the web viewer in the browser when it listens (--open)
     dem_source                  = nothing,
     dem_strict       :: Bool    = false,
     dem_method       :: Symbol  = :mean,
@@ -4866,7 +4866,7 @@ function run_flood_model(;
 
     # 1. The web viewer's server (docs/USER_GUIDE.md §6.2): made now (the
     # port checked), listening only from just before the time loop — while
-    # set-up runs nothing could be served (0.14.3)
+    # set-up runs nothing could be served (0.15.1)
     vis      = if _web_vis(vis_mode)
         VisualisationServer.start(port = vis_port, viewer = string(vis_mode),
                                   viz_dir = joinpath(@__DIR__, "visualisation"),
@@ -5582,7 +5582,7 @@ function run_flood_model(;
               throw(ArgumentError("backend must be :cpu, :gpu or :ka_cpu (got :$backend)"))
     backend === :cpu || @info "Compute backend: $(backend), $(precision) ($(typeof(compute)))"
     # The web viewer's server listens from here: the mesh and run record are
-    # set, and the time loop yields to it between steps (0.14.3)
+    # set, and the time loop yields to it between steps (0.15.1)
     if _web_vis(vis_mode)
         VisualisationServer.listen!(vis)
         vis_url = "http://localhost:$vis_port/"
@@ -6622,7 +6622,7 @@ function main(args=String[])
     # --vis-port
     vis_port_val, args = _pop_flag(args, "--vis-port")
     vis_port = vis_port_val !== nothing ? parse(Int, vis_port_val) : 8080
-    # --open (0.14.3): open the web viewer in the default browser once it listens
+    # --open (0.15.1): open the web viewer in the default browser once it listens
     vis_open, args = _pop_bool(args, "--open")
 
     # --meshgen / --meshres / --meshout / --meshload / --mesh-only

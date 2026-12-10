@@ -1,5 +1,5 @@
 # test/test_vis_live_pacing.jl — live frames of the web viewer's server on a
-# busy run (0.14.3; projectinstructions/FloodA5_LargeMesh_Viewers_2026-12.md §4)
+# busy run (0.15.1; projectinstructions/FloodA5_LargeMesh_Viewers_2026-12.md §4)
 #
 #   julia --project=ci -t 2 test/test_vis_live_pacing.jl
 #

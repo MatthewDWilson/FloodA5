@@ -159,7 +159,7 @@ json_(port, path) = JSON3.read(String(get_(port, path).body))
     @test err isa ErrorException && occursin("--vis makie", err.msg)
 end
 
-# 0.14.3: on a device the live viewer reads only depth and the discharges
+# 0.15.1: on a device the live viewer reads only depth and the discharges
 # (_device_sync_vis!); its depth and speeds are those of a full sync, and a
 # run that pushes frames all the time ends bit for bit as one without a viewer.
 @testset "live viewer: device reads, results untouched" begin
@@ -228,7 +228,7 @@ end
     end
 end
 
-@testset "--open (0.14.3)" begin
+@testset "--open (0.15.1)" begin
     # a boolean flag, dropped by --rerun (as --vis and --vis-port)
     @test "--open" in FloodA5Output._BOOL_FLAGS && "--open" in FloodA5Output._DROP_FLAGS
     @test FloodA5Output._argv_items(["--open", "--vis", "giro3d", "--dx", "25"]) ==
