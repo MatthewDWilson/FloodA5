@@ -95,6 +95,7 @@ export cell_integrals, cell_averages, raster_integral, pixel_coverage
 export cell_harmonic_means, friction_cells
 export to_wgs84!, from_wgs84!, crs_op_mode, set_crs_op_mode!, pin_crs_op!, crs_ops, crs_ops_json
 export reset_crs_ops!, register_crs_ops!, record_crs_ops!, CRSOp
+export crs_eval_mode, set_crs_eval_mode!, crs_evaluator, parse_pipeline, eval_pipeline!
 
 using PyCall
 using JSON3
