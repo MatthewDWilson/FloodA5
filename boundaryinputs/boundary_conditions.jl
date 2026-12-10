@@ -375,20 +375,62 @@ function _bucket_range(grid, lon0, lat0, dlon, dlat)
            (floor(Int, (lon0 - dlon) / Δ) - 1):(floor(Int, (lon0 + dlon) / Δ) + 1)
 end
 
-function _build_ghost_edges(cells       :: Vector{A5Grid.A5Cell},
-                              adj         :: Dict{String,Vector{String}},
-                              id_idx      :: Dict{String,Int},
-                              edges_list  :: EdgeList,
-                              elevations  :: Vector{Float64},
-                              sgs_tables  :: AbstractVector,
-                              n_sides     :: Int,
-                              default_bc  :: BCType;
-                              inward      :: Bool = false,
-                              nodata_sides :: Union{AbstractVector,Nothing} = nothing
-                              )::Tuple{BitVector, Vector{GhostEdge}, Vector{BCType}}
+# ── SGS data of the ghost edges (fast start-up stage B) ─────────────────────
+# The ghost geometry reads four things of a cell's SGS tables: its lowest
+# ground (z_min), the number of face slots, and per slot the face's sill
+# (face_z0) and full wetted width (face_P[end, slot]). They come either from
+# `SGSTable`s (`_build_ghost_edges`) or straight from a mesh's SGS arrays
+# (`prepare_mesh`, `_ghost_sgs_arrays`: no tables built), the same numbers.
+_gs_zlow(t::AbstractVector) = Float64[x === nothing ? NaN : x.z_min for x in t]
+_gs_has(t::AbstractVector, i) = i <= length(t) && t[i] !== nothing
+_gs_nslots(t::AbstractVector, i) = length(t[i].face_z0)
+_gs_face(t::AbstractVector, i, sl) = (t[i].face_z0[sl], t[i].face_P[end, sl])
+_gs_zlow(a::NamedTuple) = a.zmin
+_gs_has(a::NamedTuple, i) = true
+_gs_nslots(a::NamedTuple, i) = size(a.z0, 1)
+_gs_face(a::NamedTuple, i, sl) = (a.z0[sl, i], a.P[sl * a.nf, i])   # face_P[nf, sl] of the (nf × slots) column
+
+"""
+    _ghost_sgs_arrays(mesh) → NamedTuple or nothing
+
+What the ghost edges need of the mesh's SGS tables (see `_gs_face`), read
+from its arrays as `A5Grid.sgs_table` reads them: `zmin` (sgs_z_min, NaN if
+absent), `z0` (sgs_edge_sills = each table's face_z0), `P` (sgs_face_P) and
+`nf` (levels per face). `nothing` if the mesh has no face tables.
+"""
+function _ghost_sgs_arrays(mesh)
+    av = mesh.array_vars
+    all(k -> haskey(av, k), ("sgs_elev_bins", "sgs_edge_sills", "sgs_face_A", "sgs_face_P")) ||
+        return nothing
+    n  = length(mesh.cells)
+    zmin = haskey(mesh.static_vars, "sgs_z_min") ?
+        Float64[Float64(x) for x in mesh.static_vars["sgs_z_min"]] : fill(NaN, n)
+    z0 = av["sgs_edge_sills"]
+    return (zmin = zmin, z0 = z0, P = av["sgs_face_P"], nf = size(av["sgs_face_A"], 1) ÷ size(z0, 1))
+end
+
+"""
+    _build_ghost_geometry(cells, adj, id_idx, edges, sgs; nodata_sides) → NamedTuple
+
+The part of the ghost edges that depends on the mesh alone (fast start-up
+stage B, `prepare_mesh`): which cells are on the domain boundary and, per
+ghost edge in the order `_build_ghost_edges` creates them, its cell, width,
+L, outward normal and midpoint offset, the interior neighbour for both
+`--open-boundary` rules (`nb_in`/`L_in`: the most inward one, `normal`;
+`nb_leg`/`L_leg`: the old choice, `legacy`), whether its side faced a dropped
+nodata pixel (`nodata`), and — when `sgs` is not `nothing` — its SGS face slot,
+outflow slope and sill (`sgs_slot`, `sgs_slope`, `sgs_sill`: NaN where the
+cell's own bed is taken). `_assemble_ghost_edges` makes the `GhostEdge`s.
+"""
+function _build_ghost_geometry(cells       :: Vector{A5Grid.A5Cell},
+                               adj         :: Dict{String,Vector{String}},
+                               id_idx      :: Dict{String,Int},
+                               edges_list  :: EdgeList,
+                               sgs;
+                               nodata_sides :: Union{AbstractVector,Nothing} = nothing)
     n             = length(cells)
-    use_sgs       = !isempty(sgs_tables)
-    zlow_sgs      = use_sgs ? Float64[t === nothing ? NaN : t.z_min for t in sgs_tables] : Float64[]
+    use_sgs       = sgs !== nothing
+    zlow_sgs      = use_sgs ? _gs_zlow(sgs) : Float64[]
     # _norm_cell_id (FloodModel.jl) falls back to the raw ID for any backend
     # whose cell IDs aren't hex-parseable A5 IDs — see its docstring.
     _norm(id)     = _norm_cell_id(id)
@@ -416,9 +458,11 @@ function _build_ghost_edges(cells       :: Vector{A5Grid.A5Cell},
     n_boundary == 0 && @info "No boundary cells found (fully enclosed domain)."
     n_boundary  > 0 && @info "Boundary cells: $n_boundary / $n ($(round(100n_boundary/n, digits=1))%)"
 
-    ghost_edges   = GhostEdge[]
-    ghost_cell_bc = BCType[]
-    n_nodata      = 0
+    g_cell = Int[]; g_width = Float64[]; g_L = Float64[]
+    g_nx = Float64[]; g_ny = Float64[]; g_rx = Float64[]; g_ry = Float64[]
+    g_nb_in = Int[]; g_L_in = Float64[]; g_nb_leg = Int[]; g_L_leg = Float64[]
+    g_nodata = Bool[]
+    g_slot = Int[]; g_slope = Float64[]; g_sill = Float64[]
 
     # The boundary cells' face widths, in edge order: one pass (0.10.0; was a
     # scan of every edge per boundary cell, minutes on a raster mesh whose
@@ -458,15 +502,13 @@ function _build_ghost_edges(cells       :: Vector{A5Grid.A5Cell},
         sides      = _ghost_edge_sides(bnd)
         # SGS (0.7.0): the b-th boundary side's face table is in the b-th
         # table slot without an in-mesh neighbour (A5Grid.boundary_side_slots)
-        free_slots = (use_sgs && i <= length(sgs_tables) && sgs_tables[i] !== nothing) ?
-            A5Grid.boundary_side_slots(length(sgs_tables[i].face_z0),
+        has_tbl    = use_sgs && _gs_has(sgs, i)
+        free_slots = has_tbl ?
+            A5Grid.boundary_side_slots(_gs_nslots(sgs, i),
                                        Bool[get(id_idx, nb, 0) != 0 for nb in nbr_ids]) : Int[]
         n_bside    = 0
         reg = use_sgs ? sgs_slopes[i] : NaN        # SGS: the local valley floor's slope
         nv         = length(bnd)
-        n_actual   = length(bnd) - (nv >= 2 &&
-                                    bnd[nv][1] ≈ bnd[1][1] &&
-                                    bnd[nv][2] ≈ bnd[1][2] ? 1 : 0)
 
         # Mean edge width fallback (in case polygon analysis misidentifies sides)
         existing_widths = get(bnd_widths, i, Float64[])
@@ -508,21 +550,16 @@ function _build_ghost_edges(cells       :: Vector{A5Grid.A5Cell},
             d_to_mid = A5Grid._haversine_m(cell_lon, cell_lat, mid_lon, mid_lat)
             L = 2.0 * max(d_to_mid, width)
 
-            # Sill elevation
-            elev_ci = isnan(elevations[i]) ? 0.0 : elevations[i]
-            sill = if use_sgs && i <= length(sgs_tables) && sgs_tables[i] !== nothing
-                tbl = sgs_tables[i]
-                isnan(tbl.z_min) ? elev_ci : tbl.z_min
-            else
-                elev_ci
-            end
-            # SGS: the side's face table, if the mesh has one (its sill = the
-            # lowest point of the side's DEM profile)
-            g_slot = 0
+            # SGS sill (the bed at this side when it is NaN): the cell's lowest
+            # ground, or the side's face table if the mesh has one (its sill =
+            # the lowest point of the side's DEM profile)
+            sill = has_tbl ? zlow_sgs[i] : NaN
+            slot = 0
             if n_bside <= length(free_slots)
-                sl = free_slots[n_bside]; tbl = sgs_tables[i]
-                if isfinite(tbl.face_z0[sl]) && tbl.face_P[end, sl] > 0.0
-                    g_slot = sl; sill = tbl.face_z0[sl]
+                sl = free_slots[n_bside]
+                z0, Pend = _gs_face(sgs, i, sl)
+                if isfinite(z0) && Pend > 0.0
+                    slot = sl; sill = z0
                 end
             end
 
@@ -545,34 +582,39 @@ function _build_ghost_edges(cells       :: Vector{A5Grid.A5Cell},
             # most inward one (most negative cosine with the outward normal).
             # Before 0.3.0 the comparison picked the most OUTWARD neighbour —
             # one along the boundary — so the extrapolated slope ran along the
-            # edge. `inward = true` (--open-boundary normal, the default
-            # scheme from 0.3.0) selects as intended; `false` keeps the old
-            # choice (--open-boundary legacy: --scheme v0.2 and legacy).
-            best_nb_idx = 0
-            best_nb_L   = L       # fallback: use ghost L as interior distance
-            best_dot    = inward ? Inf : -Inf
-            for nb_id in nbr_ids
-                j = get(id_idx, nb_id, 0)
-                j == 0 && continue
-                nb  = cells[j]
-                ndx = (nb.center_lon - cell_lon) * cos_lat
-                ndy = nb.center_lat - cell_lat
-                nlen = sqrt(ndx^2 + ndy^2)
-                nlen < 1e-12 && continue
-                dot = (ndx * out_dx + ndy * out_dy) / nlen   # cosine of angle with outward
-                if inward ? dot < best_dot : dot > best_dot
-                    best_dot    = dot
-                    best_nb_idx = j
-                    best_nb_L   = A5Grid._haversine_m(cell_lon, cell_lat,
-                                                       nb.center_lon, nb.center_lat)
+            # edge. The inward choice (--open-boundary normal, the default
+            # scheme from 0.3.0) selects as intended; the legacy one keeps the
+            # old choice (--open-boundary legacy: --scheme v0.2 and legacy).
+            # Both are kept; `_assemble_ghost_edges` takes one.
+            for inward in (true, false)
+                best_nb_idx = 0
+                best_nb_L   = L       # fallback: use ghost L as interior distance
+                best_dot    = inward ? Inf : -Inf
+                for nb_id in nbr_ids
+                    j = get(id_idx, nb_id, 0)
+                    j == 0 && continue
+                    nb  = cells[j]
+                    ndx = (nb.center_lon - cell_lon) * cos_lat
+                    ndy = nb.center_lat - cell_lat
+                    nlen = sqrt(ndx^2 + ndy^2)
+                    nlen < 1e-12 && continue
+                    dot = (ndx * out_dx + ndy * out_dy) / nlen   # cosine of angle with outward
+                    if inward ? dot < best_dot : dot > best_dot
+                        best_dot    = dot
+                        best_nb_idx = j
+                        best_nb_L   = A5Grid._haversine_m(cell_lon, cell_lat,
+                                                           nb.center_lon, nb.center_lat)
+                    end
                 end
-            end
-            # No clearly inward neighbour (a corner, or a sliver of domain):
-            # flat extrapolation (ghost WSE = cell WSE).
-            if inward
-                best_dot > -INWARD_NB_COS && (best_nb_idx = 0)
-            else
-                best_dot > 0.5 && (best_nb_idx = 0)   # (the old test, on the old choice)
+                # No clearly inward neighbour (a corner, or a sliver of domain):
+                # flat extrapolation (ghost WSE = cell WSE).
+                if inward
+                    best_dot > -INWARD_NB_COS && (best_nb_idx = 0)
+                    push!(g_nb_in, best_nb_idx); push!(g_L_in, best_nb_L)
+                else
+                    best_dot > 0.5 && (best_nb_idx = 0)   # (the old test, on the old choice)
+                    push!(g_nb_leg, best_nb_idx); push!(g_L_leg, best_nb_L)
+                end
             end
 
             # R1: geometric outward normal of the side and its midpoint offset
@@ -583,24 +625,85 @@ function _build_ghost_edges(cells       :: Vector{A5Grid.A5Cell},
             gnx, gny = ty / tl, -tx / tl
             rx  = deg2rad(mid_lon - cell_lon) * Rm * cos_lat; ry = deg2rad(mid_lat - cell_lat) * Rm
             gnx * rx + gny * ry < 0.0 && (gnx = -gnx; gny = -gny)
-            g_slope = reg
-            push!(ghost_edges,   GhostEdge(i, width, L, sill, 0.0, use_sgs,
-                                            best_nb_idx, best_nb_L, gnx, gny, rx, ry, g_slot, g_slope))
+            push!(g_cell, i); push!(g_width, width); push!(g_L, L)
+            push!(g_nx, gnx); push!(g_ny, gny); push!(g_rx, rx); push!(g_ry, ry)
+            push!(g_slot, slot); push!(g_slope, reg); push!(g_sill, sill)
             # 0.11.0: a side that faced a dropped nodata pixel stays a wall
-            if _nodata_side_closed(nodata_sides, i, v1_idx)
-                push!(ghost_cell_bc, Closed); n_nodata += 1
-            else
-                push!(ghost_cell_bc, default_bc)
-            end
+            push!(g_nodata, _nodata_side_closed(nodata_sides, i, v1_idx))
         end
     end
 
-    n_ghost = length(ghost_edges)
-    @info "Ghost edges: $n_ghost created for $n_boundary boundary cells " *
+    return (boundary_mask = boundary_mask, n_boundary = n_boundary,
+            cell = g_cell, width = g_width, L = g_L, nx = g_nx, ny = g_ny, rx = g_rx, ry = g_ry,
+            nb_in = g_nb_in, L_in = g_L_in, nb_leg = g_nb_leg, L_leg = g_L_leg,
+            nodata = g_nodata, sgs = use_sgs, sgs_slot = g_slot, sgs_slope = g_slope, sgs_sill = g_sill)
+end
+
+"""
+    _assemble_ghost_edges(g, elevations, use_sgs, default_bc; inward) → (ghost_edges, ghost_cell_bc)
+
+The `GhostEdge`s from their geometry `g` (`_build_ghost_geometry`, or the
+`ghost_*` fields of a `PreparedMesh` in the same layout): the sill (the
+cell's bed, NaN → 0; SGS: the cell's lowest ground or the side's face sill),
+the interior neighbour of the `--open-boundary` rule (`inward`), the SGS
+slot and slope when `use_sgs`, and the BC: `default_bc`, Closed on sides
+that faced a dropped nodata pixel.
+"""
+function _assemble_ghost_edges(g, elevations::AbstractVector{Float64}, use_sgs::Bool,
+                               default_bc::BCType; inward::Bool = false, n_boundary::Int = -1)
+    use_sgs && !g.sgs &&
+        error("SGS ghost edges need the mesh's SGS tables (prepared without them)")
+    ng = length(g.cell)
+    ghost_edges   = Vector{GhostEdge}(undef, ng)
+    ghost_cell_bc = Vector{BCType}(undef, ng)
+    nb = inward ? g.nb_in : g.nb_leg
+    Lb = inward ? g.L_in  : g.L_leg
+    n_nodata = 0
+    for k in 1:ng
+        i = g.cell[k]
+        elev_ci = isnan(elevations[i]) ? 0.0 : elevations[i]
+        sill = use_sgs && !isnan(g.sgs_sill[k]) ? g.sgs_sill[k] : elev_ci
+        ghost_edges[k] = GhostEdge(i, g.width[k], g.L[k], sill, 0.0, use_sgs, nb[k], Lb[k],
+                                   g.nx[k], g.ny[k], g.rx[k], g.ry[k],
+                                   use_sgs ? g.sgs_slot[k] : 0, use_sgs ? g.sgs_slope[k] : NaN)
+        if g.nodata[k]
+            ghost_cell_bc[k] = Closed; n_nodata += 1
+        else
+            ghost_cell_bc[k] = default_bc
+        end
+    end
+    nbc = n_boundary >= 0 ? n_boundary : length(unique(g.cell))
+    @info "Ghost edges: $ng created for $nbc boundary cells " *
           "(default BC: $default_bc)" *
           (n_nodata > 0 ? "; $n_nodata of them Closed: they faced dropped nodata pixels" : "")
+    return ghost_edges, ghost_cell_bc
+end
 
-    return boundary_mask, ghost_edges, ghost_cell_bc
+"""
+    _build_ghost_edges(cells, adj, id_idx, edges, elevations, sgs_tables,
+                       n_sides, default_bc; inward, nodata_sides)
+
+`_build_ghost_geometry` then `_assemble_ghost_edges` (SGS when `sgs_tables`
+is not empty): returns `(boundary_mask, ghost_edges, ghost_cell_bc)` as
+described above. `n_sides` is not used (kept for the callers).
+"""
+function _build_ghost_edges(cells       :: Vector{A5Grid.A5Cell},
+                              adj         :: Dict{String,Vector{String}},
+                              id_idx      :: Dict{String,Int},
+                              edges_list  :: EdgeList,
+                              elevations  :: Vector{Float64},
+                              sgs_tables  :: AbstractVector,
+                              n_sides     :: Int,
+                              default_bc  :: BCType;
+                              inward      :: Bool = false,
+                              nodata_sides :: Union{AbstractVector,Nothing} = nothing
+                              )::Tuple{BitVector, Vector{GhostEdge}, Vector{BCType}}
+    use_sgs = !isempty(sgs_tables)
+    g = _build_ghost_geometry(cells, adj, id_idx, edges_list, use_sgs ? sgs_tables : nothing;
+                              nodata_sides = nodata_sides)
+    ghost_edges, ghost_cell_bc = _assemble_ghost_edges(g, elevations, use_sgs, default_bc;
+                                                       inward = inward, n_boundary = g.n_boundary)
+    return g.boundary_mask, ghost_edges, ghost_cell_bc
 end
 
 # ---------------------------------------------------------------------------

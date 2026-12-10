@@ -88,22 +88,39 @@ end
 Face normals and midpoints from the cell polygons (the true geometric face
 normal, which on A5 differs from the centre-to-centre direction), boundary
 faces from `state.ghost_edges`, the cell → boundary-face CSR, and the work
-arrays.
+arrays: `_swe_work(_swe_face_geometry(mesh.cells, state.edges), state; …)`.
 """
 function _build_swe_work(mesh::A5Mesh, state::FlowState; order::Int = 2, visc_ce::Float64 = 0.0,
                          open_inflow::Bool = false)
+    _check_swe_options(order, visc_ce)
+    return _swe_work(_swe_face_geometry(mesh.cells, state.edges), state;
+                     order = order, visc_ce = visc_ce, open_inflow = open_inflow)
+end
+
+function _check_swe_options(order::Int, visc_ce::Float64)
     order in (1, 2) || throw(ArgumentError("swe order must be 1 or 2 (got $order)"))
     (isfinite(visc_ce) && visc_ce >= 0.0) || throw(ArgumentError("swe viscosity C_E must be ≥ 0"))
-    E = state.edges; ne = E.n_edges; n = length(state.cell_ids); R = A5Grid._EARTH_R
-    lon = state.cell_lons; lat = state.cell_lats
+    return nothing
+end
+
+"""
+    _swe_face_geometry(cells, edges) → (; nx, ny, rxi, ryi, rxj, ryj)
+
+The interior faces' unit normals (cell_i → cell_j) and midpoint offsets from
+the two cell centres (m, local frames), from the cell polygons — the mesh
+part of `SWEWork` (fast start-up stage B, `prepare_mesh`).
+"""
+function _swe_face_geometry(cells::Vector{A5Cell}, E::EdgeList)
+    ne = E.n_edges; R = A5Grid._EARTH_R
+    lon = [c.center_lon for c in cells]; lat = [c.center_lat for c in cells]
     nx = zeros(ne); ny = zeros(ne); rxi = zeros(ne); ryi = zeros(ne); rxj = zeros(ne); ryj = zeros(ne)
     loc(lo, la, i) = (deg2rad(lo - lon[i]) * R * cosd(lat[i]), deg2rad(la - lat[i]) * R)
     nfallback = 0
-    rnd = [A5Grid._rounded_boundary(c.boundary) for c in mesh.cells]   # rounded once (0.10.0)
+    rnd = [A5Grid._rounded_boundary(c.boundary) for c in cells]   # rounded once (0.10.0)
     for e in 1:ne
         i = E.cell_i[e]; j = E.cell_j[e]
         dx = E.dx_m[e]; dy = E.dy_m[e]; dl = hypot(dx, dy)
-        sh = A5Grid._shared_edge(mesh.cells[i].boundary, rnd[i], mesh.cells[j].boundary, rnd[j])
+        sh = A5Grid._shared_edge(cells[i].boundary, rnd[i], cells[j].boundary, rnd[j])
         degenerate = sh === nothing || !(dl > 0.0)
         if !degenerate
             lo1, la1, lo2, la2 = sh
@@ -126,6 +143,21 @@ function _build_swe_work(mesh::A5Mesh, state::FlowState; order::Int = 2, visc_ce
         rxj[e], ryj[e] = loc(mlo, mla, j)
     end
     nfallback > 0 && @info "SWE: $nfallback faces without a usable shared polygon side — centre-line normal used"
+    return (nx = nx, ny = ny, rxi = rxi, ryi = ryi, rxj = rxj, ryj = ryj)
+end
+
+"""
+    _swe_work(faces, state; order, visc_ce, open_inflow) → SWEWork
+
+`SWEWork` from the interior faces' geometry (`_swe_face_geometry`; its
+arrays are used, not copied) and the state's boundary faces (ghost edges and
+their BCs), the cell → boundary-face CSR, and the work arrays.
+"""
+function _swe_work(faces, state::FlowState; order::Int = 2, visc_ce::Float64 = 0.0,
+                   open_inflow::Bool = false)
+    _check_swe_options(order, visc_ce)
+    E = state.edges; ne = E.n_edges; n = length(state.cell_ids)
+    length(faces.nx) == ne || error("SWE face geometry has $(length(faces.nx)) faces; the state has $ne")
     ng = length(state.ghost_edges)
     gcell = [g.cell_index for g in state.ghost_edges]
     gnx = [g.nx for g in state.ghost_edges]; gny = [g.ny for g in state.ghost_edges]
@@ -142,7 +174,7 @@ function _build_swe_work(mesh::A5Mesh, state::FlowState; order::Int = 2, visc_ce
     for e in 1:ne; perim[E.cell_i[e]] += E.width[e]; perim[E.cell_j[e]] += E.width[e]; end
     for k in 1:ng; perim[gcell[k]] += gw[k]; end
     z(k) = zeros(k)
-    return SWEWork(order, visc_ce, open_inflow, nx, ny, rxi, ryi, rxj, ryj,
+    return SWEWork(order, visc_ce, open_inflow, faces.nx, faces.ny, faces.rxi, faces.ryi, faces.rxj, faces.ryj,
                    gcell, gnx, gny, gw, gz, grx, gry, gbc, gptr, gface, perim,
                    z(n), z(n), z(n), z(n), z(n), z(n), z(n), z(n), z(n), z(n), z(n), z(n),
                    z(ne), z(ne), z(ne), z(ne), z(ne), z(ne), z(ne),
