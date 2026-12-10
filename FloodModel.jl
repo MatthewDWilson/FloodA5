@@ -4266,6 +4266,21 @@ else 0.7; the numerical options left at `nothing` take the `scheme`'s values
 # in its run record), registered by run_flood_model after its reset
 const _RERUN_CRS_OPS = Ref{String}("")
 
+"""
+    _note_dem_perturb!(mesh, dem_perturb)
+
+`--dem-perturb ε,seed` (0.15.0): the DEM about to be sampled onto `mesh` gets
+seeded noise (`A5Grid.DEM_PERTURB`, applied as the raster is read); the mesh
+records it in its metadata (`dem_perturb` = "ε,seed").
+"""
+function _note_dem_perturb!(mesh, dem_perturb)
+    dem_perturb === nothing && return nothing
+    ε, seed = dem_perturb
+    mesh.meta["dem_perturb"] = "$(ε),$(seed)"
+    @info "DEM perturbed: uniform noise in [−$(ε), $(ε)] m on every valid pixel (seed $seed; --dem-perturb)"
+    return nothing
+end
+
 function run_flood_model(;
     mesh_source      :: Tuple,
     mesh_only        :: Bool    = false,
@@ -4350,7 +4365,13 @@ function run_flood_model(;
     embed_mesh        :: Symbol = :full,              # :full | :geometry
     # 0.13.0: coordinate operations CRS ↔ WGS 84 — "pinned" (one per CRS) or
     # "per-point" (before 0.13.0); nothing: FLOODA5_CRS_OP or "pinned"
-    crs_op            :: Union{String,Nothing} = nothing)
+    crs_op            :: Union{String,Nothing} = nothing,
+    # 0.15.0: who evaluates the pinned operations — "julia" (the same bits on
+    # every CPU, mesh/CRSEval.jl) or "proj"; nothing: FLOODA5_CRS_EVAL or "julia"
+    crs_eval          :: Union{String,Nothing} = nothing,
+    # 0.15.0 (mesh generation): seeded uniform noise in [−ε, ε] (m) on every
+    # valid pixel of the DEM as it is sampled; (ε, seed), nothing: none
+    dem_perturb       :: Union{Tuple{Float64,Int},Nothing} = nothing)
 
     embed_mesh in (:full, :geometry) ||
         throw(ArgumentError("embed_mesh must be :full or :geometry (got :$embed_mesh)"))
@@ -4377,7 +4398,11 @@ function run_flood_model(;
     # 0.13.0: one coordinate operation per CRS ↔ WGS 84 for the whole run
     # (mesh/CRSOps.jl); a loaded mesh's recorded ones are registered again
     crs_op === nothing || set_crs_op_mode!(crs_op)
+    crs_eval === nothing || set_crs_eval_mode!(crs_eval)
     reset_crs_ops!()
+    crs_eval_mode() == "julia" ||
+        @info "Coordinate transformations: evaluated by PROJ (--crs-eval proj, the behaviour before 0.15.0)"
+    A5Grid.DEM_PERTURB[] = something(dem_perturb, (0.0, 0))
     isempty(_RERUN_CRS_OPS[]) || register_crs_ops!(_RERUN_CRS_OPS[])   # --rerun: the recorded ones
     crs_op_mode() == "pinned" ||
         @info "Coordinate transformations: per point (--crs-op per-point, the behaviour before 0.13.0)"
@@ -4530,6 +4555,7 @@ function run_flood_model(;
         end
 
         @info "Sampling DEM onto mesh (method=:$(dem_method))..."
+        _note_dem_perturb!(mesh, dem_perturb)
         t0 = time()
         if dem_method === :mean
             sample_dem_mean!(mesh, dem_source; strict=dem_strict,
@@ -4620,6 +4646,7 @@ function run_flood_model(;
             dem_source !== nothing ||
                 error("SGS flow requires a DEM — provide --dem <file.tif>.")
             @info "Building SGS tables ($sgs_bins bins, $sgs_samples pts/cell)..."
+            _note_dem_perturb!(mesh, dem_perturb)
             t0 = time()
             build_sgs_tables!(mesh, dem_source;
                               n_bins=sgs_bins, n_samples=sgs_samples,
@@ -4987,7 +5014,8 @@ function run_flood_model(;
             "dem" => dem_source === nothing ? nothing : dem_source.path,
             "dem_method" => dem_method, "dem_samples" => dem_samples,
             "halton_seed" => halton_seed, "sgs_bins" => sgs_bins, "sgs_samples" => sgs_samples,
-            "embed_mesh" => embed_mesh, "crs_op" => crs_op_mode())
+            "embed_mesh" => embed_mesh, "crs_op" => crs_op_mode(), "crs_eval" => crs_eval_mode(),
+            "dem_perturb" => dem_perturb === nothing ? nothing : collect(dem_perturb))
         # 0.13.0: the coordinate operations of this run (also in the mesh's
         # metadata, which the output's /mesh keeps: a rerun registers them)
         record_crs_ops!(mesh_file)
@@ -5200,6 +5228,12 @@ Mesh options (choose one):
                      beyond its area of use; per-point — PROJ's choice per
                      point (before 0.13.0; a seam where a datum shift's area
                      of use ends). Also FLOODA5_CRS_OP.
+  --crs-eval WHO     Who evaluates the pinned operations: julia (default) —
+                     FloodA5's own evaluation of PROJ's pipeline (tmerc, cart,
+                     helmert, …), the same bits on every CPU, so a mesh builds
+                     identically on any machine; proj — PROJ itself (platform
+                     maths; before 0.15.0). Pipelines with other steps go to
+                     PROJ with a warning. Also FLOODA5_CRS_EVAL.
   --dx       METRES  Cartesian cell size (required with --meshgen-cartesian).
                      Cells are exactly square in metres only at
                      --cartesian-lat-ref (default: the AOI's own
@@ -5248,6 +5282,11 @@ DEM options:
                      (default: 256).
   --dem-seed N       Halton sequence offset (default: 0). Use different values
                      for independent Monte Carlo uncertainty runs.
+  --dem-perturb E,SEED
+                     Add seeded uniform noise in [-E, E] m to every valid
+                     pixel of the DEM as it is sampled (elevations and SGS
+                     tables; recorded in the mesh as dem_perturb). For
+                     round-off sensitivity ensembles (test/diag_sgs_roundoff.jl).
 
 Flow model options:
   --flow-model M     Hydraulic engine: standard (default), swe or sgs.
@@ -6058,6 +6097,10 @@ function main(args=String[])
     keep_nodata,      args = _pop_bool(args, "--keep-nodata")
     # --crs-op pinned|per-point (0.13.0): coordinate operations CRS ↔ WGS 84
     crs_op_val,       args = _pop_flag(args, "--crs-op")
+    crs_eval_val,     args = _pop_flag(args, "--crs-eval")
+    crs_eval_val === nothing || crs_eval_val in ("julia", "proj") ||
+        (println("ERROR: --crs-eval must be julia or proj (got $crs_eval_val)
+"); print_help(1))
     crs_op_val === nothing || crs_op_val in ("pinned", "per-point") ||
         (println("ERROR: --crs-op must be pinned or per-point (got $crs_op_val)\n"); print_help(1))
 
@@ -6072,6 +6115,16 @@ function main(args=String[])
     dem_method_val,  args = _pop_flag(args, "--dem-method")
     dem_samples_val, args = _pop_flag(args, "--dem-samples")
     dem_seed_val,    args = _pop_flag(args, "--dem-seed")
+    dem_perturb_val, args = _pop_flag(args, "--dem-perturb")
+    dem_perturb = nothing
+    if dem_perturb_val !== nothing
+        pp = split(dem_perturb_val, ",")
+        ok = length(pp) == 2 && tryparse(Float64, pp[1]) !== nothing && tryparse(Int, pp[2]) !== nothing &&
+             parse(Float64, pp[1]) >= 0
+        ok || (println("ERROR: --dem-perturb must be E,SEED (E ≥ 0 in metres, SEED an integer; got $dem_perturb_val)
+"); print_help(1))
+        dem_perturb = (parse(Float64, pp[1]), parse(Int, pp[2]))
+    end
 
     dem_method  = dem_method_val  !== nothing ? Symbol(dem_method_val)      : :mean
     dem_samples = dem_samples_val !== nothing ? parse(Int, dem_samples_val) : 256
@@ -6593,6 +6646,8 @@ function main(args=String[])
         mesh_only       = mesh_only,
         keep_nodata     = keep_nodata,
         crs_op          = crs_op_val,
+        crs_eval        = crs_eval_val,
+        dem_perturb     = dem_perturb,
         vis_mode        = vis_mode,
         vis_port        = vis_port,
         dem_source      = dem_source,
