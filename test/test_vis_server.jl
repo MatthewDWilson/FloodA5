@@ -249,12 +249,12 @@ json_(port, path) = JSON3.read(String(get_(port, path).body))
             end
             r = get_(port, "/viz/viewer-common/js/app.js")
             @test r.status == 200 && occursin("javascript", HTTP.header(r, "Content-Type"))
-            # boat mode (0.9.4): the model, the texture it references, the boat's modules
-            r = get_(port, "/viz/giro3d/models/boat-speed-a.glb")
-            @test r.status == 200 && HTTP.header(r, "Content-Type") == "model/gltf-binary"
-            @test get_(port, "/viz/giro3d/models/Textures/colormap.png").status == 200
-            @test get_(port, "/viz/giro3d/js/boat.js").status == 200
-            @test get_(port, "/viz/viewer-common/js/boat-physics.js").status == 200
+            # boat mode (0.9.4; boat v2: the RIB is built in code, no model files): the boat's modules
+            for f in ("giro3d/js/boat.js", "giro3d/js/rib.js", "giro3d/js/wake.js", "viewer-common/js/boat-physics.js",
+                      "viewer-common/js/boat-geometry.js", "viewer-common/js/boat-effects.js", "viewer-common/js/boat-sound.js")
+                r = get_(port, "/viz/$f")
+                @test r.status == 200 && occursin("javascript", HTTP.header(r, "Content-Type"))
+            end
             @test get_(port, "/").status == 200           # redirected to the viewer
             r = HTTP.get("http://127.0.0.1:$port/?basemap=osm"; redirect = false, status_exception = false)
             @test r.status == 302 && HTTP.header(r, "Location") == "/viz/cesium/index.html?basemap=osm"

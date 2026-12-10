@@ -140,6 +140,8 @@ select, input[type=number] { background: #0d1318; color: var(--text); border: 1p
 .boat-hud b { color: var(--accent); margin-right: 6px; }
 .boat-hud .boat-read { color: var(--text); }
 .boat-hud .aground { color: var(--warn); }
+.boat-hud label { pointer-events: auto; cursor: pointer; white-space: nowrap; }
+.boat-hud label input { vertical-align: -2px; margin: 0 2px 0 0; }
 
 /* tooltip, log, fatal */
 #tooltip { position: absolute; pointer-events: none; z-index: 20; background: rgba(13,19,24,.96);

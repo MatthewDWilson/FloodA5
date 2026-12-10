@@ -19,8 +19,8 @@ const DEG = Math.PI / 180;
 
 /** Boat parameters (metres, seconds, radians). */
 export const BOAT_DEFAULTS = {
-  length: 4.4,          // hull length: the bow and stern samples
-  beam: 1.9,            // hull width: the port and starboard samples
+  length: 5.5,          // overall length (the RIB, boat v2; was 4.4): the bow and stern samples, the model's size
+  beam: 2.3,            // overall beam, the collar's included (was 1.9): the port and starboard samples
   thrust: 4.0,          // m/s² at full throttle (speed through the water → thrust × drag = 8 m/s, a rescue RIB;
                         // 0.9.7: was 3 m/s, too little to see against a 2 m/s current from the chase camera)
   reverse: 0.4,         // astern: this fraction of the thrust
@@ -110,22 +110,23 @@ export function bedOf(view, c) {
  *   view = {mesh, locator (geometry.js CellLocator), depth (the frame's),
  *           wet (threshold, m), mode (0|1), exag, offset,
  *           smooth: {corners (cornerIndex), values (cornerValues' data)} | null,
- *           blend: {w, depth, values} | null (smooth playback: depthOf),
- *           aboveBed: bool}
- * @returns {{cell, depth, wet, level}} | null outside the mesh. Wet: depth ≥
- *   the threshold and, with aboveBed, the water drawn above the cell's bed
- *   (a sub-grid channel's level can be below the cell's mean bed: the water
- *   is then hidden under the bed surface, and the boat would be too). A dry
- *   cell's level is its bed (+ offset): where a grounded hull rests.
+ *           blend: {w, depth, values} | null (smooth playback: depthOf)}
+ * @returns {{cell, depth, wet, level, subgrid}} | null outside the mesh.
+ *   Wet: depth ≥ the threshold. A dry cell's level is its bed (+ offset):
+ *   where a grounded hull rests. Sub-grid (SGS) cells: the water level
+ *   (datum + depth) can be below the cell's mean bed — water in a channel
+ *   narrower than the cell, drawn under the bed surface. The boat floats
+ *   there all the same, at the level drawn (subgrid: true), as decided
+ *   2026-12-02 (0.9.4 refused such cells).
  */
 export function waterLevelAt(view, lon, lat) {
   const c = view.locator.find(lon, lat);
   if (c < 0) return null;
   const d = depthOf(view, c);
-  const wet = d >= view.wet && !(view.aboveBed && view.mode !== 1 && view.mesh.base[c] + d < bedOf(view, c));
   const off = view.offset || 0;
-  if (!wet) return { cell: c, depth: Number.isFinite(d) ? d : 0, wet: false, level: bedOf(view, c) + off };
+  if (!(d >= view.wet)) return { cell: c, depth: Number.isFinite(d) ? d : 0, wet: false, level: bedOf(view, c) + off };
   let level = cellLevel(view, c);
+  const subgrid = view.mode !== 1 && level < bedOf(view, c);
   const sm = view.smooth;
   if (sm && sm.corners && sm.values) {
     const f = fanWeights(view.mesh, c, lon, lat);
@@ -137,7 +138,7 @@ export function waterLevelAt(view, lon, lat) {
       if (Number.isFinite(la) && Number.isFinite(lb)) level = f.w[0] * level + f.w[1] * la + f.w[2] * lb;
     }
   }
-  return { cell: c, depth: d, wet: true, level: level + off };
+  return { cell: c, depth: d, wet: true, level: level + off, subgrid };
 }
 
 function cornerLevel(view, values, k, blend) {
@@ -186,7 +187,7 @@ export function fitPlane(pts) {
  * The water under a hull at (lon, lat) with `heading`: the level at its
  * centre from the fitted plane (or the mean), the slopes, and whether it
  * floats. Dry and outside samples are left out; afloat = the centre is wet.
- * @returns {{afloat, level, gx, gy, pitch, roll, cell, depth, nWet}} | null outside the mesh
+ * @returns {{afloat, level, gx, gy, pitch, roll, cell, depth, nWet, subgrid}} | null outside the mesh
  */
 export function sampleHull(view, lon, lat, heading, p = BOAT_DEFAULTS) {
   const centre = waterLevelAt(view, lon, lat);
@@ -198,12 +199,12 @@ export function sampleHull(view, lon, lat, heading, p = BOAT_DEFAULTS) {
   }
   if (!centre.wet || pts.length === 0) {
     return { afloat: false, level: centre.level, gx: 0, gy: 0, pitch: 0, roll: 0,
-             cell: centre.cell, depth: centre.depth, nWet: pts.length };
+             cell: centre.cell, depth: centre.depth, nWet: pts.length, subgrid: false };
   }
   const pl = fitPlane(pts);
   const { pitch, roll } = attitude(pl.gx, pl.gy, heading, p.maxTilt);
   return { afloat: true, level: pl.z0, gx: pl.gx, gy: pl.gy, pitch, roll,
-           cell: centre.cell, depth: centre.depth, nWet: pts.length };
+           cell: centre.cell, depth: centre.depth, nWet: pts.length, subgrid: !!centre.subgrid };
 }
 
 /** Pitch (bow up +) and roll (starboard side up +) of a hull on the plane with slopes (gx, gy), clamped to ±maxTilt. */
@@ -299,8 +300,8 @@ export function wrapAngle(a) {
 
 /**
  * A cell to start in: the wet cell nearest (lon, lat) with at least
- * `prefer` metres of water and good(i) (e.g. its water drawn above its bed:
- * not so in a sub-grid channel), else the nearest wet cell; else, with no
+ * `prefer` metres of water and good(i) (optional), else the nearest wet
+ * cell; else, with no
  * (lon, lat), the deepest. The cells' centres: geometry.js cellCentres.
  * @returns cell index, or −1 if nothing is wet
  */

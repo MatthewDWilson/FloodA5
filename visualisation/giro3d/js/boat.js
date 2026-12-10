@@ -6,8 +6,9 @@
 // the water surface under the hull (the heights the water shader draws), the
 // plane fitted to it (heave, pitch, roll) and the drift with the cell velocity
 // (vel_u east, vel_v north) plus the user's thrust and helm. Here: the model
-// (Kenney's Watercraft Kit, CC0: ../models/), its placement in east-north-up
-// at the boat, the camera and the keys.
+// (a rescue RIB built in code: ./rib.js, its geometry in
+// viewer-common/js/boat-geometry.js), its placement in east-north-up at the
+// boat, the camera and the keys.
 //
 // The camera: up is the local geodetic normal every frame, its yaw is
 // relative to local east-north-up, behind and above the boat (drag to look
@@ -16,55 +17,30 @@
 // are disabled while the boat is out, and the camera they had is restored on
 // leaving (Esc).
 //
+// The water inside the hull is hidden by a depth-only mask at the gunwale
+// (rib.js). Effects (boat v2; logic in viewer-common/js/boat-effects.js):
+// the outboard turns with the helm and tilts, its propeller spins with the
+// throttle, the hull trims bow-up with speed and heels into turns, a wake
+// on the drawn water (./wake.js), and an engine note (viewer-common/js/
+// boat-sound.js; off until switched on in the read-out or with M).
+//
 // The boat reads the flow and never changes it.
 
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { geodeticToEcef } from '../../viewer-common/js/geometry.js';
 import { BOAT_DEFAULTS, newBoat, stepBoat, sampleHull, waterLevelAt, startCell, relax, headingOf }
   from '../../viewer-common/js/boat-physics.js';
+import { EFFECT_DEFAULTS, newEngine, stepEngine, rideAttitude, newWake, recordWake, advectWake, sternOf }
+  from '../../viewer-common/js/boat-effects.js';
+import { EngineSound } from '../../viewer-common/js/boat-sound.js';
+import { buildRib } from './rib.js';
+import { WakeMesh } from './wake.js';
 
-const BOAT_MODEL = new URL('../models/boat-speed-a.glb', import.meta.url).href;
-const MODEL_LENGTH = 3.38;            // m, the model's (z extent)
-const DRAFT = 0.4;                    // m of the hull below the waterline (the boat as drawn)
 const DEG = Math.PI / 180;
 const KEYS = {                        // code → [throttle, steer]
   KeyW: [1, 0], ArrowUp: [1, 0], KeyS: [-1, 0], ArrowDown: [-1, 0],
   KeyA: [0, -1], ArrowLeft: [0, -1], KeyD: [0, 1], ArrowRight: [0, 1],
 };
-
-let modelPromise = null;
-
-/** The boat model, scaled to the hull length, shaded without lights (loaded once). */
-function loadModel(length) {
-  if (!modelPromise) {
-    modelPromise = new GLTFLoader().loadAsync(BOAT_MODEL).then(gltf => {
-      const root = gltf.scene;
-      // Unlit, with a fixed shading baked into vertex colours: lights added to
-      // the scene would also reach the other entities' lit materials.
-      const light = new THREE.Vector3(-0.4, 1, 0.5).normalize();
-      root.traverse(o => {
-        if (!o.isMesh) return;
-        const g = o.geometry;
-        if (!g.getAttribute('normal')) g.computeVertexNormals();
-        const nrm = g.getAttribute('normal'), col = new Float32Array(3 * nrm.count);
-        for (let i = 0; i < nrm.count; i++) {
-          const s = 0.55 + 0.45 * Math.max(0, nrm.getX(i) * light.x + nrm.getY(i) * light.y + nrm.getZ(i) * light.z);
-          col[3 * i] = col[3 * i + 1] = col[3 * i + 2] = s;
-        }
-        g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-        const map = o.material.map || null;
-        o.material = new THREE.MeshBasicMaterial({ map, vertexColors: true, color: map ? 0xffffff : o.material.color });
-      });
-      return root;
-    });
-  }
-  return modelPromise.then(root => {
-    const m = root.clone(true);
-    m.scale.setScalar(length / MODEL_LENGTH);
-    return m;
-  });
-}
 
 /** Local east, north, up (the geodetic normal) at (lon, lat), ECEF unit vectors. */
 function enu(lon, lat) {
@@ -90,7 +66,11 @@ export class BoatMode {
     this.lastFlow = null;        // the latest frame's velocity: used while the next one loads
     this.missing = false;
     this.fps = { ema: 0, n: 0, t0: 0 };
-    this.smooth = { level: NaN, pitch: 0, roll: 0 };
+    this.smooth = { level: NaN, pitch: 0, roll: 0, trim: 0, heel: 0 };
+    this.eng = newEngine();      // the outboard's pose and speed (boat-effects.js)
+    this.wake = newWake();
+    this.sound = new EngineSound();
+    this.clock = 0;              // s since the start (the wake's times)
     this.hull = null;
     this.running = false;
     this.forced = null;          // scripted input (tests): {throttle, steer}
@@ -100,10 +80,8 @@ export class BoatMode {
     const v = this.view;
     if (!v.depth || !v.mesh) throw new Error('no frame shown');
     const c = v.centre();
-    // where the water is drawn above the bed (in a sub-grid channel it can be below the cell's mean bed)
-    const m = v.mesh, d = v.depth;
-    const cell = startCell(d, v.centres, v.wet, c?.lon, c?.lat, 0.5,
-                           i => !Number.isFinite(m.elevation[i]) || m.base[i] + d[i] >= m.elevation[i] + 0.2);
+    // (sub-grid channels count: the boat floats at their level, boat-physics.js waterLevelAt)
+    const cell = startCell(v.depth, v.centres, v.wet, c?.lon, c?.lat, 0.5);
     if (cell < 0) throw new Error('no wet cell in the frame shown');
     const lon = v.centres.lon[cell], lat = v.centres.lat[cell];
     const inst = this.engine.instance, camera = inst.view.camera;
@@ -119,11 +97,15 @@ export class BoatMode {
     }
     this.boat = newBoat(lon, lat, heading);
     this.cam.yaw = heading;
-    this.model = await loadModel(this.p.length);
+    this.rib = buildRib(inst.renderer, { length: this.p.length, beam: this.p.beam });
+    this.model = this.rib.root;
     this.object = new THREE.Group();
     this.object.name = 'flooda5-boat';
+    this.object.visible = false;        // until placed (_place): not at the earth's centre meanwhile
     this.object.add(this.model);
     await inst.add(this.object);
+    this.wakeMesh = new WakeMesh(inst);
+    await inst.add(this.wakeMesh.object3d);
     // the globe controls hand over the camera
     this.saved = { pos: camera.position.clone(), quat: camera.quaternion.clone(), up: camera.up.clone() };
     this.engine.controls.enabled = false;
@@ -149,6 +131,10 @@ export class BoatMode {
     this.hudEl?.remove();
     const inst = this.engine.instance, camera = inst.view.camera;
     inst.remove(this.object);
+    this.object.traverse(o => { if (o.isMesh) { o.geometry.dispose(); o.material.dispose(); } });
+    inst.remove(this.wakeMesh.object3d);
+    this.wakeMesh.dispose();
+    this.sound.stop();
     camera.position.copy(this.saved.pos); camera.quaternion.copy(this.saved.quat); camera.up.copy(this.saved.up);
     camera.updateMatrixWorld(true);
     this.engine.controls.enabled = true;
@@ -161,11 +147,14 @@ export class BoatMode {
     const b = this.boat, h = this.hull;
     return b && {
       lon: b.lon, lat: b.lat, heading: b.heading / DEG, ve: b.ve, vn: b.vn, speed: Math.hypot(b.ve, b.vn),
-      grounded: b.grounded, afloat: h?.afloat ?? null, cell: h?.cell ?? null, depth: h?.depth ?? null,
+      grounded: b.grounded, afloat: h?.afloat ?? null, cell: h?.cell ?? null, depth: h?.depth ?? null, subgrid: h?.subgrid ?? null,
       level: this.smooth.level, pitch: this.smooth.pitch / DEG, roll: this.smooth.roll / DEG,
       current: this._currentAt(b.lon, b.lat), flowFrame: this.lastFlow?.id ?? null, frame: this.view.frameId,
       blend: this.view.blend ? Math.round(this.view.blend.w * 1000) / 1000 : 0,
       fps: Math.round(this.fps.ema * 10) / 10, camera: { dist: this.cam.dist, pitch: this.cam.pitch / DEG },
+      speedWater: this.speedWater ?? 0, trim: this.smooth.trim / DEG, heel: this.smooth.heel / DEG,
+      engine: { yaw: this.eng.yaw / DEG, tilt: this.eng.tilt / DEG, rpm: this.eng.rpm, prop: this.eng.prop / DEG },
+      wake: { points: this.wake.pts.length, vertices: this.wakeMesh?.nVert ?? 0, ...this.wakeMesh?.stats }, sound: this.sound.on,
     };
   }
 
@@ -178,6 +167,18 @@ export class BoatMode {
 
   /** Scripted input (tests; null: the keys again). */
   setInput(input) { this.forced = input ? { throttle: +input.throttle || 0, steer: +input.steer || 0 } : null; }
+
+  /** The engine sound on or off (from a user's gesture: browsers start audio only then). */
+  async setSound(on) {
+    try {
+      if (on) await this.sound.start(); else this.sound.stop();
+    } catch (e) {
+      this.sound.stop();
+      this.view.log?.(`Boat mode: engine sound: ${e.message || e}`, 'warn');
+    }
+    const box = this.hudEl?.querySelector('input.boat-sound');
+    if (box) box.checked = this.sound.on;
+  }
 
   // -------------------------------------------------------------------------
 
@@ -215,7 +216,7 @@ export class BoatMode {
   _sampleView() {
     const v = this.view;
     return { mesh: v.mesh, locator: v.locator, depth: v.depth, wet: v.wet, mode: v.mode, exag: v.exag,
-             offset: v.offset, smooth: v.smooth, blend: v.blend, aboveBed: true };     // (afloat only where the water is drawn above the bed)
+             offset: v.offset, smooth: v.smooth, blend: v.blend };
   }
 
   _input() {
@@ -239,8 +240,8 @@ export class BoatMode {
       cellAt: (lon, lat) => sv.locator.find(lon, lat),
       flowAt: (lon, lat) => this._currentAt(lon, lat),
     };
-    const b = this.boat;
-    stepBoat(b, this._input(), env, dt, this.p);
+    const b = this.boat, input = this._input();
+    stepBoat(b, input, env, dt, this.p);
     const h = this.hull = sampleHull(sv, b.lon, b.lat, b.heading, this.p);
     const s = this.smooth;
     if (h) {
@@ -249,19 +250,55 @@ export class BoatMode {
       s.roll = relax(s.roll, h.afloat ? h.roll : 0, dt, this.p.tiltTau);
     }
     if (!Number.isFinite(s.level)) return;
+    this._effects(b, h, input, env, sv, Math.max(dt, 0));
     this._place(b, s);
     this._camera(b, s, dt);
     this.engine.instance.notifyChange(this.engine.instance.view.camera);
     if (now - (this.hudAt || 0) > 150) { this.hudAt = now; this._hudUpdate(); }
   }
 
-  /** The model at the boat: bow along the heading, tilted by pitch and roll, DRAFT below the water. */
+  /**
+   * The effects (boat-effects.js): the speed through the water (the boat's
+   * velocity less the current, along the heading), the outboard's pose, the
+   * hull's trim and heel, the wake (its points drift with the current), the
+   * engine note.
+   */
+  _effects(b, h, input, env, sv, dt) {
+    this.clock += dt;
+    const afloat = !!(h && h.afloat);
+    const cur = afloat ? env.flowAt(b.lon, b.lat) : null;
+    const cu = cur && Number.isFinite(cur[0]) ? cur[0] : 0, cv = cur && Number.isFinite(cur[1]) ? cur[1] : 0;
+    const vw = (b.ve - cu) * Math.sin(b.heading) + (b.vn - cv) * Math.cos(b.heading);
+    this.speedWater = vw;
+    stepEngine(this.eng, input, { depth: h?.depth ?? 0, grounded: b.grounded || !afloat, speed: vw }, dt);
+    const r = this.rib;
+    r.engineYaw.rotation.y = this.eng.yaw;
+    r.engineTilt.rotation.x = this.eng.tilt;
+    r.prop.rotation.z = this.eng.prop;
+    const ride = afloat ? rideAttitude(vw, input.steer) : { trim: 0, heel: 0 }, s = this.smooth;
+    s.trim = relax(s.trim, ride.trim, dt, EFFECT_DEFAULTS.rideTau);
+    s.heel = relax(s.heel, ride.heel, dt, EFFECT_DEFAULTS.rideTau);
+    // the wake: the stern's track, drifting with the water
+    const st = sternOf(b.lon, b.lat, b.heading, this.p.length);
+    const head = { lon: st.lon, lat: st.lat, heading: b.heading, speed: afloat ? Math.max(vw, 0) : 0,
+                   throttle: afloat ? Math.max(input.throttle, 0) : 0 };
+    advectWake(this.wake, env.flowAt, dt);
+    recordWake(this.wake, this.clock, head);
+    this.wakeMesh.update(this.wake, head, this.clock, this.p.beam, sv);
+    this.sound.update(this.eng.rpm, Math.abs(input.throttle), Math.hypot(b.ve, b.vn));
+  }
+
+  /**
+   * The model at the boat: bow along the heading, tilted by the water's pitch
+   * and roll plus the ride's trim and heel, its waterline (y = 0) at the level.
+   */
   _place(b, s) {
     const { east, north, up } = enu(b.lon, b.lat);
     const sh = Math.sin(b.heading), ch = Math.cos(b.heading);
     const f0 = east.clone().multiplyScalar(sh).addScaledVector(north, ch);       // forward
     const r0 = east.clone().multiplyScalar(ch).addScaledVector(north, -sh);      // starboard
-    const cp = Math.cos(s.pitch), sp = Math.sin(s.pitch), cr = Math.cos(s.roll), sr = Math.sin(s.roll);
+    const pitch = s.pitch + s.trim, roll = s.roll + s.heel;
+    const cp = Math.cos(pitch), sp = Math.sin(pitch), cr = Math.cos(roll), sr = Math.sin(roll);
     const f = f0.clone().multiplyScalar(cp).addScaledVector(up, sp);
     const u1 = up.clone().multiplyScalar(cp).addScaledVector(f0, -sp);
     const r = r0.clone().multiplyScalar(cr).addScaledVector(u1, sr);
@@ -269,8 +306,10 @@ export class BoatMode {
     // the model: +x to port, +y up, +z the bow
     const m = new THREE.Matrix4().makeBasis(r.clone().negate(), u, f);
     this.object.quaternion.setFromRotationMatrix(m);
-    this.object.position.copy(ecef(b.lon, b.lat, s.level)).addScaledVector(u, -DRAFT);
+    this.object.position.copy(ecef(b.lon, b.lat, s.level));
     this.object.updateMatrixWorld(true);
+    this.object.visible = true;
+    this.rib.setEnvFrame(east, north, up);
     this.frameAxes = { east, north, up };
   }
 
@@ -285,6 +324,7 @@ export class BoatMode {
     const dir = east.clone().multiplyScalar(Math.sin(c.yaw)).addScaledVector(north, Math.cos(c.yaw));
     const pos = target.clone().addScaledVector(dir, -c.dist * Math.cos(c.pitch)).addScaledVector(up, c.dist * Math.sin(c.pitch));
     const camera = this.engine.instance.view.camera;
+    if (!(Number.isFinite(pos.x) && Number.isFinite(pos.y) && Number.isFinite(pos.z))) return;
     camera.position.copy(pos);
     camera.up.copy(up);
     camera.lookAt(target);
@@ -300,6 +340,7 @@ export class BoatMode {
       keydown: e => {
         if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
         if (e.code === 'Escape' || e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); this.view.exit(); return; }
+        if (e.code === 'KeyM' && !e.repeat) { e.preventDefault(); e.stopImmediatePropagation(); this.setSound(!this.sound.on); return; }
         if (!KEYS[e.code]) return;
         e.preventDefault(); e.stopImmediatePropagation();     // (the arrows also step frames)
         this.keys.add(e.code);
@@ -341,8 +382,11 @@ export class BoatMode {
     const el = this.hudEl = document.createElement('div');
     el.className = 'boat-hud';
     el.setAttribute('role', 'status');
-    el.innerHTML = '<div class="boat-keys"><b>Boat</b> W/S or ↑/↓ throttle · A/D or ←/→ steer · drag to look · wheel: distance · Esc: leave</div>' +
+    el.innerHTML = '<div class="boat-keys"><b>Boat</b> W/S or ↑/↓ throttle · A/D or ←/→ steer · drag to look · wheel: distance · Esc: leave · ' +
+                   '<label title="The engine note, synthesised (off by default)"><input type="checkbox" class="boat-sound"> engine sound (M)</label></div>' +
                    '<div class="boat-read"></div>';
+    const box = el.querySelector('input.boat-sound');
+    box.addEventListener('change', () => { this.setSound(box.checked); box.blur(); });   // (blur: the keys steer again)
     document.body.appendChild(el);
   }
 
