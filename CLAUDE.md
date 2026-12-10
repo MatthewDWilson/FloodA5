@@ -12,7 +12,7 @@ A5 pentagonal DGGS (plus a Cartesian backend). The core is a flat script,
 Physics plan of record: `projectinstructions/FloodA5_Review_and_ForwardPlan_2026-10.md`
 (work packages WP0–WP7). Branch per work package (CI runs on `main`, `wp*` and
 `maint-*` pushes); every merged PR bumps the version and is tagged
-(`VERSIONING.md`). Status (2026-12-10): 0.13.3 — the default engine is
+(`VERSIONING.md`). Status (2026-12-10): 0.14.0 — the default engine is
 `--flow-model standard` (SGS opt-in; `swe` a full option). Before: WP0–WP5, the SWE engine, the
 Δt-consistent 0.3.0 scheme, CPU/GPU backends, the channel series, output
 format 2 (0.4.0). The **consolidation** phase
@@ -130,6 +130,7 @@ is smooth or checkerboarded by round-off (known limitation, HYDRAULICS §9.7;
 0.13.1: globe viewers on large meshes (LargeMesh plan stages 0–1): shared/lazy surfaces, typed-array geometry, byte-bounded frame caches (`?cachemb=`, `FLOODA5_VIS_CACHE_MB`), CSR mesh encoding, local files read in slices, bed off above 3M cells; benchmark kit `test/vis_large_fixture.jl`, `tools/bench_geometry.mjs`, `smoke.mjs --mem`.
 0.13.2: boat v2 (Giro3D): a rescue RIB built in code (`viewer-common/js/boat-geometry.js`, `giro3d/js/rib.js`; Kenney model removed), water hidden inside the hull, outboard/trim/heel (`boat-effects.js`), wake (`giro3d/js/wake.js`), engine sound off by default (`boat-sound.js`); afloat in SGS sub-grid channels at their own level.
 0.13.3: flow particles on both globe viewers (*Flow* box; `viewer-common/js/flow.js`, `flowctl.js`, `<engine>/js/flowlayer.js`): particles moved on the CPU in the current view, white trails in a texture read by the water shader; CesiumJS trail passes use its private renderer API.
+0.14.0: LISFLOOD-FP `.bci` edge entries (N/E/S/W ranges) on any mesh — boundary sides facing the direction, in range, on the outer edge (`apply_bci_edge_entries!`); FREE/CLOSED/QFIX/QVAR (q per unit width); results change for `.bci` files with edge entries.
 Next and open findings: `projectinstructions/PROJECT_STATE.md`
 "Pending Work → Current plan". Physics results: `docs/HYDRAULICS.md` §15
 (§15.11 the 0.3.0 defaults, §15.12 channel series, §15.13–15.16 SGS). SGS meshes

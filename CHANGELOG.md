@@ -33,6 +33,37 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+## [0.14.0] — 2026-12-10
+
+LISFLOOD-FP `.bci` edge entries on any mesh (MINOR: results change for `.bci` files with `N`/`E`/`S`/`W` entries, which were skipped before; every other run is bit-identical).
+
+### Added
+- ⚠ LISFLOOD-FP `.bci` edge entries (`N`/`E`/`S`/`W` with a range of x for
+  N/S, y for E/W; `boundaryinputs/boundary_conditions.jl`
+  `apply_bci_edge_entries!`). They were warned and skipped; a `.bci` file with
+  such entries now changes the run's boundaries (e.g. `N 75641 75666 FREE`
+  opens that stretch of a catchment's closed nodata outline). On any mesh an
+  entry selects the boundary sides whose outward normal is within 80° of its
+  direction, whose extent along the axis overlaps the range, and that are on
+  the domain's outer edge in that direction (no boundary side beyond their
+  midpoint: not a bay the domain overhangs, nor a nodata hole) — in the
+  `--bc-epsg` CRS (the sides transformed with the CRS's one operation) or
+  lon/lat. `FREE` opens them, `CLOSED` closes them, `QFIX`/`QVAR` (per unit
+  width, m²/s, as LISFLOOD-FP) close them and add q × the length each cell's
+  sides cover along the range as a source in that cell; `HFIX`/`HVAR` are
+  warned and skipped as for points. Each entry's selection is logged (sides,
+  cells, width, extent); an entry that selects nothing is warned
+  (DATA_FORMATS.md §3.3, USER_GUIDE §5.6; `test/test_bci_edges.jl`).
+
+### Changed
+- `parse_bci_file`: an edge entry keeps its range as `x1`–`x2` (N/S) or
+  `y1`–`y2` (E/W), the other coordinates NaN (was columns 2–3 as a point);
+  `bci_edge_range`.
+- The start-of-run source list and the per-step source log list the first
+  20 / 8 sources (an edge inflow is a source per cell).
+- Replay viewers: a run with edge inflows reports its inputs as not rebuilt
+  (the inflow depends on the mesh's boundary sides).
+
 ## [0.13.3] — 2026-12-10
 
 ### Added

@@ -118,7 +118,8 @@ command-line defaults (`--flow-model standard`; Courant 0.7, or 0.5 for
    is diamond or diamond-wetdry) and, for `swe`, `SWEWork`.
 7. **Sources and boundaries.** Point sources are resolved to their nearest
    cells (`InjectionPoint`, `RainPoint`, `InflowPoint`; `.bci` `QVAR`/`QFIX`
-   entries), then boundary types are applied: `.bci` `FREE` entries,
+   entries; `.bci` edge `QVAR`/`QFIX` per selected cell), then boundary
+   types are applied: `.bci` edge entries, `.bci` `FREE` points,
    `--bc-file` (`load_bc_file`), `--closed-boundaries`. The GLMakie window
    opens here (`--vis makie`).
 8. **Output.** `SimOutput`, the run record (options after the scheme
@@ -329,7 +330,8 @@ GeoParquet meshes in the contract; `a5_cell_geometry.py` and
   edge per unshared polygon side of a boundary cell; inward neighbour and
   thalweg slope for normal-depth outflow), `load_bc_file` (GeoJSON
   `--bc-file`), the `.bci` boundary entries (`BCIEntry`,
-  `apply_bci_free_entries!`). `BCType` and `GhostEdge` are defined in
+  `apply_bci_free_entries!` for points; `apply_bci_edge_entries!`,
+  `select_bci_edge`, `bci_side_geometry` for `N`/`E`/`S`/`W`). `BCType` and `GhostEdge` are defined in
   `FloodModel.jl`.
 - **`timeseries_io.jl`** — `AbstractTimeSeriesReader`, `LisfloodBDYReader`,
   `TwoColumnCSVReader`, `auto_timeseries_reader`, `read_timeseries`,

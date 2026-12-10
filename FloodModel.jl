@@ -52,7 +52,7 @@ Bump PATCH for pure bug fixes with no behaviour/CLI change, MINOR for new
 features, flags, or intentional behaviour changes, and reserve 1.0.0 for
 the first release considered validated against real-world data.
 """
-const FLOODA5_VERSION = "0.13.3"
+const FLOODA5_VERSION = "0.14.0"
 
 # Guard against double-include when FloodModel.jl is included from a test
 # harness that has already loaded A5Grid or stubbed the vis modules.
@@ -3845,7 +3845,8 @@ function run_simulation!(state            :: FlowState,
           "rainfall_rate=$rainfall_rate  " *
           "n_inflow=$n_inflow  n_injection=$n_inj  n_rainpoints=$n_rp  " *
           "ghost_edges=$n_ghost  open_bc=$n_open"
-    for src in merged_sources
+    # (the first 20: a .bci edge inflow is a source in each of its cells)
+    for src in Iterators.take(merged_sources, 20)
         src isa RainPoint &&
             @info "  rain_point: idx=$(src.cell_index)  id=$(src.cell_id)  " *
                   "rate=$(src.rate_m3s) m3/s  " *
@@ -3853,6 +3854,8 @@ function run_simulation!(state            :: FlowState,
         src isa InflowPoint &&
             @info "  inflow: '$(src.label)'  idx=$(src.cell_index)  id=$(src.cell_id)"
     end
+    length(merged_sources) > 20 && @info "  … $(length(merged_sources) - 20) more sources"
+    n_src_log = 8      # the step lines below list the first n_src_log sources
 
     # Smallest step of the local-inertial models: 0.1 s, scaled down with the
     # smallest cell (hydraulic length ℓ = 4A/P) below 1 m, so small cells keep a
@@ -3907,8 +3910,10 @@ function run_simulation!(state            :: FlowState,
             # Include all point sources (InflowPoint, InjectionPoint, RainPoint)
             # so src_vol is non-empty when only InflowPoints are active.
             all_pt_srcs = filter(s -> hasproperty(s, :cell_index), merged_sources)
-            src_vols    = [state.volume[s.cell_index] for s in all_pt_srcs]
-            src_labels  = [source_label(s) for s in all_pt_srcs]
+            shown       = first(all_pt_srcs, n_src_log)
+            src_vols    = [state.volume[s.cell_index] for s in shown]
+            src_labels  = [source_label(s) for s in shown]
+            length(all_pt_srcs) > n_src_log && push!(src_labels, "… ($(length(all_pt_srcs)) sources)")
             wet_now     = count(>(1e-4), state.water_depth)
             src_cells   = Set(s.cell_index for s in all_pt_srcs)
             non_src_wet = count(i -> state.water_depth[i] > 1e-4 && !(i in src_cells),
@@ -4923,7 +4928,7 @@ function run_flood_model(;
         bci_entries, bci_series = parse_bci_file(inflow_bci_path;
                                                    bdy_path = inflow_bdy_path)
         for entry in bci_entries
-            entry.boundary_type != 'P' && continue   # N/E/S/W handled below
+            entry.boundary_type != 'P' && continue   # N/E/S/W (and F) below
             lon_e = entry.x1
             lat_e = entry.y1
             if bc_epsg !== nothing
@@ -4957,9 +4962,38 @@ function run_flood_model(;
                       "This will be available in a future session."
             end
         end
-        # Apply FREE and N/E/S/W handling (logs unsupported warnings). The
-        # FREE points' coordinates as the other entries' (0.11.0: they were
-        # matched unconverted, i.e. as lon/lat, under --bc-epsg)
+        # N/E/S/W entries: the boundary sides facing that way within the range,
+        # on the domain's outer edge (apply_bci_edge_entries!, boundaryinputs/
+        # boundary_conditions.jl). FREE opens them, CLOSED/QFIX/QVAR close them;
+        # QFIX/QVAR (per unit width, m²/s, as LISFLOOD-FP) enter as sources in
+        # their cells, q × the width each cell's sides cover along the range.
+        bci_crs = bc_epsg === nothing ? "" : "EPSG:$bc_epsg"
+        for (e, sel) in apply_bci_edge_entries!(flow_state.ghost_edges, flow_state.ghost_cell_bc,
+                                                mesh.cells, bci_entries; crs = bci_crs,
+                                                series = bci_series)
+            cs, ws = bci_edge_cell_widths(flow_state.ghost_edges, sel)
+            tag = "BCI $(e.boundary_type) $(join(bci_edge_range(e), "–")) $(e.bc_code)"
+            if e.bc_code == "QVAR"
+                t_s, q_m2s = bci_series[e.bc_value]
+                for (i, w) in zip(cs, ws)
+                    c = mesh.cells[i]
+                    push!(all_sources, InflowPoint(i, c.id, c.center_lon, c.center_lat, t_s, q_m2s .* w, e.bc_value))
+                end
+                @info "$tag '$(e.bc_value)': $(length(cs)) inflow cells, $(round(sum(ws); sigdigits = 6)) m × " *
+                      "q (m²/s), peak $(round(maximum(q_m2s) * sum(ws); sigdigits = 4)) m³/s"
+            else    # QFIX
+                q = parse(Float64, e.bc_value)
+                for (i, w) in zip(cs, ws)
+                    c = mesh.cells[i]
+                    push!(all_sources, InjectionPoint(i, c.id, q * w, c.center_lon, c.center_lat))
+                end
+                @info "$tag: $(length(cs)) inflow cells, $(q) m²/s × $(round(sum(ws); sigdigits = 6)) m = " *
+                      "$(round(q * sum(ws); sigdigits = 6)) m³/s"
+            end
+        end
+        # FREE points (F entries: an unsupported warning). Their coordinates
+        # as the other entries' (0.11.0: they were matched unconverted, i.e.
+        # as lon/lat, under --bc-epsg)
         if bc_epsg !== nothing
             bci_entries = [e.boundary_type == 'P' ?
                            BCIEntry(e.boundary_type, _convert_coords_to_lonlat(e.x1, e.y1, bc_epsg)...,
@@ -5693,10 +5727,15 @@ Flow model options:
                      Example: --inflow-point -43.386,172.648,waimakariri.csv,Waimakariri
 
   --inflow-bci FILE  Load inflow configuration from a LISFLOOD-FP .bci file.
-                     QVAR entries reference a companion .bdy time-series file.
-                     QFIX entries create constant-rate injection points.
-                     FREE entries set open outflow at that boundary cell.
-                     N/E/S/W and F entries are not currently supported (logged).
+                     P (point) entries: QVAR a hydrograph from a companion
+                     .bdy time-series file, QFIX a constant inflow (m³/s),
+                     FREE open outflow at the nearest boundary side.
+                     N/E/S/W X1 X2 (x range for N/S, y for E/W) entries: the
+                     boundary sides facing that way within the range on the
+                     domain's outer edge — FREE opens them, CLOSED closes
+                     them, QFIX/QVAR (m²/s per unit width) close them and add
+                     q × width as inflow. Each selection is logged.
+                     HFIX/HVAR and F entries are not supported (logged).
                      Example: --inflow-bci carlisle_inflows.bci
 
   --inflow-bdy FILE  Explicit path to the LISFLOOD-FP .bdy time-series file used
@@ -5718,8 +5757,9 @@ Boundary condition options:
                      Useful for mass-balance benchmarking and catchment studies.
                      Overrides --bc-file.
   --bc-epsg CODE     Treat coordinates in --inflow-bci files as projected
-                     (easting/northing) in the given EPSG code, converting to
-                     lon/lat internally. Default: decimal degrees WGS 84.
+                     (easting/northing) in the given EPSG code (points are
+                     converted to lon/lat, the boundary sides into the CRS
+                     for N/E/S/W ranges). Default: decimal degrees WGS 84.
                      Example: --bc-epsg 27700  (British National Grid)
 
 Initial state:
