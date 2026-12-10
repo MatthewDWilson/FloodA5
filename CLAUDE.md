@@ -168,6 +168,10 @@ without `_orient_collinear!`-style signs.
   Phase A skips edges via the active set (`_active_edges!`): any new state an
   edge kernel reads must be covered by the skip condition there (an edge may
   be skipped only if visiting it would change nothing).
+  Any new state that carries from one step to the next (a new solver array,
+  a running sum, workspace contents a later step reads, output/statistics
+  position) goes into `_snapshot_state` / `_restore_state!` (and, on a device,
+  `_device_sync_ckpt!`); `test/test_checkpoint.jl` checks the round trip.
 - Full simulations: `julia --project=. --threads auto FloodModel.jl --help`.
   Mesh *generation* (`--meshgen`) should use `--threads 1` (PyCall/GDAL hazard).
 - Large data lives in `test/carlisle`, `test/planar_embankment`, `test/square`
