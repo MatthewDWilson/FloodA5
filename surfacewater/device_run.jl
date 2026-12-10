@@ -203,3 +203,17 @@ function _device_sync!(dev::DeviceRun{K}, state::FlowState) where {K}   # :std, 
     end
     return nothing
 end
+
+"""
+    _device_sync_ckpt!(dev, state)
+
+`_device_sync!` plus the device state only a checkpoint needs
+(`_snapshot_state`): SGS's face flow areas of the last step (`ws.face_A`),
+which set the next Δt (`_cfl_rate_sgs_k!`) and are otherwise never read back.
+"""
+_device_sync_ckpt!(dev::DeviceRun, state::FlowState) = _device_sync!(dev, state)
+function _device_sync_ckpt!(dev::DeviceRun{:sgs}, state::FlowState)
+    _device_sync!(dev, state)
+    _pull!(state.ws.face_A, dev.a.face_A)    # (ws sized by _sgs_device_args)
+    return nothing
+end

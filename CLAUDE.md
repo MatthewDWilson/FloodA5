@@ -12,7 +12,7 @@ A5 pentagonal DGGS (plus a Cartesian backend). The core is a flat script,
 Physics plan of record: `projectinstructions/FloodA5_Review_and_ForwardPlan_2026-10.md`
 (work packages WP0–WP7). Branch per work package (CI runs on `main`, `wp*` and
 `maint-*` pushes); every merged PR bumps the version and is tagged
-(`VERSIONING.md`). Status (2026-12-10): 0.14.1 — the default engine is
+(`VERSIONING.md`). Status (2026-12-10): 0.14.2 — the default engine is
 `--flow-model standard` (SGS opt-in; `swe` a full option). Before: WP0–WP5, the SWE engine, the
 Δt-consistent 0.3.0 scheme, CPU/GPU backends, the channel series, output
 format 2 (0.4.0). The **consolidation** phase
@@ -132,6 +132,7 @@ is smooth or checkerboarded by round-off (known limitation, HYDRAULICS §9.7;
 0.13.3: flow particles on both globe viewers (*Flow* box; `viewer-common/js/flow.js`, `flowctl.js`, `<engine>/js/flowlayer.js`): particles moved on the CPU in the current view, white trails in a texture read by the water shader; CesiumJS trail passes use its private renderer API.
 0.14.0: LISFLOOD-FP `.bci` edge entries (N/E/S/W ranges) on any mesh — boundary sides facing the direction, in range, on the outer edge (`apply_bci_edge_entries!`); FREE/CLOSED/QFIX/QVAR (q per unit width); results change for `.bci` files with edge entries.
 0.14.1: fast start-up stage B — `initialise_flow_model` = `prepare_mesh` (mesh-only `PreparedMesh`, plain arrays; `mesh/prepare/prepared_mesh.jl`) + `assemble_state` (options); frozen `surfacewater/reference_init.jl`, `test/test_prepare_mesh.jl`; bit-identical.
+0.14.2: checkpoint/restart step 1 — `_snapshot_state` / `_restore_state!` (all carried state, SGS `face_A` with the `_workspace!`/`_cell_csr!` traps, output schedule, raw statistics), `run_simulation!` `resume`/`checkpoint`/`clock`, `_device_sync_ckpt!`; `test/test_checkpoint.jl`; bit-identical, no file or flag yet.
 Next and open findings: `projectinstructions/PROJECT_STATE.md`
 "Pending Work → Current plan". Physics results: `docs/HYDRAULICS.md` §15
 (§15.11 the 0.3.0 defaults, §15.12 channel series, §15.13–15.16 SGS). SGS meshes
@@ -168,6 +169,10 @@ without `_orient_collinear!`-style signs.
   Phase A skips edges via the active set (`_active_edges!`): any new state an
   edge kernel reads must be covered by the skip condition there (an edge may
   be skipped only if visiting it would change nothing).
+  Any new state that carries from one step to the next (a new solver array,
+  a running sum, workspace contents a later step reads, output/statistics
+  position) goes into `_snapshot_state` / `_restore_state!` (and, on a device,
+  `_device_sync_ckpt!`); `test/test_checkpoint.jl` checks the round trip.
 - Full simulations: `julia --project=. --threads auto FloodModel.jl --help`.
   Mesh *generation* (`--meshgen`) should use `--threads 1` (PyCall/GDAL hazard).
 - Large data lives in `test/carlisle`, `test/planar_embankment`, `test/square`

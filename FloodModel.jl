@@ -52,7 +52,7 @@ Bump PATCH for pure bug fixes with no behaviour/CLI change, MINOR for new
 features, flags, or intentional behaviour changes, and reserve 1.0.0 for
 the first release considered validated against real-world data.
 """
-const FLOODA5_VERSION = "0.14.1"
+const FLOODA5_VERSION = "0.14.2"
 
 # Guard against double-include when FloodModel.jl is included from a test
 # harness that has already loaded A5Grid or stubbed the vis modules.
@@ -3433,6 +3433,166 @@ _web_vis_frame(state::FlowState) = Dict("water_depth" => state.water_depth,
                                         "vel_v"       => state.vel_v,
                                         "saturation"  => saturation_fraction(state))
 
+# ---------------------------------------------------------------------------
+# Checkpoint/restart: the state that carries from one step to the next
+# (projectinstructions/FloodA5_Checkpoint_Design_2026-12.md §1)
+# ---------------------------------------------------------------------------
+
+# the raw statistics accumulator (HZ.StatsAccumulator): every field that
+# changes, copied — the latest frame's duration weight is still pending, so
+# the written /statistics (which add it provisionally) cannot rebuild it
+function _stats_raw(a)
+    a === nothing && return nothing
+    return (n = a.n, hazards = a.hazards, flood_depth = a.p.flood_depth, nf = a.nf, t1 = a.t1, t2 = a.t2,
+            pending = copy(a.pending), md = copy(a.md), tmax = copy(a.tmax), tfirst = copy(a.tfirst),
+            dur = copy(a.dur), have_v = a.have_v, mv = copy(a.mv), mdv = copy(a.mdv), mar = copy(a.mar),
+            mhr = copy(a.mhr), mhd = copy(a.mhd))
+end
+
+function _stats_from_raw(r, flood_depth::Float64)
+    r === nothing && return nothing
+    isequal(r.flood_depth, flood_depth) ||
+        throw(ArgumentError("checkpoint statistics: flood depth $(r.flood_depth) m, the run's $flood_depth m"))
+    a = HZ.StatsAccumulator(r.n, HZ.HazardParams(flood_depth = flood_depth); hazards = r.hazards)
+    a.nf = r.nf; a.t1 = r.t1; a.t2 = r.t2; a.have_v = r.have_v
+    a.pending = BitVector(r.pending)
+    a.md = copy(r.md); a.tmax = copy(r.tmax); a.tfirst = copy(r.tfirst); a.dur = copy(r.dur)
+    a.mv = copy(r.mv); a.mdv = copy(r.mdv); a.mar = copy(r.mar); a.mhr = copy(r.mhr); a.mhd = copy(r.mhd)
+    return a
+end
+
+"""
+    _snapshot_state(state, dev, loop, output) → NamedTuple
+
+Everything a run carries from the end of one step to the next — with it,
+`_restore_state!` and `run_simulation!(…; resume)` continue a run bit for bit
+(checkpoint/restart design §1). Copies, in simulation cell order, Float64 (a
+Float32 device run's values are exact in them). `dev`: the `DeviceRun` or
+`nothing` (CPU); a device is synced first (`_device_sync_ckpt!`). `loop`:
+`(t, step, vol_applied, vol_initial, flow_model)` of `run_simulation!`.
+`output`: a `SimOutput` or `nothing`.
+
+Fields: `t`, `step`, `vol_applied` (Σ source volumes the steps added),
+`vol_initial` (the water at t = 0: start depth), `flow_model` (:standard |
+:sgs | :swe), `precision` (the solver's float type), `vol_removed`, the cell
+arrays `volume`, `water_depth` (Δt is computed from the end-of-step depth,
+which is not always V/A: design §1.2), `qvec_u`, `qvec_v`, the ghost edges'
+`ghost_flux_prev` and `ghost_is_Q`, and per flow model:
+  - standard: `flux` (edge momentum, m²/s);
+  - sgs: `flux_Q` (m³/s) and `face_A` (the faces' flow areas of the last
+    step, which set the next Δt);
+  - swe: `clamp_vol` (volume added by clamping, per cell);
+and `output` (`nothing` without one): `frame_count`, `last_write_t` (frames
+are due `output_interval` after it), `edge_series`, `last_stats_t`,
+`output_interval`, `stats_interval`, `flood_depth` and `stats`, the raw
+statistics accumulator (`_stats_raw`; `nothing` before the first state).
+
+Any new state that carries from step to step goes in here and in
+`_restore_state!` (test/test_checkpoint.jl checks the round trip).
+"""
+function _snapshot_state(state::FlowState, dev, loop::NamedTuple, output::Union{SimOutput,Nothing})
+    dev === nothing || _device_sync_ckpt!(dev, state)
+    fm = loop.flow_model
+    fm in (:standard, :sgs, :swe) || throw(ArgumentError("unknown flow model :$fm"))
+    G = state.ghost_edges
+    ne = state.edges.n_edges
+    common = (t = Float64(loop.t), step = Int(loop.step), vol_applied = Float64(loop.vol_applied),
+              vol_initial = Float64(loop.vol_initial), flow_model = fm,
+              precision = dev === nothing ? Float64 : _precision(dev.be),
+              vol_removed = state.vol_removed,
+              volume = copy(state.volume), water_depth = copy(state.water_depth),
+              qvec_u = copy(state.qvec_u), qvec_v = copy(state.qvec_v),
+              ghost_flux_prev = Float64[g.flux_prev for g in G], ghost_is_Q = Bool[g.is_Q_flux for g in G])
+    # SGS before its first step: no face areas yet (zeros, as _workspace! makes them)
+    model = fm === :standard ? (flux = copy(state.edges.flux),) :
+            fm === :sgs ? (flux_Q = copy(state.edges.flux_Q),
+                           face_A = length(state.ws.face_A) == ne ? copy(state.ws.face_A) : zeros(ne)) :
+            (clamp_vol = copy(state.swe.clamp_vol),)
+    out = output === nothing ? nothing :
+          (frame_count = output.frame_count, last_write_t = output.last_write_t,
+           edge_series = output.edge_series, last_stats_t = output.last_stats_t,
+           output_interval = output.output_interval, stats_interval = output.stats_interval,
+           flood_depth = output.flood_depth, stats = _stats_raw(output.stats))
+    return merge(common, model, (output = out,))
+end
+
+function _ckpt_copy!(dst::AbstractVector, src::AbstractVector, name::Symbol)
+    length(dst) == length(src) ||
+        throw(DimensionMismatch("checkpoint $name: $(length(src)) values, the state has $(length(dst))"))
+    copyto!(dst, src)
+    return dst
+end
+
+"""
+    _restore_state!(state, output, snap) → (t, step, vol_applied)
+
+Put the snapshot `snap` (`_snapshot_state`) into `state` — a state set up as
+the run that took it was (`initialise_flow_model` and the same set-up: mesh,
+cell order, options, boundary conditions), before any step — and, unless
+`output` is `nothing`, the output position and the statistics into `output`
+(a `SimOutput` with the run's interval, statistics interval and flood
+depth). Returns the `resume` argument of `run_simulation!`.
+
+SGS: `_workspace!` zero-fills the face flow areas when it sizes the
+workspace, so it runs first and `face_A` is copied in after it; and
+`_cfl_dt_local` uses the faces only once the cell → edge index exists, which
+a run builds in its first step, so it is built here (`_cell_csr!`) — without
+either, the first Δt after a restart would differ. The active-edge set starts
+again from a full pass (`ws.ready = false`; results do not depend on it).
+"""
+function _restore_state!(state::FlowState, output::Union{SimOutput,Nothing}, snap::NamedTuple)
+    fm = snap.flow_model
+    if fm === :sgs
+        isempty(state.sgs_tables) && throw(ArgumentError("an SGS checkpoint needs a state with SGS tables"))
+    elseif fm === :swe
+        state.swe === nothing && throw(ArgumentError("an SWE checkpoint needs a state set up for --flow-model swe"))
+    elseif fm !== :standard
+        throw(ArgumentError("unknown flow model :$fm"))
+    end
+    _ckpt_copy!(state.volume, snap.volume, :volume)
+    _ckpt_copy!(state.water_depth, snap.water_depth, :water_depth)
+    _ckpt_copy!(state.qvec_u, snap.qvec_u, :qvec_u)
+    _ckpt_copy!(state.qvec_v, snap.qvec_v, :qvec_v)
+    G = state.ghost_edges
+    length(G) == length(snap.ghost_flux_prev) == length(snap.ghost_is_Q) ||
+        throw(DimensionMismatch("checkpoint: $(length(snap.ghost_flux_prev)) ghost edges, the state has $(length(G))"))
+    for (k, g) in enumerate(G)
+        g.flux_prev = snap.ghost_flux_prev[k]
+        g.is_Q_flux = snap.ghost_is_Q[k]
+    end
+    state.vol_removed = snap.vol_removed
+    ws = _workspace!(state)
+    ws.ready = false                                     # the active-edge set: a full pass first
+    if fm === :standard
+        _ckpt_copy!(state.edges.flux, snap.flux, :flux)
+    elseif fm === :sgs
+        _ckpt_copy!(state.edges.flux_Q, snap.flux_Q, :flux_Q)
+        _ckpt_copy!(ws.face_A, snap.face_A, :face_A)     # after _workspace! (it zero-fills them)
+        _cell_csr!(state, ws)                           # the first Δt reads the faces through it
+    else
+        _ckpt_copy!(state.swe.clamp_vol, snap.clamp_vol, :clamp_vol)
+    end
+    if output !== nothing && snap.output !== nothing
+        o = snap.output
+        output.frame_count  = o.frame_count
+        output.last_write_t = o.last_write_t
+        output.edge_series  = o.edge_series
+        output.last_stats_t = o.last_stats_t
+        output.stats        = _stats_from_raw(o.stats, output.flood_depth)
+    end
+    return (t = snap.t, step = snap.step, vol_applied = snap.vol_applied)
+end
+
+# The checkpoint callback's argument: takes the snapshot when called (a
+# struct, not a closure: a closure over the loop's t would box it)
+struct _SnapshotTaker{D}
+    state  :: FlowState
+    dev    :: D
+    loop   :: NamedTuple
+    output :: SimOutput
+end
+(s::_SnapshotTaker)() = _snapshot_state(s.state, s.dev, s.loop, s.output)
+
 """
     run_simulation!(state, mesh, sim_duration, dt_max, vis, vis_mode, output,
                     method, rainfall_rate, all_sources, default_bc_type)
@@ -3461,6 +3621,23 @@ Arguments
                      500). Log only: a device run syncs the host for them, so
                      fewer lines also save time, but results do not change.
 
+Checkpoint/restart (projectinstructions/FloodA5_Checkpoint_Design_2026-12.md)
+-----------------------------------------------------------------------------
+  resume           — `nothing` (start at t = 0), or `(t, step, vol_applied)`
+                     from `_restore_state!`: continue a run whose state was
+                     restored into `state` (and `output`) — bit for bit, as it
+                     would have gone on. The start-depth frame is not written.
+  checkpoint       — `nothing`, or a callback `checkpoint(info, take)` called
+                     at the end of every step, after its frame and statistics,
+                     with `info = (t, step, wall = clock(), final = false)`;
+                     `take()` returns the snapshot (`_snapshot_state`; a device
+                     run is synced for it). It is called once more after the
+                     last step with `final = true` — before the end-of-run
+                     frame and statistics, which exist only because the run
+                     stopped. It must not change the state: checkpoints never
+                     change Δt.
+  clock            — the wall clock `info.wall` reads (tests inject one).
+
 Backward compatibility
 ----------------------
 `injection_points` and `rain_points` keyword arguments are still accepted
@@ -3486,10 +3663,14 @@ function run_simulation!(state            :: FlowState,
                          backend          :: ComputeBackend = CPUThreads(),
                          info_steps       :: Int = 1000,
                          vol_initial      :: Float64 = 0.0,
-                         initial_frame    :: Bool    = false)
+                         initial_frame    :: Bool    = false,
+                         resume           :: Union{NamedTuple, Nothing} = nothing,
+                         checkpoint                                 = nothing,
+                         clock                                      = time)
     info_steps >= 1 || throw(ArgumentError("info_steps must be ≥ 1 (got $info_steps)"))
-    t    = 0.0
-    step = 0
+    t     = resume === nothing ? 0.0 : Float64(resume.t)
+    step  = resume === nothing ? 0 : Int(resume.step)
+    step0 = step                                       # (a restart counts its steps from here)
     use_sgs = method isa SGSFlow
     use_swe = method isa SWEFlow
     source_order in (:pre, :post) ||
@@ -3512,7 +3693,7 @@ function run_simulation!(state            :: FlowState,
 
     # --start-depth: the initial state is the first output frame (t = 0), so
     # cells wet from the start have their first flooding at t = 0
-    if initial_frame && output.enabled && output.frame_count == 0
+    if initial_frame && resume === nothing && output.enabled && output.frame_count == 0
         use_swe ? _swe_velocity!(state) : _compute_velocity!(state)
         _write_frame!(output, state, 0.0)
     end
@@ -3523,7 +3704,8 @@ function run_simulation!(state            :: FlowState,
     dev = backend isa CPUThreads ? nothing : DeviceRun(state, method, backend, merged_sources)
     dev !== nothing && LIMITER_STATS[] &&
         throw(ArgumentError("--limiter-stats is not available on a device backend"))
-    vol_applied = 0.0                                  # accounting: Σ source volumes added
+    vol_applied = resume === nothing ? 0.0 : Float64(resume.vol_applied)   # accounting: Σ source volumes added
+    flow_model  = use_swe ? :swe : use_sgs ? :sgs : :standard
     area_total  = sum(state.cell_area)
     rainfall === nothing || rain_reset!(rainfall)      # (device copies: uploaded at the first step)
 
@@ -3653,7 +3835,7 @@ function run_simulation!(state            :: FlowState,
 
         t    += dt
         step += 1
-        step == 5 && timing !== nothing && (dev !== nothing && synchronize!(dev.be);
+        step - step0 == 5 && timing !== nothing && (dev !== nothing && synchronize!(dev.be);
                                             timing.first_steps = time() - t_wall0)
         LIMITER_STATS[] && _lstats_step!(t)                 # D1b (--limiter-stats)
         # Visualiser frame due? The web viewer thins frames by wall-clock time
@@ -3733,8 +3915,19 @@ function run_simulation!(state            :: FlowState,
             nan_warn   = nan_vols > 0 ? "  ⚠ NaN_cells=$nan_vols" : ""
             @info "  step=$(lpad(step,5))  t=$(round(t,digits=1))s  dt=$(round(dt,digits=2))s  wet=$n_wet  max_depth=$(round(max_depth,digits=3))m  domain_vol=$(round(domain_vol,digits=1))m³  vol_removed=$(round(state.vol_removed,digits=1))m³  mb_err=$(round(mb_err,digits=1))m³$nan_warn"
         end
+
+        # Checkpoint callback: the end of the step (after its frame and statistics)
+        checkpoint === nothing ||
+            checkpoint((t = t, step = step, wall = clock(), final = false),
+                       _SnapshotTaker(state, dev, (t = t, step = step, vol_applied = vol_applied,
+                                                   vol_initial = vol_initial, flow_model = flow_model), output))
     end
     dev !== nothing && _device_sync!(dev, state)
+    # The end-of-run checkpoint: before the final frame and statistics below
+    checkpoint === nothing ||
+        checkpoint((t = t, step = step, wall = clock(), final = true),
+                   _SnapshotTaker(state, dev, (t = t, step = step, vol_applied = vol_applied,
+                                               vol_initial = vol_initial, flow_model = flow_model), output))
     @info "Simulation finished at t=$(round(t,digits=1))s  ($(step) steps)"
     if timing !== nothing     # end-of-run mass balance: timing report and the output's /summary
         timing.vol_added   = total_cumulative_input(merged_sources, rainfall_rate, state.cell_area, t; rainfall)

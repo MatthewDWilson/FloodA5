@@ -33,6 +33,7 @@ TESTS=(
   test/test_swe_reference.jl
   test/test_backend.jl
   test/test_precision.jl
+  test/test_checkpoint.jl
   test/test_wp1_vector_friction.jl
   test/test_wp2_momentum_limiters.jl
   test/test_edge_geometry.jl

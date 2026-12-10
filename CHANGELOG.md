@@ -33,6 +33,29 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+## [0.14.2] — 2026-12-10
+
+Checkpoint/restart step 1: the model state saved and restored in memory (PATCH, bit-identical; no file or flag yet).
+
+### Added
+- Checkpoint/restart, step 1 (`projectinstructions/FloodA5_Checkpoint_Design_2026-12.md`
+  §5 item 1; no file and no flag yet, results unchanged): `_snapshot_state` gathers
+  everything a run carries from one step to the next — t, step, the applied source
+  volume, volume, depth, the edge momentum (standard `flux`, SGS `flux_Q` and the
+  faces' flow areas `face_A`), the cell discharge vectors, the ghost edges' momentum,
+  the outflow and SWE clamping totals, the output's frame schedule and the raw
+  statistics accumulator — and `_restore_state!` puts it back into a freshly set-up
+  state (SGS: the face areas after `_workspace!`, the cell → edge index built, so the
+  first Δt is the one the run would have taken). `run_simulation!` takes `resume`
+  (go on from a restored state), `checkpoint` (a callback at the end of every step,
+  and once more before the end-of-run frame and statistics, with a function that
+  takes the snapshot; a device run is synced for it, SGS face areas included:
+  `_device_sync_ckpt!`) and `clock`. Rain (series and grids) is a pure function of
+  t: nothing to save. `test/test_checkpoint.jl`: a run restored half-way equals the
+  uninterrupted run bit for bit (standard, SGS, SWE; CPU, KernelAbstractions CPU in
+  Float64 and Float32; sources before and after the fluxes; rain series, grids, a
+  start depth).
+
 ## [0.14.1] — 2026-12-10
 
 Fast start-up stage B: set-up split into a mesh-only part and an option-dependent part (PATCH, bit-identical).
