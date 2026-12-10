@@ -18,6 +18,10 @@ ENV["FLOODMODEL_INCLUDE_ONLY"] = ""
 
 using Test, Logging, Random
 
+# the frozen reference steps have the SGS flow-path geometry of 0.7.0–0.14.x
+# (each cell at its own level): compare the live step in that mode (0.15.0)
+SGS_PATH_LEVEL[] = :cell
+
 Random.seed!(20261023)
 
 const _AOI = """{"type":"Feature","properties":{},"geometry":{"type":"Polygon",

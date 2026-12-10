@@ -17,8 +17,9 @@
 #       south of 49.44° read pixels ~150 m off
 #   C4  the pinned operation is PROJ's best for the extent: the same as
 #       pyproj's TransformerGroup(...).transformers[0], to 1e-9°
-#   C5  British National Grid: pinned == per point, to the bit, both ways
-#       (one operation covers Great Britain: meshes and results unchanged)
+#   C5  British National Grid: pinned == per point, to the bit, both ways,
+#       with PROJ evaluating the pipeline (--crs-eval proj); to 1e-8 m with
+#       the Julia evaluation (the default since 0.15.0; test_crs_eval.jl)
 #   C6  WGS 84 itself: no transformation; EPSG:2169 and the raster's own WKT
 #       share one operation; an extent wholly outside the datum shifts' areas
 #       gets the nearest datum shift, not the ballpark
@@ -180,17 +181,24 @@ end
     end
 end
 
-@testset "C5 British National Grid: unchanged to the bit" begin
+@testset "C5 British National Grid: unchanged to the bit (PROJ), to 1e-8 m (Julia)" begin
     xs = 330_000 .+ 40_000 .* rand(5000); ys = 540_000 .+ 30_000 .* rand(5000)
     wkt = ArchGDAL.toWKT(ArchGDAL.importEPSG(27700))
-    for crs in ("EPSG:27700", wkt)
+    for crs in ("EPSG:27700", wkt), ev in ("proj", "julia")
+        A5Grid.set_crs_eval_mode!(ev)          # (0.15.0: who evaluates the pinned pipeline)
         a = with_mode(() -> to_wgs84!(copy(xs), copy(ys), crs), "per-point")
         b = with_mode(() -> _quiet(() -> to_wgs84!(copy(xs), copy(ys), crs)), "pinned")
-        @test a == b
         ia = with_mode(() -> from_wgs84!(copy(a[1]), copy(a[2]), crs), "per-point")
         ib = with_mode(() -> _quiet(() -> from_wgs84!(copy(a[1]), copy(a[2]), crs)), "pinned")
-        @test ia == ib
+        if ev == "proj"
+            @test a == b
+            @test ia == ib
+        else
+            @test maximum(abs, a[1] .- b[1]) < 1e-8 / 70_000 && maximum(abs, a[2] .- b[2]) < 1e-8 / 110_000
+            @test maximum(abs, ia[1] .- ib[1]) < 1e-8 && maximum(abs, ia[2] .- ib[2]) < 1e-8
+        end
     end
+    A5Grid.set_crs_eval_mode!("")
 end
 
 @testset "C6 WGS 84 itself; one operation per CRS" begin

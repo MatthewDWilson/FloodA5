@@ -228,7 +228,7 @@ SGS (R–A kernel) options as type parameters: gradient correction (Bool),
 consistent Q-centring (Bool; otherwise `_q_centred` with whatever partner
 signs the edge list holds), vector friction (Bool), positivity limiting (Bool),
 2-D conveyance (Bool; `SGS_CONVEYANCE[]`, see `_sgs_radius`), flow-path geometry
-(Bool; `SGS_PATH[]`, see `_sgs_path`), critical-flow limit (Bool;
+(`:off`, `:cell` or `:face`; `SGS_PATH[]`, `SGS_PATH_LEVEL[]`, see `_sgs_path`), critical-flow limit (Bool;
 `SGS_CRITICAL[]`, see `_sgs_critical_q`; 0.8.0).
 """
 struct SGSOpts{GC, QCC, VF, POS, K2D, PG, CR} end
@@ -236,7 +236,7 @@ struct SGSOpts{GC, QCC, VF, POS, K2D, PG, CR} end
 SGSOpts(state::FlowState) =
     SGSOpts{state.gradient_correction, state.q_centre_mode === :consistent,
             state.friction_model === :vector, state.limiter !== :legacy,
-            SGS_CONVEYANCE[] === :twod, SGS_PATH[], SGS_CRITICAL[]}()
+            SGS_CONVEYANCE[] === :twod, SGS_PATH[] ? SGS_PATH_LEVEL[] : :off, SGS_CRITICAL[]}()
 
 function _sgs_arrays(state::FlowState, ws::StepWorkspace)
     E = state.edges
@@ -295,9 +295,16 @@ from the stage-1 loop body; bit-identical to it.
         R_edge = _sgs_radius(A_edge, P_edge, K_edge, K2D)
         L_e = M.L[e]; ct_e = M.cos_theta[e]
         a_p = 1.0
-        if PG                                  # flow path of partly wet cells
+        if PG === :face                        # flow path of partly wet cells, at the face's level (0.15.0)
+            cxi, cyi = wet_centroid(ti, wse_flow); cxj, cyj = wet_centroid(tj, wse_flow)
+            a_p, L_g = _sgs_path(M.e_dx[e], M.e_dy[e], M.nf_x[e], M.nf_y[e], L_e, ct_e, cxi, cyi, cxj, cyj,
+                                 wetted_area_from_wse(ti, wse_flow) / ti.cell_area,
+                                 wetted_area_from_wse(tj, wse_flow) / tj.cell_area)
+        elseif PG === :cell                    # … at each cell's own level (0.7.0–0.14.x)
             a_p, L_g = _sgs_path(M.e_dx[e], M.e_dy[e], M.nf_x[e], M.nf_y[e], L_e, ct_e,
                                  M.wcx[ci], M.wcy[ci], M.wcx[cj], M.wcy[cj], M.wfrac[ci], M.wfrac[cj])
+        end
+        if PG !== :off
             A_edge *= a_p
             # the flux functions take the centre distance (× cos θ in the uncorrected one)
             L_e = L_g

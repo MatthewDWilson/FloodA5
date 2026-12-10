@@ -4267,6 +4267,20 @@ else 0.7; the numerical options left at `nothing` take the `scheme`'s values
 const _RERUN_CRS_OPS = Ref{String}("")
 
 """
+    _sgs_path_mode(v) → :face | :cell | :off
+
+`--sgs-path` / the `sgs_path` keyword as a mode: "on" and `true` are :cell
+(the geometry before 0.15.0), "off" and `false` :off.
+"""
+_sgs_path_mode(v::Bool) = v ? :cell : :off
+function _sgs_path_mode(v::Union{Symbol,AbstractString})
+    m = Symbol(v)
+    m === :on && return :cell
+    m in (:face, :cell, :off) || throw(ArgumentError("sgs_path must be :face, :cell or :off (got $v)"))
+    return m
+end
+
+"""
     _note_dem_perturb!(mesh, dem_perturb)
 
 `--dem-perturb ε,seed` (0.15.0): the DEM about to be sampled onto `mesh` gets
@@ -4297,7 +4311,10 @@ function run_flood_model(;
     sgs_samples      :: Int     = 1600,
     sgs_connectivity :: Bool    = true,     # 0.7.0: face activation levels (mesh generation)
     sgs_sampling     :: Symbol  = :bilinear, # 0.9.2: :pixels = tables from the DEM's pixels (mesh generation)
-    sgs_path         :: Bool    = true,     # 0.7.0: flow-path geometry of partly wet cells
+    # flow-path geometry of partly wet cells (0.7.0): :face (0.15.0; at the
+    # face's flow level), :cell (0.7.0–0.14.x; each cell at its own level; `true`
+    # is read as :cell) or :off (`false`)
+    sgs_path         :: Union{Bool,Symbol} = :face,
     sgs_critical     :: Bool    = true,     # 0.8.0: critical-flow limit on SGS faces
     manning_n        :: Float64 = 0.03,
     friction_source             = nothing,
@@ -4985,7 +5002,7 @@ function run_flood_model(;
             "eta_filter" => eta_filter, "momentum_damping" => momentum_damping,
             "momentum_damping_scale" => momentum_damping_scale,
             "open_boundary" => open_boundary, "boundary_limiter" => boundary_limiter,
-            "sgs_conveyance" => sgs_conveyance, "sgs_path" => sgs_path, "sgs_critical" => sgs_critical,
+            "sgs_conveyance" => sgs_conveyance, "sgs_path" => String(_sgs_path_mode(sgs_path)), "sgs_critical" => sgs_critical,
             "swe_order" => swe_order, "swe_viscosity" => swe_viscosity,
             "manning_n" => manning_n, "friction" => friction_source,
             "friction_sampling" => friction_sampling, "friction_epsg" => friction_epsg,
@@ -5063,7 +5080,8 @@ function run_flood_model(;
     sgs_conveyance in (:twod, :lumped) ||
         throw(ArgumentError("sgs_conveyance must be :twod or :lumped"))
     SGS_CONVEYANCE[] = sgs_conveyance
-    SGS_PATH[] = sgs_path
+    SGS_PATH[] = _sgs_path_mode(sgs_path) !== :off
+    SGS_PATH_LEVEL[] = _sgs_path_mode(sgs_path) === :off ? SGS_PATH_LEVEL[] : _sgs_path_mode(sgs_path)
     SGS_CRITICAL[] = sgs_critical
     limiter_stats && _lstats_reset!(flow_state.edges.n_edges)
     tl.source_setup = time() - t0_src
@@ -5329,12 +5347,18 @@ Flow model options:
                      store at each level, and a face's bed is, per pixel
                      pair across it, the higher of the two — what a model
                      on the DEM's own grid has. An error on any other mesh.
-  --sgs-path on|off  (SGS) on (default): the slope across a face is taken
-                     over the distance between the wetted areas of the two
-                     cells, and the face's flow area is projected on that
-                     direction, so a channel crossing cells obliquely keeps
-                     its own length and width. off: centre-to-centre
-                     distance and the face's full cut (as for a wet cell).
+  --sgs-path face|cell|off
+                     (SGS) the slope across a face is taken over the
+                     distance between the wetted areas of the two cells, and
+                     the face's flow area is projected on that direction, so
+                     a channel crossing cells obliquely keeps its own length
+                     and width. face (default, 0.15.0): both cells' wetted
+                     areas at the face's flow level (the higher of the two
+                     levels, as the flow area). cell (0.7.0–0.14.x; also
+                     'on'): each cell's at its own level — a nearly empty
+                     cell's level then moves the geometry and the time step
+                     (HYDRAULICS §15.17). off: centre-to-centre distance and
+                     the face's full cut (as for a wet cell).
   --sgs-critical on|off
                      (SGS) on (default, 0.8.0): no face passes more than
                      critical flow — each strip of the face at its own
@@ -6173,7 +6197,10 @@ function main(args=String[])
 "); print_help(1))
     sgs_sampling = sgs_samp_val === nothing ? :bilinear : Symbol(sgs_samp_val)
     sgs_path_val, args = _pop_flag(args, "--sgs-path")
-    sgs_path = sgs_onoff("--sgs-path", sgs_path_val)
+    sgs_path_val === nothing || sgs_path_val in ("face", "cell", "on", "off") ||
+        (println("ERROR: --sgs-path requires 'face', 'cell' (or 'on') or 'off' (got '$sgs_path_val')
+"); print_help(1))
+    sgs_path = sgs_path_val === nothing ? :face : _sgs_path_mode(sgs_path_val)
     sgs_crit_val, args = _pop_flag(args, "--sgs-critical")
     sgs_critical = sgs_onoff("--sgs-critical", sgs_crit_val)
     manning_n    = manning_n_val    !== nothing ? parse(Float64, manning_n_val) : 0.03
