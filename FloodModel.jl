@@ -2039,6 +2039,90 @@ function _build_edge_list(cells       :: Vector{A5Cell},
                            areas       :: Vector{Float64},
                            sill_matrix :: Union{Matrix{Float64}, Nothing} = nothing,
                            elevations  :: Union{Vector{Float64}, Nothing} = nothing)::EdgeList
+    edges = _build_edge_geometry(cells, id_idx, adj, areas)
+    adj_matrix = nothing
+    if sill_matrix !== nothing        # the SGS sills are looked up by adjacency slot
+        ids = [_norm_cell_id(c.id) for c in cells]
+        max_nb = maximum((length(get(adj, id, String[])) for id in ids); init = 1)
+        adj_matrix = zeros(Int, max(max_nb, 1), length(cells))
+        _build_adjacency_matrix!(adj_matrix, cells, id_idx, adj)
+    end
+    copyto!(edges.sill, _edge_sills(edges.cell_i, edges.cell_j, adj_matrix, sill_matrix, elevations))
+    return edges
+end
+
+"""
+    _edge_sills(cell_i, cell_j, adj_matrix, sill_matrix, elevations) → Vector{Float64}
+
+The sill of each edge (fast start-up stage B: apart from the edge geometry,
+`_build_edge_geometry`). Without `sill_matrix`: the higher of the two cells'
+beds, NaN if either is NaN (0 without `elevations`). With an SGS
+`sill_matrix[slot, cell]` (the minimum DEM elevation along the face, by
+adjacency slot = position in the cell's neighbour list, `adj_matrix`; the
+order since the WP3 fix to build_sgs_tables!, older tables are refused at
+load): the lower-index cell's entry for the face, else the other cell's,
+else the bed rule.
+"""
+function _edge_sills(cell_i      :: Vector{Int},
+                     cell_j      :: Vector{Int},
+                     adj_matrix  :: Union{Matrix{Int}, Nothing},
+                     sill_matrix :: Union{Matrix{Float64}, Nothing},
+                     elevations  :: Union{AbstractVector{Float64}, Nothing})::Vector{Float64}
+    ne  = length(cell_i)
+    sls = Vector{Float64}(undef, ne)
+    bed(lo, hi) = elevations !== nothing ?
+        (isnan(elevations[lo]) || isnan(elevations[hi]) ? NaN : max(elevations[lo], elevations[hi])) : 0.0
+    if sill_matrix === nothing
+        for e in 1:ne
+            sls[e] = bed(cell_i[e], cell_j[e])
+        end
+        return sls
+    end
+    ns = min(size(adj_matrix, 1), size(sill_matrix, 1))
+    for e in 1:ne
+        lo = cell_i[e]; hi = cell_j[e]
+        s = NaN
+        for slot in 1:ns                      # lo → hi
+            if adj_matrix[slot, lo] == hi
+                s = sill_matrix[slot, lo]
+                break
+            end
+        end
+        if isnan(s)                           # then hi → lo
+            for slot in 1:ns
+                if adj_matrix[slot, hi] == lo
+                    s = sill_matrix[slot, hi]
+                    break
+                end
+            end
+        end
+        sls[e] = isnan(s) ? bed(lo, hi) : s
+    end
+    # Diagnostic: NaN sills (no DEM data along the face) carry no flux
+    n_nan_sill = count(isnan, sls)
+    if n_nan_sill > 0
+        @warn "SGS edge sills: $n_nan_sill / $ne edges have NaN sill " *
+              "(no DEM data along edge). These edges will have no flux. " *
+              "Check DEM coverage."
+    else
+        @info "SGS edge sills: all $ne edges have valid sill elevations ✓"
+    end
+    return sls
+end
+
+"""
+    _build_edge_geometry(cells, id_idx, adj, areas) → EdgeList
+
+The edges and their geometry (`_build_edge_list` without the sills: `sill`
+is zero, `_edge_sills` fills it; fast start-up stage B). Edges are numbered
+in the order the cells and their neighbour lists are visited, each once,
+with `cell_i < cell_j`; `collinear_i`/`collinear_j` are not oriented
+(`_orient_collinear!`).
+"""
+function _build_edge_geometry(cells  :: Vector{A5Cell},
+                              id_idx :: Dict{String,Int},
+                              adj    :: Dict{String,Vector{String}},
+                              areas  :: Vector{Float64})::EdgeList
     n    = length(cells)
     _norm(id) = _norm_cell_id(id)
     ids  = [_norm(c.id) for c in cells]
@@ -2053,7 +2137,6 @@ function _build_edge_list(cells       :: Vector{A5Cell},
     ws    = Vector{Float64}(undef, max_e)
     Ls    = Vector{Float64}(undef, max_e)
     cts   = Vector{Float64}(undef, max_e)
-    sls   = Vector{Float64}(undef, max_e)
     skew_xs = Vector{Float64}(undef, max_e)   # skewness vector x-component (m)
     skew_ys = Vector{Float64}(undef, max_e)   # skewness vector y-component (m)
     dx_ms   = Vector{Float64}(undef, max_e)   # d_vec_m x: cj−ci (local metres)
@@ -2082,7 +2165,6 @@ function _build_edge_list(cells       :: Vector{A5Cell},
                 append!(ws,  zeros(Float64, n))
                 append!(Ls,  zeros(Float64, n))
                 append!(cts, zeros(Float64, n))
-                append!(sls, zeros(Float64, n))
                 append!(skew_xs, zeros(Float64, n))
                 append!(skew_ys, zeros(Float64, n))
                 append!(dx_ms,   zeros(Float64, n))
@@ -2142,46 +2224,6 @@ function _build_edge_list(cells       :: Vector{A5Cell},
                 nf_ys[e]  = cts[e] * dy_ms[e] * inv_L + skew_ys[e]
             end
 
-            # ── Sill elevation ────────────────────────────────────────────
-            # Prefer SGS pre-computed sill; fall back to max(elev_i, elev_j).
-            # The caller is responsible for passing the correct sill_matrix
-            # for SGS runs; for standard runs this defaults to bed elevation.
-            #
-            # SGS sill lookup: sill_matrix[slot, cell] stores the minimum
-            # DEM elevation along the shared edge, indexed by adjacency slot
-            # = position in the cell's neighbour list (the same order as
-            # `adj` here, since the WP3 fix to build_sgs_tables!; older
-            # tables are refused at load). Try the lo-cell side, then hi.
-            sls[e] = if sill_matrix !== nothing
-                s = NaN
-                # Try lo → hi
-                lo_nbrs = get(adj, ids[lo], String[])
-                for (slot, nb_id2) in enumerate(lo_nbrs)
-                    slot > size(sill_matrix, 1) && break
-                    if get(id_idx, nb_id2, 0) == hi
-                        s = sill_matrix[slot, lo]
-                        break
-                    end
-                end
-                # If lo lookup failed, try hi → lo
-                if isnan(s)
-                    hi_nbrs = get(adj, ids[hi], String[])
-                    for (slot, nb_id2) in enumerate(hi_nbrs)
-                        slot > size(sill_matrix, 1) && break
-                        if get(id_idx, nb_id2, 0) == lo
-                            s = sill_matrix[slot, hi]
-                            break
-                        end
-                    end
-                end
-                isnan(s) ? (elevations !== nothing ?
-                    (isnan(elevations[lo]) || isnan(elevations[hi]) ? NaN :
-                    max(elevations[lo], elevations[hi])) : 0.0) : s
-            else
-                elevations !== nothing ?
-                    (isnan(elevations[lo]) || isnan(elevations[hi]) ? NaN :
-                    max(elevations[lo], elevations[hi])) : 0.0
-            end
         end
     end
 
@@ -2227,22 +2269,6 @@ function _build_edge_list(cells       :: Vector{A5Cell},
                   "mean=$(round(mean(valid_corr), digits=3))  " *
                   "max=$(round(maximum(valid_corr), digits=3))  " *
                   "(0 = orthogonal/no correction, bounded in [0,1])"
-        end
-    end
-
-    if sill_matrix !== nothing
-        # Diagnostic: count how many edges used the SGS sill vs the fallback.
-        # Any edge where sls[e] == max(elev_lo, elev_hi) AND elevations are valid
-        # may have fallen back.  We count NaN sills (geometry fallback) separately.
-        n_nan_sill  = count(isnan,  sls[1:n_edges])
-        n_sgs_sill  = n_edges - n_nan_sill   # all finite sills came from somewhere
-        # Warn if a significant fraction are NaN — indicates sill lookup failures
-        if n_nan_sill > 0
-            @warn "SGS edge sills: $n_nan_sill / $n_edges edges have NaN sill " *
-                  "(no DEM data along edge). These edges will have no flux. " *
-                  "Check DEM coverage."
-        else
-            @info "SGS edge sills: all $n_edges edges have valid sill elevations ✓"
         end
     end
 
@@ -2335,7 +2361,7 @@ function _build_edge_list(cells       :: Vector{A5Cell},
         ws[1:n_edges],
         Ls[1:n_edges],
         cts[1:n_edges],
-        sls[1:n_edges],
+        zeros(Float64, n_edges),   # sill — _edge_sills
         zeros(Float64, n_edges),   # flux  (m²/s) — standard flow and SGS Bates
         zeros(Float64, n_edges),   # flux_Q (m³/s) — SGS R-A kernel only
         collinear_i_vec,
@@ -2463,19 +2489,15 @@ end
 The n each cell uses: the mesh's `friction` column where it is finite and
 positive, else the global `manning_n` (`--manning-n`).
 """
-function cell_manning_n(mesh::A5Mesh, manning_n::Float64)
-    n_vec = fill(manning_n, length(mesh.cells))
-    fr = get(mesh.static_vars, "friction", nothing)
-    fr === nothing && return n_vec
-    for i in eachindex(n_vec)
-        isfinite(fr[i]) && fr[i] > 0.0 && (n_vec[i] = fr[i])
-    end
-    return n_vec
-end
+cell_manning_n(mesh::A5Mesh, manning_n::Float64) =
+    _cell_manning_n(get(mesh.static_vars, "friction", nothing), length(mesh.cells), manning_n)
 
 # ---------------------------------------------------------------------------
 # Flow model initialisation
 # ---------------------------------------------------------------------------
+# Fast start-up stage B: PreparedMesh, prepare_mesh, assemble_state
+include(joinpath(@__DIR__, "mesh", "prepare", "prepared_mesh.jl"))
+
 
 """
     initialise_flow_model(mesh, method;
@@ -2523,6 +2545,12 @@ test fixtures rely on; `run_flood_model` passes the values of the chosen scheme
 
 For SGSFlow, `build_sgs_tables!` must have been called on the mesh first
 (tables are stored in `mesh.array_vars`).
+
+Fast start-up stage B (2026-12): this is `prepare_mesh` (the mesh's part,
+`PreparedMesh`) then `assemble_state` (the options' part), the same state
+bit for bit as before the split (surfacewater/reference_init.jl,
+test/test_prepare_mesh.jl). The diamond table and the SWE face geometry are
+prepared only when the options use them.
 """
 function initialise_flow_model(mesh::A5Mesh,
                                 method::FlowMethod = StandardFlow();
@@ -2547,365 +2575,29 @@ function initialise_flow_model(mesh::A5Mesh,
                                 friction_sampling         :: Symbol  = :centroid,
                                 friction_epsg             :: Union{Integer,Nothing} = nothing,
                                 friction_face             :: Symbol  = :legacy)::FlowState
-    friction_face in (:harmonic, :legacy) ||
-        throw(ArgumentError("friction_face must be :harmonic or :legacy (got :$friction_face)"))
-    friction_model in (:component, :vector) ||
-        throw(ArgumentError("friction_model must be :component or :vector (got :$friction_model)"))
-    momentum_model in (:edge, :cell, :blend) ||
-        throw(ArgumentError("momentum_model must be :edge, :cell or :blend (got :$momentum_model)"))
-    limiter in (:legacy, :positivity, :hybrid) ||
-        throw(ArgumentError("limiter must be :legacy, :positivity or :hybrid (got :$limiter)"))
-    cfl_mode in (:legacy, :local) ||
-        throw(ArgumentError("cfl_mode must be :legacy or :local (got :$cfl_mode)"))
-    q_centre_mode in (:legacy, :oriented, :consistent) ||
-        throw(ArgumentError("q_centre_mode must be :legacy, :oriented or :consistent (got :$q_centre_mode)"))
-    open_boundary in (:normal, :legacy) ||
-        throw(ArgumentError("open_boundary must be :normal or :legacy (got :$open_boundary)"))
-    (isfinite(eta_filter) && eta_filter >= 0.0) ||
-        throw(ArgumentError("eta_filter must be ≥ 0 (got $eta_filter)"))
-    eta_filter > 0.0 && method isa SGSFlow &&
-        throw(ArgumentError("the η filter (--eta-filter) is implemented for standard flow only"))
-    (isfinite(momentum_damping) && momentum_damping >= 0.0) ||
-        throw(ArgumentError("momentum_damping must be ≥ 0 (got $momentum_damping)"))
-    momentum_damping_scale in (:wave, :flow) ||
-        throw(ArgumentError("momentum_damping_scale must be :wave or :flow (got :$momentum_damping_scale)"))
-    if momentum_damping > 0.0
-        method isa SGSFlow &&
-            throw(ArgumentError("momentum damping (--momentum-damping) is implemented for standard flow only"))
-        (gradient_correction && face_flux_method in (:diamond, :diamond_wetdry)) ||
-            throw(ArgumentError("momentum damping needs the diamond face gradient " *
-                                "(--gradient-correction on --face-flux-method diamond|diamond-wetdry)"))
-        momentum_model === :edge ||
-            throw(ArgumentError("momentum damping acts on edge momentum (--momentum-model edge)"))
-        friction_model === :vector ||
-            throw(ArgumentError("momentum damping needs --friction-model vector (cell vectors every step)"))
-    end
-    n       = length(mesh)
-    # Normalise cell IDs to 16-char zero-padded hex throughout — ensures
-    # consistency between parquet-stored IDs (via pya5 u64_to_hex, may omit
-    # leading zeros) and IDs returned by grid_disk_neighbours (always 16 chars).
-    _norm_id(id) = _norm_cell_id(id)
-    ids     = [_norm_id(c.id) for c in mesh.cells]
-    id_idx  = Dict{String,Int}(ids[i] => i for i in 1:n)
-
-    # ── Elevation ──────────────────────────────────────────────────────────
-    elevations = if haskey(mesh.static_vars, "elevation")
-        copy(mesh.static_vars["elevation"])
-    else
-        @warn "No elevation data — all cells at z=0. Use --dem before running."
-        zeros(Float64, n)
-    end
-
-    nan_elev_idx = findall(isnan, elevations)
-    if !isempty(nan_elev_idx)
-        @warn "$(length(nan_elev_idx)) cells have NaN elevation and will be hydraulically inert (no flux on any adjacent edge). Indices: $(nan_elev_idx[1:min(10,end)])"
-    end
-
+    _check_init_options(method; q_centre_mode, momentum_model, face_flux_method, friction_model,
+                        limiter, cfl_mode, eta_filter, momentum_damping, momentum_damping_scale,
+                        gradient_correction, open_boundary, friction_face)
+    method isa SWEFlow && _check_swe_options(swe_order, swe_viscosity)
+    method isa SGSFlow && _check_sgs_layout(mesh)
     # ── Manning's n ────────────────────────────────────────────────────────
     # A friction raster (sampled now, into the mesh's `friction` column) or
     # the mesh's own column; where neither gives a finite n > 0, the global n.
     if friction_raster !== nothing
         sample_friction!(mesh, friction_raster; sampling = friction_sampling, epsg = friction_epsg)
     end
-    n_vec = cell_manning_n(mesh, manning_n)
-
-    # ── Cell areas ─────────────────────────────────────────────────────────
-    # Always recompute cell areas from polygon boundaries rather than trusting
-    # the parquet value. The Python bridge stores a "cell_area" column but it
-    # may reflect a total-AOI or approximate value rather than the exact geodetic
-    # area of each individual pentagon. _polygon_area_m2 is fast (< 1ms for
-    # typical mesh sizes) and guarantees correctness.
-    # SGS builds store "sgs_cell_area" computed the same way during build_sgs_tables!
-    # so we keep that path as it is already correct and consistent with the tables.
-    areas = if haskey(mesh.static_vars, "sgs_cell_area")
-        copy(mesh.static_vars["sgs_cell_area"])
-    else
-        [_polygon_area_m2(c.boundary) for c in mesh.cells]
-    end
-    # Persist cell areas into static_vars so they are written into the parquet
-    # on --meshout and available without recomputation on --meshload.
-    # "sgs_cell_area" is the canonical key; for non-SGS meshes we write it
-    # here so downstream tools (and the parquet) always have a cell_area column.
-    if !haskey(mesh.static_vars, "sgs_cell_area")
-        mesh.static_vars["sgs_cell_area"] = copy(areas)
-    end
-
-    # ── Debug: cell area sanity check ──────────────────────────────────────
-    n_nan_area = count(isnan, areas)
-    n_zero_area = count(a -> a <= 0.0, areas)
-    @info "Cell areas: min=$(round(minimum(areas), sigdigits=4)) max=$(round(maximum(areas), sigdigits=4)) " *
-          "mean=$(round(sum(areas)/length(areas), sigdigits=4)) NaN=$n_nan_area zero/small=$n_zero_area"
-    if n_nan_area > 0 || n_zero_area > 0
-        @warn "Cell area problems detected — NaN or near-zero areas will cause NaN/Inf volumes"
-    end
-
-    # ── Adjacency ───────────────────────────────────────────────────────────
-    # Prefer adjacency pre-computed during mesh generation and stored in the
-    # parquet (mesh.adjacency).  If absent (old parquets), fall back to the
-    # shared-vertex method computed from boundary geometry — which is
-    # geometrically exact and does not call pya5 at all.
-    t0  = time()
-    adj = if !isempty(mesh.adjacency)
-        @info "Using pre-computed adjacency from mesh parquet..."
-        # Normalise keys to match ids (16-char zero-padded hex)
-        norm = _norm_cell_id
-        Dict{String,Vector{String}}(
-            norm(k) => [norm(nb) for nb in v]
-            for (k, v) in mesh.adjacency
-        )
-    else
-        @info "No adjacency in parquet — computing via shared-vertex detection..."
-        _build_adjacency_shared_vertices(mesh)
-    end
-    @info "  Adjacency ready in $(round(time()-t0, digits=1))s ($(length(adj)) cells)"
-
-    # max_nb: the maximum number of neighbours any cell in this mesh has — a
-    # storage CEILING (sizes adj_matrix/wlsq_weights/mom_weights/
-    # cell_edge_index below), not a claim every cell has this many
-    # neighbours. Historically hardcoded to 5 (A5's pentagon valence); now
-    # derived directly from the adjacency just computed above, so a
-    # non-pentagonal backend (Cartesian: max 4; a future mixed hex/pentagon
-    # or hex/quad tiling such as IGEO7/HEALPix: max 6+) sizes everything
-    # correctly with no change to this function. Cells with fewer
-    # neighbours (boundary cells, or genuine lower-valence interior cells on
-    # a mixed tiling) simply leave the extra slots zero-padded — exactly as
-    # A5 boundary cells already do today. See FlowState.max_neighbours.
-    max_nb     = isempty(adj) ? N_SIDES : maximum(length(v) for v in values(adj))
-    adj_matrix = zeros(Int, max_nb, n)
-
-    _build_adjacency_matrix!(adj_matrix, mesh.cells, id_idx, adj)
-
-    # ── SGS tables ─────────────────────────────────────────────────────────
-    sgs_tables  = SGSTable[]
-    sill_matrix = nothing   # will be set below for SGS runs
-
-    if method isa SGSFlow
-        haskey(mesh.array_vars, "sgs_elev_bins") ||
-            error("SGS tables not found in mesh — call build_sgs_tables! first.")
-        @info "Loading SGS tables from mesh array_vars..."
-        # WP3 (2026-10): tables built before the fix store edge curves and
-        # sills in grid_disk order, which does not match the neighbour list
-        # for most cells (wrong neighbour's sill/R-A curve). Refuse them.
-        # Layout 3 (0.7.0): one face table per face (flow area, wetted width,
-        # conveyance integral on the face's own levels). Older tables hold
-        # per-cell edge curves that stop at the cell's highest DEM sample
-        # (layout 2) or are in the wrong slot order (no layout): refused.
-        # Layout 4 (0.8.0): DEM sampled at pixel centres (layout 3 tables are
-        # half a pixel off) and the critical integral face_C. Refused below 4.
-        layout = haskey(mesh.static_vars, "sgs_layout") ? Float64(first(mesh.static_vars["sgs_layout"])) : 1.0
-        if layout < 4 || !haskey(mesh.array_vars, "sgs_face_C")
-            error("This mesh's SGS tables are layout $(round(Int, layout)); FloodA5 ≥ 0.8.0 " *
-                  "needs layout 4 (DEM sampled at pixel centres; critical-flow tables). " *
-                  "Rebuild the SGS tables: --meshgen … --flow-model sgs --mesh-only " *
-                  "(or build_sgs_tables!). Results of older tables: tags v0.6.0 / v0.7.1, " *
-                  "cases/expected/v0.6.0/ and v0.7.1/.")
-        end
-        sgs_tables = [sgs_table(mesh, i) for i in 1:n]
-
-        if haskey(mesh.array_vars, "sgs_edge_sills")
-            sill_matrix = copy(mesh.array_vars["sgs_edge_sills"])
-        else
-            @warn "sgs_edge_sills not found — using cell z_min fallback."
-            z_mins = get(mesh.static_vars, "sgs_z_min", elevations)
-            sill_matrix = fill(NaN, max_nb, n)
-            for i in 1:n, slot in 1:max_nb
-                j = adj_matrix[slot, i]
-                j == 0 && continue
-                sill_matrix[slot, i] = min(z_mins[i], z_mins[j])
-            end
-        end
-    end
-
-    # ── Edge list ───────────────────────────────────────────────────────────
-    @info "Building edge list..."
-    t1 = time()
-    edges = _build_edge_list(mesh.cells, id_idx, adj, areas,
-                              sill_matrix, elevations)
-    @info "  Edge list built in $(round(time()-t1, digits=1))s"
-    if q_centre_mode !== :legacy
-        n_rev = _orient_collinear!(edges)
-        @info "  Q-centring partners oriented: $(n_rev) reversed"
-    end
-
-    # Check graph connectivity -- warn if mesh has isolated components
-    _check_mesh_connectivity(edges, n)
-
-    # ── WP0 (2026-10): SGS slot-table consistency check ─────────────────────
-    # step_sgs! looks up each edge's SGS edge curve by adjacency slot. The
-    # per-cell SGS edge curves currently have a fixed number of slot columns
-    # (5, A5-specific — see build_sgs_tables!), and _adjacency_slot used to
-    # return slot 1 silently when a neighbour was not found. Fail loudly here
-    # instead of computing with the wrong curve at run time.
-    if method isa SGSFlow && !isempty(sgs_tables)
-        n_slot_cols = length(sgs_tables[1].face_z0)
-        if max_nb > n_slot_cols
-            error("SGS tables have $n_slot_cols edge-slot columns but this mesh " *
-                  "has cells with up to $max_nb neighbours. SGS is not yet " *
-                  "generalised beyond $n_slot_cols neighbours (see " *
-                  "build_sgs_tables!); use --flow-model standard on this mesh.")
-        end
-        n_missing = 0
-        for e in 1:edges.n_edges
-            ci = edges.cell_i[e]; cj = edges.cell_j[e]
-            found_i = any(s -> adj_matrix[s, ci] == cj, 1:max_nb)
-            found_j = any(s -> adj_matrix[s, cj] == ci, 1:max_nb)
-            (found_i && found_j) || (n_missing += 1)
-        end
-        n_missing > 0 &&
-            @warn "SGS: $n_missing edge(s) have no matching adjacency slot on one " *
-                  "side — those edges will use slot 1's SGS edge curve. This " *
-                  "indicates an asymmetric adjacency list; check the mesh."
-    end
-
-    # ── Ghost edges for open/closed boundary conditions ─────────────────────
-    # Boundary cells are those with fewer than max_nb neighbours.  Ghost edges
-    # are pre-computed once here so the per-step Phase E boundary flux loop
-    # has all geometry ready without recomputation.
-    # default_bc is ZeroGradient (open outflow) unless overridden by the caller
-    # (e.g. via --closed-boundaries or a --bc-file). The sides a raster-aligned
-    # Cartesian mesh records as having faced a dropped nodata pixel (0.11.0,
-    # static_vars["nodata_sides"]) start Closed.
-    # The boundary inputs includes are loaded after InjectionPoint/RainPoint
-    # are defined; _build_ghost_edges is defined in boundary_conditions.jl.
-    @info "Building ghost edges (boundary BCs)..."
-    t_ghost = time()
-    boundary_mask, ghost_edges, ghost_cell_bc =
-        _build_ghost_edges(mesh.cells, adj, id_idx, edges,
-                           elevations, sgs_tables, max_nb, ZeroGradient;
-                           inward = open_boundary === :normal,
-                           nodata_sides = get(mesh.static_vars, "nodata_sides", nothing))
-    @info "  Ghost edges built in $(round(time() - t_ghost, digits = 1))s"
-
-    volumes = zeros(Float64, n)
-
-    lons = [c.center_lon for c in mesh.cells]
-    lats = [c.center_lat for c in mesh.cells]
-
-    # ── Non-orthogonal gradient correction scratch storage ───────────────────
-    # grad_wse is recomputed every step by _compute_wse_gradients!.
-    # Allocated here as a zero placeholder; safe on the first step because
-    # step_standard!/step_sgs! call _compute_wse_gradients! before the flux
-    # loop, so the placeholder is overwritten before any edge reads it.
-    # gradient_correction defaults to true (validated on Carlisle res-16/18,
-    # 2026-06-29 — see FloodA5_NonOrthogonal_Correction_Plan.md §10.7).
-    # Use --gradient-correction off to revert to the legacy uncorrected kernel
-    # for benchmarking or comparison.
-    #
-    # wlsq_weights is static mesh geometry — computed once, here, by
-    # _build_wlsq_weights! (Step 3/4), and never mutated again for the
-    # lifetime of this mesh. Computing it unconditionally (regardless of
-    # gradient_correction) keeps the cost trivial (§5.1: O(n_cells), one
-    # 2×2 solve per cell) and means switching gradient_correction on
-    # mid-session (if that's ever wired up) doesn't require re-running
-    # mesh init.
-    grad_wse     = zeros(Float64, 2, n)
-    wlsq_weights = zeros(Float64, 2*max_nb, n)
-    t_wlsq = time()
-    _build_wlsq_weights!(wlsq_weights, adj_matrix, lons, lats)
-    n_degenerate = count(i -> all(==(0.0), view(wlsq_weights, :, i)), 1:n)
-    n_valid = n - n_degenerate
-    @info "WLSQ gradient weights built in $(round(time()-t_wlsq, digits=3))s — " *
-          "$n_valid/$n cells with a valid 2D gradient stencil" *
-          (n_degenerate > 0 ?
-           "; $n_degenerate cells underdetermined or geometrically degenerate (gradient correction is a no-op there)" :
-           "")
-
-    # ── Cell-vector momentum infrastructure (Step 2.2, cell-momentum branch) ──
-    qvec_u          = zeros(Float64, n)
-    qvec_v          = zeros(Float64, n)
-    cell_edge_index = zeros(Int, max_nb, n)
-    mom_weights     = zeros(Float64, 2*max_nb, n)
-    t_mom = time()
-    _build_cell_edge_index!(cell_edge_index, adj_matrix, edges, n)
-    _build_mom_weights!(mom_weights, cell_edge_index, edges, n)
-    n_mom_degen = count(i -> all(==(0.0), view(mom_weights, :, i)), 1:n)
-    @info "Cell-vector momentum weights built in $(round(time()-t_mom, digits=3))s — " *
-          "$(n - n_mom_degen)/$n cells with a valid 2D momentum stencil" *
-          " (momentum_model=$momentum_model, friction_model=$friction_model)"
-
-    # ── Per-cell CFL length ℓ_i = 4A_i/P_i (WP2, cfl_mode = :local) ───────
-    # P_i sums the cell's interior faces and its ghost (domain-edge) faces.
-    perimeter = zeros(Float64, n)
-    for e in 1:edges.n_edges
-        w = edges.width[e]
-        isfinite(w) || continue
-        perimeter[edges.cell_i[e]] += w
-        perimeter[edges.cell_j[e]] += w
-    end
-    for ge in ghost_edges
-        isfinite(ge.width) && (perimeter[ge.cell_index] += ge.width)
-    end
-    cell_length = [perimeter[i] > 0.0 ? 4.0 * areas[i] / perimeter[i] : sqrt(areas[i])
-                   for i in 1:n]
-
-    # ── Diamond face-flux table (Phase C, directional-bias-reformulation) ──
-    # Built only when explicitly requested — unlike wlsq_weights, this is
-    # not cheap enough (vertex-table Dict construction) to build
-    # unconditionally on every run. `nothing` when face_flux_method ==
-    # :legacy, matching the existing "safe placeholder when unused" pattern.
-    # See mesh/DiamondFlux.jl and FloodA5_PhaseB_Complete_PhaseC_Handoff.md.
-    face_flux_method in (:legacy, :diamond, :diamond_wetdry) ||
-        throw(ArgumentError("face_flux_method must be :legacy, :diamond or :diamond_wetdry (got :$face_flux_method)"))
-    diamond_table = if face_flux_method in (:diamond, :diamond_wetdry)
-        t_dia = time()
-        dt_table = build_diamond_flux_table(mesh.cells, edges)
-        @info "Diamond flux table built in $(round(time()-t_dia, digits=3))s"
-        dt_table
-    else
-        nothing
-    end
-
-    state = FlowState(
-        ids,
-        zeros(Float64, n),
-        volumes,
-        zeros(Float64, n),
-        zeros(Float64, n),
-        zeros(Float64, n),
-        elevations,
-        n_vec,
-        areas,
-        lons,
-        lats,
-        adj,
-        adj_matrix,
-        edges,
-        sgs_tables,
-        boundary_mask,
-        ghost_edges,
-        ghost_cell_bc,
-        0.0,       # vol_removed
-        grad_wse,
-        wlsq_weights,
-        q_centre_theta,
-        gradient_correction,
-        gradient_correction_alpha,
-        qvec_u,
-        qvec_v,
-        cell_edge_index,
-        mom_weights,
-        momentum_model,
-        face_flux_method,
-        diamond_table,
-        max_nb,    # max_neighbours — mesh-derived, see this field's docstring
-        friction_model,
-        limiter,
-        cfl_mode,
-        cell_length,
-        q_centre_mode,
-        StepWorkspace(),
-        eta_filter,
-        momentum_damping,
-        momentum_damping_scale,
-        nothing,
-        open_boundary,
-        friction_face,
-    )
-    # R1: the shallow-water reference solver's geometry (needs the polygons)
-    method isa SWEFlow &&
-        (state.swe = _build_swe_work(mesh, state; order = swe_order, visc_ce = swe_viscosity,
-                                     open_inflow = swe_open_inflow))
-    return state
+    # Fast start-up stage B: the mesh's part (mesh/prepare/prepared_mesh.jl),
+    # with the optional pieces only when these options use them
+    pm = prepare_mesh(mesh; diamond = face_flux_method in (:diamond, :diamond_wetdry),
+                      swe = method isa SWEFlow)
+    sgs_tables, sgs_sills = method isa SGSFlow ? sgs_flow_tables(mesh, pm) : (SGSTable[], nothing)
+    return assemble_state(pm, method;
+                          manning_n, sgs_tables, sgs_edge_sills = sgs_sills,
+                          q_centre_theta, q_centre_mode, gradient_correction,
+                          gradient_correction_alpha, momentum_model, face_flux_method,
+                          friction_model, limiter, cfl_mode, eta_filter, momentum_damping,
+                          momentum_damping_scale, swe_order, swe_viscosity, swe_open_inflow,
+                          open_boundary, friction_face, share = true)
 end
 
 # Backwards-compatible no-method overload
@@ -3601,6 +3293,7 @@ include(joinpath(@__DIR__, "surfacewater", "kernels.jl"))
 include(joinpath(@__DIR__, "surfacewater", "eta_filter.jl"))
 include(joinpath(@__DIR__, "surfacewater", "momentum_damping.jl"))
 include(joinpath(@__DIR__, "surfacewater", "swe_reference.jl"))
+include(joinpath(@__DIR__, "surfacewater", "reference_init.jl"))   # frozen initialise_flow_model (stage B)
 include(joinpath(@__DIR__, "surfacewater", "std_device.jl"))
 include(joinpath(@__DIR__, "surfacewater", "sgs_device.jl"))
 include(joinpath(@__DIR__, "surfacewater", "device_run.jl"))

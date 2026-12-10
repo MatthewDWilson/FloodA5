@@ -38,6 +38,7 @@ importable for any run, whatever the mesh family.
 | `mesh/CartesianGrid.jl` | Cartesian grids (lon/lat grid over an AOI's bounding box, or aligned cell-for-cell with a raster), pure Julia |
 | `mesh/DGGSGrid.jl` | `--meshgen-dggs`: runs `mesh/dggs_families.py` and loads its mesh |
 | `mesh/DiamondFlux.jl` | The diamond face-normal gradient (`DiamondFluxTable`, vertex records) |
+| `mesh/prepare/prepared_mesh.jl` | The model's start-up in two parts: `prepare_mesh` (mesh-only arrays, `PreparedMesh`) and `assemble_state` (the run options' part) |
 | `mesh/a5_bridge.py` | A5 mesh generation with pya5 (0.x and 1.x), run as a subprocess |
 | `mesh/dggs_families.py` | H3, IGEO7, ISEA3H, HEALPix, rHEALPix meshes |
 | `mesh/mesh_families.py` | Planar meshes: hexagons, rotated Cartesian, Voronoi (jittered, centroidal), imported polygons |
@@ -115,7 +116,22 @@ command-line defaults (`--flow-model standard`; Courant 0.7, or 0.5 for
    `EdgeList` (`_build_edge_list`, `_orient_collinear!`), a connectivity
    check, ghost edges (`_build_ghost_edges`), WLSQ gradient and cell-vector
    weights, the CFL length $`\ell = 4A/P`$, the diamond table (if the face gradient
-   is diamond or diamond-wetdry) and, for `swe`, `SWEWork`.
+   is diamond or diamond-wetdry) and, for `swe`, `SWEWork`. It runs in two
+   parts (`mesh/prepare/prepared_mesh.jl`): `prepare_mesh(mesh)` computes
+   everything that depends on the mesh alone, for its cell order, into a
+   `PreparedMesh` of plain arrays — cell IDs, areas, adjacency, `adj_matrix`,
+   the edge geometry (unoriented Q-centring partners, no sills), the ghost-edge
+   geometry with the interior neighbour of both `--open-boundary` rules and,
+   when the mesh has SGS tables, the ghost faces' SGS slots, slopes and sills,
+   connectivity, the WLSQ and cell-vector weights, the CFL length, the diamond
+   table and the SWE face geometry (these two when asked for); then
+   `assemble_state(pm, method; options…)` makes the `FlowState` in O(n) and
+   O(edges) passes: Manning's n, the edge sills (bed or SGS by slot), the
+   partners' orientation, the ghost edges' sills, neighbour rule and BCs, the
+   SGS tables (`sgs_flow_tables`), `SWEWork`'s boundary arrays, zero water and
+   fluxes. A `PreparedMesh` can be assembled with any options; the same state
+   as the code before the split, bit for bit (frozen copy
+   `surfacewater/reference_init.jl`, `test/test_prepare_mesh.jl`).
 7. **Sources and boundaries.** Point sources are resolved to their nearest
    cells (`InjectionPoint`, `RainPoint`, `InflowPoint`; `.bci` `QVAR`/`QFIX`
    entries; `.bci` edge `QVAR`/`QFIX` per selected cell), then boundary
@@ -179,12 +195,14 @@ state is `state.volume` and the cell discharge `state.qvec_u`/`qvec_v`.
 then the types `FlowMethod`, `EdgeList`; `mesh/DiamondFlux.jl`,
 `surfacewater/swe_types.jl`, `precision.jl`, `backend.jl`; `StepWorkspace`,
 `BCType`, `GhostEdge`, the source types, `FlowState`; the mesh-geometry and
-initialisation functions; `surfacewater/flow2d.jl`;
+initialisation functions (with `mesh/prepare/prepared_mesh.jl`);
+`surfacewater/flow2d.jl`;
 `boundaryinputs/boundary_conditions.jl`, `sources.jl`, `timeseries_io.jl`,
 `rainfall.jl`, `rainfall_grid.jl`, `start_depth.jl`;
 the step functions; then `surfacewater/reference_steps.jl`,
 `limiter_stats.jl`, `kernels.jl`, `eta_filter.jl`, `momentum_damping.jl`,
-`swe_reference.jl`, `std_device.jl`, `sgs_device.jl`, `device_run.jl`.
+`swe_reference.jl`, `reference_init.jl`, `std_device.jl`, `sgs_device.jl`,
+`device_run.jl`.
 
 Types must precede their use in struct fields, which is why `DiamondFluxTable`,
 `SWEWork`, `BCType`, `GhostEdge` and the source types are defined before
@@ -212,7 +230,9 @@ them.
   `scheme_boundary_limiter`, `_check_precision`, `spatial_cell_order`,
   `permute_mesh`, the run record helpers (`_run_inputs`, `_run_mesh_source`,
   `_mesh_save_path`, `_vis_run_record`).
-- **Flow initialisation** — `initialise_flow_model`, `_build_edge_list`,
+- **Flow initialisation** — `initialise_flow_model` (= `prepare_mesh` then
+  `assemble_state`, in `mesh/prepare/prepared_mesh.jl`),
+  `_build_edge_geometry`, `_edge_sills`, `_build_edge_list` (the two together),
   `_build_adjacency_matrix!`, `_build_adjacency_shared_vertices`,
   `_build_wlsq_weights!`, `_build_cell_edge_index!`, `_build_mom_weights!`,
   `_orient_collinear!`, `_check_mesh_connectivity`.
@@ -296,6 +316,15 @@ builds the `DiamondFluxTable` (one entry per edge, plus a flattened vertex
 CSR for the once-per-vertex pass). Built only when the face gradient is
 `diamond` or `diamond-wetdry` (the default under `--scheme recommended`).
 
+**`prepare/prepared_mesh.jl`** (plain include, after `FlowState`). The two
+parts of `initialise_flow_model` (§1.3 step 6): `PreparedMesh` (one cell
+order's mesh-only arrays; its only Dicts are `adjacency` and the diamond
+table's vertex table), `prepare_mesh`, `assemble_state`, `sgs_flow_tables`,
+`_check_init_options`. The builders it calls stay in their files; the
+ghost-edge builder is split the same way (`_build_ghost_geometry`,
+`_assemble_ghost_edges` in `boundaryinputs/boundary_conditions.jl`), and so
+is SWE's (`_swe_face_geometry`, `_swe_work`).
+
 **Python generators.** `a5_bridge.py` (`mesh_for_aoi`, `check`),
 `dggs_families.py`, `mesh_families.py` and `migrate_mesh_ids.py` write
 GeoParquet meshes in the contract; `a5_cell_geometry.py` and
@@ -317,6 +346,7 @@ GeoParquet meshes in the contract; `a5_cell_geometry.py` and
 | `precision.jl` | `--precision`: `@fp T …`, `AbsLevels`/`RelLevels`, `_to_precision` (§6a) |
 | `limiter_stats.jl` | `--limiter-stats` instrumentation (flags per face and step; results unchanged), `BOUNDARY_POSITIVITY` |
 | `reference_steps.jl` | Frozen copies of `step_standard!`/`step_sgs!` (`step_*_reference!`) that the live steps must match bit for bit (`test/test_wp4_stage2.jl`). Do not edit except with a deliberate, documented physics change |
+| `reference_init.jl` | Frozen copy of `initialise_flow_model` from before the prepare/assemble split (`reference_initialise_flow_model`, with `_ref_build_edge_list`, `_ref_build_ghost_edges`, `_ref_build_swe_work`), the state the live start-up must match bit for bit (`test/test_prepare_mesh.jl`). Same rule |
 
 ### `boundaryinputs/`
 
@@ -1077,7 +1107,7 @@ the viewer's `node --test`, and then the thread-determinism check (1 against
 | Meshes and DEM | `test_pya5_compat.jl` (pya5 0.x/1.x, ID schemes), `test_mesh_families.jl` (planar families), `test_dggs_meshes.jl` (DGGS families), `test_dem_registration.jl` (pixel-centre sampling), `test_edge_geometry.jl` (`_edge_geometry`) |
 | SGS | `test_sgs_general.jl` (tables on a hexagonal mesh, slot order), `test_sgs_pixels.jl` (`--sgs-sampling pixels`), `test_sgs_unit.jl` (lookups, a 5-cell chain), `test_sgs_edge_ra_tables.jl` (face tables, critical-flow limit), `test_sgs_connectivity.jl` (connectivity, flow-path geometry) |
 | Scheme and hydraulic options | `test_default_scheme.jl` (`--scheme`), `test_qcentre.jl` (Q-centring orientation), `test_wp1_vector_friction.jl`, `test_wp2_momentum_limiters.jl`, `test_limiter_stats.jl`, `test_eta_filter.jl`, `test_momentum_damping.jl`, `test_noc_correction.jl` (WLSQ gradient), `test_gradient_direction.jl`, `test_mirror_symmetry.jl`, `test_cell_momentum.jl` |
-| Solvers and backends | `test_swe_reference.jl` (SWE), `test_wp4_equivalence.jl` (fast paths `===` the code they replaced), `test_wp4_stage2.jl` (live steps against `reference_steps.jl`, cell order, active edges), `test_backend.jl` (device path on the CPU bit-identical), `test_precision.jl` (Float32) |
+| Solvers and backends | `test_swe_reference.jl` (SWE), `test_wp4_equivalence.jl` (fast paths `===` the code they replaced), `test_wp4_stage2.jl` (live steps against `reference_steps.jl`, cell order, active edges), `test_startup_equivalence.jl` (start-up builders against the code they replaced), `test_prepare_mesh.jl` (`prepare_mesh` + `assemble_state` against `reference_init.jl`), `test_backend.jl` (device path on the CPU bit-identical), `test_precision.jl` (Float32) |
 | Sources and boundaries | `test_inflow_point.jl` (hydrographs, `.bdy`/`.bci`), `test_open_boundary.jl` (ghost edges, BC types, outflow, mass balance) |
 | Output and analysis | `test_output_format.jl` (format 2, run record, `--rerun` bit-identical, format-1 reader), `test_run_statistics.jl` (`/statistics`), `test_analysis.jl` (runs `test/analysis/test_*.jl`) |
 | Visualisation | `test_replay.jl` (replay data), `test_vis_server.jl` (protocol 2), `test_keys.jl`, `test_vis_live.jl` (a live run with the server), `test_vis_local.jl` (browser-side reader against the server), `test_plots.jl` (FP without CairoMakie) |

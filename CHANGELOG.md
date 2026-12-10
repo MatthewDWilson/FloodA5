@@ -33,6 +33,34 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+## [0.14.1] — 2026-12-10
+
+Fast start-up stage B: set-up split into a mesh-only part and an option-dependent part (PATCH, bit-identical).
+
+### Changed
+- Start-up (fast start-up plan, stage B): `initialise_flow_model` is now
+  `prepare_mesh(mesh)` then `assemble_state(pm, method; options…)`
+  (`mesh/prepare/prepared_mesh.jl`). `prepare_mesh` computes everything that
+  depends on the mesh alone, for its cell order, as a `PreparedMesh` of plain
+  arrays: cell IDs, areas, adjacency, the edge geometry, the ghost-edge
+  geometry (with the interior neighbour of both `--open-boundary` rules, the
+  nodata-closed sides and, on a mesh with SGS tables, the ghost faces' SGS
+  slots, slopes and sills), connectivity, WLSQ and cell-vector weights, the
+  CFL length, and the diamond table and SWE face geometry when the options
+  use them. `assemble_state` does the option-dependent O(n)/O(edges) passes
+  (Manning's n, sills, Q-centring orientation, ghost sills and BCs, SGS
+  tables, SWE boundary arrays). One `PreparedMesh` can be assembled with any
+  options; it is the content of the prepared-mesh file of stage C. The
+  ghost-edge and SWE builders are split the same way (`_build_ghost_geometry`
+  / `_assemble_ghost_edges`, `_swe_face_geometry` / `_swe_work`), the edge
+  list into `_build_edge_geometry` and `_edge_sills`; the old entry points
+  remain. Results bit-identical: the state equals that of a frozen copy of
+  the previous code (`surfacewater/reference_init.jl`) bit for bit — new test
+  `test/test_prepare_mesh.jl` (A5, Cartesian with NaN cells and with nodata
+  dropped or kept, Voronoi, Delaunay triangles, SGS; every scheme, both cell
+  orders, both open-boundary rules, every Q-centring mode, friction columns
+  and rasters, SWE). Nothing changes on the command line.
+
 ## [0.14.0] — 2026-12-10
 
 LISFLOOD-FP `.bci` edge entries on any mesh (MINOR: results change for `.bci` files with `N`/`E`/`S`/`W` entries, which were skipped before; every other run is bit-identical).
