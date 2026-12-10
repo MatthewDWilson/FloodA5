@@ -54,6 +54,7 @@ TESTS=(
   test/test_conservation_families.jl
   test/test_reduction_bates.jl
   test/test_planar_front.jl
+  test/test_mesh_families_n3.jl
   test/test_open_boundary.jl
   test/test_startup_equivalence.jl
   test/test_prepare_mesh.jl

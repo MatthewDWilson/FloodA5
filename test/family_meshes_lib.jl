@@ -2,8 +2,9 @@
 # Phase 2 CI tests (T1 face gradients, T2 frozen isotropy): ~40 m cells over
 # the 1.5 km square at (0°, 0°), where the solver's local frames agree to
 # O((domain/R)²). The 12 families of the mesh-family cases plus tri-right and
-# tri-equi. A family whose Python library (pya5, h3, dggal) is not installed
-# is reported by `family_available` and should be skipped.
+# tri-equi, and the four graded and mixed-resolution Voronoi meshes of N3. A
+# family whose Python library (pya5, h3, dggal) is not installed is reported
+# by `family_available` and should be skipped.
 #
 # Requires FloodModel.jl to be included already (FLOODMODEL_INCLUDE_ONLY).
 
@@ -31,6 +32,8 @@ function _fam_python(name, args...)
     return _fam_quiet(() -> load_mesh_geoparquet(out))
 end
 
+const _N3_ARGS = ["voronoi", "--dx", "60", "--refine-bbox", "0.0045,0.0045,0.009,0.009", "--jitter", "0.3"]
+
 # name => (builder, library needed or nothing, orthogonal)
 const FAMILY_MESHES = [
     "cart"         => (() -> _fam_quiet(() -> generate_cartesian_mesh(FAM_AOI, 40.0)), nothing, true),
@@ -47,6 +50,12 @@ const FAMILY_MESHES = [
     "tri_delaunay" => (() -> _fam_python("tri_delaunay", "tri-delaunay", "--dx", "40", "--jitter", "0.3", "--lloyd", "5"), nothing, false),
     "tri_right"    => (() -> _fam_python("tri_right", "tri-right", "--dx", "40"), nothing, false),
     "tri_equi"     => (() -> _fam_python("tri_equi", "tri-equi", "--dx", "40"), nothing, true),
+    # N3: Voronoi with a fine central third (the box's middle 500 m), 60 m outside;
+    # graded over 200 m (density-weighted Lloyd) or abrupt (two lattices)
+    "vor_grade2"   => (() -> _fam_python("vor_grade2", _N3_ARGS..., "--dx-fine", "30", "--grade-width", "200", "--lloyd", "8"), nothing, true),
+    "vor_grade4"   => (() -> _fam_python("vor_grade4", _N3_ARGS..., "--dx-fine", "15", "--grade-width", "200", "--lloyd", "8"), nothing, true),
+    "vor_step2"    => (() -> _fam_python("vor_step2", _N3_ARGS..., "--dx-fine", "30", "--lloyd", "5"), nothing, true),
+    "vor_step4"    => (() -> _fam_python("vor_step4", _N3_ARGS..., "--dx-fine", "15", "--lloyd", "5"), nothing, true),
 ]
 
 "Whether a family's library is installed (`@info` and false when not)."
