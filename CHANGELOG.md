@@ -33,6 +33,28 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+### Added
+- Checkpoint/restart, step 2 (`projectinstructions/FloodA5_Checkpoint_Design_2026-12.md`
+  §2, §5 item 2; no flag yet, results unchanged): the checkpoint file, format
+  "FloodA5 checkpoint" 1 (`io/FloodA5Checkpoint.jl`, part of `FO`; `docs/DATA_FORMATS.md`
+  §2b). `FO.write_checkpoint(path, snap; kind, sequence, run, inputs, mesh_ref, …)`
+  writes a `_snapshot_state` snapshot in simulation cell order — the solver's arrays
+  in its precision (Float32 when exact), volume and clamping in Float64, the raw
+  statistics, NaN/−Inf as they are — with a CRC32c per dataset, all-zero arrays
+  left out (`zero = 1`), a `state_id` (SHA-256 over the datasets' CRCs, t, step and
+  the carried sums) and `complete = 1` set last; it writes `PATH.partial` and renames
+  it over `PATH` (a failed rename keeps the previous checkpoint and warns).
+  `FO.read_checkpoint(path)` returns the snapshot for `_restore_state!` and refuses
+  (`FO.CheckpointError`) incomplete files, another format version, a damaged dataset
+  or a `state_id` that does not match; `FO.checkpoint_info(path)` gives the rest. The
+  mesh is referenced (`/mesh_ref`): `_ckpt_mesh_ref` and `_geometry_id` (CRC32c over
+  the cells, edges, ghost edges and SGS tables in simulation order) — recorded now,
+  checked by `--restart` later. `test/test_checkpoint_file.jl`: through the file, a
+  restart equals the uninterrupted run bit for bit (standard, SGS, SWE Float32), the
+  atomic overwrite and the refusals, Float32 dataset types. `FO._write_run!` takes
+  inputs with their size and sha256 already worked out (`FO.input_records`).
+  New dependency: the CRC32c standard library.
+
 ## [0.14.2] — 2026-12-10
 
 Checkpoint/restart step 1: the model state saved and restored in memory (PATCH, bit-identical; no file or flag yet).

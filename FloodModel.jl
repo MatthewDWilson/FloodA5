@@ -3593,6 +3593,77 @@ struct _SnapshotTaker{D}
 end
 (s::_SnapshotTaker)() = _snapshot_state(s.state, s.dev, s.loop, s.output)
 
+# --- checkpoint files: the mesh a checkpoint belongs to (FO.write_checkpoint's /mesh_ref)
+
+"CRC32c over every SGS table (cell order; `0` without tables)."
+function _sgs_tables_crc(tables::AbstractVector{SGSTable})
+    c = 0x00000000
+    for tb in tables, fld in fieldnames(SGSTable)
+        c = FO.crc32c_array(getfield(tb, fld), c)
+    end
+    return c
+end
+
+"""
+    _geometry_id(state) → (geometry_id, sgs_tables_crc)
+
+The identity of the mesh as the solver uses it, in simulation cell order
+(checkpoint design §2.2): CRC32c over the cell ids, bed elevations and
+areas, the edges' cells, widths, lengths and sills, the ghost edges' cells
+and sills, and the SGS tables (`_sgs_tables_crc`). 8 hex digits each. A
+restart refuses a checkpoint whose `geometry_id` differs from the state's.
+"""
+function _geometry_id(state::FlowState)
+    c = 0x00000000
+    for id in state.cell_ids
+        c = FO.crc32c_string(id, c); c = FO.crc32c_string("\0", c)
+    end
+    e = state.edges
+    for v in (state.elevation, state.cell_area, e.cell_i, e.cell_j, e.width, e.L, e.sill,
+              Int[g.cell_index for g in state.ghost_edges], Float64[g.sill for g in state.ghost_edges])
+        c = FO.crc32c_array(v, c)
+    end
+    s = _sgs_tables_crc(state.sgs_tables)
+    return (geometry_id = FO.crc_hex(FO.crc32c_array(s, c)), sgs_tables_crc = FO.crc_hex(s))
+end
+
+"""
+    _ckpt_mesh_ref(state, mesh; mesh_path, cell_order, cell_perm, output_path,
+                   prepared_mesh_id) → Dict
+
+The `/mesh_ref` attributes of a checkpoint (FO.write_checkpoint), worked out
+once per run: where the mesh is — `kind` "parquet" (`mesh_path`, a
+GeoParquet file holding exactly the run's mesh, with its `sha256`), else
+"output" (the run's output, which embeds it) or "unsaved" — and its
+identity: `id_scheme`, `n_cells`, `n_edges`, `n_ghost`, `cell_order`,
+`perm_crc` (CRC32c of the simulation → file permutation as Int64; empty =
+file order), `geometry_id` and `sgs_tables_crc` (`_geometry_id`), and
+`prepared_mesh_id` when given. `mesh`: the mesh in simulation order.
+"""
+function _ckpt_mesh_ref(state::FlowState, mesh::A5Mesh; mesh_path = nothing, cell_order = :spatial,
+                        cell_perm::AbstractVector{<:Integer} = Int[], output_path = nothing,
+                        prepared_mesh_id = nothing)
+    r = Dict{String,Any}()
+    if mesh_path isa AbstractString && endswith(lowercase(mesh_path), ".parquet") && isfile(mesh_path)
+        r["kind"] = "parquet"; r["path"] = abspath(mesh_path); r["sha256"] = FO.sha256_file(mesh_path)
+    elseif output_path isa AbstractString && !isempty(output_path)
+        r["kind"] = "output"; r["path"] = abspath(output_path)
+    else
+        r["kind"] = "unsaved"
+    end
+    prepared_mesh_id === nothing || (r["prepared_mesh_id"] = string(prepared_mesh_id))
+    r["id_scheme"] = string(mesh.id_scheme)
+    r["n_cells"] = length(state.cell_ids)
+    r["n_edges"] = state.edges.n_edges
+    r["n_ghost"] = length(state.ghost_edges)
+    r["cell_order"] = string(cell_order)
+    r["perm_crc"] = FO.crc_hex(FO.crc32c_array(Vector{Int64}(cell_perm)))
+    g = _geometry_id(state)
+    r["geometry_id"] = g.geometry_id
+    r["sgs_tables_crc"] = g.sgs_tables_crc
+    return r
+end
+
 """
     run_simulation!(state, mesh, sim_duration, dt_max, vis, vis_mode, output,
                     method, rainfall_rate, all_sources, default_bc_type)
