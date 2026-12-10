@@ -133,6 +133,27 @@ export const UI_HTML = `
       </div>
     </section>
 
+    <section id="flow-section">
+      <h2><label id="flow-label" class="h2-check"><input id="flow-on" type="checkbox"> Flow</label></h2>
+      <div id="flow-controls" hidden>
+      <div class="row">
+        <label for="flow-density" title="How many particles: more where more is wet">Density</label>
+        <input id="flow-density" type="range" min="0" max="1000" step="1">
+        <span id="flow-density-val" class="val"></span>
+      </div>
+      <div class="row">
+        <label for="flow-speed" title="How much faster than the water the particles move (set for the run's typical speed; this multiplies it)">Speed-up</label>
+        <input id="flow-speed" type="range" min="0" max="1000" step="1">
+        <span id="flow-speed-val" class="val"></span>
+      </div>
+      <div class="row">
+        <label for="flow-trail" title="How long a streak takes to fade">Trail</label>
+        <input id="flow-trail" type="range" min="0" max="1000" step="1">
+        <span id="flow-trail-val" class="val"></span>
+      </div>
+      </div>
+    </section>
+
     <section>
       <h2><label class="h2-check"><input id="show-bed" type="checkbox"> Bed surface</label></h2>
       <div id="bed-controls">

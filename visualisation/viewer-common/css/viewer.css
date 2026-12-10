@@ -56,6 +56,7 @@ h2 { margin: 0 0 6px; font: 9px var(--mono); letter-spacing: .16em; text-transfo
 .val.short { min-width: 0; }
 h2 .h2-check { display: flex; align-items: center; gap: 6px; cursor: pointer; }
 h2 .h2-check input { margin: 0; }
+h2 .h2-check.disabled { opacity: .5; cursor: default; }
 h2 .for { letter-spacing: .04em; text-transform: none; color: var(--accent); }
 .info { cursor: help; color: var(--accent); font-size: 11px; }
 .info:focus-visible { outline: 1px solid var(--accent); }

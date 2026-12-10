@@ -14,6 +14,7 @@
 import { buildSurfaceGlb, packCellValues, packStatic, finiteMedian, geodeticToEcef } from '../../viewer-common/js/geometry.js';
 import { colormapTable } from '../../viewer-common/js/colormaps.js';
 import { defaultStyle, glslHelpers, glslFragmentHelpers, glslSurfaceVertex } from '../../viewer-common/js/surface.js';
+import { FLOW_GLSL } from '../../viewer-common/js/flow.js';
 
 // Each model gets its own base path: CesiumJS caches a GLB's buffers under the base path's
 // key (`${basePath}-buffer-id-0`), so two models from bytes with the same (default '') path
@@ -35,18 +36,20 @@ void vertexMain(VertexInput vsInput, inout czm_modelVertexOutput vsOutput) {${
   v_fa5Edge = vsInput.attributes.fa5edge;
   v_cval = cval;
   v_fa5Pos = p; v_fa5Up = n; v_fa5Grad = grad;
+  v_fa5Flow = ${FLOW_GLSL.waterVertex('vsInput.attributes.positionMC', 'u_flowE', 'u_flowN', 'u_flowBox')};
 }
 `;
 
 // (CesiumJS compiles the custom vertex and fragment texts separately: both need the helpers)
-const FRAGMENT = `${glslHelpers()}${glslFragmentHelpers()}
+const FRAGMENT = `${glslHelpers()}${glslFragmentHelpers()}${FLOW_GLSL.waterHelpers()}
 void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
   float line = fa5Border(v_fa5Edge, u_borders);
   if (u_mode < 1.5 && v_depth < u_minDepth) discard;
   vec3 c = texture(u_cmap, fa5MapCoord(v_cval, u_cmin, u_cmax)).rgb;
   if (u_smooth > 0.5) c = clamp(c * fa5Shading(u_shade, v_fa5Grad, v_fa5Pos, normalize(v_fa5Up), u_shadeExag), 0.0, 1.0);
-  material.diffuse = mix(c, vec3(1.0), line);
-  material.alpha = max(u_alpha, line);
+  float flow = fa5FlowAt(u_flow, v_fa5Flow, u_flowOn);     // flow tracing: the streaks over the colours
+  material.diffuse = mix(mix(c, vec3(1.0), line), u_flowColor, flow);
+  material.alpha = max(max(u_alpha, line), flow);
 }
 `;
 
@@ -112,7 +115,15 @@ export class SurfaceLayer {
       u_grad1: [U.SAMPLER_2D, one()],
       u_gradW: [U.FLOAT, 1],
       u_nCorners: [U.FLOAT, 0],
+      // flow tracing (flowlayer.js): the trail texture (through the uniform map: a render target) and its plane
+      u_flow: [U.SAMPLER_2D, one()],
+      u_flowOn: [U.FLOAT, 0],
+      u_flowColor: [U.VEC3, new C.Cartesian3(1, 1, 1)],
+      u_flowE: [U.VEC3, new C.Cartesian3(1, 0, 0)],
+      u_flowN: [U.VEC3, new C.Cartesian3(0, 1, 0)],
+      u_flowBox: [U.VEC4, new C.Cartesian4(0, 0, 1, 1)],
     };
+    this._flowTex = null;          // () → the trail texture (a Cesium Texture), or null
     for (const [name, key] of STYLE_UNIFORMS) this._uni[name] = [U.FLOAT, s[key]];
     this.translucent = this._wantsTranslucent();
     if (this._show) await this._ensureModel();
@@ -203,16 +214,37 @@ export class SurfaceLayer {
   _makeShader() {
     const C = window.Cesium, uniforms = {};
     for (const [name, [type, value]] of Object.entries(this._uni)) uniforms[name] = { type, value };
-    return new C.CustomShader({
+    const shader = new C.CustomShader({
       uniforms,
       varyings: { v_depth: C.VaryingType.FLOAT, v_cval: C.VaryingType.FLOAT, v_fa5Edge: C.VaryingType.FLOAT,
-                  v_fa5Pos: C.VaryingType.VEC3, v_fa5Up: C.VaryingType.VEC3, v_fa5Grad: C.VaryingType.VEC2 },
+                  v_fa5Pos: C.VaryingType.VEC3, v_fa5Up: C.VaryingType.VEC3, v_fa5Grad: C.VaryingType.VEC2,
+                  v_fa5Flow: C.VaryingType.VEC2 },
       lightingModel: C.LightingModel.UNLIT,
       translucencyMode: this.translucent ? C.CustomShaderTranslucencyMode.TRANSLUCENT
                                          : C.CustomShaderTranslucencyMode.OPAQUE,
       vertexShaderText: vertexShader(!!this.corners),
       fragmentShaderText: FRAGMENT,
     });
+    // the trail texture is a render target, not a TextureUniform: read it through the uniform map
+    // (the model copies the map's functions when it builds its draw commands)
+    const dflt = shader.uniformMap.u_flow;
+    shader.uniformMap.u_flow = () => (this._flowTex && this._flowTex()) || dflt();
+    return shader;
+  }
+
+  /**
+   * Flow tracing (flowlayer.js): any of {texture (() → the trail texture, or
+   * null), on, box [x0, y0, 1/width, 1/height], E, N (the plane, flow.js
+   * tangentFrame), color [r, g, b]}.
+   */
+  setFlow({ texture, on, box, E, N, color } = {}) {
+    const C = window.Cesium;
+    if (texture !== undefined) this._flowTex = texture;
+    if (on !== undefined) this._set('u_flowOn', on ? 1 : 0);
+    if (box) this._set('u_flowBox', new C.Cartesian4(...box));
+    if (E) this._set('u_flowE', new C.Cartesian3(...E));
+    if (N) this._set('u_flowN', new C.Cartesian3(...N));
+    if (color) this._set('u_flowColor', new C.Cartesian3(...color));
   }
 
   _set(name, value) {

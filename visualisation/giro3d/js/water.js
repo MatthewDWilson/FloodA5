@@ -14,6 +14,7 @@ import * as THREE from 'three';
 import { buildSurface, packCellValues, packStatic, finiteMedian } from '../../viewer-common/js/geometry.js';
 import { colormapTable } from '../../viewer-common/js/colormaps.js';
 import { defaultStyle, glslHelpers, glslFragmentHelpers, glslSurfaceVertex } from '../../viewer-common/js/surface.js';
+import { FLOW_GLSL } from '../../viewer-common/js/flow.js';
 
 /** Uniform names: uDepth, uDepth1, uMinDepth, … */
 const U = k => `u${k[0].toUpperCase()}${k.slice(1)}`;
@@ -29,13 +30,17 @@ uniform sampler2D uDepth, uDepth1, uCvar, uCvar1, uStatic, uCorner, uCorner1, uG
 uniform float uTexW, uStaticW, uCornerW, uGradW, uNCorners, uW, uMinDepth, uH0, uOffset, uMode, uCmode, uExag,
               uDepthBias, uBiasNear, uBiasFar, uSmooth, uBlend, uShade;
 uniform vec3 uCentre;
+uniform vec3 uFlowE, uFlowN;      // flow tracing: the trail texture's plane (flow.js)
+uniform vec4 uFlowBox;
 varying float vDepth;
 varying float vCval;
 varying float vEdge;
 varying vec3 vPos;
 varying vec3 vUp;
 varying vec2 vGrad;
+varying vec2 vFlow;
 void main() {${glslSurfaceVertex(U, 'cell', 'corner')}
+  vFlow = ${FLOW_GLSL.waterVertex('position', 'uFlowE', 'uFlowN', 'uFlowBox')};
   vec3 n = fa5Normal(position + uCentre);
   // (the mesh's matrix is a translation to uCentre: model = world − uCentre)
   vec3 p0 = position + n * (level + uOffset - uH0);
@@ -52,15 +57,17 @@ void main() {${glslSurfaceVertex(U, 'cell', 'corner')}
 const FRAGMENT = `
 #include <common>
 #include <logdepthbuf_pars_fragment>
-${glslHelpers()}${glslFragmentHelpers()}
-uniform sampler2D uCmap;
-uniform float uCmin, uCmax, uAlpha, uMinDepth, uMode, uBorders, uSmooth, uShadeExag, uShade;
+${glslHelpers()}${glslFragmentHelpers()}${FLOW_GLSL.waterHelpers()}
+uniform sampler2D uCmap, uFlow;
+uniform float uCmin, uCmax, uAlpha, uMinDepth, uMode, uBorders, uSmooth, uShadeExag, uShade, uFlowOn;
+uniform vec3 uFlowColor;
 varying float vDepth;
 varying float vCval;
 varying float vEdge;
 varying vec3 vPos;
 varying vec3 vUp;
 varying vec2 vGrad;
+varying vec2 vFlow;
 // three.js declares no fragment output for an explicit GLSL3 ShaderMaterial
 layout(location = 0) out highp vec4 fa5FragColor;
 void main() {
@@ -70,7 +77,9 @@ void main() {
   vec3 c = texture(uCmap, fa5MapCoord(vCval, uCmin, uCmax)).rgb;
   if (uSmooth > 0.5) c = clamp(c * fa5Shading(uShade, vGrad, vPos, normalize(vUp), uShadeExag), 0.0, 1.0);
   c = mix(c, vec3(1.0), line);
-  fa5FragColor = vec4(c, max(uAlpha, line));
+  float flow = fa5FlowAt(uFlow, vFlow, uFlowOn);       // flow tracing: the streaks over the colours
+  c = mix(c, uFlowColor, flow);
+  fa5FragColor = vec4(c, max(max(uAlpha, line), flow));
 }
 `;
 
@@ -167,12 +176,16 @@ export class SurfaceMesh {
         uGrad: { value: one() }, uGrad1: { value: one() }, uGradW: { value: 1 }, uNCorners: { value: 0 },
         uSmooth: { value: s.smooth }, uBlend: { value: s.blend }, uShadeExag: { value: s.shadeExag },
         uShade: { value: s.shade },
+        uFlow: { value: one() }, uFlowOn: { value: 0 }, uFlowColor: { value: new THREE.Vector3(1, 1, 1) },
+        uFlowE: { value: new THREE.Vector3(1, 0, 0) }, uFlowN: { value: new THREE.Vector3(0, 1, 0) },
+        uFlowBox: { value: new THREE.Vector4(0, 0, 1, 1) },
       },
       transparent: role !== 'bed' || s.alpha < 1,     // the bed: opaque unless its opacity is < 1
       depthWrite: role === 'bed' && s.alpha >= 1,
       side: THREE.DoubleSide,
     });
     this.object3d = new THREE.Mesh(g, this.material);
+    this._flowNone = this.material.uniforms.uFlow.value;      // (flow tracing off: an empty texture)
     this.object3d.name = `flooda5-${role}`;
     this.object3d.position.set(...surface.centre);
     this.object3d.frustumCulled = false;            // vertices move in the shader
@@ -243,6 +256,22 @@ export class SurfaceMesh {
     this.instance.notifyChange();
   }
 
+  /**
+   * Flow tracing (flowlayer.js): any of {texture (the trail texture; null:
+   * none), on, box [x0, y0, 1/width, 1/height], E, N (the plane, flow.js
+   * tangentFrame), color [r, g, b]}.
+   */
+  setFlow({ texture, on, box, E, N, color } = {}) {
+    const u = this.material.uniforms;
+    if (texture !== undefined) u.uFlow.value = texture || this._flowNone || (this._flowNone = floatTexture({ data: new Float32Array(4), width: 1, height: 1 }));
+    if (on !== undefined) u.uFlowOn.value = on ? 1 : 0;
+    if (box) u.uFlowBox.value.set(...box);
+    if (E) u.uFlowE.value.set(...E);
+    if (N) u.uFlowN.value.set(...N);
+    if (color) u.uFlowColor.value.set(...color);
+    this.instance.notifyChange();
+  }
+
   setStyle(s) {
     const old = this.style;
     this.style = { ...old, ...s };
@@ -271,6 +300,8 @@ export class SurfaceMesh {
     this.instance.remove(this.object3d);
     const last = --this.shared.users === 0;              // (the last surface on the shared geometry and texture)
     if (last) this.object3d.geometry.dispose();
+    const f = this.material.uniforms.uFlow;
+    if (f.value !== this._flowNone) f.value = null;          // (the trail texture is the flow layer's)
     for (const u of Object.values(this.material.uniforms)) {
       if (u.value && u.value.isTexture && (last || u.value !== this.shared.static)) u.value.dispose();
     }

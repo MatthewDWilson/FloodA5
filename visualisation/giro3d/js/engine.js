@@ -18,6 +18,7 @@ import { CesiumIonAuthPlugin, GoogleCloudAuthPlugin } from '3d-tiles-renderer/co
 import { sampleTerrainTiles } from './terrarium.js';
 import { colorLayer, elevationLayer } from './layers.js';
 import { SurfaceMesh } from './water.js';
+import { FlowLayer } from './flowlayer.js';
 import { parseSelection, selectionName, selectionDatum, attributionHtml } from '../../viewer-common/js/basemaps.js';
 import { ecefToGeodetic, WGS84_A, WGS84_B } from '../../viewer-common/js/geometry.js';
 
@@ -40,7 +41,7 @@ export class Giro3DEngine {
     this.layers = [];
     this.basemap = null;
     this.webgl2 = null;
-    this.capabilities = { boat: true };        // boat mode (0.9.4, ./boat.js): Giro3D only
+    this.capabilities = { boat: true, flow: true };   // boat mode (0.9.4, ./boat.js): Giro3D only; flow tracing (./flowlayer.js)
     this.boat = null;
   }
 
@@ -199,6 +200,11 @@ export class Giro3DEngine {
   }
 
   createSurface(mesh, opts) { return SurfaceMesh.create(this.instance, mesh, opts); }
+
+  /** Flow tracing: the trail texture drawn on `water` (flowlayer.js; opts {width, height, maxSegments}). */
+  createFlowLayer(water, opts) { return new FlowLayer(this, water, opts); }
+
+  maxTextureSize() { return this.instance.renderer.capabilities.maxTextureSize; }
 
   /** Local east, north, up unit vectors at (lon, lat). */
   _enu(lon, lat) {

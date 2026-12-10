@@ -255,6 +255,11 @@ json_(port, path) = JSON3.read(String(get_(port, path).body))
                 r = get_(port, "/viz/$f")
                 @test r.status == 200 && occursin("javascript", HTTP.header(r, "Content-Type"))
             end
+            # flow particles: the shared modules and each engine's trail layer
+            for f in ("viewer-common/js/flow.js", "viewer-common/js/flowctl.js",
+                      "giro3d/js/flowlayer.js", "cesium/js/flowlayer.js")
+                @test get_(port, "/viz/$f").status == 200
+            end
             @test get_(port, "/").status == 200           # redirected to the viewer
             r = HTTP.get("http://127.0.0.1:$port/?basemap=osm"; redirect = false, status_exception = false)
             @test r.status == 302 && HTTP.header(r, "Location") == "/viz/cesium/index.html?basemap=osm"

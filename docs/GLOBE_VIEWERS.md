@@ -28,6 +28,25 @@ the Giro3D engine offers (below). Smooth playback blends
 the two frames either side of the playback time in the vertex shader (frame
 $`k`$ in texture slot $`k \bmod 2`$), paced by `js/interp.js`.
 
+Flow particles are on both engines. The shared parts are
+`viewer-common/js/flow.js` (the cells rasterised on a plane tangent to the
+globe at the mesh origin, the particles moved on the CPU, the GLSL) and
+`js/flowctl.js` (the controls, the frames' velocities, the timing). Each
+engine adds only a trail layer, `*/js/flowlayer.js`: two 8-bit textures over
+the domain, ping-ponged; each frame fades the previous one and draws the new
+segments in as quads (blended with MAX), and the water shader reads the
+texture at its own position on the plane and blends white in. Giro3D draws
+the passes into three.js render targets; CesiumJS with its renderer's
+`DrawCommand`s, `Framebuffer`s and `Texture`s (private API, issued in the
+compute pass), the texture handed to the water's `CustomShader`. Drawn on
+the water surface, the streaks are hidden where the water is (by terrain
+or buildings) and never by the water. The particles start only on screen:
+four times a second `flowctl.js` projects the corners of blocks of the
+raster (about 48 along its longer side) with the engine's `project`, and
+the blocks that meet the viewport are the view (`flow.js` `viewBlocks`);
+out of view reads as dry, so particles leaving it start again inside, and
+the count follows the wet share of the view.
+
 ## Measurements
 
 Carlisle, `test/case_runs/carlisle_peak_fine/runs/cart5_swe.h5` (582,012
@@ -109,6 +128,29 @@ node visualisation/viewer-common/tools/smoke.mjs --mem --settle 5 --timeout 600 
 # a local file: web_replay.jl without a file, then smoke.mjs … --file RUN.h5
 ```
 
+### Flow particles
+
+Flow particles (2026-12-09, headless Edge, `smoke.mjs`; Carlisle A5
+`carlisle_peak/runs/a5_li.h5`, 29,902 cells; a 436 × 288 raster of 11 m
+pixels, built in 38 ms; trail texture 4096 × 2706). *Move* is the CPU step
+(all particles, the velocity field, the segments) and *draw* is issuing the
+two GPU passes (GPU time not measured), both averaged over frames:
+
+| | CesiumJS 1.147 | Giro3D 2.0.7 |
+|---|---|---|
+| Default density, frame 46 (18,700 particles) | move 1.3–1.7 ms, draw 1.0–1.3 ms, 60 fps | move 1.3–1.6 ms, draw 1.4 ms, 60 fps |
+| Density 3, frame 101 (69,000) | move 5.3 ms, draw 1.7 ms, 60 fps | move 7.3 ms, draw 1.8 ms, 57 fps |
+| Density 6, frame 101 (138,000) | move 11.5 ms, draw 1.7 ms, 59 fps | move 11.4 ms, draw 2.1 ms, 53 fps |
+| Default density, close-up of the river (the smoke test's `flyTo`; frame 46) | 26,700 particles in 146 of 1,276 blocks: move 1.8 ms, draw 0.9 ms, 60 fps | 30,800 in 83 blocks: move 2.0 ms, draw 1.3 ms, 60 fps |
+| Density 3, smooth playback (73,600) | move 6.6 ms, draw 0.8 ms, 60 fps | move 8.1 ms, draw 2.2 ms, 56 fps |
+
+Finding the view costs 2.4–3.5 ms (CesiumJS) and 1.4–2 ms (Giro3D) four
+times a second. A step costs 55–75 ns a particle in Node (`flow.js` alone) and 75–100 ns in
+the browser, so 50,000 particles cost 4–5 ms a frame on the CPU. The
+default density, scaled by the wet area, stays well under that. Moving the
+particles on the GPU (positions in a float texture) or in a worker is the
+way to more.
+
 ## Differences
 
 | | CesiumJS | Giro3D |
@@ -119,6 +161,7 @@ node visualisation/viewer-common/tools/smoke.mjs --mem --settle 5 --timeout 600 
 | Basemap heights for the offset | `sampleHeightMostDetailed` loads the detail it needs | Rays onto the loaded tiles: the viewer looks down over the domain and waits for the tiles first |
 | Custom drawing | `CustomShader` on a glTF model built in the browser | Plain three.js mesh + `ShaderMaterial`: simpler, full three.js available |
 | Boat mode (0.9.4; boat v2: the rescue RIB) | Not offered (the engine declares no `boat` capability: no button) | A rescue RIB built in code on the drawn water, drifting with the flow, chase camera at ground level; water kept out of the hull, outboard and propeller moving, trim and heel, a wake on the water, engine sound (off by default) (`giro3d/js/boat.js`, `rib.js`, `wake.js`; shared: `viewer-common/js/boat-physics.js`, `boat-geometry.js`, `boat-effects.js`, `boat-sound.js`) |
+| Flow particles | Trail passes as `DrawCommand`s in the compute pass (private renderer API: may need changes with CesiumJS updates) | Trail passes into three.js render targets |
 | Licence / governance | Apache-2.0; Cesium (Bentley); ion services commercial | MIT; Oslandia, OSGeo incubation; three.js ecosystem |
 | Maturity of the globe | Long-standing | Globe mode since 2024; two major versions in 2026 (3.0 beta) |
 
