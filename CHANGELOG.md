@@ -33,6 +33,19 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+Globe viewers: vertical-offset diagnostics (branch `wpv-offset`). Viewer only.
+
+### Added
+- *From view* beside *Estimate*: the offset estimated from the cells on screen and
+  the basemap's tiles as loaded for the current view, without moving the camera
+  (Giro3D: rays onto the view's 3D tiles; CesiumJS: `sampleHeight`).
+- Diagnostics in the log after every estimate (`viewer-common/js/offset.js`): the
+  spread of basemap − bed, a plane through the ground (the 30th percentile in
+  4 × 4 blocks; its slope, the change across the samples and the spread left
+  without it) and, in Giro3D, the samples by the geometric error of the 3D tile
+  they came from. *Samples CSV* saves the samples; `__flooda5api.calibrate({view})`,
+  `__flooda5api.offsetSamples()`, `status.calibration.diagnostics`.
+
 ## [0.13.3] — 2026-12-10
 
 ### Added

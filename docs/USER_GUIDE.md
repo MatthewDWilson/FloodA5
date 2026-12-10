@@ -1212,7 +1212,18 @@ viewer uses, in order:
 *Estimate* redoes the estimate: it compares the cell elevations with the
 basemap's heights at about 300 cells (Google tiles: the 30th percentile,
 since buildings and trees only raise them; terrain: the median) and reports
-the spread. The panel says where the current value came from.
+the spread. The panel says where the current value came from. In Giro3D the
+Google tiles are read as loaded for a view of the whole domain: on a large
+domain they are coarse, and coarse tiles sag below the ground. *From view*
+estimates from the cells on screen and the tiles as loaded for the current
+view, without moving the camera: zoom in on the area that matters first.
+
+Each estimate writes diagnostics to the log: the spread of basemap − bed,
+a plane through the ground (the 30th percentile in 4 × 4 blocks: its slope
+and how much it changes across the samples, and the spread left without it),
+and, in Giro3D, the samples grouped by the detail of the 3D tile they came
+from (its geometric error). *Samples CSV* saves the last estimate's samples
+(cell, lon, lat, bed, basemap height, difference, tile detail).
 
 **Live frames.** The server keeps one frame per second of wall-clock time
 (`FLOODA5_VIS_INTERVAL`, seconds) within 1 GB (`FLOODA5_VIS_BUDGET_MB`): when

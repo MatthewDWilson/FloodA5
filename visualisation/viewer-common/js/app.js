@@ -22,7 +22,9 @@
 //   flyTo(lon, lat, height, headingDeg, pitchDeg)
 //   pickLonLat(x, y) → {lon, lat} | null   (canvas pixels)
 //   project(lon, lat, h) → {x, y} | null   canvas pixels; null behind the globe or camera
-//   sampleBasemapHeights([{lon, lat}], surfaces) → Float64Array (NaN: none)
+//   sampleBasemapHeights([{lon, lat}], surfaces, {view}) → Float64Array (NaN: none); view: the
+//     tiles of the current view, the camera unmoved; optional .detail (3D tiles' geometric
+//     error per point, m) and .cameraHeight (m)
 //   tilesLoaded() → bool
 //   credits() → html (or '' when the engine shows its own)
 //   webgl2 → bool
@@ -52,6 +54,7 @@ import { urlFileName, resolveRunUrl } from './local/rangefile.js';
 import { parseSelection, heightSource } from './basemaps.js';
 import { loadBasemaps, basemapMenus, fillBasemapMenus, usableSelection } from './basemap-ui.js';
 import { FlowController } from './flowctl.js';
+import { offsetDiagnostics, diagnosticsLines, samplesCsv } from './offset.js';
 
 /** Largest plausible vertical offset (m): geoid heights are about −107 to +86 m worldwide. */
 const MAX_OFFSET = 120;
@@ -490,22 +493,63 @@ export function startViewer(engine) {
    * flat basemap: the lowest bed at the map). The result is used and saved
    * for this basemap unless the basemap changed meanwhile.
    */
-  async function calibrateOffset({ auto = false } = {}) {
+  /** Up to maxN cells whose centres are on screen, spread over the view (the camera as it is). */
+  function cellsInView(maxN = 300) {
+    const m = app.mesh, n = m.nCells, r = engine.canvas.getBoundingClientRect(), W = r.width, H = r.height;
+    const z = i => (Number.isFinite(m.elevation[i]) ? m.elevation[i] : 0) + app.offset;
+    // a lon/lat box from the screen's edges, when they all show the ground (else every cell)
+    const probes = [[0, 0], [W / 2, 0], [W, 0], [0, H / 2], [W / 2, H / 2], [W, H / 2], [0, H], [W / 2, H], [W, H]]
+      .map(([x, y]) => { try { return engine.pickLonLat(x, y); } catch { return null; } });
+    let inBox = () => true;
+    if (probes.every(p => p && Number.isFinite(p.lon) && Number.isFinite(p.lat))) {
+      const lons = probes.map(p => p.lon), lats = probes.map(p => p.lat);
+      const pad = 0.1 * Math.max(Math.max(...lons) - Math.min(...lons), Math.max(...lats) - Math.min(...lats));
+      const w = Math.min(...lons) - pad, e = Math.max(...lons) + pad, s = Math.min(...lats) - pad, nn = Math.max(...lats) + pad;
+      inBox = i => { const lo = app.centres.lon[i], la = app.centres.lat[i]; return lo >= w && lo <= e && la >= s && la <= nn; };
+    }
+    const cand = [];
+    for (let i = 0; i < n; i++) if (Number.isFinite(m.elevation[i]) && inBox(i)) cand.push(i);
+    const step = Math.max(1, Math.floor(cand.length / 40000)), seen = [];
+    for (let k = 0; k < cand.length; k += step) {
+      const i = cand[k];
+      let q = null;
+      try { q = engine.project(app.centres.lon[i], app.centres.lat[i], z(i)); } catch { q = null; }
+      if (q && q.x >= 0 && q.x <= W && q.y >= 0 && q.y <= H) seen.push(i);
+    }
+    const take = Math.max(1, seen.length / maxN), out = [];
+    for (let k = 0; k < seen.length && out.length < maxN; k += take) out.push(seen[Math.floor(k)]);
+    return out;
+  }
+
+  /**
+   * Estimate the offset (see above). view: from the cells on screen and the
+   * basemap's tiles as loaded for this view (the camera does not move); else
+   * from about 300 cells over the whole mesh. The samples and their
+   * diagnostics (offset.js) are kept for "Samples CSV" and status.calibration.
+   */
+  async function calibrateOffset({ auto = false, view = false } = {}) {
     if (!app.mesh) return null;
     const basemap = app.basemap, job = ++app.offsetJob;
     if (heightDatum(basemap) === 'flat') {
       setOffset(flatOffset(), { source: 'flat basemap: lowest bed at the map' });
       return null;
     }
-    const m = app.mesh, n = m.nCells, step = Math.max(1, Math.floor(n / 300));
-    const cells = [];
-    for (let i = 0; i < n; i += step) if (Number.isFinite(m.elevation[i])) cells.push(i);
+    const m = app.mesh, n = m.nCells;
+    let cells = [];
+    if (view) cells = cellsInView(300);
+    else for (let i = 0, step = Math.max(1, Math.floor(n / 300)); i < n; i += step) if (Number.isFinite(m.elevation[i])) cells.push(i);
+    if (view && cells.length < 10) {
+      log(`Too few cells in view (${cells.length}) to estimate the offset: show more of the mesh.`, 'warn');
+      return null;
+    }
     const pts = cells.map(i => ({ lon: app.centres.lon[i], lat: app.centres.lat[i] }));
-    $('calibrate').disabled = true;
-    log(`Estimating the vertical offset from ${cells.length} cells…`);
+    $('calibrate').disabled = true; $('calibrate-view').disabled = true;
+    log(`Estimating the vertical offset from ${cells.length} cells${view ? ' in view' : ''}…`);
     try {
-      const h = await engine.sampleBasemapHeights(pts, [app.water, app.bed].filter(Boolean));
+      const h = await engine.sampleBasemapHeights(pts, [app.water, app.bed].filter(Boolean), { view });
       if (app.basemap !== basemap || job !== app.offsetJob) return null;     // superseded
+      const samples = cells.map((i, k) => ({ cell: i, lon: pts[k].lon, lat: pts[k].lat, bed: m.elevation[i], h: h[k],
+                                             detail: h.detail ? h.detail[k] : NaN }));
       const d = [];
       for (let k = 0; k < cells.length; k++) if (Number.isFinite(h[k])) d.push(h[k] - m.elevation[cells[k]]);
       if (d.length < 10) {
@@ -517,11 +561,19 @@ export function startViewer(engine) {
       // a lower quantile is a better ground estimate than the median.
       const q = engine.photoreal(basemap) ? 0.3 : 0.5;
       const est = finiteQuantile(d, q);
+      const dg = offsetDiagnostics(samples, { q });
       status.calibration = { n: d.length, of: cells.length, q, estimate: est, p10: finiteQuantile(d, 0.1),
-                             p50: finiteQuantile(d, 0.5), p90: finiteQuantile(d, 0.9) };
-      log(`Offset ≈ ${est.toFixed(2)} m from ${d.length} cells ` +
+                             p50: finiteQuantile(d, 0.5), p90: finiteQuantile(d, 0.9),
+                             view, cameraHeight: h.cameraHeight ?? null, diagnostics: dg };
+      app.offsetSamples = { samples, meta: { basemap, scope: view ? 'cells in view' : 'whole mesh',
+                                             camera_height_m: Number.isFinite(h.cameraHeight) ? h.cameraHeight.toFixed(0) : 'unknown',
+                                             quantile: q, estimate_m: est.toFixed(2) } };
+      $('offset-csv').disabled = false;
+      log(`Offset ≈ ${est.toFixed(2)} m from ${d.length} cells${view ? ' in view' : ''} ` +
           `(basemap − bed: p10 ${status.calibration.p10.toFixed(1)}, p50 ${status.calibration.p50.toFixed(1)}, ` +
-          `p90 ${status.calibration.p90.toFixed(1)} m)`);
+          `p90 ${status.calibration.p90.toFixed(1)} m` +
+          (Number.isFinite(h.cameraHeight) ? `; tiles as loaded from ${(h.cameraHeight / 1000).toFixed(1)} km up)` : ')'));
+      for (const line of diagnosticsLines(dg)) log(line);
       // A geoid height is between about −107 and +86 m: anything else came from tiles too
       // coarse for the domain (the view far away, e.g. from space) — not saved
       if (!(Math.abs(est) <= MAX_OFFSET)) {
@@ -531,14 +583,27 @@ export function startViewer(engine) {
         if (auto) setOffset(app.offset, { save: false, source: 'not estimated (view too far): zoom in and Estimate' });
         return null;
       }
-      setOffset(Math.round(est * 10) / 10, { source: `estimated from the basemap (${d.length} cells)` });
+      setOffset(Math.round(est * 10) / 10,
+                { source: `estimated from the basemap (${d.length} cells${view ? ' in view' : ''})` });
       return status.calibration;
     } catch (e) {
       log(`Offset estimate failed: ${e.message || e}`, 'err');
       return null;
     } finally {
-      if (job === app.offsetJob) $('calibrate').disabled = false;
+      if (job === app.offsetJob) { $('calibrate').disabled = false; $('calibrate-view').disabled = false; }
     }
+  }
+
+  /** The last estimate's samples as a CSV download. */
+  function saveOffsetSamples() {
+    const s = app.offsetSamples;
+    if (!s) return;
+    const blob = new Blob([samplesCsv(s.samples, s.meta)], { type: 'text/csv' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `flooda5-offset-samples-${s.meta.basemap}.csv`.replace(/[^\w.+-]/g, '_');
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
 
   // -------------------------------------------------------------------------
@@ -1938,6 +2003,8 @@ export function startViewer(engine) {
     $('basemap').onchange = $('terrain').onchange = () => setBasemap($('basemap').value, $('terrain').value);
     $('offset').onchange = () => setOffset(+$('offset').value);
     $('calibrate').onclick = () => calibrateOffset();
+    $('calibrate-view').onclick = () => calibrateOffset({ view: true });
+    $('offset-csv').onclick = () => saveOffsetSamples();
     $('home').onclick = () => flyHome();
     const tl = $('timeline');
     tl.addEventListener('pointerdown', () => { app.scrubbing = true; });
@@ -2045,7 +2112,8 @@ export function startViewer(engine) {
     showFrame: i => { setLive(false); return showFrame(i < 0 ? app.frames.length + i : i); },
     setBasemap: name => setBasemap(name),
     setOffset: v => setOffset(v),
-    calibrate: () => calibrateOffset(),
+    calibrate: (opts) => calibrateOffset(opts),               // {view: true}: from the cells in view
+    offsetSamples: () => app.offsetSamples ?? null,
     setVar: name => { $('var').value = name; $('var').onchange(); },
     setDisplay: (mode, exag) => {
       $('display-mode').value = String(mode); $('display-mode').onchange();

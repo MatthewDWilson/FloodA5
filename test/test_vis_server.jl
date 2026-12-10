@@ -255,9 +255,9 @@ json_(port, path) = JSON3.read(String(get_(port, path).body))
                 r = get_(port, "/viz/$f")
                 @test r.status == 200 && occursin("javascript", HTTP.header(r, "Content-Type"))
             end
-            # flow particles: the shared modules and each engine's trail layer
+            # flow particles: the shared modules and each engine's trail layer; the offset diagnostics
             for f in ("viewer-common/js/flow.js", "viewer-common/js/flowctl.js",
-                      "giro3d/js/flowlayer.js", "cesium/js/flowlayer.js")
+                      "giro3d/js/flowlayer.js", "cesium/js/flowlayer.js", "viewer-common/js/offset.js")
                 @test get_(port, "/viz/$f").status == 200
             end
             @test get_(port, "/").status == 200           # redirected to the viewer
