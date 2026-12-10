@@ -33,6 +33,10 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+## [0.14.3] — 2026-12-11
+
+Checkpoint/restart step 2: the checkpoint file format (PATCH; no flags yet, results unchanged).
+
 ### Added
 - Checkpoint/restart, step 2 (`projectinstructions/FloodA5_Checkpoint_Design_2026-12.md`
   §2, §5 item 2; no flag yet, results unchanged): the checkpoint file, format

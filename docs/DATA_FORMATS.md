@@ -501,6 +501,12 @@ snap = FO.read_checkpoint("run.ckpt.h5")       # the snapshot (simulation order)
 FO.checkpoint_info("run.ckpt.h5")              # attrs, /run, /mesh_ref, /accounting, /output, …
 ```
 
+### History
+
+| Version | Change | LEGACY.md |
+|---|---|---|
+| 0.14.3 | Checkpoint format version 1 | — |
+
 ---
 
 ## 3. Hydrograph and Rain Input Formats
