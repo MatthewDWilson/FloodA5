@@ -33,6 +33,41 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+## [0.16.0] — 2026-12-11
+
+Vertex matching between neighbouring cells (MINOR, result-changing on meshes whose copies of a
+vertex straddle a rounding half-point: some A5 meshes; every registered case and every DGGS,
+planar and Cartesian mesh checked is bit-identical).
+
+### Fixed
+- ⚠ **A face between two neighbours could be a wall, or get the wrong width** (Paper 1 F2).
+  - A5 polygons are computed per cell, so two cells' copies of a vertex differ by round-off
+    (up to 1.1e-13° measured). Faces were found by matching vertices rounded to 1e-9°; copies
+    on either side of a rounding half-point got different keys, and the face was found with
+    one vertex.
+  - When that vertex came first in the polygon, its closing repeat matched again: a face of
+    zero length, a **wall between two neighbours** (width 0). Otherwise no face was found and
+    the width fell back to √(cell area).
+  - The diamond stencil split the vertex into two records with too few cells each (distance
+    average fallback; 50% error on a linear field at that face).
+  - Now a repeat of a matched vertex is not a second vertex, and when fewer than two
+    vertices match by key, copies within `A5Grid._VERTEX_TOL` = 1e-12° match
+    (`A5Grid._shared_edge`). The diamond's vertex table merges such copies the same way
+    (`DiamondFlux._vertex_canon`). A face with two vertices matched by key is found as
+    before.
+  - Found by Paper 1's T1 on an 18 462-cell A5 mesh (res 19): two faces, one wall (8.76 m
+    side) and one at 11.15 m instead of 9.37 m. About one affected vertex per 2·10⁴ A5
+    cells; DGGS and planar generators snap copies to one, so their meshes are unaffected.
+  - The model state built from 54 meshes is bit-identical except on that A5 mesh: A5,
+    Cartesian, rotated Cartesian, hexagons, Voronoi (graded, stepped, jittered), triangles,
+    H3, IGEO7, ISEA3H, HEALPix and rHEALPix at 10 and 22 m, the Carlisle A5, Cartesian and
+    mesh-family meshes, and the channel-series meshes.
+  - `test/test_vertex_match.jl` (CI): `_shared_edge` with copies across a half-point (also
+    with the closing-repeat case), and a mesh with one copy moved across a half-point giving
+    the same faces and diamond table as without.
+  - The prepared-mesh file's builder digest covers this code: files written by 0.15.x are
+    rebuilt on first use. MESHES §1 rule 1.
+
 ## [0.15.2] — 2026-12-11
 
 Paper 1 Phase 2: tests, analysis and a benchmark case (PATCH: default results unchanged; every
