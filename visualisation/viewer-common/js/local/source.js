@@ -22,7 +22,9 @@ const response = r => {
 
 export class LocalSource {
   /** @param h5wasmUrl  the h5wasm ES module (dist/esm/hdf5_hl.js); @param viewer  'cesium' | 'giro3d' */
-  constructor({ h5wasmUrl, viewer = 'cesium', onProgress = null } = {}) {
+  /** @param cacheBytes  the worker's frame cache budget (default: localrun.js FRAME_CACHE_BYTES) */
+  constructor({ h5wasmUrl, viewer = 'cesium', onProgress = null, cacheBytes = undefined } = {}) {
+    this.cacheBytes = cacheBytes;
     this.onProgress = onProgress;     // (loaded, total) while a whole file downloads
     if (!h5wasmUrl) throw new Error('no h5wasm URL in the configuration');
     this.h5wasmUrl = h5wasmUrl;
@@ -66,7 +68,8 @@ export class LocalSource {
     const url = typeof what === 'string' ? what : null;
     return new Promise((resolve, reject) => {
       this.opening = { resolve, reject };
-      this.worker.postMessage({ op: 'open', ...(url ? { url } : { file: what }), h5wasmUrl: this.h5wasmUrl, viewer: this.viewer });
+      this.worker.postMessage({ op: 'open', ...(url ? { url } : { file: what }), h5wasmUrl: this.h5wasmUrl, viewer: this.viewer,
+                               cacheBytes: this.cacheBytes });
     }).then(info => { this.name = info.label; return info; });
   }
 

@@ -12,6 +12,12 @@
 //   shape(path) → [dims]           read(path) → typed array | array | string | number
 //   row(path, k) → frame k (0-based) of an (n_frames, n_cells) dataset
 //   col(path, c) → column c of it (all frames)
+//   slice(path, a, b) → elements a … b-1 (0-based) of a one-dimensional dataset
+//
+// Large files (0.10.2): the mesh is read in slices (never a whole polygon
+// dataset at once) and encoded once, its buffer handed over with the first
+// /api/mesh answer (not kept); cell ids and centres are read one at a time
+// when asked for; frames are cached within a byte budget.
 
 import {
   hazardParams, hazardKey, isDerived, HAZARD_NAMES, DERIVED_INPUTS, deriveHazard, STAT_VARS, runStatistics,
@@ -22,11 +28,13 @@ export const PROTOCOL = 2;
 /** The frame variables the viewer serves (web_replay.jl _WEB_REPLAY_VARS), in that order. */
 export const WEB_VARS = ['water_depth', 'velocity', 'vel_u', 'vel_v', 'saturation'];
 
-// /mesh datasets that are not per-cell static variables (FA.mesh_geometry)
-const RESERVED = ['cell_ids', 'center_lons', 'center_lats', 'elevations', 'cell_area', 'polygon_offsets',
-                  'polygon_lon', 'polygon_lat', 'neighbours', 'edge_cells', 'source'];
 
-const FRAME_CACHE = 48;          // frames × variables kept (as the server's cache_size)
+const FRAME_CACHE = 48;          // frames × variables kept (as the server's cache_size)…
+export const FRAME_CACHE_BYTES = 512 * 2 ** 20;     // …within this many bytes (the 2 most recent always kept)
+
+/** Cells per slice when the mesh is read and encoded (their vertices: ~5 per cell, 8 B each per coordinate). */
+const MESH_SLICE_CELLS = 1 << 18;
+const LITTLE = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -105,26 +113,41 @@ const toNum = a => (ArrayBuffer.isView(a) && !(a instanceof BigInt64Array) && !(
 // ---------------------------------------------------------------------------
 
 /**
- * The binary mesh (protocol 2, `/api/mesh`) from CSR polygons: cell i's
- * vertices are lon/lat[offsets[i] … offsets[i+1]); a closing repeat of the
- * first vertex is dropped. Byte-identical to the server's encode_mesh.
+ * The binary mesh (protocol 2, `/api/mesh`) from CSR polygons read in
+ * slices: cell i's vertices are lon/lat[offsets[i] … offsets[i+1]); a
+ * closing repeat of the first vertex is dropped. Byte-identical to the
+ * server's encode_mesh. Two passes over the polygons (the origin, which
+ * every offset is taken from, is the centre of all the vertices' box), each
+ * `sliceCells` cells at a time, so a whole polygon dataset is never in memory.
+ *   src = {n, offsets(a, b), lon(a, b), lat(a, b)}: elements a … b-1 of the
+ *   CSR offsets (n + 1 of them) and of the vertex coordinates
  */
-export function encodeMesh(offsets, plon, plat, elevation, base) {
-  const n = offsets.length - 1;
-  if (n <= 0) throw new Error('encode_mesh: empty mesh');
+export function encodeMeshSliced(src, elevation, base, sliceCells = MESH_SLICE_CELLS) {
+  const n = src.n;
+  if (!(n > 0)) throw new Error('encode_mesh: empty mesh');
   if (elevation.length !== n || base.length !== n) throw new Error('encode_mesh: lengths differ');
-  const start = new Array(n), len = new Array(n);
+  // the cells c0 … c1-1 with their vertices: (offsets relative to the slice's first vertex)
+  const slices = function* () {
+    for (let c0 = 0; c0 < n; c0 += sliceCells) {
+      const c1 = Math.min(n, c0 + sliceCells), offs = src.offsets(c0, c1 + 1);
+      const v0 = Number(offs[0]), v1 = Number(offs[c1 - c0]);
+      yield { c0, c1, offs, v0, lon: src.lon(v0, v1), lat: src.lat(v0, v1) };
+    }
+  };
+  const outOff = new Uint32Array(n + 1);              // the payload's offsets (closing repeats dropped)
   let nv = 0, loMin = Infinity, loMax = -Infinity, laMin = Infinity, laMax = -Infinity;
-  for (let i = 0; i < n; i++) {
-    const a = Number(offsets[i]), b = Number(offsets[i + 1]);
-    let m = b - a;
-    if (m > 1 && plon[a] === plon[b - 1] && plat[a] === plat[b - 1]) m -= 1;
-    if (m < 3) throw new Error('encode_mesh: a cell has fewer than 3 vertices');
-    start[i] = a; len[i] = m; nv += m;
-    for (let j = a; j < a + m; j++) {
-      const x = plon[j], y = plat[j];
-      if (x < loMin) loMin = x; if (x > loMax) loMax = x;
-      if (y < laMin) laMin = y; if (y > laMax) laMax = y;
+  for (const { c0, c1, offs, v0, lon, lat } of slices()) {
+    for (let i = c0; i < c1; i++) {
+      const a = Number(offs[i - c0]) - v0, b = Number(offs[i - c0 + 1]) - v0;
+      let m = b - a;
+      if (m > 1 && lon[a] === lon[b - 1] && lat[a] === lat[b - 1]) m -= 1;
+      if (m < 3) throw new Error('encode_mesh: a cell has fewer than 3 vertices');
+      nv += m; outOff[i + 1] = nv;
+      for (let j = a; j < a + m; j++) {
+        const x = lon[j], y = lat[j];
+        if (x < loMin) loMin = x; if (x > loMax) loMax = x;
+        if (y < laMin) laMin = y; if (y > laMax) laMax = y;
+      }
     }
   }
   const olon = (loMin + loMax) / 2, olat = (laMin + laMax) / 2;
@@ -133,14 +156,38 @@ export function encodeMesh(offsets, plon, plat, elevation, base) {
   [70, 65, 53, 77].forEach((c, i) => dv.setUint8(i, c));               // "FA5M"
   dv.setUint32(4, 1, true); dv.setUint32(8, n, true); dv.setUint32(12, nv, true);
   dv.setFloat64(16, olon, true); dv.setFloat64(24, olat, true);
-  let o = 32, off = 0;
-  dv.setUint32(o, 0, true); o += 4;
-  for (let i = 0; i < n; i++) { off += len[i]; dv.setUint32(o, off, true); o += 4; }
-  for (let i = 0; i < n; i++) for (let j = start[i]; j < start[i] + len[i]; j++) { dv.setFloat32(o, plon[j] - olon, true); o += 4; }
-  for (let i = 0; i < n; i++) for (let j = start[i]; j < start[i] + len[i]; j++) { dv.setFloat32(o, plat[j] - olat, true); o += 4; }
-  for (let i = 0; i < n; i++) { dv.setFloat32(o, elevation[i], true); o += 4; }
-  for (let i = 0; i < n; i++) { dv.setFloat32(o, base[i], true); o += 4; }
+  const oOff = 32, oLon = oOff + 4 * (n + 1), oLat = oLon + 4 * nv, oElev = oLat + 4 * nv, oBase = oElev + 4 * n;
+  if (LITTLE) {
+    new Uint32Array(buf, oOff, n + 1).set(outOff);
+    const dl = new Float32Array(buf, oLon, nv), da = new Float32Array(buf, oLat, nv);
+    for (const { c0, c1, offs, v0, lon, lat } of slices()) {
+      for (let i = c0; i < c1; i++) {
+        const a = Number(offs[i - c0]) - v0;
+        for (let j = a, o = outOff[i]; o < outOff[i + 1]; j++, o++) { dl[o] = lon[j] - olon; da[o] = lat[j] - olat; }
+      }
+    }
+    const fe = new Float32Array(buf, oElev, n), fb = new Float32Array(buf, oBase, n);
+    for (let i = 0; i < n; i++) { fe[i] = elevation[i]; fb[i] = base[i]; }
+  } else {
+    for (let i = 0; i <= n; i++) dv.setUint32(oOff + 4 * i, outOff[i], true);
+    for (const { c0, c1, offs, v0, lon, lat } of slices()) {
+      for (let i = c0; i < c1; i++) {
+        const a = Number(offs[i - c0]) - v0;
+        for (let j = a, o = outOff[i]; o < outOff[i + 1]; j++, o++) {
+          dv.setFloat32(oLon + 4 * o, lon[j] - olon, true); dv.setFloat32(oLat + 4 * o, lat[j] - olat, true);
+        }
+      }
+    }
+    for (let i = 0; i < n; i++) { dv.setFloat32(oElev + 4 * i, elevation[i], true); dv.setFloat32(oBase + 4 * i, base[i], true); }
+  }
   return buf;
+}
+
+/** encodeMeshSliced on CSR polygons in memory (arrays or typed arrays; offsets may be BigInt-free numbers). */
+export function encodeMesh(offsets, plon, plat, elevation, base, sliceCells = MESH_SLICE_CELLS) {
+  const part = a => (i, j) => (ArrayBuffer.isView(a) ? a.subarray(i, j) : a.slice(i, j));
+  return encodeMeshSliced({ n: offsets.length - 1, offsets: part(offsets), lon: part(plon), lat: part(plat) },
+                          elevation, base, sliceCells);
 }
 
 /** depth_datum: SGS depth is above sgs_z_min (where finite), the other models' above the cell elevation. */
@@ -160,7 +207,7 @@ export class LocalRun {
    * @param source  where it is (default: the name; a URL for a file on a web server)
    * @param viewer  the viewer page ("cesium" / "giro3d"), as the server's info
    */
-  constructor(reader, { name = 'run.h5', viewer = 'cesium', source = null } = {}) {
+  constructor(reader, { name = 'run.h5', viewer = 'cesium', source = null, cacheBytes = FRAME_CACHE_BYTES } = {}) {
     this.r = reader;
     this.name = name;
     this.source = source || name;       // where the file is (a URL for a file on a web server)
@@ -178,30 +225,29 @@ export class LocalRun {
     this.vars = WEB_VARS.filter(v => res.has(v));
     if (!this.vars.includes('water_depth')) throw new Error(`${name} has no water_depth frames`);
     if (!r.has('/mesh/polygon_offsets')) throw new Error(`${name} has no cell polygons`);
-    // the mesh (FA.mesh_geometry, format 2)
-    this.ids = Array.from(r.read('/mesh/cell_ids'), String);
-    const n = this.nCells = this.ids.length;
-    this.lon = toNum(r.read('/mesh/center_lons'));
-    this.lat = toNum(r.read('/mesh/center_lats'));
+    // the mesh (FA.mesh_geometry, format 2); ids and centres are read when asked for (cellId, centre)
+    const n = this.nCells = r.shape('/mesh/cell_ids')[0];
     const elev = toNum(r.read('/mesh/elevations'));
-    this.static = {};
-    for (const k of r.keys('/mesh')) {
-      if (RESERVED.includes(k) || !r.isDataset(`/mesh/${k}`)) continue;
-      const sh = r.shape(`/mesh/${k}`);
-      if (sh.length !== 1 || sh[0] !== n) continue;
-      const v = r.read(`/mesh/${k}`);
-      if (ArrayBuffer.isView(v) || (Array.isArray(v) && typeof v[0] === 'number')) this.static[k] = toNum(v);
-    }
     const runAttrs = r.has('/run') ? r.attrs('/run') : {};
     let fm = runAttrs.flow_model;
     if (fm === undefined && r.has('/run/options')) fm = parseJsonInf(r.read('/run/options')).flow_model;
     this.flowModel = fm === undefined ? '' : String(fm);
+    // the per-cell static variables depth_datum reads (only SGS's sgs_z_min)
+    const stat = {};
+    const z = '/mesh/sgs_z_min';
+    if (this.flowModel === 'sgs' && r.isDataset(z)) {
+      const sh = r.shape(z);
+      if (sh.length === 1 && sh[0] === n) {
+        const v = r.read(z);
+        if (ArrayBuffer.isView(v) || (Array.isArray(v) && typeof v[0] === 'number')) stat.sgs_z_min = toNum(v);
+      }
+    }
     this.elevation = Float32Array.from(elev);
-    this.base = Float32Array.from(depthDatum(this.flowModel, elev, this.static));
-    this.meshBytes = encodeMesh(toNum(r.read('/mesh/polygon_offsets')), toNum(r.read('/mesh/polygon_lon')),
-                                toNum(r.read('/mesh/polygon_lat')), this.elevation, this.base);
+    this.base = Float32Array.from(depthDatum(this.flowModel, elev, stat));
+    this.meshBytes = this.encodeMesh();          // (checks the polygons now; handed over with the first /api/mesh)
     this.idScheme = r.attrs('/mesh').id_scheme ?? '';
     this.cache = new Map();
+    this.cacheBytes = cacheBytes; this.cached = 0;
     this.stats = new Map();
     this.ranges = new Map();
     // the model's statistics over the run (/statistics, 0.8.13), when the file has them
@@ -213,6 +259,28 @@ export class LocalRun {
       }
       this.fileStats = { stats: st, attrs: r.attrs('/statistics') };
     }
+  }
+
+  /** The /api/mesh payload, encoded from the file's polygons read in slices. */
+  encodeMesh() {
+    const r = this.r, sl = p => (a, b) => toNum(r.slice(p, a, b));
+    return encodeMeshSliced({ n: this.nCells, offsets: sl('/mesh/polygon_offsets'), lon: sl('/mesh/polygon_lon'),
+                              lat: sl('/mesh/polygon_lat') }, this.elevation, this.base);
+  }
+
+  /** The payload for /api/mesh: the one encoded at opening, given away (then encoded again if asked again). */
+  takeMesh() {
+    const b = this.meshBytes || this.encodeMesh();
+    this.meshBytes = null;
+    return b;
+  }
+
+  /** Cell i's id (0-based; read from the file). */
+  cellId(i) { return String(this.r.slice('/mesh/cell_ids', i, i + 1)[0]); }
+
+  /** Cell i's centre [lon, lat] as the file has it. */
+  centre(i) {
+    return [toNum(this.r.slice('/mesh/center_lons', i, i + 1))[0], toNum(this.r.slice('/mesh/center_lats', i, i + 1))[0]];
   }
 
   /** file_stat: a statistic from the file when it answers the request (see VisualisationServer.file_stat). */
@@ -239,8 +307,12 @@ export class LocalRun {
     let a = this.cache.get(key);
     if (a) { this.cache.delete(key); this.cache.set(key, a); return a; }
     a = toF32(this.r.row(`/results/${v}`, id - 1));
-    this.cache.set(key, a);
-    while (this.cache.size > FRAME_CACHE) this.cache.delete(this.cache.keys().next().value);
+    this.cache.set(key, a); this.cached += a.byteLength;
+    while (this.cache.size > FRAME_CACHE || (this.cached > this.cacheBytes && this.cache.size > 2)) {
+      const k = this.cache.keys().next().value;
+      this.cached -= this.cache.get(k).byteLength;
+      this.cache.delete(k);
+    }
     return a;
   }
 
@@ -344,7 +416,8 @@ export class LocalRun {
         if (d && u) vals[v] = fl32(deriveHazard(v, d.subarray(i, i + 1), u.subarray(i, i + 1), p)[0]);
       }
     }
-    return { index: i, id: this.ids[i], lon: this.lon[i], lat: this.lat[i], elevation: fl32(this.elevation[i]),
+    const [lon, lat] = this.centre(i);
+    return { index: i, id: this.cellId(i), lon, lat, elevation: fl32(this.elevation[i]),
              base: fl32(this.base[i]), frame: fid, values: vals };
   }
 
@@ -371,12 +444,14 @@ export class LocalRun {
     if (typeof gd === 'string' && gd.length) rec.git_diff_lines = (gd.match(/\n/g) || []).length;
     const mesh = { ...r.attrs('/mesh'), n_cells: this.nCells };
     if (r.has('/mesh/cell_area')) {
-      const a = Array.from(r.read('/mesh/cell_area'), Number).filter(Number.isFinite);
-      if (a.length) {
-        let s = 0, lo = Infinity, hi = -Infinity;
-        for (const x of a) { s += x; if (x < lo) lo = x; if (x > hi) hi = x; }
-        mesh.cell_area_min_m2 = lo; mesh.cell_area_max_m2 = hi; mesh.cell_area_mean_m2 = s / a.length;
+      const a = toNum(r.read('/mesh/cell_area'));
+      let s = 0, lo = Infinity, hi = -Infinity, k = 0;
+      for (let i = 0; i < a.length; i++) {
+        const x = a[i];
+        if (!Number.isFinite(x)) continue;
+        k++; s += x; if (x < lo) lo = x; if (x > hi) hi = x;
       }
+      if (k) { mesh.cell_area_min_m2 = lo; mesh.cell_area_max_m2 = hi; mesh.cell_area_mean_m2 = s / k; }
     }
     rec.mesh = mesh;
     rec.frames = { n: this.t.length, t_first: this.t[0] ?? null, t_last: this.t[this.t.length - 1] ?? null };
@@ -397,22 +472,24 @@ export class LocalRun {
     const q = Object.fromEntries(u.searchParams);
     const json = x => ({ status: 200, json: x });
     const text = (status, t) => ({ status, text: t });
-    const bin = a => {
+    // (the bytes are handed over to the page: a copy, unless the array is a fresh one of its own)
+    const bin = (a, fresh = false) => {
       const b = a instanceof Float32Array ? a : Float32Array.from(a);
-      return { status: 200, bytes: b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) };
+      const own = (fresh || b !== a) && b.byteOffset === 0 && b.byteLength === b.buffer.byteLength;
+      return { status: 200, bytes: own ? b.buffer : b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) };
     };
     if (parts[0] !== 'api' || parts.length < 2) return text(404, 'Not found');
     const a = parts[1];
     if (a === 'info' && parts.length === 2) return json(this.info());
     if (a === 'run' && parts.length === 2) return json(this.runRecord());
-    if (a === 'mesh' && parts.length === 2) return { status: 200, bytes: this.meshBytes.slice(0) };
+    if (a === 'mesh' && parts.length === 2) return { status: 200, bytes: this.takeMesh() };
     if (a === 'frames') {
       if (parts.length === 2) return json(this.frameList());
       if (parts.length === 4) {
         const id = parseIntStrict(parts[2]);
         if (id === null) return text(400, 'Bad frame id');
         const v = this.frameData(id, parts[3], hazardParams(q));
-        return v ? bin(v) : text(404, `No frame ${id} variable ${parts[3]}`);
+        return v ? bin(v, isDerived(parts[3])) : text(404, `No frame ${id} variable ${parts[3]}`);     // (hazard variables: derived anew)
       }
     }
     if (a === 'ranges' && parts.length === 2) {
@@ -438,7 +515,7 @@ export class LocalRun {
       const v = q.var ?? 'water_depth';
       const s = this.series(i, v, hazardParams(q));
       if (!s) return text(404, `No variable ${v}`);
-      return json({ index: i, id: this.ids[i], var: v, frames: this.t.map((_, k) => k + 1), t: this.t.slice(),
+      return json({ index: i, id: this.cellId(i), var: v, frames: this.t.map((_, k) => k + 1), t: this.t.slice(),
                     values: Array.from(s, fl32) });
     }
     return text(404, 'Not found');

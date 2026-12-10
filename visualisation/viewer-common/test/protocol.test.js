@@ -74,6 +74,28 @@ test('FrameCache is LRU', () => {
   assert.equal(c.has('c'), true);
 });
 
+test('FrameCache: bounded in bytes, keeping the most recent few', () => {
+  const MB = new Float32Array(2 ** 18);                       // 1 MiB
+  const c = new FrameCache(32, 3.5 * 2 ** 20, 2);
+  for (const k of ['a', 'b', 'c']) c.set(k, MB.slice());
+  assert.equal(c.size, 3); assert.equal(c.bytes, 3 * 2 ** 20);
+  c.get('a');                                                // a most recent: b is the oldest
+  c.set('d', MB.slice());
+  assert.equal(c.has('b'), false);
+  assert.deepEqual([...c.map.keys()], ['c', 'a', 'd']);
+  assert.equal(c.bytes, 3 * 2 ** 20);
+  c.set('d', new Float32Array(10));                           // replaced: its bytes are the new value's
+  assert.equal(c.bytes, 2 * 2 ** 20 + 40);
+  const big = new FrameCache(32, 2 ** 20, 2);                 // entries larger than the budget: two kept
+  for (const k of ['x', 'y', 'z']) big.set(k, new Float32Array(2 ** 19));
+  assert.deepEqual([...big.map.keys()], ['y', 'z']);
+  assert.equal(big.bytes, 2 * 2 ** 21);
+  big.set('n', null);                                         // (a missing frame: no bytes)
+  assert.equal(big.size, 2); assert.equal(big.bytes, 2 ** 21);
+  big.clear(); assert.equal(big.bytes, 0); assert.equal(big.size, 0);
+  assert.equal(new FrameCache(2).delete('nothing'), false);
+});
+
 test('formatTime', () => {
   assert.equal(formatTime(5.25), '5.3 s');
   assert.equal(formatTime(42), '42 s');

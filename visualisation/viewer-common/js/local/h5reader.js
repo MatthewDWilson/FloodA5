@@ -55,5 +55,6 @@ export function h5Reader(h5wasm, file) {
     read: path => plainData(dataset(path).value),
     row: (path, k) => plainData(dataset(path).slice([[k, k + 1], []])),
     col: (path, c) => plainData(dataset(path).slice([[], [c, c + 1]])),
+    slice: (path, a, b) => plainData(dataset(path).slice([[a, b]])),
   };
 }

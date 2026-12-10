@@ -108,20 +108,39 @@ export class FrameList {
   }
 }
 
-/** Small LRU cache of frame arrays keyed by `${id}/${var}`. */
+/** Bytes held by a cached value (a typed array's; 0 for anything else). */
+const sizeOf = v => (v && typeof v.byteLength === 'number' ? v.byteLength : 0);
+
+/**
+ * LRU cache of frame arrays keyed by `${id}/${var}`, bounded by a count and
+ * by bytes (`maxBytes`: typed arrays' byteLength; the `minKeep` most recent
+ * entries are kept whatever their size, so a mesh too large for the budget
+ * still plays: the two frames shown and their colour values).
+ */
 export class FrameCache {
-  constructor(capacity = 24) { this.capacity = capacity; this.map = new Map(); }
+  constructor(capacity = 24, maxBytes = Infinity, minKeep = 4) {
+    this.capacity = capacity; this.maxBytes = maxBytes; this.minKeep = minKeep;
+    this.map = new Map(); this.bytes = 0;
+  }
   get(key) {
     const v = this.map.get(key);
     if (v !== undefined) { this.map.delete(key); this.map.set(key, v); }
     return v;
   }
   set(key, value) {
-    this.map.delete(key); this.map.set(key, value);
-    while (this.map.size > this.capacity) this.map.delete(this.map.keys().next().value);
+    this.delete(key);
+    this.map.set(key, value); this.bytes += sizeOf(value);
+    while (this.map.size > this.capacity ||
+           (this.bytes > this.maxBytes && this.map.size > this.minKeep)) this.delete(this.map.keys().next().value);
   }
   has(key) { return this.map.has(key); }
-  clear() { this.map.clear(); }
+  delete(key) {
+    if (!this.map.has(key)) return false;
+    this.bytes -= sizeOf(this.map.get(key));
+    return this.map.delete(key);
+  }
+  get size() { return this.map.size; }
+  clear() { this.map.clear(); this.bytes = 0; }
 }
 
 /** Format a simulation time in seconds for display. */

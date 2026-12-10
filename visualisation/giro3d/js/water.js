@@ -1,9 +1,11 @@
 // water.js — the water and bed surfaces as three.js meshes for Giro3D
 // (the model and its uniforms: viewer-common/js/surface.js).
 //
-// One mesh per surface, positions relative to an ECEF centre (Object3D
-// position, float64 on the CPU: three forms the model-view matrix in double
-// precision, so street-level views do not jitter). A new frame rewrites the
+// One three.js mesh per surface, positions relative to an ECEF centre
+// (Object3D position, float64 on the CPU: three forms the model-view matrix in
+// double precision, so street-level views do not jitter). Water and bed share
+// one BufferGeometry (0.10.2: the same vertices, two materials); on large
+// meshes its arrays are dropped from memory once on the GPU. A new frame rewrites the
 // float DataTextures of its slot (two slots: smooth playback, 0.9.2). The shader includes three's logarithmic-depth chunks so
 // that depth testing against Giro3D's tiles is right whichever depth buffer
 // the renderer uses. Needs WebGL 2 (texelFetch).
@@ -80,11 +82,47 @@ const STYLE_UNIFORMS = { mode: 'uMode', cmode: 'uCmode', cmin: 'uCmin', cmax: 'u
 /** The textures of slots 0 and 1 (smooth playback). */
 const SLOT_TEX = { corner: ['uCorner', 'uCorner1'], grad: ['uGrad', 'uGrad1'] };
 
+/**
+ * Meshes of at least this many cells keep no CPU copy of their geometry once it is on
+ * the GPU (three's BufferAttribute.onUpload): nothing reads it after that (picking uses the
+ * basemap, the boat the mesh, the bounds are computed before), and it is the largest
+ * allocation of a large mesh. Smaller meshes keep it, so that a lost WebGL context restores.
+ */
+export const RELEASE_CELLS = 1_000_000;
+
+/** The geometry of each mesh and its static texture (bed, datum), shared by its surfaces built at the same h0. */
+const SHARED = new WeakMap();
+
+/** Drop an attribute's array once uploaded (this: the attribute). */
+function releaseArray() { this.array = null; }
+
+/** The surface geometry of `mesh` at height h0: shared with the mesh's other surfaces (counted). */
+function sharedGeometry(mesh, h0) {
+  const hit = SHARED.get(mesh);
+  if (hit && hit.h0 === h0 && hit.users > 0) { hit.users++; return hit; }
+  const surface = buildSurface(mesh, h0);
+  const g = new THREE.BufferGeometry();
+  const release = mesh.nCells >= RELEASE_CELLS;
+  const attr = (a, k) => { const b = new THREE.BufferAttribute(a, k); return release ? b.onUpload(releaseArray) : b; };
+  g.setAttribute('position', attr(surface.positions, 3));
+  g.setAttribute('cell', attr(surface.cell, 1));
+  g.setAttribute('edge', attr(surface.edge, 1));
+  g.setIndex(attr(surface.indices, 1));
+  g.computeBoundingSphere();
+  g.computeBoundingBox();              // (both now: the positions may be gone when they are asked for)
+  const st = packStatic(mesh.elevation, mesh.base, mesh.nCells);
+  const stat = floatTexture(st);
+  if (release) stat.onUpdate = () => { stat.image.data = null; };       // (uploaded once: never changes)
+  const entry = { geometry: g, static: stat, staticW: st.width, h0, centre: surface.centre, users: 1, released: release };
+  if (!hit || hit.users === 0) SHARED.set(mesh, entry);     // (a second h0 meanwhile: its own geometry, not shared)
+  return entry;
+}
+
 export class SurfaceMesh {
   /**
    * @param {object} instance  Giro3D Instance
    * @param {object} mesh      parsed mesh (protocol.js)
-   * @param {object} opts      {role: 'water'|'bed', h0}
+   * @param {object} opts      {role: 'water'|'bed', h0, show}
    */
   static async create(instance, mesh, opts = {}) {
     const s = new SurfaceMesh(instance, mesh, opts);
@@ -93,24 +131,18 @@ export class SurfaceMesh {
     return s;
   }
 
-  constructor(instance, mesh, { role = 'water', h0 } = {}) {
+  constructor(instance, mesh, { role = 'water', h0, show = true } = {}) {
     this.instance = instance;
     this.role = role;
     this.n = mesh.nCells;
     this.h0 = Number.isFinite(h0) ? h0 : (finiteMedian(mesh.base) || 0);
     this.style = defaultStyle(role);
-    const surface = buildSurface(mesh, this.h0);
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(surface.positions, 3));
-    g.setAttribute('cell', new THREE.BufferAttribute(surface.cell, 1));
-    g.setAttribute('edge', new THREE.BufferAttribute(surface.edge, 1));
-    g.setIndex(new THREE.BufferAttribute(surface.indices, 1));
-    g.computeBoundingSphere();
+    this.shared = sharedGeometry(mesh, this.h0);
+    const g = this.shared.geometry, surface = { centre: this.shared.centre };
     const zero = () => floatTexture(packCellValues(new Float32Array(0), this.n));
     const one = () => floatTexture({ data: new Float32Array(4), width: 1, height: 1 });
     this.depthTex = [zero(), zero()];            // slots 0 and 1
     this.cvarTex = [zero(), zero()];
-    const st = packStatic(mesh.elevation, mesh.base, this.n);
     const s = this.style;
     this.material = new THREE.ShaderMaterial({
       glslVersion: THREE.GLSL3,
@@ -119,11 +151,11 @@ export class SurfaceMesh {
       uniforms: {
         uDepth: { value: this.depthTex[0] }, uDepth1: { value: this.depthTex[1] },
         uCvar: { value: this.cvarTex[0] }, uCvar1: { value: this.cvarTex[1] },
-        uStatic: { value: floatTexture(st) },
+        uStatic: { value: this.shared.static },
         uCmap: { value: colormapTexture(s.colormap) },
         uTexW: { value: this.depthTex[0].image.width },
         uW: { value: 0 },
-        uStaticW: { value: st.width },
+        uStaticW: { value: this.shared.staticW },
         uCentre: { value: new THREE.Vector3(...surface.centre) },
         uH0: { value: this.h0 },
         uOffset: { value: s.offset }, uMode: { value: s.mode }, uCmode: { value: s.cmode },
@@ -150,6 +182,7 @@ export class SurfaceMesh {
     // loading. Picking uses the basemap (engine.pickLonLat).
     this.object3d.raycast = () => {};
     this.object3d.renderOrder = role === 'bed' ? 1 : 2;
+    if (show === false) this.object3d.visible = false;
     this.object3d.updateMatrixWorld(true);
     // Giro3D turns three.js's shader error checks off: check this program once
     // it has been compiled, so a broken shader is reported, not silently blank.
@@ -177,6 +210,7 @@ export class SurfaceMesh {
   /** Smooth surface: the corners (geometry.js cornerIndex), attached once. */
   async setCorners(ci) {
     const g = this.object3d.geometry;
+    // (on the shared geometry: set by whichever surface is smoothed first; the array is the corner index's own)
     if (ci && !g.getAttribute('corner')) g.setAttribute('corner', new THREE.BufferAttribute(ci.vertexCorner, 1));
     if (ci) this.material.uniforms.uNCorners.value = ci.nCorners;
   }
@@ -235,8 +269,11 @@ export class SurfaceMesh {
 
   destroy() {
     this.instance.remove(this.object3d);
-    this.object3d.geometry.dispose();
-    for (const u of Object.values(this.material.uniforms)) if (u.value && u.value.isTexture) u.value.dispose();
+    const last = --this.shared.users === 0;              // (the last surface on the shared geometry and texture)
+    if (last) this.object3d.geometry.dispose();
+    for (const u of Object.values(this.material.uniforms)) {
+      if (u.value && u.value.isTexture && (last || u.value !== this.shared.static)) u.value.dispose();
+    }
     this.material.dispose();
     this.instance.notifyChange();
   }

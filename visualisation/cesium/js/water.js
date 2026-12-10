@@ -8,10 +8,17 @@
 // translucency when it is created: the shader is rebuilt when that changes).
 // Needs WebGL 2. The smooth surface (0.8.14) needs each vertex's corner as
 // an attribute: the model is rebuilt with it the first time smoothing is on.
+// A surface created hidden (the bed, mostly) builds its model only when first
+// shown (0.10.2): each model is a whole copy of the mesh on the GPU.
 
-import { buildSurface, buildGlb, packCellValues, packStatic, finiteMedian } from '../../viewer-common/js/geometry.js';
+import { buildSurfaceGlb, packCellValues, packStatic, finiteMedian, geodeticToEcef } from '../../viewer-common/js/geometry.js';
 import { colormapTable } from '../../viewer-common/js/colormaps.js';
 import { defaultStyle, glslHelpers, glslFragmentHelpers, glslSurfaceVertex } from '../../viewer-common/js/surface.js';
+
+// Each model gets its own base path: CesiumJS caches a GLB's buffers under the base path's
+// key (`${basePath}-buffer-id-0`), so two models from bytes with the same (default '') path
+// would share the first one's buffers.
+let modelSeq = 0;
 
 /** Uniform names: u_depth, u_depth1, u_minDepth, … */
 const U = k => `u_${k}`;
@@ -56,14 +63,14 @@ const SLOT_TEX = { depth: ['u_depth', 'u_depth1'], cvar: ['u_cvar', 'u_cvar1'],
                    corner: ['u_corner', 'u_corner1', 'u_cornerW'], grad: ['u_grad', 'u_grad1', 'u_gradW'] };
 
 export class SurfaceLayer {
-  /** @param {object} opts {role: 'water'|'bed', h0} */
+  /** @param {object} opts {role: 'water'|'bed', h0, show (default true: false builds the model when first shown)} */
   static async create(viewer, mesh, opts = {}) {
     const layer = new SurfaceLayer(viewer, mesh, opts);
     await layer._load();
     return layer;
   }
 
-  constructor(viewer, mesh, { role = 'water', h0 } = {}) {
+  constructor(viewer, mesh, { role = 'water', h0, show = true } = {}) {
     this.viewer = viewer;
     this.mesh = mesh;
     this.role = role;
@@ -73,13 +80,14 @@ export class SurfaceLayer {
     this._depthBuf = [null, null];     // per slot
     this._cvarBuf = [null, null];
     this.corners = null;          // smooth surface: geometry.js cornerIndex, once asked for
-    this._show = true;
+    this._show = show !== false;
+    this._loading = null;         // a model being built
+    this._destroyed = false;
   }
 
   async _load() {
     const C = window.Cesium;
-    const surface = buildSurface(this.mesh, this.h0);
-    this.centre = surface.centre;
+    this.centre = geodeticToEcef(this.mesh.originLon, this.mesh.originLat, this.h0);    // (buildSurface's centre)
     const st = packStatic(this.mesh.elevation, this.mesh.base, this.n);
     const zero = packCellValues(new Float32Array(0), this.n);
     const U = C.UniformType, s = this.style;
@@ -95,7 +103,7 @@ export class SurfaceLayer {
       u_cmap: [U.SAMPLER_2D, colormapTexture(s.colormap)],
       u_texW: [U.FLOAT, zero.width],
       u_staticW: [U.FLOAT, st.width],
-      u_centre: [U.VEC3, new C.Cartesian3(...surface.centre)],
+      u_centre: [U.VEC3, new C.Cartesian3(...this.centre)],
       u_h0: [U.FLOAT, this.h0],
       u_corner: [U.SAMPLER_2D, one()],
       u_corner1: [U.SAMPLER_2D, one()],
@@ -107,33 +115,45 @@ export class SurfaceLayer {
     };
     for (const [name, key] of STYLE_UNIFORMS) this._uni[name] = [U.FLOAT, s[key]];
     this.translucent = this._wantsTranslucent();
-    this.model = await this._buildModel(surface);
+    if (this._show) await this._ensureModel();
   }
 
-  /** A model of `surface` (with the corner attribute once the smooth surface was asked for), shown. */
-  async _buildModel(surface) {
+  /** Build the model if there is none (once; concurrent calls share the build). */
+  _ensureModel() {
+    if (this.model || this._destroyed) return Promise.resolve(this.model);
+    this._loading ??= this._buildModel().then(m => {
+      this._loading = null;
+      if (this._destroyed) { this.viewer.scene.primitives.remove(m); return null; }
+      return (this.model = m);
+    }, e => { this._loading = null; throw e; });
+    return this._loading;
+  }
+
+  /** A model of the mesh (with the corner attribute once the smooth surface was asked for), shown.
+   *  The surface is built straight into the GLB (geometry.js buildSurfaceGlb, 0.10.2) and handed
+   *  to CesiumJS as bytes: no separate vertex arrays, no blob. */
+  async _buildModel() {
     const C = window.Cesium;
-    const url = URL.createObjectURL(new Blob([buildGlb(surface, this.corners?.vertexCorner)], { type: 'model/gltf-binary' }));
+    let surface = buildSurfaceGlb(this.mesh, this.h0, this.corners?.vertexCorner);
+    const centre = surface.centre, gltf = surface.glb;
+    surface = null;
     this.shader = this._makeShader();
-    let model;
-    try {
-      model = await C.Model.fromGltfAsync({
-        url,
-        modelMatrix: C.Matrix4.fromTranslation(new C.Cartesian3(...surface.centre)),
-        upAxis: C.Axis.Z,
-        forwardAxis: C.Axis.X,
-        customShader: this.shader,
-        // (unlit: no image-based lighting; CesiumJS's dynamic environment map would
-        // be computed per model for nothing, and its clean-up could fail when models
-        // are replaced: "e._va is undefined" in DynamicEnvironmentMapManager, Firefox)
-        environmentMapOptions: { enabled: false },
-        shadows: C.ShadowMode.DISABLED,
-        backFaceCulling: false,
-        allowPicking: false,
-      });
-    } finally {
-      setTimeout(() => URL.revokeObjectURL(url), 60000);   // the model keeps its own copy
-    }
+    const model = await C.Model.fromGltfAsync({
+      gltf,
+      basePath: `flooda5-surface-${++modelSeq}/`,
+      releaseGltfJson: true,            // (unique models: CesiumJS need not keep the glTF once loaded)
+      modelMatrix: C.Matrix4.fromTranslation(new C.Cartesian3(...centre)),
+      upAxis: C.Axis.Z,
+      forwardAxis: C.Axis.X,
+      customShader: this.shader,
+      // (unlit: no image-based lighting; CesiumJS's dynamic environment map would
+      // be computed per model for nothing, and its clean-up could fail when models
+      // are replaced: "e._va is undefined" in DynamicEnvironmentMapManager, Firefox)
+      environmentMapOptions: { enabled: false },
+      shadows: C.ShadowMode.DISABLED,
+      backFaceCulling: false,
+      allowPicking: false,
+    });
     model.show = this._show;
     this.viewer.scene.primitives.add(model);
     await new Promise((resolve, reject) => {
@@ -153,8 +173,12 @@ export class SurfaceLayer {
     if (!ci || this.corners) return;
     this.corners = ci;
     this._set('u_nCorners', ci.nCorners);
+    if (this._loading) await this._loading.catch(() => null);     // (a model being built without them)
+    if (!this.model || this._destroyed) return;     // none yet (hidden): built with the corners when shown
     const old = this.model;
-    this.model = await this._buildModel(buildSurface(this.mesh, this.h0));
+    const m = await this._buildModel();
+    if (this._destroyed) { this.viewer.scene.primitives.remove(m); return; }
+    this.model = m;
     if (old) this.viewer.scene.primitives.remove(old);
   }
 
@@ -193,7 +217,7 @@ export class SurfaceLayer {
 
   _set(name, value) {
     this._uni[name][1] = value;
-    this.shader.setUniform(name, value);
+    this.shader?.setUniform(name, value);      // (no shader before the first model: _makeShader takes _uni)
   }
 
   /** Frame depths (Float32Array, mesh order) into texture slot 0 or 1. */
@@ -219,17 +243,24 @@ export class SurfaceLayer {
     }
     if (s.colormap && s.colormap !== old.colormap) this._set('u_cmap', colormapTexture(s.colormap));
     const tr = this._wantsTranslucent();
-    if (tr !== this.translucent && this.model) {
+    if (tr !== this.translucent) {
       this.translucent = tr;
-      this.shader = this._makeShader();
-      this.model.customShader = this.shader;
+      if (this.model) {                   // (no model yet: its shader is made with it)
+        this.shader = this._makeShader();
+        this.model.customShader = this.shader;
+      }
     }
   }
 
-  set show(v) { this._show = v; if (this.model) this.model.show = v; }
-  get show() { return !!(this.model && this.model.show); }
+  set show(v) {
+    this._show = v;
+    if (this.model) this.model.show = v;
+    else if (v && this._uni) this._ensureModel().catch(e => console.error(`FloodA5 ${this.role} surface: ${e.message || e}`));
+  }
+  get show() { return this._show; }
 
   destroy() {
+    this._destroyed = true;
     if (this.model) {
       this.viewer.scene.primitives.remove(this.model);   // destroys it
       this.model = null;

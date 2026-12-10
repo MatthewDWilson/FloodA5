@@ -8,7 +8,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { LocalRun, pickFrames, sortedQuantile, parseJsonInf, f32short, encodeMesh, depthDatum } from '../js/local/localrun.js';
+import { LocalRun, pickFrames, sortedQuantile, parseJsonInf, f32short, encodeMesh, encodeMeshSliced, depthDatum } from '../js/local/localrun.js';
 import { hazardParams, deriveHazard, runStatistics, chenCriticalVelocity, HAZARD_DEFAULTS } from '../js/local/hazardcalc.js';
 import { parseMesh } from '../js/protocol.js';
 
@@ -39,6 +39,7 @@ function fixtureReader(h5) {
     read: p => data(obj(p)),
     row: (p, k) => { const o = obj(p), n = o.shape[1]; return Float64Array.from(o.data.slice(k * n, (k + 1) * n), num); },
     col: (p, c) => { const o = obj(p), [nf, n] = o.shape; return Float64Array.from({ length: nf }, (_, k) => num(o.data[k * n + c])); },
+    slice: (p, a, b) => { const o = obj(p); return isNumeric(o) ? Float64Array.from(o.data.slice(a, b), num) : o.data.slice(a, b); },
   };
 }
 
@@ -94,6 +95,83 @@ for (const run of FIX.runs) {
     assert.ok(exact > 0);
   });
 }
+
+test('local file, large-file reading (0.10.2): the mesh in slices, given away once, ids on demand, cache in bytes', () => {
+  for (const run of FIX.runs) {
+    const base = fixtureReader(run.h5), whole = [], sliced = [];
+    const spy = { ...base, read: p => { whole.push(p); return base.read(p); },
+                  slice: (p, a, b) => { sliced.push([p, b - a]); return base.slice(p, a, b); } };
+    const lr = new LocalRun(spy, { name: run.name, cacheBytes: 3 * 4 * 6 });     // three frames of ≤ 6 cells
+    for (const p of ['/mesh/polygon_lon', '/mesh/polygon_lat', '/mesh/polygon_offsets', '/mesh/cell_ids',
+                     '/mesh/center_lons', '/mesh/center_lats']) assert.ok(!whole.includes(p), `${p} read whole`);
+    assert.ok(sliced.some(([p]) => p === '/mesh/polygon_lon'));
+    const want = Buffer.from(run.requests.find(q => q.path === '/api/mesh').base64, 'base64');
+    const first = lr.handle('/api/mesh').bytes;
+    assert.equal(lr.meshBytes, null, 'given away, not kept');
+    assert.ok(Buffer.from(first).equals(want));
+    assert.ok(Buffer.from(lr.handle('/api/mesh').bytes).equals(want), 'encoded again when asked again');
+    // the frame cache: within the budget (two most recent always), each a whole frame
+    for (let k = 1; k <= lr.nFrames; k++) lr.read(k, 'water_depth');
+    assert.ok(lr.cache.size <= 3 && lr.cache.size >= 2);
+    assert.equal(lr.cached, [...lr.cache.values()].reduce((a, v) => a + v.byteLength, 0));
+    assert.ok(lr.cached <= 3 * 4 * 6);
+    // ids and centres one at a time, as the whole arrays had them
+    const ids = base.read('/mesh/cell_ids'), lon = base.read('/mesh/center_lons');
+    for (let i = 0; i < lr.nCells; i++) { assert.equal(lr.cellId(i), String(ids[i])); assert.equal(lr.centre(i)[0], lon[i]); }
+  }
+});
+
+test('encodeMeshSliced: byte-identical to the one-pass encoder whatever the slices', () => {
+  // the encoder before 0.10.2 (whole arrays, DataView), for comparison
+  const ref = (offsets, plon, plat, elevation, base) => {
+    const n = offsets.length - 1, start = [], len = [];
+    let nv = 0, loMin = Infinity, loMax = -Infinity, laMin = Infinity, laMax = -Infinity;
+    for (let i = 0; i < n; i++) {
+      const a = Number(offsets[i]), b = Number(offsets[i + 1]);
+      let m = b - a;
+      if (m > 1 && plon[a] === plon[b - 1] && plat[a] === plat[b - 1]) m -= 1;
+      start[i] = a; len[i] = m; nv += m;
+      for (let j = a; j < a + m; j++) {
+        const x = plon[j], y = plat[j];
+        if (x < loMin) loMin = x; if (x > loMax) loMax = x;
+        if (y < laMin) laMin = y; if (y > laMax) laMax = y;
+      }
+    }
+    const olon = (loMin + loMax) / 2, olat = (laMin + laMax) / 2;
+    const buf = new ArrayBuffer(32 + 4 * (n + 1) + 8 * nv + 8 * n), dv = new DataView(buf);
+    [70, 65, 53, 77].forEach((c, i) => dv.setUint8(i, c));
+    dv.setUint32(4, 1, true); dv.setUint32(8, n, true); dv.setUint32(12, nv, true);
+    dv.setFloat64(16, olon, true); dv.setFloat64(24, olat, true);
+    let o = 32, off = 0;
+    dv.setUint32(o, 0, true); o += 4;
+    for (let i = 0; i < n; i++) { off += len[i]; dv.setUint32(o, off, true); o += 4; }
+    for (let i = 0; i < n; i++) for (let j = start[i]; j < start[i] + len[i]; j++) { dv.setFloat32(o, plon[j] - olon, true); o += 4; }
+    for (let i = 0; i < n; i++) for (let j = start[i]; j < start[i] + len[i]; j++) { dv.setFloat32(o, plat[j] - olat, true); o += 4; }
+    for (let i = 0; i < n; i++) { dv.setFloat32(o, elevation[i], true); o += 4; }
+    for (let i = 0; i < n; i++) { dv.setFloat32(o, base[i], true); o += 4; }
+    return buf;
+  };
+  let seed = 9;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let t = 0; t < 20; t++) {
+    const n = 1 + Math.floor(rnd() * 200), offs = [0], lon = [], lat = [];
+    for (let i = 0; i < n; i++) {
+      const k = 3 + Math.floor(rnd() * 5), x0 = 6 + rnd(), y0 = 49 + rnd();
+      for (let j = 0; j < k; j++) { lon.push(x0 + 0.001 * Math.cos(j) + 1e-9 * rnd()); lat.push(y0 + 0.001 * Math.sin(j)); }
+      if (rnd() < 0.5) { lon.push(lon[offs[i]]); lat.push(lat[offs[i]]); }          // closed ring
+      offs.push(lon.length);
+    }
+    const elev = Float32Array.from({ length: n }, () => (rnd() < 0.1 ? NaN : 100 * rnd()));
+    const base = Float32Array.from({ length: n }, () => 100 * rnd());
+    const want = Buffer.from(ref(offs, lon, lat, elev, base));
+    for (const sc of [1, 2, 3, 7, 64, 1 << 18]) {
+      const got = encodeMesh(Float64Array.from(offs), Float64Array.from(lon), Float64Array.from(lat), elev, base, sc);
+      assert.ok(Buffer.from(got).equals(want), `n=${n} slice ${sc}`);
+    }
+    assert.ok(Buffer.from(encodeMesh(offs, lon, lat, Array.from(elev), Array.from(base), 5)).equals(want));
+  }
+  assert.throws(() => encodeMeshSliced({ n: 0 }, [], []), /empty mesh/);
+});
 
 test('local file: opening errors', () => {
   const h5 = FIX.runs[1].h5;

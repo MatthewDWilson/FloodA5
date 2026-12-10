@@ -8,6 +8,9 @@
 //        [--file RUN.h5 ...]        open local files in the page, in turn (as "Open file…"):
 //                                   for pages started without a run, or to replace it
 //        [--files-last]             open them after the --eval steps (default: before)
+//        [--mem]                    report memory and load times ("measure": the page's JS heap and
+//                                   ArrayBuffer backing stores, the browser's processes on Windows,
+//                                   seconds to the first frame; docs/GLOBE_VIEWERS.md "Measurements")
 //
 // Starts Edge/Chrome headless with a DevTools port, opens the viewer, waits
 // until it reports a rendered frame (window.__flooda5), takes screenshots and
@@ -87,6 +90,45 @@ async function shot(path) {
   console.error(`screenshot: ${path}`);
 }
 
+/**
+ * --mem: the page's memory (Runtime.getHeapUsage: the JS heap and the ArrayBuffer backing
+ * stores outside it) and, on Windows, the browser's processes (private bytes now and their
+ * peak commit: renderer, GPU process, …; the tree under the browser we started).
+ */
+async function memory() {
+  const m = {};
+  try {
+    const h = await send('Runtime.getHeapUsage');
+    m.jsHeapMB = Math.round(h.usedSize / 2 ** 20);
+    if (h.backingStorageSize !== undefined) m.arrayBuffersMB = Math.round(h.backingStorageSize / 2 ** 20);
+    if (h.embedderHeapUsedSize !== undefined) m.embedderHeapMB = Math.round(h.embedderHeapUsedSize / 2 ** 20);
+  } catch (e) { m.heapError = e.message; }
+  if (process.platform === 'win32') {
+    try {
+      const ps = 'Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,PrivatePageCount,PeakPageFileUsage,' +
+                 "@{n='Type';e={if ($_.CommandLine -match '--type=([a-z-]+)') { $matches[1] } else { 'browser' }}} | ConvertTo-Json -Compress";
+      const all = JSON.parse(execFileSync('powershell', ['-NoProfile', '-Command', ps], { maxBuffer: 64 * 2 ** 20 }).toString());
+      const kids = new Map();
+      for (const p of all) { if (!kids.has(p.ParentProcessId)) kids.set(p.ParentProcessId, []); kids.get(p.ParentProcessId).push(p); }
+      const tree = [], todo = [proc.pid];
+      while (todo.length) for (const p of kids.get(todo.pop()) || []) { tree.push(p); todo.push(p.ProcessId); }
+      const self = all.find(p => p.ProcessId === proc.pid);
+      if (self) tree.push(self);
+      const type = p => p.Type || 'browser';
+      const by = {};
+      for (const p of tree) {
+        const t = type(p), b = (by[t] ??= { n: 0, privateMB: 0, peakMB: 0 });
+        b.n++; b.privateMB += Math.round(p.PrivatePageCount / 2 ** 20); b.peakMB += Math.round(p.PeakPageFileUsage / 1024);
+      }
+      m.processes = by;
+      m.privateMB = Object.values(by).reduce((a, b) => a + b.privateMB, 0);
+      m.peakSumMB = Object.values(by).reduce((a, b) => a + b.peakMB, 0);
+    } catch (e) { m.processError = e.message; }
+  }
+  return m;
+}
+const measure = args.includes('--mem') ? { files: [] } : null;
+
 let code = 0;
 try {
   ws = new WebSocket(await cdpTarget());
@@ -122,7 +164,10 @@ try {
   while (Date.now() - t0 < timeout) {
     await sleep(500);
     try { st = await evaluate('JSON.stringify(window.__flooda5 || null)').then(JSON.parse); } catch { continue; }
-    if (st && (st.state === 'error' || (st.shownFrame !== null && st.renders > 0))) break;
+    if (st && (st.state === 'error' || (st.shownFrame !== null && st.renders > 0))) {
+      if (measure) measure.firstFrameS = (Date.now() - t0) / 1000;
+      break;
+    }
     if (localFile && st && st.state === 'ready') break;           // (no run yet: open the file)
   }
   const filesLast = args.includes('--files-last');
@@ -138,6 +183,7 @@ try {
       const l = st.local;
       if (st.state === 'error' || l?.state === 'error' || (l?.state === 'open' && st.shownFrame !== null)) break;
     }
+    if (measure) measure.files.push({ file: f, openS: (Date.now() - t2) / 1000, meshLoadMs: st.meshLoadMs });
     console.error(`local file: ${f} → ${JSON.stringify(st.local)}`);
   } };
   if (!filesLast) await openFiles();
@@ -174,7 +220,9 @@ try {
     profile = [...self].sort((a, b) => b[1] - a[1]).slice(0, 15).map(([k, v]) => `${v.toFixed(0).padStart(6)} ms  ${k.slice(0, 140)}`);
   }
   st = await evaluate('JSON.stringify(window.__flooda5 || null)').then(JSON.parse);
-  console.log(JSON.stringify({ status: st, ...(profile ? { profile } : {}), consoleErrors, failedRequests: failed.slice(0, 20),
+  if (measure) Object.assign(measure, { meshCells: st?.meshCells, meshLoadMs: st?.meshLoadMs && Math.round(st.meshLoadMs) },
+                             await memory());
+  console.log(JSON.stringify({ status: st, ...(measure ? { measure } : {}), ...(profile ? { profile } : {}), consoleErrors, failedRequests: failed.slice(0, 20),
                                failedCount: failed.length, ...(netlog ? { apiLog } : {}) }, null, 2));
   if (!st || st.state === 'error' || st.shownFrame === null || st.errors.length) code = 1;
 } catch (e) {

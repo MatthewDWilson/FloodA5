@@ -50,34 +50,95 @@ export function vertexLonLat(mesh) {
   return { lon, lat };
 }
 
-/** Cell centres (vertex means), Float64. */
+/**
+ * Cell centres (vertex means), Float64: the means of the absolute vertex
+ * longitudes/latitudes (vertexLonLat's values, summed in vertex order),
+ * without making per-vertex arrays.
+ */
 export function cellCentres(mesh) {
-  const { lon, lat } = vertexLonLat(mesh);
   const cl = new Float64Array(mesh.nCells), ca = new Float64Array(mesh.nCells);
+  const { offsets, dlon, dlat, originLon: ox, originLat: oy } = mesh;
   for (let i = 0; i < mesh.nCells; i++) {
-    const a = mesh.offsets[i], b = mesh.offsets[i + 1];
+    const a = offsets[i], b = offsets[i + 1];
     let sx = 0, sy = 0;
-    for (let v = a; v < b; v++) { sx += lon[v]; sy += lat[v]; }
+    for (let v = a; v < b; v++) { sx += ox + dlon[v]; sy += oy + dlat[v]; }
     cl[i] = sx / (b - a); ca[i] = sy / (b - a);
   }
   return { lon: cl, lat: ca };
 }
 
-/** Median of the finite values (NaN if none). */
-export function finiteMedian(values) {
-  const a = Array.from(values).filter(Number.isFinite).sort((x, y) => x - y);
-  if (a.length === 0) return NaN;
-  const m = a.length >> 1;
-  return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2;
+/** The finite values of `values` (any array-like) in a typed array of their own (Float32 stays Float32). */
+function finiteCopy(values) {
+  const n = values.length;
+  const a = values instanceof Float32Array ? new Float32Array(n) : new Float64Array(n);
+  let m = 0;
+  for (let i = 0; i < n; i++) { const x = values[i]; if (Number.isFinite(x)) a[m++] = x; }
+  return a.subarray(0, m);
 }
 
-/** q-quantile (0–1) of the finite values (NaN if none). */
+/**
+ * Put the k-th smallest value of `a` (a typed array without NaNs) at a[k],
+ * smaller ones before it and larger ones after (Hoare's selection with a
+ * median-of-three pivot): the order statistic in O(n), not a sort.
+ */
+function select(a, k) {
+  let lo = 0, hi = a.length - 1;
+  while (hi > lo) {
+    if (hi - lo < 32) {                                   // (short: insertion sort)
+      for (let i = lo + 1; i <= hi; i++) {
+        const x = a[i];
+        let j = i - 1;
+        while (j >= lo && a[j] > x) { a[j + 1] = a[j]; j--; }
+        a[j + 1] = x;
+      }
+      return;
+    }
+    const mid = (lo + hi) >>> 1;
+    if (a[mid] < a[lo]) { const t = a[mid]; a[mid] = a[lo]; a[lo] = t; }
+    if (a[hi] < a[lo]) { const t = a[hi]; a[hi] = a[lo]; a[lo] = t; }
+    if (a[hi] < a[mid]) { const t = a[hi]; a[hi] = a[mid]; a[mid] = t; }
+    const pivot = a[mid];
+    let i = lo, j = hi;
+    while (i <= j) {
+      while (a[i] < pivot) i++;
+      while (a[j] > pivot) j--;
+      if (i <= j) { const t = a[i]; a[i] = a[j]; a[j] = t; i++; j--; }
+    }
+    if (k <= j) hi = j;
+    else if (k >= i) lo = i;
+    else return;                                          // a[j+1 … i-1] all equal the pivot
+  }
+}
+
+/** The order statistics k and k + 1 (k + 1 clamped) of `a`, which is reordered. */
+function orderPair(a, k) {
+  select(a, k);
+  let next = a[k];
+  if (k + 1 < a.length) {                                 // the smallest value after k
+    next = a[k + 1];
+    for (let i = k + 2; i < a.length; i++) if (a[i] < next) next = a[i];
+  }
+  return [a[k], next];
+}
+
+/** Median of the finite values (NaN if none). */
+export function finiteMedian(values) {
+  const a = finiteCopy(values);
+  if (a.length === 0) return NaN;
+  const m = a.length >> 1;
+  if (a.length % 2) { select(a, m); return a[m]; }
+  const [x, y] = orderPair(a, m - 1);
+  return (x + y) / 2;
+}
+
+/** q-quantile (0–1) of the finite values (NaN if none), linear between order statistics. */
 export function finiteQuantile(values, q) {
-  const a = Array.from(values).filter(Number.isFinite).sort((x, y) => x - y);
+  const a = finiteCopy(values);
   if (a.length === 0) return NaN;
   const p = Math.min(Math.max(q, 0), 1) * (a.length - 1);
   const lo = Math.floor(p), hi = Math.ceil(p);
-  return a[lo] + (a[hi] - a[lo]) * (p - lo);
+  const [x, y] = orderPair(a, lo);
+  return x + ((hi > lo ? y : x) - x) * (p - lo);
 }
 
 /**
@@ -93,12 +154,18 @@ export function finiteQuantile(values, q) {
  *            indices:Uint32Array, centre:number[], h0:number, min:number[], max:number[]}}
  */
 export function buildSurface(mesh, h0 = 0) {
-  const centre = geodeticToEcef(mesh.originLon, mesh.originLat, h0);
   const nv = mesh.nVertices + mesh.nCells;
-  const positions = new Float32Array(3 * nv);
-  const cell = new Float32Array(nv);
-  const edge = new Float32Array(nv);
-  const indices = new Uint32Array(3 * mesh.nVertices);     // one triangle per cell side
+  return fillSurface(mesh, h0, {
+    positions: new Float32Array(3 * nv),
+    cell: new Float32Array(nv),
+    edge: new Float32Array(nv),
+    indices: new Uint32Array(3 * mesh.nVertices),     // one triangle per cell side
+  });
+}
+
+/** buildSurface into the arrays given ({positions, cell, edge, indices}, zeroed, of buildSurface's sizes). */
+function fillSurface(mesh, h0, { positions, cell, edge, indices }) {
+  const centre = geodeticToEcef(mesh.originLon, mesh.originLat, h0);
   const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
   const put = (o, lon, lat) => {
     const p = geodeticToEcef(lon, lat, h0);
@@ -126,25 +193,19 @@ export function buildSurface(mesh, h0 = 0) {
   return { positions, cell, edge, indices, centre, h0, min, max };
 }
 
-/**
- * A binary glTF 2.0 (GLB) of the surface: POSITION, custom per-vertex
- * attributes `_CELL` (the cell index, float — exact below 2^24 cells) and
- * `_FA5EDGE` (buildSurface's `edge`; a name of our own, since CesiumJS
- * already declares a `v_edge` of its own), UNSIGNED_INT indices and one unlit,
- * double-sided material. The glTF is Z-up (load it with upAxis Z, forwardAxis
- * X so no axis correction applies).
- * @returns {Uint8Array}
- */
-export function buildGlb(surface, corner = null) {
-  const { positions, cell, edge, indices, min, max } = surface;
+/** GLB layout of a surface: byte offsets in the BIN chunk (each 4-aligned) and its length. */
+function glbLayout(nv, nIndices, withCorner) {
   const pad4 = n => (n + 3) & ~3;
-  const posBytes = positions.byteLength, cellBytes = cell.byteLength, edgeBytes = edge.byteLength,
-        idxBytes = indices.byteLength;
-  const cornerBytes = corner ? corner.byteLength : 0;
+  const posBytes = 12 * nv, cellBytes = 4 * nv, edgeBytes = 4 * nv, idxBytes = 4 * nIndices;
+  const cornerBytes = withCorner ? 4 * nv : 0;
   const posOff = 0, cellOff = pad4(posOff + posBytes), edgeOff = pad4(cellOff + cellBytes),
         idxOff = pad4(edgeOff + edgeBytes), cornerOff = pad4(idxOff + idxBytes);
-  const binLength = pad4(cornerOff + cornerBytes);
-  const nv = positions.length / 3;
+  return { posBytes, cellBytes, edgeBytes, idxBytes, cornerBytes, posOff, cellOff, edgeOff, idxOff, cornerOff,
+           binLength: pad4(cornerOff + cornerBytes) };
+}
+
+/** The GLB's JSON chunk (see buildGlb) for the layout, vertex count and bounds. */
+function glbJson(L, nv, nIndices, min, max, withCorner) {
   const json = {
     asset: { version: '2.0', generator: 'FloodA5 viewer' },
     extensionsUsed: ['KHR_materials_unlit'],
@@ -158,46 +219,89 @@ export function buildGlb(surface, corner = null) {
       alphaMode: 'BLEND',
       extensions: { KHR_materials_unlit: {} },
     }],
-    buffers: [{ byteLength: binLength }],
+    buffers: [{ byteLength: L.binLength }],
     bufferViews: [
-      { buffer: 0, byteOffset: posOff, byteLength: posBytes, target: 34962 },
-      { buffer: 0, byteOffset: cellOff, byteLength: cellBytes, target: 34962 },
-      { buffer: 0, byteOffset: edgeOff, byteLength: edgeBytes, target: 34962 },
-      { buffer: 0, byteOffset: idxOff, byteLength: idxBytes, target: 34963 },
+      { buffer: 0, byteOffset: L.posOff, byteLength: L.posBytes, target: 34962 },
+      { buffer: 0, byteOffset: L.cellOff, byteLength: L.cellBytes, target: 34962 },
+      { buffer: 0, byteOffset: L.edgeOff, byteLength: L.edgeBytes, target: 34962 },
+      { buffer: 0, byteOffset: L.idxOff, byteLength: L.idxBytes, target: 34963 },
     ],
     accessors: [
       { bufferView: 0, componentType: 5126, count: nv, type: 'VEC3', min, max },
       { bufferView: 1, componentType: 5126, count: nv, type: 'SCALAR' },
       { bufferView: 2, componentType: 5126, count: nv, type: 'SCALAR' },
-      { bufferView: 3, componentType: 5125, count: indices.length, type: 'SCALAR' },
+      { bufferView: 3, componentType: 5125, count: nIndices, type: 'SCALAR' },
     ],
   };
-  if (corner) {                       // the smooth surface (0.8.14): each vertex's corner (cornerIndex)
+  if (withCorner) {                   // the smooth surface (0.8.14): each vertex's corner (cornerIndex)
     json.meshes[0].primitives[0].attributes._FA5CORNER = 4;
-    json.bufferViews.push({ buffer: 0, byteOffset: cornerOff, byteLength: cornerBytes, target: 34962 });
+    json.bufferViews.push({ buffer: 0, byteOffset: L.cornerOff, byteLength: L.cornerBytes, target: 34962 });
     json.accessors.push({ bufferView: 4, componentType: 5126, count: nv, type: 'SCALAR' });
   }
-  let jsonText = JSON.stringify(json);
-  while (jsonText.length % 4) jsonText += ' ';
-  const jsonBytes = new TextEncoder().encode(jsonText);
-  const total = 12 + 8 + jsonBytes.length + 8 + binLength;
-  const out = new Uint8Array(total);
-  const dv = new DataView(out.buffer);
+  return JSON.stringify(json);
+}
+
+/** The GLB's header and JSON chunk into `out` (JSON padded with spaces to `jsonLength`); → the BIN chunk's offset. */
+function glbHeader(out, jsonText, jsonLength, binLength) {
+  if (jsonLength && jsonText.length > jsonLength) throw new Error('GLB: the JSON chunk is longer than reserved');
+  const jsonBytes = new TextEncoder().encode(jsonText.padEnd(jsonLength, ' '));
+  const dv = new DataView(out.buffer, out.byteOffset, out.byteLength);
   dv.setUint32(0, 0x46546c67, true);           // "glTF"
   dv.setUint32(4, 2, true);
-  dv.setUint32(8, total, true);
+  dv.setUint32(8, out.byteLength, true);
   dv.setUint32(12, jsonBytes.length, true);
   dv.setUint32(16, 0x4e4f534a, true);          // "JSON"
   out.set(jsonBytes, 20);
   const b0 = 20 + jsonBytes.length;
   dv.setUint32(b0, binLength, true);
   dv.setUint32(b0 + 4, 0x004e4942, true);      // "BIN\0"
-  const bin = b0 + 8;
-  out.set(new Uint8Array(positions.buffer, positions.byteOffset, posBytes), bin + posOff);
-  out.set(new Uint8Array(cell.buffer, cell.byteOffset, cellBytes), bin + cellOff);
-  out.set(new Uint8Array(edge.buffer, edge.byteOffset, edgeBytes), bin + edgeOff);
-  out.set(new Uint8Array(indices.buffer, indices.byteOffset, idxBytes), bin + idxOff);
-  if (corner) out.set(new Uint8Array(corner.buffer, corner.byteOffset, cornerBytes), bin + cornerOff);
+  return b0 + 8;
+}
+
+/**
+ * buildGlb(buildSurface(mesh, h0), corner) without the surface's own arrays:
+ * the surface is built straight into the GLB's BIN chunk, so a CesiumJS model
+ * costs one copy of the surface in memory, not two (0.10.2). The same BIN
+ * bytes as buildGlb; the JSON chunk is padded with spaces to a length fixed
+ * before the bounds are known.
+ * @returns {{glb: Uint8Array, centre: number[], h0: number, min: number[], max: number[]}}
+ */
+export function buildSurfaceGlb(mesh, h0 = 0, corner = null) {
+  const nv = mesh.nVertices + mesh.nCells, ni = 3 * mesh.nVertices, L = glbLayout(nv, ni, !!corner);
+  // the JSON's length with bounds of 2 characters, + 30 for each of the six (a number prints in ≤ 25), to 4 bytes
+  const jsonLength = (glbJson(L, nv, ni, [-1, -1, -1], [-1, -1, -1], !!corner).length + 6 * 30 + 3) & ~3;
+  const out = new Uint8Array(12 + 8 + jsonLength + 8 + L.binLength);
+  const bin = 20 + jsonLength + 8;
+  const at = (T, off, n) => new T(out.buffer, bin + off, n);
+  const s = fillSurface(mesh, h0, { positions: at(Float32Array, L.posOff, 3 * nv), cell: at(Float32Array, L.cellOff, nv),
+                                    edge: at(Float32Array, L.edgeOff, nv), indices: at(Uint32Array, L.idxOff, ni) });
+  if (corner) at(Float32Array, L.cornerOff, nv).set(corner);
+  glbHeader(out, glbJson(L, nv, ni, s.min, s.max, !!corner), jsonLength, L.binLength);
+  return { glb: out, centre: s.centre, h0, min: s.min, max: s.max };
+}
+
+/**
+ * A binary glTF 2.0 (GLB) of the surface: POSITION, custom per-vertex
+ * attributes `_CELL` (the cell index, float — exact below 2^24 cells) and
+ * `_FA5EDGE` (buildSurface's `edge`; a name of our own, since CesiumJS
+ * already declares a `v_edge` of its own), UNSIGNED_INT indices and one unlit,
+ * double-sided material. The glTF is Z-up (load it with upAxis Z, forwardAxis
+ * X so no axis correction applies).
+ * @returns {Uint8Array}
+ */
+export function buildGlb(surface, corner = null) {
+  const { positions, cell, edge, indices, min, max } = surface;
+  const nv = positions.length / 3;
+  const L = glbLayout(nv, indices.length, !!corner);
+  let jsonText = glbJson(L, nv, indices.length, min, max, !!corner);
+  while (jsonText.length % 4) jsonText += ' ';
+  const out = new Uint8Array(12 + 8 + new TextEncoder().encode(jsonText).length + 8 + L.binLength);
+  const bin = glbHeader(out, jsonText, 0, L.binLength);
+  out.set(new Uint8Array(positions.buffer, positions.byteOffset, L.posBytes), bin + L.posOff);
+  out.set(new Uint8Array(cell.buffer, cell.byteOffset, L.cellBytes), bin + L.cellOff);
+  out.set(new Uint8Array(edge.buffer, edge.byteOffset, L.edgeBytes), bin + L.edgeOff);
+  out.set(new Uint8Array(indices.buffer, indices.byteOffset, L.idxBytes), bin + L.idxOff);
+  if (corner) out.set(new Uint8Array(corner.buffer, corner.byteOffset, L.cornerBytes), bin + L.cornerOff);
   return out;
 }
 
@@ -245,28 +349,44 @@ export function packStatic(elevation, base, n) {
 
 /**
  * Locate the cell containing a point: a uniform grid over the cell centres,
- * then point-in-polygon tests on the nearby cells.
+ * then point-in-polygon tests on the nearby cells. The grid is built on the
+ * first find (not when the mesh loads): its buckets as CSR typed arrays
+ * (bucket k's cells, ascending, are cells[start[k] … start[k+1])), about
+ * 6 bytes per cell.
  */
 export class CellLocator {
   constructor(mesh) {
     this.mesh = mesh;
-    const { lon, lat } = cellCentres(mesh);
-    this.cLon = lon; this.cLat = lat;
+    this.start = null; this.cells = null;
+  }
+
+  /** Build the grid (once; find does it when first called). */
+  build() {
+    if (this.cells) return this;
+    const mesh = this.mesh, n = mesh.nCells;
     const [x0, y0, x1, y1] = meshBounds(mesh);   // vertex extents: never degenerate
     // Square buckets of about two cells each (also for long, thin domains):
     // the ±2-bucket search then always reaches the containing cell's centre.
     const w = Math.max(x1 - x0, 1e-9), h = Math.max(y1 - y0, 1e-9);
-    const size = Math.max(Math.sqrt((w * h) / Math.max(mesh.nCells / 2, 1)), 1e-9);
+    const size = Math.max(Math.sqrt((w * h) / Math.max(n / 2, 1)), 1e-9);
     this.x0 = x0; this.y0 = y0;
     this.dx = Math.min(size, w); this.dy = Math.min(size, h);
     this.nx = Math.ceil(w / this.dx) + 1; this.ny = Math.ceil(h / this.dy) + 1;
-    this.buckets = new Map();
-    for (let i = 0; i < mesh.nCells; i++) {
-      const k = this._key(this._bx(lon[i]), this._by(lat[i]));
-      let b = this.buckets.get(k);
-      if (!b) { b = []; this.buckets.set(k, b); }
-      b.push(i);
+    // each cell's bucket, from its centre (cellCentres' value, one cell at a time)
+    const { offsets, dlon, dlat, originLon: ox, originLat: oy } = mesh;
+    const key = new Uint32Array(n), start = new Uint32Array(this.nx * this.ny + 1);
+    for (let i = 0; i < n; i++) {
+      const a = offsets[i], b = offsets[i + 1];
+      let sx = 0, sy = 0;
+      for (let v = a; v < b; v++) { sx += ox + dlon[v]; sy += oy + dlat[v]; }
+      const k = this._key(this._bx(sx / (b - a)), this._by(sy / (b - a)));
+      key[i] = k; start[k + 1]++;
     }
+    for (let k = 0; k < this.nx * this.ny; k++) start[k + 1] += start[k];
+    const fill = start.slice(0, this.nx * this.ny), cells = new Uint32Array(n);
+    for (let i = 0; i < n; i++) cells[fill[key[i]]++] = i;        // (ascending within a bucket)
+    this.start = start; this.cells = cells;
+    return this;
   }
   _bx(x) { return Math.min(this.nx - 1, Math.max(0, Math.floor((x - this.x0) / this.dx))); }
   _by(y) { return Math.min(this.ny - 1, Math.max(0, Math.floor((y - this.y0) / this.dy))); }
@@ -274,13 +394,13 @@ export class CellLocator {
 
   /** Index of the cell containing (lon, lat), or -1. */
   find(lon, lat) {
-    const bi = this._bx(lon), bj = this._by(lat);
+    if (!this.cells) this.build();
+    const bi = this._bx(lon), bj = this._by(lat), { start, cells } = this;
     for (let j = bj - 2; j <= bj + 2; j++) {
       for (let i = bi - 2; i <= bi + 2; i++) {
         if (i < 0 || j < 0 || i >= this.nx || j >= this.ny) continue;
-        const b = this.buckets.get(this._key(i, j));
-        if (!b) continue;
-        for (const c of b) if (this.contains(c, lon, lat)) return c;
+        const k = this._key(i, j);
+        for (let q = start[k]; q < start[k + 1]; q++) if (this.contains(cells[q], lon, lat)) return cells[q];
       }
     }
     return -1;
@@ -297,6 +417,16 @@ export class CellLocator {
     }
     return inside;
   }
+}
+
+/**
+ * Bytes of one surface's arrays as buildSurface makes them (positions 12 B,
+ * cell 4 B and edge 4 B per surface vertex — the n centres and V ring
+ * vertices — and 12 B of indices per ring vertex; `smooth`: + the corner
+ * attribute, 4 B per surface vertex). The same again on the GPU.
+ */
+export function surfaceBytes(mesh, smooth = false) {
+  return (smooth ? 24 : 20) * (mesh.nVertices + mesh.nCells) + 12 * mesh.nVertices;
 }
 
 /** Bounding box of the mesh vertices: [west, south, east, north] (degrees). */
