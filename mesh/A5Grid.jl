@@ -562,22 +562,6 @@ check_dem_coverage(mesh::A5Mesh, dem_path::String) =
 # ---------------------------------------------------------------------------
 
 """
-    _load_dem_raster(dem_path) → NamedTuple
-
-Open a GeoTIFF with ArchGDAL and read all metadata plus the full band-1
-data array into a Julia Matrix{Float64}.  Loading the entire raster once
-and working from the in-memory array is vastly faster than making one
-ArchGDAL.read window call per sample point.
-
-Returns:
-  (band, gt, nx, ny, nodata_val, proj)
-  band      — Matrix{Float64}, size (nx, ny), column-major (col, row)
-  gt        — geotransform vector (length 6)
-  nx, ny    — raster width and height in pixels
-  nodata_val — nodata sentinel as Float64, or NaN if none defined
-  proj      — WKT projection string (may be empty)
-"""
-"""
     DEM_PERTURB[] = (ε, seed)
 
 Mesh generation (`--dem-perturb ε,seed`, 0.15.0): the DEM read for sampling
@@ -606,6 +590,22 @@ function _perturb_band!(band::AbstractMatrix{Float64}, nodata::Float64, ε::Floa
     return band
 end
 
+"""
+    _load_dem_raster(dem_path; perturb = false) → NamedTuple
+
+Open a GeoTIFF with ArchGDAL and read all metadata plus the full band-1
+data array into a Julia Matrix{Float64}.  Loading the entire raster once
+and working from the in-memory array is vastly faster than making one
+ArchGDAL.read window call per sample point.
+
+Returns:
+  (band, gt, nx, ny, nodata_val, proj)
+  band      — Matrix{Float64}, size (nx, ny), column-major (col, row)
+  gt        — geotransform vector (length 6)
+  nx, ny    — raster width and height in pixels
+  nodata_val — nodata sentinel as Float64, or NaN if none defined
+  proj      — WKT projection string (may be empty)
+"""
 function _load_dem_raster(dem_path::String; perturb::Bool = false)
     ArchGDAL.read(dem_path) do ds
         gt      = ArchGDAL.getgeotransform(ds)
