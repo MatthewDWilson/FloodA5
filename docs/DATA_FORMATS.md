@@ -69,7 +69,7 @@ One float64 value per cell; `NaN` where not defined.
 | `cell_area` | DGGS and planar generators | Plan area (m²). Informational: the model computes areas from the polygons (or takes `sgs_cell_area`). |
 | `cell_size_m` | Cartesian generator | Cell edge length used to generate the mesh (m); for a raster-aligned mesh, the pixel size in the raster's CRS units. |
 | `elevation` | `--dem` (or the raster, raster-aligned meshes) | Cell bed elevation (m); `NaN` outside the DEM. |
-| `nodata_sides` | raster-aligned Cartesian generator (0.11.0) | The polygon sides that faced one of the raster's nodata pixels, which the generator dropped: a bit mask, bit k−1 set for side k (from vertex k to k+1 of the ring: 1 south, 2 east, 3 north, 4 west). The model closes these sides; a `--bc-file` feature or a `.bci` FREE point can open them (`MESHES.md` §2). Written only when some side is flagged. |
+| `nodata_sides` | raster-aligned Cartesian generator (0.11.0) | The polygon sides that faced one of the raster's nodata pixels, which the generator dropped: a bit mask, bit k−1 set for side k (from vertex k to k+1 of the ring: 1 south, 2 east, 3 north, 4 west). The model closes these sides; a `--bc-file` feature, a `.bci` FREE point or edge entry can open them (`MESHES.md` §2). Written only when some side is flagged. |
 | `dem_registration` | `--dem` (0.8.0) | 1: the elevations were sampled at the DEM's pixel centres, or are the raster's own pixels. A mesh with elevations but no such column was sampled half a pixel off (before 0.8.0): a warning is printed on `--meshload` — `LEGACY.md` §D2. |
 | `friction` | `--friction RASTER` with mesh generation (0.12.0), or a mesh supplied with it | Manning's n per cell from a raster of n (§5b): the area-weighted harmonic mean of the pixels the cell covers, or with `--friction-sampling centroid` the value at the cell centre; `NaN` where the raster gives none. A run uses it where finite and positive, else `--manning-n`; `--friction` at run time replaces it (in memory and in the output; a loaded file is rewritten only to an explicit `--meshout`). |
 | `sgs_cell_area` | SGS build | Geodetic plan area of the cell polygon (m²) |
@@ -471,11 +471,11 @@ whitespace-separated (`parse_bci_file`); lines starting with `#`, `!` or
 
 | Col | Description |
 |---|---|
-| 1 | Entry type: `P` (point), or `N`/`E`/`S`/`W`/`F` (recognised, not supported — below) |
-| 2 | Longitude (or easting with `--bc-epsg CODE`) |
-| 3 | Latitude (or northing) |
-| 4 | BC code: `QVAR`, `QFIX`, `FREE`; `HFIX`/`HVAR` recognised, not implemented |
-| 5 | `QVAR`: series name in the companion `.bdy` file. `QFIX`: discharge in m³/s. |
+| 1 | Entry type: `P` (point), `N`/`E`/`S`/`W` (a stretch of the boundary facing north, east, south, west), `F` (recognised, not supported — below) |
+| 2 | `P`: longitude (or easting with `--bc-epsg CODE`). `N`/`S`: x at one end of the range; `E`/`W`: y |
+| 3 | `P`: latitude (or northing). `N`/`S`: x at the other end; `E`/`W`: y |
+| 4 | BC code: `QVAR`, `QFIX`, `FREE`, `CLOSED` (edges); `HFIX`/`HVAR` recognised, not implemented |
+| 5 | `QVAR`: series name in the companion `.bdy` file. `QFIX`: discharge, m³/s for `P`, m²/s (per unit width) for an edge. |
 
 What each `P` entry does, at the cell nearest to its point:
 
@@ -495,10 +495,51 @@ FloodA5 reads the `.bdy` file with the `.bci` file's name stem in the same
 directory (`.bdy` or `.BDY`); `--inflow-bdy FILE` names another. A `.bci`
 with only `QFIX` entries needs no `.bdy`.
 
-`N`, `E`, `S`, `W` (cardinal edge boundaries) are not supported, because
-FloodA5 domains can be any polygon, with no axis-aligned edges; a warning
-points to `--bc-file` (§4). `F` (LISFLOOD-FP's internal sub-grid channel
-boundary) has no equivalent and is skipped with a warning.
+`N`, `E`, `S`, `W` (edge entries) apply to a stretch of the boundary, as
+on a LISFLOOD-FP raster's edge: columns 2–3 are the range (x for `N`/`S`,
+y for `E`/`W`, either order, inclusive). FloodA5 domains can be any
+polygon mesh, so an entry selects the boundary sides (polygon sides no
+neighbour shares; `apply_bci_edge_entries!`) that
+
+1. face its direction: the outward normal within 80° of it — the outline
+   as seen from that direction, without the sides almost parallel to it
+   (a raster staircase's walls, also when the CRS's grid is a few degrees
+   off the mesh's). The edge of a triangle mesh is a sawtooth of sides 60°
+   off its direction; a side near a corner of the domain can face two
+   directions, as a corner cell of a raster belongs to two of its edges,
+2. overlap the range: the side's extent along the axis overlaps it by a
+   positive length (a range narrower than a side selects that side), and
+3. are on the domain's outer edge in that direction: no boundary side lies
+   beyond the side's midpoint in that direction. A side facing north at the
+   bottom of a bay that the domain overhangs, or on a nodata hole, is not
+   selected; the bottom of a notch open to the north is. On a raster mesh
+   this is, column by column, the first cell with data from the raster's
+   edge.
+
+All in the `.bci` file's coordinates: the `--bc-epsg` CRS (the sides'
+points transformed with the CRS's one operation, the same as the point
+entries'), or longitude/latitude. What each edge entry does on its sides:
+
+- `FREE`: open (`ZeroGradient`, as a `FREE` point).
+- `CLOSED`: closed.
+- `QFIX` (q in m²/s) / `QVAR` (a `.bdy` series of q): closed, and an
+  inflow of q × w into each of their cells, w the length (m) of the cell's
+  sides projected on the axis, the part inside the range — LISFLOOD-FP's
+  discharge per unit width times the cell width on a raster; the total is
+  q × the covered length on any mesh.
+- `HFIX`/`HVAR`: skipped with a warning, as for points.
+
+Each entry's selection is logged (sides, cells, width, extent); an entry
+that selects nothing is warned. Edge entries are applied before the `FREE`
+points, and a later entry overrides an earlier one on a side both select.
+
+```
+N   75641   75666   FREE
+W   556040  556120  QFIX   0.05
+```
+
+`F` (LISFLOOD-FP's internal sub-grid channel boundary) has no equivalent
+and is skipped with a warning.
 
 ### 3.4 Rain series (`--rainfall-series FILE[:SERIES]`)
 

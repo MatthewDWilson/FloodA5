@@ -343,9 +343,10 @@ in the same directory).  Pass `nothing` to use automatic search.
 Coordinate system: coordinates are returned as-is from the file.  The caller
 is responsible for CRS conversion (see `_convert_bci_coords` in FloodModel.jl).
 
-Boundary types N, E, S, W and F are returned in the entry vector but flagged
-as unsupported — the caller logs a helpful message and skips them.
-See PROJECT_STATE.md for planned implementation.
+N, E, S and W (edge) entries hold the range along their side: x1–x2 for N/S,
+y1–y2 for E/W (the file's columns 2–3; `bci_edge_range`); the boundary sides
+they select: `apply_bci_edge_entries!`. F entries are returned but not
+supported (the caller logs them).
 """
 function parse_bci_file(path     :: String;
                          bdy_path :: Union{String,Nothing} = nothing
@@ -399,8 +400,13 @@ function parse_bci_file(path     :: String;
         bc_code  = length(parts) >= 4 ? uppercase(strip(parts[4])) : "FREE"
         bc_value = length(parts) >= 5 ? strip(parts[5]) : ""
 
-        # For P type: x1=lon, y1=lat, x2=x1, y2=y1 (point, not segment)
-        push!(entries, BCIEntry(btype, x1, y1, x1, y1, bc_code, bc_value))
+        # P (and F): the point x1=lon/easting, y1=lat/northing, x2=x1, y2=y1.
+        # N/S: columns 2–3 are the range's start and end in x; E/W: in y
+        # (BCIEntry's docstring; bci_edge_range)
+        e = btype in ('N', 'S') ? BCIEntry(btype, x1, NaN, y1, NaN, bc_code, bc_value) :
+            btype in ('E', 'W') ? BCIEntry(btype, NaN, x1, NaN, y1, bc_code, bc_value) :
+                                  BCIEntry(btype, x1, y1, x1, y1, bc_code, bc_value)
+        push!(entries, e)
     end
 
     isempty(entries) && @warn "BCI file '$path' contained no valid entries."

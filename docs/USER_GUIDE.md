@@ -360,8 +360,9 @@ assigns `Closed`, `ZeroGradient` or `Critical` to boundary segments (§4.5,
 DATA_FORMATS.md §4). Boundary cells are those with a polygon side that no
 neighbour shares. On a raster-aligned Cartesian mesh the sides that faced the
 raster's nodata pixels start closed; in order, the types are: the default
-(open), those sides closed, `.bci` FREE points, `--bc-file` features, and
-last `--closed-boundaries` (all closed).
+(open), those sides closed, `.bci` edge entries (`N`/`E`/`S`/`W`), `.bci`
+FREE points, `--bc-file` features, and last `--closed-boundaries` (all
+closed).
 
 ---
 
@@ -382,7 +383,7 @@ Exactly one of `--meshgen`, `--meshgen-cartesian`, `--meshgen-dggs` and
 | `--meshres N` | The grid's level: required with `--meshgen` (A5 resolution; `A5_QUIRKS.md` §5), or one of `--meshres`/`--dx` with `--meshgen-dggs`. |
 | `--meshgen-dggs FILE` | GeoJSON AOI. Generates a mesh of the discrete global grid named by `--dggs`: every cell that intersects the AOI (`mesh/DGGSGrid.jl` over `mesh/dggs_families.py`; `MESHES.md`). Requires `--dggs` and exactly one of `--meshres` or `--dx`. |
 | `--dggs FAMILY` | `h3`, `igeo7`, `isea3h`, `healpix`, `rhealpix` (libraries h3 and DGGAL, installed by `setup.jl`), or `a5` (the `--meshgen` generator). With `--meshres N` the grid's level N; with `--dx M` the level whose mean cell area is nearest $`M^2`$ — the levels are discrete ($`\times 3`$ to $`\times 9`$ in area), so the cells are only roughly M across: the log line and the mesh file's metadata give the level. `python mesh/dggs_families.py FAMILY --aoi FILE --list-levels` lists the cell size of every level over an AOI. |
-| `--meshgen-cartesian FILE` | Cartesian (4-connected, square-cell) mesh, pure Julia (`mesh/CartesianGrid.jl`). Given a GeoJSON AOI: a lon/lat grid over the AOI's **bounding box** (not its polygon), cell size `--dx`. Given a raster (`.tif`, `.tiff`, `.asc`): one cell per pixel, aligned cell-for-cell with the raster in its own (projected) CRS, with the raster as bed elevation; `--dx` is ignored and no `--dem` is needed. The raster's nodata pixels are left out and the sides that faced them are closed walls (a `--bc-file` feature or `.bci` FREE point near them opens them; `MESHES.md` §2). Rotated rasters are refused. |
+| `--meshgen-cartesian FILE` | Cartesian (4-connected, square-cell) mesh, pure Julia (`mesh/CartesianGrid.jl`). Given a GeoJSON AOI: a lon/lat grid over the AOI's **bounding box** (not its polygon), cell size `--dx`. Given a raster (`.tif`, `.tiff`, `.asc`): one cell per pixel, aligned cell-for-cell with the raster in its own (projected) CRS, with the raster as bed elevation; `--dx` is ignored and no `--dem` is needed. The raster's nodata pixels are left out and the sides that faced them are closed walls (a `--bc-file` feature, a `.bci` FREE point near them or a `.bci` edge entry opens them; `MESHES.md` §2). Rotated rasters are refused. |
 | `--keep-nodata` | With `--meshgen-cartesian` on a raster: keep the nodata pixels as cells with a NaN elevation, which are inert (their faces walls) — the mesh before 0.11.0. |
 | `--crs-op MODE` | How coordinates are transformed between a raster's CRS (and `--bc-epsg`) and WGS 84, for mesh generation and every raster a run reads: `pinned` (default) — one operation per CRS, PROJ's best for the mesh's (or the raster's) extent, logged with its accuracy and area of use, a warning when the extent reaches beyond that area, recorded in the mesh and the output; `per-point` — PROJ's choice per point, the behaviour before 0.13.0 (`MESHES.md` §2 "Coordinate transformations"; `LEGACY.md §G3`). Also `FLOODA5_CRS_OP`. |
 | `--dx METRES` | Cell size: required with `--meshgen-cartesian` on an AOI; with `--meshgen-dggs`, the target cell size (see `--dggs`). |
@@ -550,7 +551,7 @@ rates in mm/h.
 | `--rainpoint LAT,LON,RATE` | Localised rainfall at the nearest cell (mm/hr), applied to that cell's area only. Useful for point-source tests. |
 | `--injection-point LAT,LON,RATE` | Constant volumetric injection at the nearest cell. RATE in m³/s. |
 | `--inflow-point LAT,LON,FILE[,LABEL]` | Time-varying hydrograph at the nearest cell. FILE is a two-column CSV (`t_s, Q_m3s`) or a LISFLOOD-FP `.bdy` file. LABEL selects a named series from a multi-series `.bdy` file; defaults to the filename stem. |
-| `--inflow-bci FILE` | Inflows from a LISFLOOD-FP `.bci` file. `QVAR` entries reference a companion `.bdy` time-series file (same directory, same stem as the `.bci` by default). `QFIX` entries create constant injection points. `FREE` entries set open outflow at that boundary cell. `N`/`E`/`S`/`W` and `F` entries are not supported (logged). If given more than once, only the last is used. |
+| `--inflow-bci FILE` | Inflows and boundary types from a LISFLOOD-FP `.bci` file (DATA_FORMATS.md §3.3). Point (`P`) entries: `QVAR` an inflow hydrograph from a companion `.bdy` time-series file (same directory, same stem as the `.bci` by default), `QFIX` a constant inflow (m³/s), `FREE` open outflow at the nearest boundary side. Edge entries (`N`/`E`/`S`/`W` and a range of x or y): the boundary sides facing that way within the range, on the domain's outer edge — `FREE` opens them, `CLOSED` closes them, `QFIX`/`QVAR` (per unit width, m²/s) closes them and adds q × their width as inflow; each entry's selection is logged. `HFIX`/`HVAR` and `F` entries are not supported (logged). If given more than once, only the last is used. |
 | `--inflow-bdy FILE` | Explicit path to the `.bdy` file for `QVAR` entries in `--inflow-bci`. Use when the `.bdy` and `.bci` files have different names or are in different directories. |
 
 ### 4.5 Boundary condition options
@@ -559,7 +560,7 @@ rates in mm/h.
 |---|---|---|
 | `--bc-file FILE` | — | GeoJSON file assigning BC types to boundary segments. Each feature must have a `"bc_type"` property: `Closed`, `ZeroGradient`, or `Critical`. Boundary cells within $`1.5\times`$ the cell diameter of each feature are assigned the specified type. Cells not covered stay `ZeroGradient` (open), or closed where they faced a raster's nodata pixels (§3.5). |
 | `--closed-boundaries` | off | Treat all domain-edge cells as closed walls (no outflow). Overrides `--bc-file`. Useful for mass-balance benchmarking. |
-| `--bc-epsg CODE` | WGS 84 | Treat coordinates in `--inflow-bci` files as projected (easting/northing) in the given EPSG code, converting to longitude/latitude internally. Example: `--bc-epsg 27700` for British National Grid. |
+| `--bc-epsg CODE` | WGS 84 | Treat coordinates in `--inflow-bci` files as projected (easting/northing) in the given EPSG code: points are converted to longitude/latitude, and `N`/`E`/`S`/`W` ranges are matched against the boundary sides transformed into the CRS. Example: `--bc-epsg 27700` for British National Grid. |
 
 ### 4.5a Initial state options
 
@@ -745,6 +746,21 @@ If the `.bci` file uses projected coordinates (e.g. British National Grid):
 ```bash
     --inflow-bci my_domain.bci --bc-epsg 27700
 ```
+
+Edge entries open, close or feed a stretch of the domain's boundary, as in
+LISFLOOD-FP: `N 75641 75666 FREE` opens the boundary sides that face north
+between x = 75641 and 75666 (in the `--bc-epsg` CRS, or longitude without
+it). On any mesh, an entry selects the sides whose outward normal is within
+80° of its direction (the outline seen from that direction), whose extent along the axis (x for `N`/`S`, y for
+`E`/`W`) overlaps the range, and that are on the domain's outer edge in that
+direction (nothing of the domain lies beyond them — on a ragged catchment
+outline, the first side met coming from that direction; not the bottom of a
+bay that the domain overhangs, nor a nodata hole). A range narrower than a
+side selects the side that holds it. The log line of each entry gives the
+number of sides and cells, their width and their extent: check it. `QFIX`
+and `QVAR` values on an edge are per unit width (m²/s): each cell gets q ×
+the width its sides cover along the range (the total is q × the covered
+length, on any mesh), and the sides are closed (the inflow is their flux).
 
 ### 5.7 Two-column CSV hydrograph
 

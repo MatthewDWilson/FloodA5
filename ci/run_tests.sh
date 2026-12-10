@@ -41,6 +41,7 @@ TESTS=(
   test/test_sgs_edge_ra_tables.jl
   test/test_sgs_connectivity.jl
   test/test_inflow_point.jl
+  test/test_bci_edges.jl
   test/test_rainfall_dynamic.jl
   test/test_mirror_symmetry.jl
   test/test_cell_momentum.jl

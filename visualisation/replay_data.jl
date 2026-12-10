@@ -253,6 +253,10 @@ function input_model(r::FA.Run)
                 # the .bdy (given or found next to the .bci) goes next to the .bci copy
                 pd = _input_file(f, r.info, "--inflow-bdy", dirname(pb))
                 entries, series = parse_bci_file(pb; bdy_path = pd)
+                # an edge's inflow is q × the width of the sides it selects on
+                # the mesh (apply_bci_edge_entries!), which needs the ghost edges
+                any(e -> e.boundary_type in ('N', 'E', 'S', 'W') && e.bc_code in ("QVAR", "QFIX"), entries) &&
+                    error("the .bci file has N/E/S/W inflows (QFIX/QVAR on an edge)")
                 for e in entries
                     e.boundary_type == 'P' || continue
                     if e.bc_code == "QVAR" && haskey(series, e.bc_value)

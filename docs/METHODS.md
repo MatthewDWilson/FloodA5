@@ -330,13 +330,15 @@ remains selectable (§10).
 | Local rainfall (mm/h) | `--rainpoint LAT,LON,RATE` | the cell nearest the point |
 | Constant injection (m³/s) | `--injection-point LAT,LON,RATE` | the cell nearest the point |
 | Inflow hydrograph (m³/s) | `--inflow-point LAT,LON,FILE[,LABEL]` (two-column CSV or LISFLOOD-FP `.bdy`) | the cell nearest the point |
-| LISFLOOD-FP boundary file | `--inflow-bci FILE` (`--inflow-bdy`, `--bc-epsg` for projected coordinates) | `P QVAR` (hydrograph), `P QFIX` (constant), `P FREE` (open outflow at that cell) |
+| LISFLOOD-FP boundary file | `--inflow-bci FILE` (`--inflow-bdy`, `--bc-epsg` for projected coordinates) | `P QVAR` (hydrograph), `P QFIX` (constant), `P FREE` (open outflow at that cell); `N`/`E`/`S`/`W` edge entries (`QVAR`/`QFIX` per unit width into the cells of the selected boundary sides) |
 
 Hydrographs are interpolated linearly between their points and held flat
 before the first and after the last. Sources can be combined; sources in the
-same cell add. Cardinal-direction `.bci` entries (`N`, `E`, `S`, `W`) are not
-supported, because FloodA5 domains need not have axis-aligned edges: use a
-GeoJSON boundary file (§6) instead.
+same cell add. Edge `.bci` entries (`N`, `E`, `S`, `W` and a range) select
+the boundary sides facing that way within the range on the domain's outer
+edge, on any mesh (DATA_FORMATS.md §3.3); a `QFIX`/`QVAR` value there is per
+unit width (m²/s), and each of their cells receives q × the width its sides
+cover along the range.
 
 **When sources enter a step** (`--source-order`). `pre` adds them before the
 face fluxes are computed, so they take part in that step's routing (the

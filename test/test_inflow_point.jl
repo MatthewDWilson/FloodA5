@@ -240,9 +240,9 @@ end
 end
 
 # ---------------------------------------------------------------------------
-# T-IP11: N/E/S/W entries produce unsupported warning (not an error)
+# T-IP11: N/E/S/W entries parse (their sides: test/test_bci_edges.jl)
 # ---------------------------------------------------------------------------
-@testset "T-IP11: BCI N/E/S/W entries log warning, not error" begin
+@testset "T-IP11: BCI N/E/S/W entries parse" begin
     bci_content = "N  172.55  172.75  FREE\n"
     tmpbci = tempname() * ".bci"
     write(tmpbci, bci_content)
@@ -251,8 +251,7 @@ end
         entries, _ = parse_bci_file(tmpbci)
         @test length(entries) == 1
         @test entries[1].boundary_type == 'N'
-        # apply_bci_free_entries! should warn but not error
-        # (tested indirectly; warning is checked via log capture in integration tests)
+        @test bci_edge_range(entries[1]) == (172.55, 172.75)
     finally
         rm(tmpbci; force=true)
     end

@@ -179,8 +179,9 @@ The sides that faced a nodata pixel are recorded per cell (`nodata_sides`,
 DATA_FORMATS §1) and are **closed** boundaries — walls, as the inert cells
 were — while the raster's outer sides keep the default (open unless
 `--closed-boundaries`). Explicit boundary inputs come after: a `--bc-file`
-feature or a `.bci` FREE point near such a side opens it (e.g. LISFLOOD-FP
-FREE points along a catchment edge), and `--closed-boundaries` closes every
+feature, a `.bci` FREE point near such a side or a `.bci` edge entry
+(`N 75641 75666 FREE`) opens it (e.g. LISFLOOD-FP FREE points along a
+catchment edge), and `--closed-boundaries` closes every
 side. To open the whole data edge instead:
 
 ```bash

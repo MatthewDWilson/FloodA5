@@ -774,8 +774,11 @@ Parsed record from a LISFLOOD-FP .bci file.
 
 Fields match the .bci column specification:
   boundary_type : one of 'N','E','S','W','P','F'
-  x1, y1        : start of segment (lon/easting) or point location (for P)
-  x2, y2        : end of segment — equal to x1,y1 for P entries
+  x1, y1        : P (and F): the point (lon/easting, lat/northing).
+                  N/S: x1 = the range's start (x), y1 = NaN; E/W: y1 = the
+                  range's start (y), x1 = NaN (`bci_edge_range`)
+  x2, y2        : P: equal to x1, y1. N/S: x2 = the range's end, y2 = NaN;
+                  E/W: y2 = the range's end, x2 = NaN
   bc_code       : "QVAR", "QFIX", "FREE", "HFIX", etc.
   bc_value      : series name (QVAR), numeric rate (QFIX/HFIX), or "" (FREE)
 """
@@ -790,39 +793,278 @@ struct BCIEntry
 end
 
 # ---------------------------------------------------------------------------
-# Apply .bci FREE entries to ghost_cell_bc
+# .bci edge entries (N/E/S/W): the boundary sides they select
+# ---------------------------------------------------------------------------
+#
+# LISFLOOD-FP: `N x1 x2 TYPE VALUE` applies TYPE to the raster's north edge
+# from x = x1 to x = x2 (S likewise; E/W: from y = y1 to y = y2); QFIX/QVAR
+# values on an edge are per unit width (m²/s). FloodA5's domain is any
+# polygon mesh, so an entry selects the boundary sides (ghost edges, the
+# unshared polygon sides) that
+#   1. face its direction: the outward normal within 80° of it — the outline
+#      as seen from that direction, less the sides almost parallel to it
+#      (the walls of a raster staircase, also when the CRS's grid is a few
+#      degrees off the mesh's). Not 45°: the edge of a triangle mesh is a
+#      sawtooth of sides 60° off, with no side within 45° of the direction.
+#      A side near a corner of the domain can face two directions,
+#   2. lie in its range: the side's extent along the axis (x for N/S, y for
+#      E/W) overlaps [min, max] of the two values by a positive length (a
+#      range narrower than a side selects the side that holds it), and
+#   3. are on the domain's outer edge in that direction: no other boundary
+#      side lies beyond the side's midpoint in that direction (a ray from it
+#      to the north for N meets no other part of the domain). A side facing
+#      north under an overhang (a bay the domain closes over to the north)
+#      or on a nodata hole is not selected; the bottom of a notch open to
+#      the north is. On a raster mesh this is, column by column, the first
+#      cell with data from the raster's edge.
+# All in the coordinates of the .bci file: the --bc-epsg CRS (the sides'
+# points through `from_wgs84!`, the CRS's one operation, mesh/CRSOps.jl), or
+# lon/lat (x = longitude, y = latitude; normals in the local metric frame).
+# A side's weight is the length of its extent along the axis inside the
+# range (in the CRS's units, metres for a projected CRS; lon/lat: metres on
+# the sphere): q (m²/s) × the weights is the edge's inflow, q × the covered
+# length on any mesh (on a raster mesh with the range on pixel edges,
+# LISFLOOD-FP's q × dx per cell).
+
+"""
+    bci_edge_range(entry) → (lo, hi)
+
+The range along its side of a cardinal (N/E/S/W) .bci entry — x for N/S, y
+for E/W — in increasing order (a file may give either end first).
+"""
+function bci_edge_range(e::BCIEntry)
+    a, b = e.boundary_type in ('N', 'S') ? (e.x1, e.x2) : (e.y1, e.y2)
+    return minmax(a, b)
+end
+
+# the direction an entry's sides face, (east, north)
+const _BCI_DIRECTIONS = Dict('N' => (0.0, 1.0), 'S' => (0.0, -1.0),
+                             'E' => (1.0, 0.0), 'W' => (-1.0, 0.0))
+const _BCI_FACING_COS = cosd(80.0)             # outward normal within 80° (rule 1 above)
+
+"""
+    bci_side_geometry(ghost_edges, cells; crs = "") → NamedTuple
+
+The boundary sides (ghost edges) in the frame of the .bci coordinates: end
+points `xa, ya, xb, yb` (the cell polygon's vertices), midpoint `xm, ym` and
+unit outward normal `nx, ny`; `width` (m). `crs` is the --bc-epsg CRS
+("EPSG:n"; points through `from_wgs84!`), or "" for lon/lat (x = longitude,
+y = latitude in degrees; the normal in the local east/north frame).
+"""
+function bci_side_geometry(ghost_edges::AbstractVector, cells::AbstractVector; crs::AbstractString = "")
+    n  = length(ghost_edges)
+    Rm = A5Grid._EARTH_R
+    lon = Vector{Float64}(undef, 3n); lat = similar(lon)       # per side: a, b, normal probe
+    for (k, g) in enumerate(ghost_edges)
+        c  = cells[g.cell_index]
+        cl = cosd(c.center_lat)
+        mlon = c.center_lon + rad2deg(g.rx / (Rm * cl)); mlat = c.center_lat + rad2deg(g.ry / Rm)
+        # the end points: the cell's polygon side whose midpoint is the ghost edge's
+        bnd = c.boundary; best = (1, 1); dbest = Inf
+        for (p, q) in _ghost_edge_sides(bnd)
+            d = abs(0.5 * (bnd[p][1] + bnd[q][1]) - mlon) * cl + abs(0.5 * (bnd[p][2] + bnd[q][2]) - mlat)
+            d < dbest && (dbest = d; best = (p, q))
+        end
+        p, q = best
+        lon[3k - 2], lat[3k - 2] = bnd[p][1], bnd[p][2]
+        lon[3k - 1], lat[3k - 1] = bnd[q][1], bnd[q][2]
+        h = 0.5 * g.width
+        lon[3k] = mlon + rad2deg(h * g.nx / (Rm * cl)); lat[3k] = mlat + rad2deg(h * g.ny / Rm)
+    end
+    x, y = isempty(crs) ? (lon, lat) :
+           A5Grid.from_wgs84!(copy(lon), copy(lat), String(crs); what = "the boundary sides")
+    xa = x[1:3:end]; ya = y[1:3:end]; xb = x[2:3:end]; yb = y[2:3:end]
+    xm = 0.5 .* (xa .+ xb); ym = 0.5 .* (ya .+ yb)
+    nx = Vector{Float64}(undef, n); ny = similar(nx)
+    for (k, g) in enumerate(ghost_edges)
+        if isempty(crs)
+            nx[k], ny[k] = g.nx, g.ny                 # the local east/north frame
+        else                                          # ⟂ the side, towards the probe
+            sx, sy = xb[k] - xa[k], yb[k] - ya[k]
+            l = max(hypot(sx, sy), floatmin(Float64))
+            nx[k], ny[k] = sy / l, -sx / l
+            nx[k] * (x[3k] - xm[k]) + ny[k] * (y[3k] - ym[k]) < 0.0 && (nx[k] = -nx[k]; ny[k] = -ny[k])
+        end
+    end
+    return (; xa, ya, xb, yb, xm, ym, nx, ny,
+              width = Float64[g.width for g in ghost_edges], crs = String(crs))
+end
+
+"""
+    select_bci_edge(entry, geo) → (; sides, weights, n_hidden)
+
+The boundary sides a cardinal .bci entry selects (indices into the ghost
+edges, increasing), their weights (the length of the side's extent along the
+entry's axis that lies inside the range: in the CRS's units — metres for a
+projected CRS — or in metres on the sphere for lon/lat) and the number of
+sides that face the direction in the range but are not on the domain's
+outer edge (rule 3).
+`geo` is `bci_side_geometry`'s. The rule: the comment above `bci_edge_range`.
+"""
+function select_bci_edge(e::BCIEntry, geo)
+    dx, dy = _BCI_DIRECTIONS[e.boundary_type]
+    ns = e.boundary_type in ('N', 'S')
+    lo, hi = bci_edge_range(e)
+    n = length(geo.xm)
+    # along the axis (u) and along the direction (v)
+    ua = ns ? geo.xa : geo.ya;  ub = ns ? geo.xb : geo.yb;  um = ns ? geo.xm : geo.ym
+    v(x, y) = dx * x + dy * y
+    # tolerances: a thousandth of a side (the sides' points come through a
+    # coordinate transformation; an overlap or overhang that small is none)
+    cand = Int[]; ovl = Float64[]
+    for k in 1:n
+        geo.nx[k] * dx + geo.ny[k] * dy >= _BCI_FACING_COS || continue
+        a, b = minmax(ua[k], ub[k])
+        b > a || continue
+        ov  = min(b, hi) - max(a, lo)
+        tol = 1e-3 * (b - a)
+        (ov > tol || (hi - lo <= tol && a - tol <= lo <= b + tol)) || continue
+        push!(cand, k); push!(ovl, clamp(ov, 0.0, b - a))
+    end
+    # rule 3: no boundary side beyond the midpoint (a side spanning its u, farther along v)
+    sides = Int[]; weights = Float64[]
+    for (c, k) in enumerate(cand)
+        u0 = um[k]; v0 = v(geo.xm[k], geo.ym[k])
+        tolv = 1e-3 * abs(ub[k] - ua[k])
+        hidden = false
+        for j in 1:n
+            j == k && continue
+            a, b = ua[j], ub[j]
+            va, vb = v(geo.xa[j], geo.ya[j]), v(geo.xb[j], geo.yb[j])
+            a > b && ((a, b, va, vb) = (b, a, vb, va))
+            tolu = 1e-3 * (b - a)
+            (a + tolu < u0 < b - tolu) || continue
+            if va + (vb - va) * (u0 - a) / (b - a) > v0 + tolv
+                hidden = true
+                break
+            end
+        end
+        hidden && continue
+        push!(sides, k)
+        # the overlap's length: in the CRS's units (m), or degrees to m on the sphere
+        push!(weights, !isempty(geo.crs) ? ovl[c] :
+                       deg2rad(ovl[c]) * A5Grid._EARTH_R * (ns ? cosd(geo.ym[k]) : 1.0))
+    end
+    return (; sides, weights, n_hidden = length(cand) - length(sides))
+end
+
+"""
+    apply_bci_edge_entries!(ghost_edges, ghost_cell_bc, cells, bci_entries; crs = "", series = nothing)
+        → Vector{Tuple{BCIEntry, NamedTuple}}
+
+The cardinal (N/E/S/W) entries of a parsed .bci file: each selects boundary
+sides (`select_bci_edge`; logged: the number of sides and cells, their
+width, their extent) and sets their type — FREE: open (ZeroGradient, as a
+point FREE entry); CLOSED: Closed; QFIX/QVAR: Closed (the inflow is the
+flux through those sides; the caller adds it as sources in their cells,
+from the returned (entry, selection) pairs). HFIX/HVAR (fixed or varying
+water level) are not implemented: warned and skipped. An entry that selects
+no side is warned, and so is one whose QFIX value does not parse or whose
+QVAR series is not in `series` (the .bdy series, when given): those change
+nothing. Later entries override earlier ones on a side they share.
+`crs`: the --bc-epsg CRS ("EPSG:n"), "" for lon/lat.
+"""
+function apply_bci_edge_entries!(ghost_edges   :: AbstractVector,
+                                 ghost_cell_bc :: AbstractVector,
+                                 cells         :: AbstractVector,
+                                 bci_entries   :: Vector{BCIEntry};
+                                 crs           :: AbstractString = "",
+                                 series        = nothing)
+    inflows = Tuple{BCIEntry,NamedTuple}[]
+    edge = [e for e in bci_entries if e.boundary_type in ('N', 'E', 'S', 'W')]
+    isempty(edge) && return inflows
+    if isempty(ghost_edges)
+        @warn "BCI N/E/S/W entries: the domain has no boundary sides. Skipping them."
+        return inflows
+    end
+    geo = bci_side_geometry(ghost_edges, cells; crs)
+    frame = isempty(crs) ? "lon/lat" : crs
+    for e in edge
+        lo, hi = bci_edge_range(e)
+        ax = e.boundary_type in ('N', 'S') ? "x" : "y"
+        what = "BCI $(e.boundary_type) $(ax) $(lo)–$(hi) ($frame) $(e.bc_code)" *
+               (isempty(e.bc_value) ? "" : " $(e.bc_value)")
+        if e.bc_code in ("HFIX", "HVAR")
+            @warn "$what: fixed or varying water levels (HFIX/HVAR) are not implemented " *
+                  "(FloodA5's boundary types are static). Skipping."
+            continue
+        end
+        if !(e.bc_code in ("FREE", "CLOSED", "QFIX", "QVAR"))
+            @warn "$what: unknown boundary condition type '$(e.bc_code)'. Skipping."
+            continue
+        end
+        if e.bc_code == "QFIX" && tryparse(Float64, e.bc_value) === nothing
+            @warn "$what: cannot parse q '$(e.bc_value)' (m²/s per unit width). Skipping."
+            continue
+        end
+        if e.bc_code == "QVAR" && series !== nothing && !haskey(series, e.bc_value)
+            @warn "$what: series '$(e.bc_value)' not found. Skipping."
+            continue
+        end
+        sel = select_bci_edge(e, geo)
+        if isempty(sel.sides)
+            @warn "$what selects no boundary side" *
+                  (sel.n_hidden > 0 ? " on the domain's outer edge ($(sel.n_hidden) facing " *
+                                      "$(e.boundary_type) in the range lie behind other parts of it)" :
+                                      " (none faces $(e.boundary_type) within the range)") * ". Skipping."
+            continue
+        end
+        ks = sel.sides
+        ncell = length(unique(ghost_edges[k].cell_index for k in ks))
+        xs = vcat(geo.xa[ks], geo.xb[ks]); ys = vcat(geo.ya[ks], geo.yb[ks])
+        rd(v) = round(v; sigdigits = 9)
+        @info "$what: $(length(ks)) sides of $ncell cells, width $(round(sum(geo.width[ks]); sigdigits = 6)) m " *
+              "($(round(sum(sel.weights); sigdigits = 6)) m along $ax in the range), " *
+              "x $(rd(minimum(xs)))–$(rd(maximum(xs))), y $(rd(minimum(ys)))–$(rd(maximum(ys)))" *
+              (sel.n_hidden > 0 ? "; $(sel.n_hidden) more facing $(e.boundary_type) not on the outer edge" : "")
+        bc = e.bc_code == "FREE" ? ZeroGradient : Closed
+        for k in ks
+            ghost_cell_bc[k] = bc
+        end
+        e.bc_code in ("QFIX", "QVAR") && push!(inflows, (e, sel))
+    end
+    return inflows
+end
+
+"""
+    bci_edge_cell_widths(ghost_edges, sel) → (cells, widths)
+
+An edge selection's weights summed per cell (cells increasing): the width
+(m) by which a QFIX/QVAR value per unit width (m²/s) becomes the cell's
+inflow (m³/s).
+"""
+function bci_edge_cell_widths(ghost_edges::AbstractVector, sel)
+    w = Dict{Int,Float64}()
+    for (k, wk) in zip(sel.sides, sel.weights)
+        i = ghost_edges[k].cell_index
+        w[i] = get(w, i, 0.0) + wk
+    end
+    cs = sort!(collect(keys(w)))
+    return cs, Float64[w[i] for i in cs]
+end
+
+# ---------------------------------------------------------------------------
+# Apply .bci FREE point entries to ghost_cell_bc
 # ---------------------------------------------------------------------------
 
 """
     apply_bci_free_entries!(ghost_edges, ghost_cell_bc, cells, bci_entries)
 
-For each FREE entry in a parsed .bci file, match to boundary ghost edges and
-set their BC type to ZeroGradient.  Called after _build_ghost_edges when a
---inflow-bci file is loaded.
+For each FREE point (P) entry in a parsed .bci file, open the boundary ghost
+edge of the boundary cell nearest to it (ZeroGradient). Called after
+_build_ghost_edges when a --inflow-bci file is loaded; the points in lon/lat.
 
-N/E/S/W entries produce a helpful unsupported warning rather than an error.
-F (internal free boundary) entries are logged as unsupported.
+N/E/S/W entries are `apply_bci_edge_entries!`'s (skipped here). F (internal
+free boundary) entries are logged as unsupported.
 """
 function apply_bci_free_entries!(ghost_edges   :: AbstractVector,
                                   ghost_cell_bc :: AbstractVector,
                                   cells         :: Vector{A5Grid.A5Cell},
                                   bci_entries   :: Vector{BCIEntry})
-    warned_cardinal = false
     warned_F        = false
 
     for entry in bci_entries
-        if entry.boundary_type in ('N', 'E', 'S', 'W')
-            if !warned_cardinal
-                @warn "BCI file contains cardinal-direction boundary entries " *
-                      "(N/E/S/W). These are not supported in FloodA5 because the " *
-                      "domain can be any polygon shape — cardinal directions have no " *
-                      "natural mapping. To control boundary conditions by location, " *
-                      "use a GeoJSON boundary file with --bc-file. " *
-                      "See the FloodA5 documentation for the GeoJSON format."
-                warned_cardinal = true
-            end
-            continue
-        end
+        entry.boundary_type in ('N', 'E', 'S', 'W') && continue   # apply_bci_edge_entries!
 
         if entry.boundary_type == 'F'
             if !warned_F
