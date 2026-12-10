@@ -16,7 +16,7 @@
 # (Delaunay triangles of the voronoi generators) through
 # mesh/mesh_families.py, matched exactly; the discrete global grids h3,
 # igeo7, isea3h, healpix, rhealpix through mesh/dggs_families.py, at the level
-# nearest that area (cases/registry/mesh_families.jl uses the same options).
+# nearest that area (cases/registry/_mesh_common.jl uses the same options).
 #
 # Geometry (local metric frame at the domain centre; s along the channel, n
 # across it, both in metres):
