@@ -6,11 +6,13 @@
 # mesh from it exactly as `mesh_families_carlisle` does, runs the case's job
 # (to 55.5 h) and measures the checkerboard as the case's checks do.
 #
-#   FLOODA5_NO_VIS=1 julia --project=. test/diag_sgs_roundoff.jl run [--dir DIR] [-P N] [-T N] [--jobs SPEC]
+#   FLOODA5_NO_VIS=1 julia --project=. test/diag_sgs_roundoff.jl run [--dir DIR] [-P N] [-T N] [--jobs SPEC] [--raw-dir D]
 #   FLOODA5_NO_VIS=1 julia --project=. test/diag_sgs_roundoff.jl analyse [--dir DIR] [EXTRA.h5 …]
 #
-# SPEC: comma-separated family:ε:seed, families rhealpix and hex (hex needs the
-# case's hex_raw.parquet: `cases/run.jl prep mesh_families_carlisle` first);
+# SPEC: comma-separated family:ε:seed, any `mesh_families_carlisle` family: cart
+# and the DGGS families are generated; the planar ones (hex, rotcart, voronoi, …)
+# start from the case's <fam>_raw.parquet in D (default the case's directory:
+# `cases/run.jl prep mesh_families_carlisle` first);
 # ε = 0 is the unperturbed DEM (the case itself, on this machine). Default:
 # rhealpix 0; 1e-10 × seeds 1–6; 1e-3 × seeds 1–2; hex 1e-10 × seeds 1–2.
 # DIR defaults to $FLOODA5_CASES_DIR/sgs_roundoff (or test/case_runs/…).
@@ -57,14 +59,18 @@ end
 
 julia(args...; threads) = `$(Base.julia_cmd()) --project=$(FC.REPO) --threads $threads $(joinpath(FC.REPO, "FloodModel.jl")) $args`
 
+const DGGS = ("h3", "igeo7", "isea3h", "healpix", "rhealpix")
+const RAW_DIR = Ref(joinpath(FC.case_root(), "mesh_families_carlisle"))
+
+"Mesh-generation command of family `fam` (as `mesh_families_carlisle` builds its SGS mesh) with DEM `dem`."
 function prep_cmd(fam, dem, mesh)
-    fam == "rhealpix" &&
-        return julia("--meshgen-dggs", AOI, "--dggs", "rhealpix", "--dx", "22.2", "--dem", dem,
-                     "--meshout", mesh, "--flow-model", "sgs", "--mesh-only"; threads = 1)
-    fam == "hex" || error("family $fam: rhealpix or hex")
-    raw = joinpath(FC.case_root(), "mesh_families_carlisle", "hex_raw.parquet")
-    isfile(raw) || error("$raw missing: run `cases/run.jl prep mesh_families_carlisle` first")
-    return julia("--meshload", raw, "--dem", dem, "--meshout", mesh, "--flow-model", "sgs", "--mesh-only"; threads = 1)
+    tail = ("--dem", dem, "--meshout", mesh, "--flow-model", "sgs", "--mesh-only")
+    fam in DGGS && return julia("--meshgen-dggs", AOI, "--dggs", fam, "--dx", "22.2", tail...; threads = 1)
+    fam == "cart" && return julia("--meshgen-cartesian", AOI, "--dx", "22.2", tail...; threads = 1)
+    # planar families (hex, rotcart, voronoi, …) start from the case's raw mesh
+    raw = joinpath(RAW_DIR[], fam * "_raw.parquet")
+    isfile(raw) || error("$raw missing: run `cases/run.jl prep mesh_families_carlisle` first (or pass --raw-dir)")
+    return julia("--meshload", raw, tail...; threads = 1)
 end
 
 run_cmd(mesh, out; threads) = julia("--meshload", mesh, "--flow-model", "sgs", "--inflow-bci", BCI,
@@ -103,6 +109,7 @@ function main(args)
     cmd = isempty(args) ? "" : args[1]
     dir = opt(args, "--dir", joinpath(FC.case_root(), "sgs_roundoff"))
     mkpath(dir)
+    RAW_DIR[] = opt(args, "--raw-dir", RAW_DIR[])
     if cmd == "run"
         P, T = parse(Int, opt(args, "-P", "4")), parse(Int, opt(args, "-T", "4"))
         jobs = [(s[1], parse(Float64, s[2]), parse(Int, s[3])) for s in split.(split(opt(args, "--jobs", DEFAULT_JOBS), ","), ":")]
