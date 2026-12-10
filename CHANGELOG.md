@@ -33,6 +33,10 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+## [0.14.0] — 2026-12-10
+
+LISFLOOD-FP `.bci` edge entries on any mesh (MINOR: results change for `.bci` files with `N`/`E`/`S`/`W` entries, which were skipped before; every other run is bit-identical).
+
 ### Added
 - ⚠ LISFLOOD-FP `.bci` edge entries (`N`/`E`/`S`/`W` with a range of x for
   N/S, y for E/W; `boundaryinputs/boundary_conditions.jl`
