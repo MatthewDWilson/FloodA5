@@ -33,6 +33,8 @@
 #                   skewness, area uniformity, face orientation)
 #   face_gradients.jl accuracy of face-normal gradients against a
 #                   manufactured field (errors by angle, observed order)
+#   front.jl        the planar-front test: Hunter et al. (2005) analytic
+#                   depth, depth and front-position/angle errors against it
 #   hazard.jl       hazard to people (D·V, Defra HR, ARR H1–H6, Chen et al.
 #                   2019 hazard degree) and per-cell statistics over a run;
 #                   pure, also included by the viewers' server
@@ -63,6 +65,7 @@ include("sgs_audit.jl")
 include("aggregate.jl")
 include("mesh_quality.jl")
 include("face_gradients.jl")
+include("front.jl")
 include("hazard.jl")
 export HazardParams, LAND_USES, LAND_USE_LABELS, PERSON_PRESETS, hazard_params, hazard_key,
        debris_table, debris_factor, depth_velocity, hazard_rating, arr_hazard_class,

@@ -13,15 +13,17 @@
 #      (test/bates2010_reference.jl: component friction, θ = 1, the Froude cap
 #      and the 1 mm face-depth threshold, nothing else) and FloodA5 with
 #
-#          --scheme legacy --q-centre-theta 1
+#          --scheme legacy --q-centre-theta 1 --limiter positivity
 #
 #      (two-point gradient over L cos θ = L, component friction, edge
-#      momentum, no η filter) give the same depths and discharges to
-#      round-off over 500 steps of a wet, sloshing 38 × 38 problem. FloodA5's
-#      legacy per-face donor caps (`--limiter legacy`) are in the step but do
-#      not bind here; the reference has none. Δt is fixed and the same in
-#      both (FloodA5's `--cfl-mode legacy` differs from Bates et al.'s eq. 12
-#      in its depth: the 99th percentile, not the maximum).
+#      momentum, no η filter; positivity scaling acts only on a cell that
+#      would go negative, where eq. 9 says nothing) give the same depths and
+#      discharges to round-off over 500 steps of a wet, sloshing 38 × 38
+#      problem. So does `--limiter legacy` here, but only because its
+#      per-face donor caps do not bind: they do on a fast front (N2,
+#      test/test_planar_front.jl), and Bates et al. have no such cap. Δt is
+#      fixed and the same in both (FloodA5's `--cfl-mode legacy` differs from
+#      Bates et al.'s eq. 12 in its depth: the 99th percentile, not the maximum).
 #   c  θ = 0.9 (`--scheme legacy`) against de Almeida et al. (2012, eq. 7):
 #      FloodA5's friction term uses the centred discharge |q_c|, the paper
 #      the face's own |q|, and after 500 steps the depths differ by ~4e-5 m.
@@ -56,14 +58,14 @@ The problem on FloodA5's Cartesian mesh and on the reference grid: a bed with
 a slope and bumps (0.3–1.0 m), a level of 2 m with a 0.3 m mound off centre,
 n = 0.03, every wall closed. Returns (state, reference arrays, edge map).
 """
-function _bates_setup(mesh, θ)
+function _bates_setup(mesh, θ; limiter = :legacy)
     st0 = _q(() -> initialise_flow_model(mesh, StandardFlow()))
     x, y, ix, iy, nx, ny = _grid_index(st0)
     z = @. 0.6 + 2e-4 * x - 1e-4 * y + 0.15 * sin(x / 90) * cos(y / 70)
     η0 = @. 2.0 + 0.3 * exp(-((x - 200)^2 + (y + 150)^2) / 150^2)
     mesh.static_vars["elevation"] = z
     st = _q(() -> initialise_flow_model(mesh, StandardFlow();
-                                       merge(scheme_options(:legacy, :standard), (q_centre_theta = θ,))...))
+                                       merge(scheme_options(:legacy, :standard), (q_centre_theta = θ, limiter = limiter))...))
     delete!(mesh.static_vars, "elevation")
     for k in eachindex(st.ghost_cell_bc); st.ghost_cell_bc[k] = Closed; end
     fill!(st.manning_n, 0.03)
@@ -96,8 +98,8 @@ function _bates_setup(mesh, θ)
 end
 
 "Run both for `steps` steps of `dt`; the largest differences in depth (m) and discharge (m²/s), and the scales."
-function _bates_compare(mesh; θ = 1.0, steps = 500, dt = 2.0, friction_q = :own)
-    st, r, emap, ix, iy = _bates_setup(mesh, θ)
+function _bates_compare(mesh; θ = 1.0, steps = 500, dt = 2.0, friction_q = :own, limiter = :legacy)
+    st, r, emap, ix, iy = _bates_setup(mesh, θ; limiter)
     dh = 0.0; dq = 0.0; qscale = 0.0
     for _ in 1:steps
         _q(() -> step_standard!(st, dt))
@@ -138,6 +140,9 @@ end
         @test c.qscale > 0.1                     # real flow
         @test c.dh < 1e-12
         @test c.dq < 1e-12 * c.qscale
+        p = _bates_compare(mesh; limiter = :positivity)   # the recommended reduction flags
+        @test p.dh < 1e-12
+        @test p.dq < 1e-12 * p.qscale
     end
     @testset "c: θ = 0.9 against de Almeida et al. (2012)" begin
         c = _bates_compare(mesh; θ = 0.9)                         # friction on the face's own |q|

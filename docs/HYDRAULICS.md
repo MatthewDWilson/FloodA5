@@ -165,16 +165,20 @@ which is bit-identical to visiting all of them.
 
 **Reduction to Bates et al. (2010).** On an orthogonal square grid the
 diamond stencil is the two-point one (its vertex coefficients are 0), and
-`--scheme legacy --q-centre-theta 1` is Bates et al. (2010) eq. 9 with the
-Froude cap and the 1 mm face-depth threshold: two-point driving head,
-component friction, the face's own stored discharge. A stand-alone
-implementation of that equation (`test/bates2010_reference.jl`) and FloodA5
-agree to 7e-15 m in depth and 2e-14 m²/s in discharge over 500 steps of a wet
-38 × 38 problem at a fixed $`\Delta t`$ (`test/test_reduction_bates.jl`; the legacy
-per-face donor caps are in the step but do not bind). Two differences
-remain outside that test: `--cfl-mode legacy` takes the 99th-percentile
-depth, not the maximum of Bates et al.'s eq. 12; and with $`\theta < 1`$ the friction
-term uses the centred discharge (§8.2).
+`--scheme legacy --q-centre-theta 1 --limiter positivity` is Bates et al.
+(2010) eq. 9 with the Froude cap and the 1 mm face-depth threshold:
+two-point driving head, component friction, the face's own stored
+discharge; positivity scaling acts only on a cell that would go negative,
+where eq. 9 says nothing. A stand-alone implementation of that equation
+(`test/bates2010_reference.jl`) and FloodA5 agree to 7e-15 m in depth and
+2e-14 m²/s in discharge over 500 steps of a wet 38 × 38 problem at a fixed
+$`\Delta t`$ (`test/test_reduction_bates.jl`). Without `--limiter positivity` the
+legacy per-face donor caps (at most $`V/(2N)`$ of a cell per face and step) stay
+in, and they bind once $`u \Delta t / \Delta x > 1/(2N)`$ (1/8 on squares): at Courant 0.7 a 1 m/s
+planar front then lags by 1–6 cells (`test/test_planar_front.jl`). Two
+differences remain outside these tests: `--cfl-mode legacy` takes the
+99th-percentile depth, not the maximum of Bates et al.'s eq. 12; and with
+$`\theta < 1`$ the friction term uses the centred discharge (§8.2).
 
 **Evidence for the standard-flow defaults** (full records in §15 and
 `LEGACY.md`):
@@ -192,6 +196,17 @@ term uses the centred discharge (§8.2).
   position on an earlier mesh with the 0.2.0 scheme.) On
   eleven mesh families every point spread is circular to > 0.98 (case
   `mesh_families_point_spread`, TEST_CASES §8).
+- *Planar front.* The wave of Hunter et al. (2005) over a flat plane (Bates
+  et al. 2010, Test 1: u = 1 m/s, n = 0.03), at 0°, 22.5° and 45° on
+  Cartesian, hex, A5, Delaunay-triangle and jittered-Voronoi meshes of
+  ~40 m, the analytic solution held on a frame three cells deep
+  (`test/planar_front_lib.jl`, `FA.front_metrics`): mean depth error
+  0.7–1.4 cm against depths to 1.6 m, the 1 cm contour 0.7–1.6 cells ahead
+  of the analytic front (the modelled tip spreads over a cell), its normal
+  within 1° of the direction of travel. The analytic solution neglects the
+  local acceleration, so it is a close approximation, not a limit, of the
+  local-inertial equations. The 0.1.0 scheme lags by 1–6 cells at Courant
+  0.7: its donor caps (above).
 - *$`\Delta t`$-consistency.* Without Q-centring and the per-step limits, Carlisle
   storage at 6 h agrees to 0.1% between Courant 0.7 and 0.35 (A5: 3.382 /
   3.382 / 3.386 Mm³ at 0.7 / 0.5 / 0.35), against +9.6% for the 0.2.x scheme
