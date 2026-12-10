@@ -372,6 +372,11 @@ that line crosses the face, from its midpoint, / face length; centre offset =
 declared centre to polygon centroid / $`\sqrt{\text{area}}`$; vertex valence = cells
 meeting at a vertex, over vertices whose cells are all interior; $`m_k = \lvert \sum w \, e^{ik\varphi} \rvert / \sum w`$ over
 face-normal azimuths $`\varphi`$ ($`m_4 = 1`$: four face directions; $`m_6 = 1`$: six).
+It also gives the valence's mean and range, each cell's $`\ell = 4A/P`$ (the time
+step's length, HYDRAULICS §5; smallest, median, largest) and the shape factor
+$`\ell/\sqrt{A}`$ (1 square, 1.075 regular hexagon, 0.877 equilateral triangle),
+and the 95th-percentile skew (a Voronoi face a few centimetres wide makes the
+maximum large); `FA.quality_row` flattens one mesh into a table row.
 
 | Mesh | Mean area (m²) | Area CV | Non-orth. median / max (°) | Skew median / max | Centre offset max | m2 / m4 / m6 | Vertex valence |
 |---|---|---|---|---|---|---|---|
