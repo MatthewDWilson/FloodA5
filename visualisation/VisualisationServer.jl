@@ -42,17 +42,29 @@
 # guard against DNS rebinding: /api/config can hold a Cesium ion token), and
 # the server listens on 127.0.0.1 only.
 #
-# Live frames are thinned by wall-clock time (`wants_frame`, `min_interval`)
-# and kept within a memory budget: when it is exceeded every second frame is
-# dropped (the first and last are kept), so a long run stays viewable end to
-# end at a coarser time resolution. Frames have stable ids; clients refresh
-# the list on "reindex".
+# Live frames (0.14.3, projectinstructions/FloodA5_LargeMesh_Viewers_2026-12.md
+# §4) are taken only while a viewer is connected (a WebSocket client; the
+# first frame always, and one at once when a client connects), at most one
+# per `interval` seconds of wall-clock time: `min_interval`, or more where
+# the last frame cost more (the caller reports its sync + push time with
+# `frame_cost!`), so that the viewer takes at most `max_overhead` (5 %) of
+# the run's wall time. They are kept within a memory budget of at least
+# `min_frames` frames: when it is exceeded the interior frame whose
+# neighbours are closest in time is dropped (the first and last are kept),
+# so a long run stays viewable end to end at a coarser time resolution.
+# Frames have stable ids; clients refresh the list on "reindex". On meshes
+# above `LIVE_ALL_VARS_CELLS` cells live frames carry depth and speed only
+# (`live_vars`; FLOODA5_VIS_VARS).
 #
 # Usage (live):
-#   vis = VisualisationServer.start(port = 8080, info = Dict("label" => "run"))
+#   vis = VisualisationServer.start(port = 8080, info = Dict("label" => "run"), listen = false)
 #   VisualisationServer.set_mesh!(vis, VisualisationServer.encode_mesh(rings, ids, elev, base))
-#   VisualisationServer.wants_frame(vis) &&
-#       VisualisationServer.push_frame!(vis, t, Dict("water_depth" => h, ...))
+#   VisualisationServer.listen!(vis)              # when it can answer: before the time loop
+#   each step: VisualisationServer.pump!(vis)     # (serve requests between steps)
+#       if VisualisationServer.wants_frame(vis)
+#           t0 = time(); (sync); VisualisationServer.push_frame!(vis, t, Dict("water_depth" => h, ...))
+#           VisualisationServer.frame_cost!(vis, time() - t0)
+#       end
 #   VisualisationServer.notify_complete!(vis)
 #   VisualisationServer.stop(vis)
 #
@@ -257,8 +269,11 @@ mutable struct LiveFrames
     bytes  :: Int
     budget :: Int          # bytes
     next   :: Int
+    min_frames :: Int      # kept whatever the budget (at least 2: the first and the last)
+    warned :: Bool         # (the budget's warning, once)
 end
-LiveFrames(budget) = LiveFrames(Int[], Float64[], Dict{String,Vector{Float32}}[], 0, budget, 1)
+LiveFrames(budget, min_frames = 2) =
+    LiveFrames(Int[], Float64[], Dict{String,Vector{Float32}}[], 0, budget, 1, max(min_frames, 2), false)
 
 struct ReplayFrames
     t      :: Vector{Float64}
@@ -272,14 +287,33 @@ ReplayFrames(t, vars, read, series) = ReplayFrames(t, vars, read, series, nothin
 
 _frame_bytes(d) = sum(v -> sizeof(v), values(d); init = 0)
 
-"Drop every second frame (keeping the first and the last) until within budget."
+"""
+    _decimate!(f) → whether frames were dropped
+
+While over budget and more than `min_frames` are kept, drop the interior
+frame whose neighbours are closest in time (of equals, the oldest): the
+first and last frames stay, and the rest stay spread over the run (older
+stretches thin first). Warns once when `min_frames` frames exceed the budget.
+"""
 function _decimate!(f::LiveFrames)
     changed = false
-    while f.bytes > f.budget && length(f.ids) > 2
-        keep = [i for i in eachindex(f.ids) if isodd(i) || i == length(f.ids)]
-        f.ids = f.ids[keep]; f.t = f.t[keep]; f.data = f.data[keep]
-        f.bytes = sum(_frame_bytes, f.data; init = 0)
+    while f.bytes > f.budget && length(f.ids) > f.min_frames
+        best = 2; gap = Inf
+        @inbounds for i in 2:length(f.ids) - 1
+            g = f.t[i + 1] - f.t[i - 1]
+            g < gap && (gap = g; best = i)
+        end
+        f.bytes -= _frame_bytes(f.data[best])
+        deleteat!(f.ids, best); deleteat!(f.t, best); deleteat!(f.data, best)
         changed = true
+    end
+    if f.bytes > f.budget && !f.warned
+        f.warned = true
+        fb = f.bytes / length(f.ids)
+        @warn "VisServer: live frames of $(round(fb / 2^20; digits = 1)) MB: the budget of " *
+              "$(round(f.budget / 2^20; digits = 1)) MB (FLOODA5_VIS_BUDGET_MB) holds fewer than " *
+              "$(f.min_frames); $(f.min_frames) are kept whatever their size " *
+              "($(round(f.min_frames * fb / 2^20; digits = 0)) MB)"
     end
     return changed
 end
@@ -312,9 +346,29 @@ mutable struct VisServer
     stats         :: Dict{Any,Any}          # run_stats: (hazard parameters, frames pushed) → Task
     cache_budget  :: Int                    # …within this many bytes (the 2 most recent kept whatever their size)
     cache_bytes   :: Int                    # bytes in the cache now
+    # live pacing (0.14.3): frames only while a client is connected, at most
+    # max_overhead of the wall time (`wants_frame`, `frame_cost!`)
+    n_clients     :: Int                    # WebSocket clients connected
+    want_now      :: Bool                   # a client connected since the last frame: one at once
+    interval      :: Float64                # s between live frames now (≥ min_interval)
+    max_overhead  :: Float64                # the viewer's share of the wall time (sync + push)
+    last_cost     :: Float64                # s, a frame's sync + push (`frame_cost!`: the last, or more after a dearer one)
+    logged_interval :: Float64              # the interval last logged…
+    logged_at     :: Float64                # …and when (time())
+    vars_policy   :: String                 # "auto", "all", "hazard" (`live_vars`)
 end
 
 _envnum(name, default) = something(tryparse(Float64, get(ENV, name, "")), default)
+
+"""
+Meshes above this many cells get live frames of depth and speed only (the
+hazard inputs) unless FLOODA5_VIS_VARS=all: 4 bytes per cell per variable,
+each frame kept in memory and fetched by the browser.
+"""
+const LIVE_ALL_VARS_CELLS = 1_000_000
+
+"Every live frame variable the model offers, in the order it gives them."
+const LIVE_VARS = ("water_depth", "velocity", "vel_u", "vel_v", "saturation")
 
 "The web viewers (directories of `visualisation/`), and the directory they share."
 const VIEWERS = ("cesium", "giro3d")
@@ -322,38 +376,74 @@ const _STATIC_DIRS = (VIEWERS..., "viewer-common")
 
 """
     start(; port = 8080, host = "127.0.0.1", viewer = "cesium", viz_dir, info = Dict(),
-          config = Dict(), min_interval = 1.0, frame_budget_mb = 1024, cache_budget_mb = 1024) → VisServer
+          config = Dict(), min_interval = 1.0, max_overhead = 0.05, frame_budget_mb = 1024,
+          min_frames = 16, cache_budget_mb = 1024, listen = true) → VisServer
 
 Start the server without blocking. `viewer` (`cesium` or `giro3d`) is the one
-`/` opens; both are served from `viz_dir` (`visualisation/`). `min_interval` (s, wall clock) thins live
-frames (`wants_frame`); `frame_budget_mb` bounds the live frames kept in
-memory; `cache_budget_mb` the frames a replay keeps read (at most 48 frame ×
-variable arrays). Their defaults can be set with the environment variables
-`FLOODA5_VIS_INTERVAL`, `FLOODA5_VIS_BUDGET_MB` and `FLOODA5_VIS_CACHE_MB`. `info` describes the run
-(`label`, `flow_model`, …) for `/api/info`;
-`config` adds viewer settings to `/api/config` (see `viewer_config`). The
-handlers run on the interactive thread pool when there is one (Julia 1.12
-starts one by default), so the viewer stays responsive while the time loop
-keeps the default threads busy.
+`/` opens; both are served from `viz_dir` (`visualisation/`). Live frames
+(`wants_frame`) are taken only while a viewer is connected, at most one per
+`min_interval` seconds of wall clock, and less often when a frame's sync and
+push (`frame_cost!`) would take more than `max_overhead` of the wall time;
+`frame_budget_mb` bounds the live frames kept in memory, but at least
+`min_frames` are kept; `cache_budget_mb` the frames a replay keeps read (at
+most 48 frame × variable arrays). Their defaults can be set with the
+environment variables `FLOODA5_VIS_INTERVAL`, `FLOODA5_VIS_OVERHEAD`,
+`FLOODA5_VIS_BUDGET_MB`, `FLOODA5_VIS_MIN_FRAMES` and `FLOODA5_VIS_CACHE_MB`;
+`FLOODA5_VIS_VARS` (`auto`, `all`, `hazard`) picks the live variables
+(`live_vars`). `info` describes the run (`label`, `flow_model`, …) for
+`/api/info`; `config` adds viewer settings to `/api/config` (see
+`viewer_config`).
+
+`listen = false` checks that the port is free and returns the server without
+listening yet: `listen!` starts it once it can answer (a live run: when the
+mesh is set, just before the time loop — nothing is served while the main
+task is busy without yielding). The handlers run on the interactive thread
+pool when there is one (Julia 1.12 starts one by default); a live run's main
+task runs there too, so it serves requests only when it yields (`pump!`).
 """
 function start(; port::Int = 8080, host::AbstractString = "127.0.0.1",
                viewer::AbstractString = "cesium",
                viz_dir::AbstractString = @__DIR__,
                info::AbstractDict = Dict{String,Any}(), config::AbstractDict = Dict{String,Any}(),
                min_interval::Real = _envnum("FLOODA5_VIS_INTERVAL", 1.0),
+               max_overhead::Real = _envnum("FLOODA5_VIS_OVERHEAD", 0.05),
                frame_budget_mb::Real = _envnum("FLOODA5_VIS_BUDGET_MB", 1024),
-               cache_budget_mb::Real = _envnum("FLOODA5_VIS_CACHE_MB", 1024))
+               min_frames::Integer = round(Int, _envnum("FLOODA5_VIS_MIN_FRAMES", 16)),
+               cache_budget_mb::Real = _envnum("FLOODA5_VIS_CACHE_MB", 1024),
+               listen::Bool = true)
     viewer in VIEWERS || error("VisServer: viewer must be one of $(join(VIEWERS, ", ")) (got $viewer)")
+    max_overhead > 0 || error("VisServer: max_overhead must be positive (got $max_overhead)")
+    policy = lowercase(strip(get(ENV, "FLOODA5_VIS_VARS", "auto")))
+    policy in ("auto", "all", "hazard") ||
+        (@warn("VisServer: FLOODA5_VIS_VARS must be auto, all or hazard (got $policy): using auto"); policy = "auto")
     s = VisServer(String(host), port, String(viz_dir), ReentrantLock(), nothing,
-                  LiveFrames(round(Int, frame_budget_mb * 2^20)), false,
+                  LiveFrames(round(Int, frame_budget_mb * 2^20), min_frames), false,
                   merge(Dict{String,Any}(String(k) => v for (k, v) in info), Dict{String,Any}("viewer" => viewer)),
                   Dict{String,Any}(String(k) => v for (k, v) in config),
                   Channel{String}[], Float64(min_interval), -Inf,
                   Dict{Tuple{Int,String},Vector{Float32}}(), Tuple{Int,String}[], 48,
                   nothing, nothing, Base.Event(), Dict{Any,Any}(),
-                  Dict{String,Any}(), Dict{Any,Any}(), round(Int, cache_budget_mb * 2^20), 0)
+                  Dict{String,Any}(), Dict{Any,Any}(), round(Int, cache_budget_mb * 2^20), 0,
+                  0, false, Float64(min_interval), Float64(max_overhead), 0.0, NaN, -Inf, String(policy))
     _port_free(s.host, port) ||
         error("VisServer: port $port is already in use. Stop the other process or use --vis-port.")
+    listen && listen!(s)
+    return s
+end
+
+"Whether the server is listening (`listen!`)."
+listening(s::VisServer) = s.server !== nothing
+
+"""
+    listen!(s) → s
+
+Start answering requests (a server made with `start(; listen = false)`); a
+no-op if it already listens.
+"""
+function listen!(s::VisServer)
+    listening(s) && return s
+    _warm_up(s)
+    port = s.port
     ready = Channel{Any}(1)
     body = () -> begin
         try
@@ -382,6 +472,36 @@ function start(; port::Int = 8080, host::AbstractString = "127.0.0.1",
     return s
 end
 
+"""
+Answer the requests a page makes first, without a network (results
+dropped), so that their code is compiled before the server listens: a live
+run's server tasks share the main task's thread, so compiling them later
+holds up both the page and the time loop.
+"""
+function _warm_up(s::VisServer)
+    t0 = time()
+    for p in ("/api/config", "/api/info", "/api/run", "/api/about", "/api/frames", "/api/palettes",
+              "/api/basemaps", "/viz/viewer-common/defaults.json")
+        try
+            _route(s, HTTP.Request("GET", p, ["Host" => "localhost"]))
+        catch
+        end
+    end
+    @debug "VisServer: warm-up $(round(time() - t0; digits = 2)) s"
+    return nothing
+end
+
+"Open `url` in the default browser (`--open`); a warning if that fails."
+function open_browser(url::AbstractString)
+    try
+        Sys.iswindows() ? run(`cmd /c start "" $url`; wait = false) :
+        Sys.isapple()   ? run(`open $url`; wait = false) : run(`xdg-open $url`; wait = false)
+    catch e
+        @warn "Could not open a browser" exception = e
+    end
+    return nothing
+end
+
 function _port_free(host, port)
     try
         close(Sockets.listen(Sockets.IPv4(host), port)); return true
@@ -393,7 +513,7 @@ end
 "Stop the server and close client connections."
 function stop(s::VisServer)
     lock(s.lock) do
-        foreach(close, s.clients); empty!(s.clients)
+        foreach(close, s.clients); empty!(s.clients); s.n_clients = 0
     end
     s.server === nothing || try close(s.server) catch end
     notify(s.shutdown)
@@ -458,12 +578,80 @@ end
 """
     wants_frame(s) → Bool
 
-Whether a live frame pushed now would be kept: the first frame, then one per
-`min_interval` seconds of wall-clock time. Check it before building the
-arrays for `push_frame!`.
+Whether a live frame pushed now would be kept: the first frame (so a viewer
+that connects later finds one); then, only while a viewer (a WebSocket
+client) is connected, one at once after it connects and one per `interval`
+seconds of wall-clock time (`min_interval`, or longer: `frame_cost!`). Check
+it before syncing a device or building the arrays for `push_frame!`: without
+a viewer a run spends nothing on it.
 """
-wants_frame(s::VisServer) = s.frames isa LiveFrames &&
-    (isempty(s.frames.ids) || time() - s.last_push >= s.min_interval)
+function wants_frame(s::VisServer)
+    f = s.frames
+    f isa LiveFrames || return false
+    isempty(f.ids) && return true
+    s.n_clients > 0 || return false
+    return s.want_now || time() - s.last_push >= s.interval
+end
+
+"""
+    frame_cost!(s, seconds) → interval (s)
+
+Report what the last live frame cost the run (wall clock: the device sync,
+the speeds and `push_frame!`). The next frames are then at least
+`cost / max_overhead` apart (and `min_interval`), so that the viewer takes
+at most `max_overhead` of the run's wall time; `cost` is this frame's, or
+more after a dearer one (half of it carries over: one slow frame, e.g. a
+garbage collection, does not make the interval flicker). The interval is
+logged when it first exceeds `min_interval`, when it grows by half or more,
+and when it falls by a third or more a minute or longer after the last
+line. The first frame's cost is ignored (it includes compiling the code).
+"""
+function frame_cost!(s::VisServer, seconds::Real)
+    s.frames isa LiveFrames && length(s.frames.ids) <= 1 && return s.interval   # (the first frame compiles)
+    c = max(Float64(seconds), 0.0)
+    cost = max(c, (s.last_cost + c) / 2)
+    iv = max(s.min_interval, cost / s.max_overhead)
+    s.last_cost = cost; s.interval = iv
+    l = s.logged_interval; now = time()
+    if iv > s.min_interval && (isnan(l) || iv > 1.5l || (iv < l / 1.5 && now - s.logged_at >= 60))
+        s.logged_interval = iv; s.logged_at = now
+        @info "VisServer: a live frame every $(round(iv; sigdigits = 2)) s of wall time (sync and push take " *
+              "$(round(cost; sigdigits = 2)) s: at most $(round(100 * s.max_overhead; sigdigits = 2)) % of the run)"
+    end
+    return iv
+end
+
+"""
+    live_vars(s) → Vector{String}
+
+The frame variables a live run should push (of `LIVE_VARS`): all of them, or
+on meshes above `LIVE_ALL_VARS_CELLS` cells depth and speed only (the hazard
+inputs; no flow particles, no wetted fraction). FLOODA5_VIS_VARS=all or
+hazard decides it for every mesh.
+"""
+function live_vars(s::VisServer)
+    p = s.vars_policy
+    n = s.mesh === nothing ? 0 : s.mesh.n_cells
+    all_ = p == "all" || (p == "auto" && n <= LIVE_ALL_VARS_CELLS)
+    return all_ ? collect(LIVE_VARS) : collect(DERIVED_INPUTS)
+end
+
+"""
+    pump!(s; n = 4)
+
+Let the server answer requests between time steps: yield `n` times. The main
+task of a live run shares its thread with the server's tasks (the
+interactive pool), which run, and whose I/O is serviced, only when it
+yields; a request needs a few such turns (accept, read, answer), so one
+yield per step cost each request about four step lengths. Cheap when there
+is nothing to do (a few μs).
+"""
+function pump!(s::VisServer; n::Integer = 4)
+    for _ in 1:n
+        yield()
+    end
+    return nothing
+end
 
 """
     push_frame!(s, t, vars) → frame id
@@ -480,6 +668,7 @@ function push_frame!(s::VisServer, t::Real, vars::AbstractDict)
         push!(f.ids, id); push!(f.t, Float64(t)); push!(f.data, d)
         f.bytes += _frame_bytes(d)
         s.last_push = time()
+        s.want_now = false
         s.info["vars"] = sort!(collect(keys(d)))
         _decimate!(f) && _broadcast!(s, (type = "reindex",))
         _broadcast!(s, (type = "frame", id = id, t = Float64(t), frames = length(f.ids)))
@@ -965,6 +1154,8 @@ function _serve_ws(s::VisServer, ws)
                               complete = s.complete, frames = _nframes(s.frames),
                               mesh_ready = s.mesh !== nothing)))
         push!(s.clients, ch)
+        s.n_clients = length(s.clients)
+        s.want_now = true             # live: a frame of the state now (`wants_frame`)
     end
     # The writer sends queued messages; when the queue is closed (`stop`, or
     # the client left) it closes the WebSocket, which ends the reader below
@@ -983,7 +1174,7 @@ function _serve_ws(s::VisServer, ws)
         end
     catch
     finally
-        lock(s.lock) do; filter!(c -> c !== ch, s.clients); end
+        lock(s.lock) do; filter!(c -> c !== ch, s.clients); s.n_clients = length(s.clients); end
         close(ch)
         try wait(writer) catch end
     end
@@ -1062,6 +1253,7 @@ function _info(s::VisServer)
         d["stats"] = _stat_names(s)
         d["mesh_ready"] = s.mesh !== nothing
         s.mesh === nothing || (d["n_cells"] = s.mesh.n_cells)
+        s.frames isa LiveFrames && (d["frame_interval"] = s.interval)     # live: s between frames now
         return d
     end
 end

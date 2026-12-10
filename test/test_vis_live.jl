@@ -158,3 +158,90 @@ json_(port, path) = JSON3.read(String(get_(port, path).body))
     end
     @test err isa ErrorException && occursin("--vis makie", err.msg)
 end
+
+# 0.14.3: on a device the live viewer reads only depth and the discharges
+# (_device_sync_vis!); its depth and speeds are those of a full sync, and a
+# run that pushes frames all the time ends bit for bit as one without a viewer.
+@testset "live viewer: device reads, results untouched" begin
+    R = A5Grid._EARTH_R; dd = rad2deg(25.0 / R)
+    mesh = with_logger(NullLogger()) do
+        generate_cartesian_mesh_bounds(0.0, 0.0, 20.5dd, 14.5dd, 25.0; lat_ref = 0.0)
+    end
+    x = [c.center_lon for c in mesh.cells]; y = [c.center_lat for c in mesh.cells]
+    mesh.static_vars["elevation"] = 2.0 .* (1 .- x ./ maximum(x)) .+ 0.3 .* sin.(y ./ (3dd))
+    function setup(method)
+        opts = method isa StandardFlow ? scheme_options(:recommended, :standard) : (;)   # (the CLI default)
+        s = with_logger(() -> initialise_flow_model(mesh, method; manning_n = 0.03, opts...), NullLogger())
+        s.volume .= max.(1.2 .- s.elevation, 0.0) .* s.cell_area
+        s.water_depth .= s.volume ./ s.cell_area
+        k = argmin(abs.(x .- 0.8maximum(x)) .+ abs.(y .- 0.5maximum(y)))
+        return s, AbstractSource[InjectionPoint(k, s.cell_ids[k], 2.0, x[k], y[k])]
+    end
+    KA = KernelAbstractions.CPU()
+    for (name, method) in (("standard", StandardFlow()), ("swe", SWEFlow())),
+        (pname, be) in (("Float64", KADevice(KA)), ("Float32", KADevice(KA; precision = Float32)))
+        s, srcs = setup(method)
+        dev = DeviceRun(s, method, be, srcs)
+        for _ in 1:40                              # a few device steps (as run_simulation!)
+            dt = min(_device_cfl(dev, 0.7), 5.0)
+            _device_sources!(dev, 0.0, srcs, 0.0, dt)
+            _device_depth!(dev)
+            _device_step!(dev, dt, 0.7)
+        end
+        a = deepcopy(s); b = deepcopy(s)
+        stage = Dict{Symbol,Any}()
+        _device_sync_vis!(dev, a, stage); _device_sync_vis!(dev, a, stage)      # (buffers reused)
+        _device_sync!(dev, b)
+        vel!(st) = method isa SWEFlow ? _swe_velocity!(st) : _compute_velocity!(st)
+        vel!(a); vel!(b)
+        @test a.water_depth == b.water_depth
+        @test a.velocity == b.velocity && a.vel_u == b.vel_u
+        @test any(>(0), b.velocity)
+        @test length(stage) == (pname == "Float32" ? (method isa SWEFlow ? 3 : 2) : 0)
+    end
+
+    # a run that pushes a live frame every step (a viewer connected, no pacing)
+    # ends bit for bit as the same run without one — on the device and on the CPU
+    for (pname, be) in (("Float32", KADevice(KA; precision = Float32)), ("cpu", CPUThreads()))
+        ends = map((false, true)) do with_vis
+            s, srcs = setup(StandardFlow())
+            vis = nothing
+            if with_vis
+                vis = VisualisationServer.start(; port = free_port(), min_interval = 0.0, max_overhead = Inf,
+                                                listen = false)       # (no pacing)
+                VisualisationServer.set_mesh!(vis, _web_vis_mesh(mesh, :standard))
+                vis.n_clients = 1                      # (as if a viewer were connected)
+            end
+            with_logger(NullLogger()) do
+                run_simulation!(s, mesh, 120.0, 5.0, vis, with_vis ? :giro3d : :none;
+                                method = StandardFlow(), all_sources = srcs, backend = be, info_steps = 10^6)
+            end
+            if with_vis
+                f = vis.frames
+                @test length(f.ids) > 10                # (a frame every step: min_interval 0)
+                @test sort(collect(keys(f.data[end]))) == sort(collect(VisualisationServer.LIVE_VARS))
+                @test f.t[end] == 120.0 && f.data[end]["water_depth"] == Float32.(s.water_depth)
+            end
+            (copy(s.volume), copy(s.water_depth))
+        end
+        @test ends[1] == ends[2]
+    end
+end
+
+@testset "--open (0.14.3)" begin
+    # a boolean flag, dropped by --rerun (as --vis and --vis-port)
+    @test "--open" in FloodA5Output._BOOL_FLAGS && "--open" in FloodA5Output._DROP_FLAGS
+    @test FloodA5Output._argv_items(["--open", "--vis", "giro3d", "--dx", "25"]) ==
+          [("--open", String[]), ("--vis", ["giro3d"]), ("--dx", ["25"])]
+    # the server is made (its port checked) at start, listens only when asked
+    port = free_port()
+    vis = VisualisationServer.start(; port, listen = false)
+    @test !VisualisationServer.listening(vis) && VisualisationServer._port_free("127.0.0.1", port)
+    VisualisationServer.listen!(vis)
+    try
+        @test VisualisationServer.listening(vis) && json_(port, "/api/info").mode == "live"
+        @test_throws ErrorException VisualisationServer.start(; port, listen = false)   # port in use
+    finally
+        VisualisationServer.stop(vis)
+    end
+end

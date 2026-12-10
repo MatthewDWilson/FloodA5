@@ -33,6 +33,63 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+## [0.15.1] — 2026-12-11
+
+The live globe viewer on large meshes (PATCH; results unchanged).
+
+The live globe viewer on large meshes (`--vis giro3d|cesium` during a run;
+`projectinstructions/FloodA5_LargeMesh_Viewers_2026-12.md` §4, branch
+`wpv-live-large`). Results unchanged (bit-identical: the viewer only reads
+the state). Without the model (`test/vis_live_large.jl`, 50 ms steps): at
+10.6M cells a frame's sync and push 0.38 → 0.14 s and frames paced to
+2.6–3.3 s, the page's first frame 78 → 27 s after it is opened (it no
+longer waits on a server that cannot answer), `/api/info` 2.7 → 0.7 step
+lengths; at 4.68M the viewer's share of the loop 19 → 8 % with a page
+connected and 21 → 3 % without one. Numbers in GLOBE_VIEWERS.md
+"Measurements".
+
+### Added
+- `--open`: with `--vis cesium|giro3d`, open the viewer in the default
+  browser once the server listens (as `web_replay.jl --open`; dropped by
+  `--rerun`). `VisualisationServer.open_browser`.
+- `test/vis_live_large.jl N`: the live viewer on a synthetic N-cell mesh
+  without the model (a set-up that never yields, then busy steps that push
+  frames; `--legacy` for the path before; `--smoke` runs `smoke.mjs --mem`
+  against it). Numbers in GLOBE_VIEWERS.md "Measurements".
+- `test/test_vis_live_pacing.jl` (CI): no frames without a viewer, the
+  interval follows a (fake) cost, the budget's floor, the live variables,
+  `listen!`, and `/api/info` latency on a busy loop (below 2 step lengths).
+
+### Changed
+- Live: the server is made at start (its port checked) but listens, and its
+  address is printed, only once the run is set up, just before the time
+  loop (`start(; listen = false)`, `listen!`): during set-up nothing could
+  be served, so a page opened early waited minutes on large meshes. The
+  handlers' code is compiled before it listens (`_warm_up`).
+- Live frames only while a viewer is connected (a WebSocket client; the
+  first frame always, one at once when a viewer connects), and paced by
+  their cost: the run reports each frame's sync and push time
+  (`frame_cost!`) and frames come at least cost / 5 % apart
+  (`FLOODA5_VIS_OVERHEAD`), never more often than `FLOODA5_VIS_INTERVAL`;
+  the log says when the spacing grows, `/api/info` gives `frame_interval`.
+- On a device a live frame copies only what the viewer reads: the depth and
+  the discharges the speeds come from (`_device_sync_vis!`: half the arrays
+  of a full sync), through reused host buffers in Float32 runs; other
+  readers of the host state sync fully as before.
+- On meshes above 1M cells live frames carry depth and speed only (the
+  hazard inputs; `FLOODA5_VIS_VARS=all|hazard` decides), and the wetted
+  fraction is computed only when sent.
+- The live frame budget keeps at least 16 frames (`FLOODA5_VIS_MIN_FRAMES`;
+  warned once when they exceed `FLOODA5_VIS_BUDGET_MB`) and, when over it,
+  drops the interior frame closest in time to its neighbours (was: every
+  second frame).
+- The time loop yields four times between steps (`pump!`; was once): a
+  request now waits about one step instead of about four.
+- Viewer: a frame dropped from a live run while it loads is skipped quietly
+  (it gave "Render failed: … reading 'id'"); above 3M cells the page says
+  it is loading a large mesh before the download (above 8M: the memory it
+  needs, and that level of detail is not built yet).
+
 ## [0.15.0] — 2026-12-11
 
 Fast start-up stage C: the prepared mesh kept in a file beside the mesh, `X.prep.h5` (MINOR: a new file, written by default next to GeoParquet meshes; results unchanged).

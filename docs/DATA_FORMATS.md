@@ -935,7 +935,7 @@ refuses requests whose `Host` header is not `localhost`, `127.0.0.1` or
 | `GET /` | 302 | → `/viz/{viewer}/index.html` (query kept), `viewer` = the server's (`cesium` default, `giro3d`) |
 | `GET /viz/{dir}/{path}` | file | Viewer files; `dir` is `cesium`, `giro3d` or `viewer-common` (`..`, hidden files, `config.json`, `keys.json`, `palettes.json`, `basemaps.json` and `basemaps.local.json` refused) |
 | `GET /api/config` | JSON | The viewer configuration — §7 |
-| `GET /api/info` | JSON | `{protocol, viewer, mode: "live"\|"replay", complete, frames, vars, derived, stats, mesh_ready, n_cells, label, flow_model, flooda5_version, …}` (`derived`, `stats`: the hazard variables and statistics the run supports; a replay adds `source`, `id_scheme`) |
+| `GET /api/info` | JSON | `{protocol, viewer, mode: "live"\|"replay", complete, frames, vars, derived, stats, mesh_ready, n_cells, label, flow_model, flooda5_version, …}` (`derived`, `stats`: the hazard variables and statistics the run supports; a replay adds `source`, `id_scheme`; a live run `frame_interval`, the seconds between its frames now) |
 | `GET /api/mesh` | binary | The mesh (below); 204 until it is set |
 | `GET /api/frames` | JSON | `{complete, frames: [{id, t}, …]}` in time order |
 | `GET /api/frames/{id}/{var}` | binary | Float32 LE, `n_cells` values in mesh order; 404 if absent. `var` may be a hazard variable, with the hazard parameters in the query — below |
@@ -1191,6 +1191,10 @@ JavaScript tests, so both sides follow this table.
 
 Messages carry no data: the client fetches what it displays.
 
+A live run takes frames only while at least one client is connected (and
+one at once when a client connects): a page that only polls `/api/frames`
+sees nothing new until it opens the WebSocket.
+
 ### History
 
 | Version | Change | LEGACY.md |
@@ -1206,6 +1210,7 @@ Messages carry no data: the client fetches what it displays.
 | 0.8.13 | Replays serve the file's `/statistics` | — |
 | 0.8.15 | `?file=URL` (range requests); `palettes.json` in the repository (before: git-ignored, template `palettes.example.json`) | — |
 | 0.9.5 | Basemap files (`basemaps.json`, `basemaps.local.json`), `/api/basemaps`; configuration `default_terrain`, `basemap_keys`, and `default_basemap` as `imagery+terrain` | — |
+| 0.14.3 | Live: frames only while a WebSocket client is connected, paced by their cost; `frame_interval` in `/api/info`; on meshes above 1M cells `water_depth` and `velocity` only | — |
 
 ---
 
@@ -1249,9 +1254,17 @@ offered by `/api/palettes` (§6, palette files); the server does not serve
 it as a file, a static host does (the viewer then reads it directly).
 
 Server tuning (environment only): `FLOODA5_VIS_INTERVAL` (s of wall-clock
-time between kept live frames, default 1), `FLOODA5_VIS_BUDGET_MB` (memory
-for live frames, default 1024; beyond it every second frame is dropped,
-keeping the first and the last), `FLOODA5_VIS_CACHE_MB` (memory for the
+time between kept live frames at least, default 1; live frames are taken
+only while a WebSocket client is connected, besides the first and the last),
+`FLOODA5_VIS_OVERHEAD` (the largest share of the run's wall time a live
+frame's sync and push may take, default 0.05: the interval is at least
+their cost divided by it; `/api/info` reports it as `frame_interval`),
+`FLOODA5_VIS_BUDGET_MB` (memory for live frames, default 1024; beyond it the
+interior frame closest in time to its neighbours is dropped, keeping the
+first and the last) and `FLOODA5_VIS_MIN_FRAMES` (live frames kept whatever
+the budget, default 16), `FLOODA5_VIS_VARS` (`auto`: the five frame
+variables up to 1M cells, `water_depth` and `velocity` above; `all`;
+`hazard`: the two), `FLOODA5_VIS_CACHE_MB` (memory for the
 frames a replay has read from its file, default 1024, at most 48 frame ×
 variable arrays), `FLOODA5_VIS_LINGER` (stop serving this
 many seconds after a run instead of waiting for Ctrl-C).

@@ -715,7 +715,7 @@ extract_mesh(path::AbstractString, dir::AbstractString) = _reader(f -> extract_m
 
 # CLI flags (FloodModel.jl main) that rerun_argv must know about.
 const _BOOL_FLAGS = Set(["--closed-boundaries", "--dem-strict", "--limiter-stats", "--mesh-only",
-                         "--keep-nodata", "--no-prep", "--prep-rebuild"])
+                         "--keep-nodata", "--no-prep", "--prep-rebuild", "--open"])
 # Mesh-generation and output flags: dropped (the rerun loads the embedded mesh).
 # The checkpoint flags too: a rerun writes no checkpoints (give them again to).
 const _DROP_FLAGS = Set(["--meshgen", "--meshres", "--meshgen-cartesian", "--dx",
@@ -723,7 +723,7 @@ const _DROP_FLAGS = Set(["--meshgen", "--meshres", "--meshgen-cartesian", "--dx"
                          "--cartesian-lat-ref", "--keep-nodata", "--meshout", "--meshload", "--dem",
                          "--dem-method", "--dem-samples", "--dem-seed", "--dem-strict",
                          "--sgs-bins", "--sgs-samples", "--sgs-connectivity", "--sgs-sampling", "--mesh-only", "--output",
-                         "--vis-port", "--embed-mesh",
+                         "--vis-port", "--open", "--embed-mesh",
                          "--checkpoint-every", "--checkpoint-at", "--checkpoint-path",
                          # the prepared mesh (stage C): a rerun prepares its mesh afresh
                          "--prep", "--no-prep", "--prep-rebuild", "--prep-file"])

@@ -60,6 +60,7 @@ TESTS=(
   test/test_analysis.jl
   test/test_replay.jl
   test/test_vis_server.jl
+  test/test_vis_live_pacing.jl
   test/test_keys.jl
   test/test_vis_live.jl
   test/test_vis_local.jl

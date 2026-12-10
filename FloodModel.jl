@@ -3428,12 +3428,43 @@ end
     return nothing
 end
 
-"Frame variables for the web viewer: names as in the output file, simulation cell order."
-_web_vis_frame(state::FlowState) = Dict("water_depth" => state.water_depth,
-                                        "velocity"    => state.velocity,
-                                        "vel_u"       => state.vel_u,
-                                        "vel_v"       => state.vel_v,
-                                        "saturation"  => saturation_fraction(state))
+"""
+    _web_vis_frame(state[, names]) → Dict
+
+Frame variables for the web viewer: names as in the output file, simulation
+cell order; `names` (`VisualisationServer.live_vars`: on large meshes depth
+and speed only) picks them, so the wetted fraction is computed only when sent.
+"""
+function _web_vis_frame(state::FlowState, names = VisualisationServer.LIVE_VARS)
+    d = Dict{String,Vector{Float64}}()
+    for n in names
+        d[n] = n == "water_depth" ? state.water_depth : n == "velocity" ? state.velocity :
+               n == "vel_u" ? state.vel_u : n == "vel_v" ? state.vel_v :
+               n == "saturation" ? saturation_fraction(state) : error("no live variable $n")
+    end
+    return d
+end
+
+"""
+    _web_vis_push!(vis, state, t, dev, use_swe, stage; synced = false, velocity = false)
+
+A live frame for the web viewer (`VisualisationServer.wants_frame` said so):
+on a device only what the viewer reads (`_device_sync_vis!`, unless the step
+synced the host anyway: `synced`), the cell speeds, `push_frame!` of
+`live_vars`, and the cost of it all reported (`frame_cost!`) so that frames
+come at most as often as keeps the viewer within its share of wall time.
+`velocity`: the step computed the speeds already. Results are untouched: the
+device state is only read, and the speeds are diagnostics.
+"""
+function _web_vis_push!(vis, state::FlowState, t::Float64, dev, use_swe::Bool, stage::AbstractDict;
+                        synced::Bool = false, velocity::Bool = false)
+    t0 = time()
+    dev === nothing || synced || _device_sync_vis!(dev, state, stage)
+    velocity || (use_swe ? _swe_velocity!(state) : _compute_velocity!(state))
+    VisualisationServer.push_frame!(vis, t, _web_vis_frame(state, VisualisationServer.live_vars(vis)))
+    VisualisationServer.frame_cost!(vis, time() - t0)
+    return nothing
+end
 
 # ---------------------------------------------------------------------------
 # Checkpoint/restart: the state that carries from one step to the next
@@ -4054,6 +4085,7 @@ function run_simulation!(state            :: FlowState,
     dev = backend isa CPUThreads ? nothing : DeviceRun(state, method, backend, merged_sources)
     dev !== nothing && LIMITER_STATS[] &&
         throw(ArgumentError("--limiter-stats is not available on a device backend"))
+    vis_stage   = Dict{Symbol,Any}()     # host buffers of the web viewer's device reads (_device_sync_vis!)
     vol_applied = resume === nothing ? 0.0 : Float64(resume.vol_applied)   # accounting: Σ source volumes added
     flow_model  = use_swe ? :swe : use_sgs ? :sgs : :standard
     area_total  = sum(state.cell_area)
@@ -4190,33 +4222,36 @@ function run_simulation!(state            :: FlowState,
         step - step0 == 5 && timing !== nothing && (dev !== nothing && synchronize!(dev.be);
                                             timing.first_steps = time() - t_wall0)
         LIMITER_STATS[] && _lstats_step!(t)                 # D1b (--limiter-stats)
-        # Visualiser frame due? The web viewer thins frames by wall-clock time
-        # (0.8.3), so its copies and the device sync happen only for frames
-        # it keeps. (Velocities are diagnostics: computing them less often
-        # changes no result.)
+        # Visualiser frame due? The web viewer takes frames only while a
+        # viewer is connected, thinned by wall-clock time and paced by their
+        # cost (0.14.3, `wants_frame`/`frame_cost!`), so its copies and the
+        # device sync happen only for frames it keeps. (Velocities are
+        # diagnostics: computing them less often changes no result.)
+        web_vis = vis !== nothing && _web_vis(vis_mode)
         vis_due = vis !== nothing &&
-            (_web_vis(vis_mode) ? VisualisationServer.wants_frame(vis) : step % VIS_INTERVAL == 0)
+            (web_vis ? VisualisationServer.wants_frame(vis) : step % VIS_INTERVAL == 0)
 
         # 0.8.13: statistics over the run at their own cadence (--stats-interval)
         stats_due = _stats_due(output, t)
 
-        # WP5: bring the host state up to date where it is read below
-        dev !== nothing && (vis_due || _should_write_frame(output, t) || stats_due || step % info_steps == 0) &&
-            _device_sync!(dev, state)
+        # WP5: bring the host state up to date where it is read below (the
+        # web viewer alone: only what it reads, in _web_vis_push!)
+        host_due = _should_write_frame(output, t) || stats_due || step % info_steps == 0
+        dev !== nothing && (host_due || (vis_due && !web_vis)) && _device_sync!(dev, state)
 
         # Velocity only where it is used (visualiser push / HDF5 frame / statistics) — WP4
-        (vis_due || _should_write_frame(output, t) || stats_due) &&
-            (use_swe ? _swe_velocity!(state) : _compute_velocity!(state))
+        vel_due = (vis_due && !web_vis) || _should_write_frame(output, t) || stats_due
+        vel_due && (use_swe ? _swe_velocity!(state) : _compute_velocity!(state))
         stats_due && _stats_update!(output, state, t)
 
         # Visualiser push
         # The web viewer's server runs on the interactive thread pool, and in
-        # Julia 1.12 this (main) task runs on interactive thread 1: yield once
-        # per step so that its requests are served between steps.
-        _web_vis(vis_mode) && yield()
+        # Julia 1.12 this (main) task runs on interactive thread 1: yield a
+        # few times per step so that its requests are served between steps.
+        web_vis && VisualisationServer.pump!(vis)
         if vis_due
-            if _web_vis(vis_mode)
-                VisualisationServer.push_frame!(vis, t, _web_vis_frame(state))
+            if web_vis
+                _web_vis_push!(vis, state, t, dev, use_swe, vis_stage; synced = host_due, velocity = vel_due)
             elseif vis_mode === :makie
                 sat = saturation_fraction(state)
                 _vis_vol_added = total_cumulative_input(merged_sources,
@@ -4303,10 +4338,11 @@ function run_simulation!(state            :: FlowState,
     output.enabled &&
         @info "HDF5 output: $(output.frame_count) frames → $(output.path)"
 
-    # The web viewer thins frames by wall-clock time: always give it the end state
+    # The web viewer thins frames by wall-clock time (and takes none without a
+    # viewer connected): always give it the end state (the host is synced)
     if vis !== nothing && _web_vis(vis_mode)
         use_swe ? _swe_velocity!(state) : _compute_velocity!(state)
-        VisualisationServer.push_frame!(vis, t, _web_vis_frame(state))
+        VisualisationServer.push_frame!(vis, t, _web_vis_frame(state, VisualisationServer.live_vars(vis)))
     end
 
     # Record step count for the timing summary
@@ -4666,6 +4702,7 @@ function run_flood_model(;
     keep_nodata      :: Bool    = false,    # 0.11.0: raster Cartesian meshes keep nodata pixels as cells
     vis_mode         :: Symbol  = :none,
     vis_port         :: Int     = 8080,
+    vis_open         :: Bool    = false,    # 0.14.3: open the web viewer in the browser when it listens (--open)
     dem_source                  = nothing,
     dem_strict       :: Bool    = false,
     dem_method       :: Symbol  = :mean,
@@ -4827,7 +4864,9 @@ function run_flood_model(;
     tl = TimingLog()
     t_total = time()
 
-    # 1. Start the web viewer's server early (docs/USER_GUIDE.md §6.2)
+    # 1. The web viewer's server (docs/USER_GUIDE.md §6.2): made now (the
+    # port checked), listening only from just before the time loop — while
+    # set-up runs nothing could be served (0.14.3)
     vis      = if _web_vis(vis_mode)
         VisualisationServer.start(port = vis_port, viewer = string(vis_mode),
                                   viz_dir = joinpath(@__DIR__, "visualisation"),
@@ -4835,13 +4874,14 @@ function run_flood_model(;
                                                          basename(output_path),
                                               "flow_model" => string(flow_method),
                                               "sim_duration" => sim_duration,
-                                              "flooda5_version" => FLOODA5_VERSION))
+                                              "flooda5_version" => FLOODA5_VERSION),
+                                  listen = false)
     else
         nothing
     end
     sgs_diag = nothing   # SGS hypsometric diagnostic window; assigned later if applicable
     _web_vis(vis_mode) &&
-        @info "Globe viewer: open http://localhost:$vis_port in your browser"
+        @info "Globe viewer: http://localhost:$vis_port once the run is set up (the address is printed then)"
 
     # 2. Acquire mesh
     mesh = if mesh_source[1] === :generate
@@ -5541,6 +5581,14 @@ function run_flood_model(;
               backend === :ka_cpu ? KADevice(KernelAbstractions.CPU(); precision = fp) :
               throw(ArgumentError("backend must be :cpu, :gpu or :ka_cpu (got :$backend)"))
     backend === :cpu || @info "Compute backend: $(backend), $(precision) ($(typeof(compute)))"
+    # The web viewer's server listens from here: the mesh and run record are
+    # set, and the time loop yields to it between steps (0.14.3)
+    if _web_vis(vis_mode)
+        VisualisationServer.listen!(vis)
+        vis_url = "http://localhost:$vis_port/"
+        @info "Globe viewer: open $vis_url in your browser"
+        vis_open && VisualisationServer.open_browser(vis_url)
+    end
     Base.invokelatest(run_simulation!, flow_state, mesh, sim_duration, dt_max,
                       vis, vis_mode, sim_output;
                       method        = method_obj,
@@ -6181,8 +6229,13 @@ Visualisation options:
                      Giro3D) at http://localhost:PORT, with Google 3D tiles
                      when FLOODA5_CESIUM_ION_TOKEN is set (docs/USER_GUIDE.md
                      §6.2). The server offers both: /viz/cesium/index.html,
-                     /viz/giro3d/index.html.
+                     /viz/giro3d/index.html. It listens (and its address is
+                     printed) once the run is set up, just before the time
+                     loop; frames are taken only while a viewer is
+                     connected, paced to keep it within 5 % of wall time.
   --vis-port PORT    Port for the globe viewer's server (default: 8080).
+  --open             With --vis cesium|giro3d: open the viewer in the
+                     default browser when it listens.
 
 Output options:
   --output FILE      Write HDF5 simulation output (default: off). The file
@@ -6569,6 +6622,8 @@ function main(args=String[])
     # --vis-port
     vis_port_val, args = _pop_flag(args, "--vis-port")
     vis_port = vis_port_val !== nothing ? parse(Int, vis_port_val) : 8080
+    # --open (0.14.3): open the web viewer in the default browser once it listens
+    vis_open, args = _pop_bool(args, "--open")
 
     # --meshgen / --meshres / --meshout / --meshload / --mesh-only
     meshgen_val,  args = _pop_flag(args, "--meshgen")
@@ -7146,6 +7201,7 @@ function main(args=String[])
         crs_op          = crs_op_val,
         vis_mode        = vis_mode,
         vis_port        = vis_port,
+        vis_open        = vis_open,
         dem_source      = dem_source,
         dem_strict      = dem_strict,
         dem_method      = dem_method,

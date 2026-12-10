@@ -149,6 +149,8 @@ json_(port, path) = JSON3.read(String(get_(port, path).body))
             id1 = VS.push_frame!(vis, 10.0, Dict("water_depth" => [0.0, 0.5, 1.0], "velocity" => [0.0, 0.1, 0.2]))
             @test !VS.wants_frame(vis)              # thinned until min_interval has passed
             sleep(0.25)
+            @test !VS.wants_frame(vis)              # … and no viewer connected (0.14.3)
+            vis.n_clients = 1                       # (as if one were; test/test_vis_live_pacing.jl: a real one)
             @test VS.wants_frame(vis)
             id2 = VS.push_frame!(vis, 20.0, Dict("water_depth" => [0.0, 0.6, 1.1], "velocity" => [0.0, 0.1, 0.3]))
             fl = json_(port, "/api/frames")
