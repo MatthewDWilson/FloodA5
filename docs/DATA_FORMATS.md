@@ -312,6 +312,14 @@ on a GPU mostly kernel compilation), `wall_since_start_s`, `vol_initial_m3`
   conservation alone (round-off). `mass_balance_error_m3` = initial + added −
   in domain − removed, as in the run log, includes the time-integration
   difference.
+- A run that wrote checkpoints (`--checkpoint-every`, `--checkpoint-at`;
+  USER_GUIDE §4.6a, §2b below) also has `checkpoint_writes`,
+  `checkpoint_failures`, `checkpoint_run_uuid` and `checkpoints`: a JSON
+  list of the checkpoint files as last written — `path`, `written_to` (the
+  `.partial` if the rename failed), `kind`, `sequence`, `t`, `step`,
+  `t_requested` (kind `at`), `state_id`, `bytes`, `wall_s`. Its `/run` has
+  the attribute `run_uuid` (the checkpoints' `run_uuid`) and the options
+  `checkpoint_every_s`, `checkpoint_at_s`, `checkpoint_path`.
 
 ### Reading in Julia
 
@@ -414,8 +422,14 @@ continues it bit for bit (on the same backend and precision). Format
 `FO.checkpoint_info`. The state is in **simulation cell order** (after
 `--cell-order spatial`; `/mesh_ref` records the permutation) — unlike the
 output, which is in the mesh file's order. The mesh is referenced, not
-copied. The command-line flags that write and read checkpoints come in
-later versions; the format is fixed here.
+copied. Written by a run with `--checkpoint-every` (one file, overwritten:
+`kind = interval`, `sequence` counting the writes, and `kind = end` after
+the last step) and `--checkpoint-at` (a file per requested time:
+`kind = at`, `t_requested`); names, defaults and refusals in
+[USER_GUIDE.md](USER_GUIDE.md) §4.6a. A run's checkpoints and its output
+share `run_uuid`; `/accounting` has `vol_added` (the exact input up to t)
+and `/sources` the volume each source label has given by t (rain as
+`rainfall`; at most 200 labels, the rest summed as `other sources`).
 
 ```
 /            attrs: format = "FloodA5 checkpoint", format_version = 1,
