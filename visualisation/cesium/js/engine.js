@@ -185,10 +185,20 @@ export class CesiumEngine {
     return w && Number.isFinite(w.x) && Number.isFinite(w.y) ? { x: w.x, y: w.y } : null;
   }
 
-  async sampleBasemapHeights(points, surfaces) {
+  async sampleBasemapHeights(points, surfaces, { view = false } = {}) {
     const C = window.Cesium;
     const cartos = points.map(p => C.Cartographic.fromDegrees(p.lon, p.lat));
-    const tp = this.viewer.terrainProvider;
+    const tp = this.viewer.terrainProvider, scene = this.viewer.scene;
+    if (view) {
+      // the tiles shown now, at their current detail (the camera does not move)
+      const exclude = surfaces.map(s => s.model).filter(Boolean);
+      const out = Float64Array.from(cartos, c => {
+        const h = this.tileset ? scene.sampleHeight(c, exclude) : scene.globe.getHeight(c);
+        return Number.isFinite(h) ? h : NaN;
+      });
+      out.cameraHeight = scene.camera.positionCartographic.height;
+      return out;
+    }
     const res = this.tileset
       ? await this.viewer.scene.sampleHeightMostDetailed(cartos, surfaces.map(s => s.model).filter(Boolean))
       : tp.availability ? await C.sampleTerrainMostDetailed(tp, cartos)
