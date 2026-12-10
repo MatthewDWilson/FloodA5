@@ -113,8 +113,11 @@ end
     x, y = AG.from_wgs84!(copy(lons), copy(lats), "EPSG:27700")
     h = bytes2hex(sha256(reinterpret(UInt8, vcat(x, y))))
     println("  E5 BNG digest: $h")
-    # recorded on the Ryzen 9 9950X3D and the Xeon E-2278G (0.15.0)
-    @test h == get(ENV, "FLOODA5_CRS_EVAL_DIGEST", h)
+    # The same on the Ryzen 9 9950X3D and the Xeon E-2278G (0.15.0), where PROJ's
+    # results differ in the last bits: Julia's own math library, no platform libm.
+    # (FLOODA5_CRS_EVAL_DIGEST=skip on a CPU without FMA, where muladd rounds once more.)
+    want = get(ENV, "FLOODA5_CRS_EVAL_DIGEST", "5b5c4df2f569c1ed86b78f2986aae794acdb1a57b9d449b89fd72c602f619c4c")
+    want == "skip" || @test h == want
 end
 
 println("\nCRS evaluation tests complete.")

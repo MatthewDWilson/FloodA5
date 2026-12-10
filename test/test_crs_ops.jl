@@ -132,7 +132,9 @@ end
     @test maximum(abs.(z["pinned"][ok] .- exact[ok])) < 1e-9
     south = ok .& (lats .< 49.4395); north = ok .& (lats .> 49.4405)
     @test count(south) > 0 && count(north) > 0
-    @test z["per-point"][north] == z["pinned"][north]          # inside the area: PROJ's own choice
+    # inside the area: PROJ's own choice — the same operation, evaluated in Julia
+    # since 0.15.0 (--crs-eval julia; ≤ 4e-9 m from PROJ: test_crs_eval.jl)
+    @test maximum(abs.(z["per-point"][north] .- z["pinned"][north])) < 1e-9
     south .&= isfinite.(z["per-point"])
     dz = abs.(z["per-point"][south] .- exact[south])
     SEAM[] && @test minimum(dz) > 0.5                           # ~117 m south × 0.01 + 105 m × 0.002
