@@ -2529,34 +2529,25 @@ Find the shared edge between two A5 pentagon boundaries.  Pentagon vertices
 are stored as [lon, lat] pairs.  Returns the two shared vertices if found,
 or `nothing` if no shared edge exists.
 
-We match vertices with a tolerance of 1e-9 degrees (~0.1 mm) to handle
-floating-point rounding in pya5's boundary computation.
+Vertices match if their coordinates rounded to 9 decimal places are equal;
+the edge is the first two of `bnd_i`'s vertices (in its order) with a match,
+and its coordinates are `bnd_i`'s.
+
+0.16.0 (Paper 1 F2). A5 and DGGS polygons are computed per cell, so two
+cells' copies of a vertex can differ by round-off, and copies on either
+side of a rounding half-point get different keys. Before 0.16.0 such an
+edge was then found with one vertex, and when that vertex was first in
+`bnd_i` its closing repeat matched it again: an edge of zero length, a
+wall between two neighbours. Now a repeat of a matched vertex is not a
+second vertex, and when fewer than two distinct vertices match by key,
+the rest are matched within `_VERTEX_TOL` (one vertex of `bnd_j` each).
+An edge with two vertices matched by key is found as before.
 """
-function _shared_edge(bnd_i::Vector{Vector{Float64}},
-                      bnd_j::Vector{Vector{Float64}})
-    # Thread-safe implementation: linear scan with no heap-allocated Set or Dict.
-    # The original Set{Tuple} construction triggered PyCall GC finalisation on
-    # non-main threads (EXCEPTION_ACCESS_VIOLATION in PyObject_ClearWeakRefs),
-    # because Julia's GC can run on any thread during Dict rehash allocation.
-    # A pentagon boundary has at most 6 vertices (5 + closing repeat), so the
-    # O(n²) scan over ≤36 pairs is faster than a Set for this input size.
-    tol = 1e-9
-    shared = Vector{Tuple{Float64,Float64}}()
-    for vi in bnd_i
-        ri = (round(vi[1], digits=9), round(vi[2], digits=9))
-        for vj in bnd_j
-            rj = (round(vj[1], digits=9), round(vj[2], digits=9))
-            if ri == rj
-                push!(shared, (vi[1], vi[2]))
-                length(shared) == 2 && @goto done
-                break   # each vertex in bnd_i matches at most one in bnd_j
-            end
-        end
-    end
-    @label done
-    length(shared) < 2 && return nothing
-    return shared[1][1], shared[1][2], shared[2][1], shared[2][2]
-end
+_shared_edge(bnd_i::Vector{Vector{Float64}}, bnd_j::Vector{Vector{Float64}}) =
+    _shared_edge(bnd_i, _rounded_boundary(bnd_i), bnd_j, _rounded_boundary(bnd_j))
+    # (Thread-safe: linear scans, no Set or Dict — a Set{Tuple} here once
+    # triggered PyCall GC finalisation on non-main threads; a polygon has a
+    # handful of vertices, so the O(n²) scan is faster than a Set anyway.)
 
 """
     _rounded_boundary(bnd) → Vector{NTuple{2,Float64}}
@@ -2570,25 +2561,60 @@ _rounded_boundary(bnd::Vector{Vector{Float64}}) =
     [(round(v[1], digits=9), round(v[2], digits=9)) for v in bnd]
 
 """
+    _VERTEX_TOL
+
+The distance in degrees, in each coordinate, within which two cells'
+copies of a vertex that `_rounded_boundary` puts in different bins are
+the same vertex (0.16.0, Paper 1 F2): 1e-12° (~0.1 µm). A5 copies, computed
+per cell, differ by round-off: at most 1.1e-13° on the A5 meshes measured
+(DGGS and planar generators snap copies to one). The closest distinct
+vertices measured are 2.3e-11° (~2.5 µm) apart, on a Voronoi mesh.
+"""
+const _VERTEX_TOL = 1e-12
+
+@inline _within_tol(u, v) = abs(u[1] - v[1]) <= _VERTEX_TOL && abs(u[2] - v[2]) <= _VERTEX_TOL
+
+"""
     _shared_edge(bnd_i, rnd_i, bnd_j, rnd_j) → (lon1, lat1, lon2, lat2) or nothing
 
 `_shared_edge(bnd_i, bnd_j)` with the vertices already rounded
-(`rnd_i = _rounded_boundary(bnd_i)`, likewise j): the same comparisons in
-the same order, the same result. Does not allocate.
+(`rnd_i = _rounded_boundary(bnd_i)`, likewise j). Does not allocate.
 """
 function _shared_edge(bnd_i::Vector{Vector{Float64}}, rnd_i::Vector{NTuple{2,Float64}},
                       bnd_j::Vector{Vector{Float64}}, rnd_j::Vector{NTuple{2,Float64}})
-    found = false
-    lon1 = lat1 = 0.0
+    # pass 1: equal keys (as before 0.16.0, but a repeat of the first vertex
+    # — the polygon's closing vertex — is not a second one)
+    a1 = 0; b1 = 0
     @inbounds for a in eachindex(rnd_i)
         ri = rnd_i[a]
         for b in eachindex(rnd_j)
             if ri == rnd_j[b]
-                vi = bnd_i[a]
-                found && return lon1, lat1, vi[1], vi[2]
-                lon1 = vi[1]; lat1 = vi[2]; found = true
+                if a1 == 0
+                    a1 = a; b1 = b
+                elseif bnd_i[a] != bnd_i[a1]
+                    v1 = bnd_i[a1]; v2 = bnd_i[a]
+                    return v1[1], v1[2], v2[1], v2[2]
+                end
                 break   # each vertex in bnd_i matches at most one in bnd_j
             end
+        end
+    end
+    # pass 2 (0.16.0): fewer than two by key — copies within _VERTEX_TOL,
+    # neither a repeat of a vertex already matched on either side
+    @inbounds for a in eachindex(bnd_i)
+        vi = bnd_i[a]
+        a1 != 0 && vi == bnd_i[a1] && continue
+        for b in eachindex(bnd_j)
+            vj = bnd_j[b]
+            b1 != 0 && vj == bnd_j[b1] && continue
+            _within_tol(vi, vj) || continue
+            if a1 == 0
+                a1 = a; b1 = b
+            else
+                v1 = bnd_i[min(a, a1)]; v2 = bnd_i[max(a, a1)]
+                return v1[1], v1[2], v2[1], v2[2]
+            end
+            break
         end
     end
     return nothing

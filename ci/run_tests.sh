@@ -39,6 +39,7 @@ TESTS=(
   test/test_wp1_vector_friction.jl
   test/test_wp2_momentum_limiters.jl
   test/test_edge_geometry.jl
+  test/test_vertex_match.jl
   test/test_noc_correction.jl
   test/test_sgs_unit.jl
   test/test_sgs_edge_ra_tables.jl

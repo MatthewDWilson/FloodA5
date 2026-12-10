@@ -41,11 +41,14 @@ misread (and, with pya5 1.x, refused as an `a5-v0` mesh).
 Geometric rules:
 
 1. A vertex shared by several cells is **bitwise identical** in each of them.
-   FloodA5 finds faces by matching vertices after rounding; copies that differ
-   by round-off can straddle a rounding boundary and drop the face. Generators
-   snap vertices to one canonical copy (`mesh_families.write_mesh`,
-   `dggs_families.VertexSnapper`); the raster-aligned Cartesian generator
-   transforms each pixel corner once and shares it between the cells.
+   FloodA5 finds faces by matching vertices rounded to 1e-9°, and copies in
+   neighbouring rounding bins within 1e-12° (~0.1 µm) of each other
+   (`A5Grid._shared_edge`, `_VERTEX_TOL`); copies further apart are different
+   vertices. Generators snap vertices to one canonical copy
+   (`mesh_families.write_mesh`, `dggs_families.VertexSnapper`); the
+   raster-aligned Cartesian generator transforms each pixel corner once and
+   shares it between the cells. A5 meshes are not snapped: their copies
+   differ by round-off (≤ 1.1e-13° measured), which the tolerance covers.
 2. Two neighbouring cells share exactly one side (two vertices). No hanging
    nodes (T-junctions): a cell side split by a neighbour's vertex is not a face.
 3. Rings are simple polygons. Orientation is free (FloodA5 orients faces
