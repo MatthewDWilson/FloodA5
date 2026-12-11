@@ -194,7 +194,8 @@ Files of FloodA5 ≤ 0.3.x (format 1) are read by the same functions
 /mesh             static mesh data, including the mesh file itself
 /results          the time series: one dataset per variable
 /statistics       statistics over the run (since 0.8.13)
-/initial          the initial state, when the run does not start dry (--start-depth)
+/initial          the initial state, when the run does not start dry (--start-depth),
+                  or a restarted run's state at its start (--restart)
 /summary          attrs written when the run ends (absent if it did not finish)
 ```
 
@@ -210,10 +211,32 @@ Files of FloodA5 ≤ 0.3.x (format 1) are read by the same functions
 | `julia_version`, `hostname`, `cwd`, `backend`, `precision` (since 0.6.0), `threads`, `cell_order`, `flow_model`, `started_utc` | attrs | Environment and run settings |
 | `prep_status`, `prep_path`, `prep_variant`, `prep_reason`, `prep_seconds`, `prep_mesh_sha256`, `prep_builder_digest`, `prep_layout` | attrs | The prepared mesh (§8): `hit` (read from `prep_path`), `built` (prepared and written there), `memory` (prepared, not written: no GeoParquet file, or the file could not be written — `prep_reason`) or `off` (`--no-prep`); the cell order (`spatial` or `file`), why it was built, the time taken (s), and the file's key |
 | `crs_operations` | attr, JSON array | The coordinate operations the run used, one per CRS (since 0.13.0; the objects of the mesh metadata `crs_operations`, §1; `[]` for none or with `--crs-op per-point`). `--rerun` registers them before it loads the mesh; the mesh's own (in `/mesh`) are registered too |
-| `inputs/NN/` | groups | One per input file the run read (`--friction`, `--inflow-point` hydrographs, `--inflow-bci` and its `.bdy`, `--bc-file`, `--rainfall-series`, `--rainfall-grid`, `--start-depth`). Attrs `role`, `flag`, `argv_value` (as written in `argv`; empty for a `.bdy` found next to the `.bci`; the FILE part of a `FILE:NAME` argument), `original_path`, `sha256`, `size`, `embedded`; dataset `bytes` (the file) when `embedded`. Files over 64 MB are referenced by path and checksum only. |
+| `inputs/NN/` | groups | One per input file the run read (`--friction`, `--inflow-point` hydrographs, `--inflow-bci` and its `.bdy`, `--bc-file`, `--rainfall-series`, `--rainfall-grid`, `--start-depth`, `--restart`). Attrs `role`, `flag`, `argv_value` (as written in `argv`; empty for a `.bdy` found next to the `.bci`; the FILE part of a `FILE:NAME` argument), `original_path`, `sha256`, `size`, `embedded`; dataset `bytes` (the file) when `embedded`. Files over 64 MB are referenced by path and checksum only. A restart's checkpoint is never embedded; it has the attr `state_id` (`--rerun` refuses a checkpoint that holds another state). |
+| `argv_effective` | attr, JSON array | A restarted run's (`--restart`): the command line that ran — the checkpoint run's, with the flags given after `--restart FILE` (`argv` is the line as given). A checkpoint of this run records it too, so that it can be restarted in turn |
+| `restart/` | group | A run continued from a checkpoint (`--restart`), below |
 
 The DEM is not stored: the mesh (below) already holds what the simulation
 used from it (cell elevations, SGS tables).
+
+#### `/run/restart` — a run continued from a checkpoint
+
+Written by `--restart` (USER_GUIDE §4.6a; checkpoint files §2b). The output
+holds the frames after the checkpoint's time `t0` only, on the uninterrupted
+run's schedule: the parent output's first `frame_count0` frames followed by
+them are the uninterrupted series (`FA.stitch_restart`, `analysis/restart.jl`).
+Read with `FO.restart_info(f)` (`run_info` includes it as `restart`).
+
+| Item | Kind | Description |
+|---|---|---|
+| `checkpoint`, `state_id`, `kind`, `sequence`, `t_requested` | attrs | The checkpoint (absolute path) and what it records |
+| `mode` | attr | `continuation`: the same run, on (the only mode for now) |
+| `t0`, `step0` | attrs | The time and step the run continues from |
+| `frame_count0`, `last_write_t0` | attrs | The parent output's frames up to `t0`, and the time of the last of them (the next frame is due `output_interval` after it); 0 and absent for a checkpoint of a run without output |
+| `statistics` | attr | `continued` (the parent's `/statistics`, carried on: equal to the uninterrupted run's) or `from t0` (no parent output: from the state at `t0`) |
+| `parent_run_uuid`, `parent_state_id`, `parent_output`, `parent_flooda5_version`, `parent_git_commit` | attrs | The run that wrote the checkpoint: its `run_uuid`, the state it had itself restarted from (if it did), its output and code |
+| `vol_initial_m3`, `vol_domain0_m3`, `vol_applied0_m3`, `vol_removed0_m3`, `vol_added0_m3`, `clamp_total0_m3` | attrs | The event's totals at `t0`: the water at $`t = 0`$, in the domain, applied by the steps, removed at open boundaries, the exact input, and (SWE) added by clamping |
+| `overrides` | dataset, JSON array | The flags given after `--restart FILE` |
+| `parent_run` | dataset, JSON object | The checkpoint run's record (`FO.run_record`: argv, options, code, inputs; no long texts) |
 
 ### `/mesh` — static data
 
@@ -295,6 +318,13 @@ elevation, or no SGS table — and is not added), `n_wet_cells`. Read with
 `FO.read_var(f, "initial_volume")` (the same as an n_cells × 1 matrix) and
 `FO.initial_info(f)` (the attrs; `run_info` includes them as `initial`).
 
+A restarted run (`--restart`) records its state at the start instead — the
+checkpoint's, at $`t = t_0`$, not 0 — and writes no frame at $`t_0`$ (the
+parent's output has it, or the state just before). Attrs: `source`
+(`restart`), `t` ($`t_0`$), `step`, `checkpoint`, `state_id`, `vol_m3`
+(the volume at $`t_0`$), `n_wet_cells`. The water at $`t = 0`$ of the event
+is `/summary` `vol_initial_m3`.
+
 ### `/summary`
 
 Attrs `completed`, `n_frames`, `n_steps`, `wall_simulation_s`,
@@ -313,6 +343,11 @@ on a GPU mostly kernel compilation), `wall_since_start_s`, `vol_initial_m3`
   conservation alone (round-off). `mass_balance_error_m3` = initial + added −
   in domain − removed, as in the run log, includes the time-integration
   difference.
+- A restarted run (`--restart`): `n_steps` and the volumes are the whole
+  event's (from $`t = 0`$, so the mass balance is the uninterrupted run's;
+  `vol_initial_m3` is the water at $`t = 0`$, the start depth's), `n_frames`
+  and the wall times this file's; `restart_t0` and `n_steps_segment` (the
+  steps this run took).
 - A run that wrote checkpoints (`--checkpoint-every`, `--checkpoint-at`;
   USER_GUIDE §4.6a, §2b below) also has `checkpoint_writes`,
   `checkpoint_failures`, `checkpoint_run_uuid` and `checkpoints`: a JSON
@@ -361,7 +396,8 @@ explicitly when the command line had left them to the defaults (so a
 changed default does not change the rerun). Any flag given with `--rerun`
 replaces the recorded one. With the same code (commit) and backend the
 frames are bit-identical (`test/test_output_format.jl` O2–O4); a warning is
-printed when the code differs from the recorded commit.
+printed when the code differs from the recorded commit. A restarted output
+(`/run/restart`) is rerun from the same checkpoint (`test/test_restart.jl`).
 
 ### Reading in Python
 
@@ -411,6 +447,7 @@ with h5py.File("sim.h5") as f:
 | 0.11.1 | `/initial` (`--start-depth`); `/summary` attr `vol_initial_m3`, counted in the two errors | — |
 | 0.12.0 | `/mesh/manning_n`; `options` include `friction_sampling`, `friction_epsg`, `friction_face`. `--rerun` of a file without `friction_face` adds `--friction-face legacy` (and `--friction-sampling centroid` with `--friction`), the rules it ran with | — |
 | 0.13.0 | `/run` attr `crs_operations`; `options` include `crs_op` (`pinned` or `per-point`); the mesh metadata `crs_operations` among the `/mesh` attributes | §G3 |
+| Unreleased | `--restart`: `/run/restart`, `/run` attr `argv_effective`, the input attr `state_id`, `/initial` with `source = restart`, `/summary` attrs `restart_t0`, `n_steps_segment` | — |
 
 ---
 

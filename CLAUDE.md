@@ -177,6 +177,14 @@ without `_orient_collinear!`-style signs.
   a running sum, workspace contents a later step reads, output/statistics
   position) goes into `_snapshot_state` / `_restore_state!` (and, on a device,
   `_device_sync_ckpt!`); `test/test_checkpoint.jl` checks the round trip.
+  `--restart` (`boundaryinputs/restart.jl`) is a normal set-up from the
+  checkpoint run's command line (`FO.restart_argv`) with the restored state:
+  a new resolved option goes into `RESTART_OPTION_CLASSES` (unclassified =
+  refused; `test/test_restart.jl` checks the table covers every option), a new
+  flag that only generates the mesh or writes output into `FO._DROP_FLAGS`, and
+  a new set-up step that would change the state at t = 0 must be skipped on a
+  restart (as `--start-depth` is). A restarted output's frames are t > t0 only;
+  its `/summary` volumes and steps are the event's.
 - Prepared mesh (`X.prep.h5` beside `X.parquet`; `io/FloodA5Prep.jl`,
   `mesh/prepare/prepared_file.jl`, DATA_FORMATS §8): runs read it when its
   key matches — the mesh file's SHA-256, `PREP_LAYOUT`, Julia, the cell
