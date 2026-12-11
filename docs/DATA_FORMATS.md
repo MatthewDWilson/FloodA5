@@ -1,7 +1,7 @@
 # FloodA5 — Data Formats
 
 The files FloodA5 reads and writes, as of version 0.9.8: the GeoParquet mesh
-file (§1), the HDF5 simulation output (§2), the hydrograph and boundary
+file (§1), the HDF5 simulation output (§2) and checkpoint (§2b), the hydrograph and boundary
 inputs (§3–§5), and the protocol and configuration of the web globe viewers
 (§6–§7). Earlier layouts are listed at the end of each section, with the
 full detail in `LEGACY.md` §D.
@@ -402,6 +402,110 @@ with h5py.File("sim.h5") as f:
 | 0.11.1 | `/initial` (`--start-depth`); `/summary` attr `vol_initial_m3`, counted in the two errors | — |
 | 0.12.0 | `/mesh/manning_n`; `options` include `friction_sampling`, `friction_epsg`, `friction_face`. `--rerun` of a file without `friction_face` adds `--friction-face legacy` (and `--friction-sampling centroid` with `--friction`), the rules it ran with | — |
 | 0.13.0 | `/run` attr `crs_operations`; `options` include `crs_op` (`pinned` or `per-point`); the mesh metadata `crs_operations` among the `/mesh` attributes | §G3 |
+
+---
+
+## 2b. HDF5 Checkpoint File
+
+The state a run carries from one step to the next, so that a restart
+continues it bit for bit (on the same backend and precision). Format
+`"FloodA5 checkpoint"`, version 1. Written and read by `io/FloodA5Checkpoint.jl`
+(part of `FO`): `FO.write_checkpoint`, `FO.read_checkpoint`,
+`FO.checkpoint_info`. The state is in **simulation cell order** (after
+`--cell-order spatial`; `/mesh_ref` records the permutation) — unlike the
+output, which is in the mesh file's order. The mesh is referenced, not
+copied. The command-line flags that write and read checkpoints come in
+later versions; the format is fixed here.
+
+```
+/            attrs: format = "FloodA5 checkpoint", format_version = 1,
+                    flooda5_version, created_utc, kind (interval | at | end),
+                    sequence, t, step, t_requested (kind = at), run_uuid,
+                    state_id, parent_state_id (a restarted run's), complete
+/run         the run record, as in the output (§2 /run); input files are
+             referenced (sha256, size), never embedded
+/mesh_ref    attrs: kind (parquet | output | unsaved), path, sha256 (parquet),
+             prepared_mesh_id (when there is one), id_scheme, n_cells,
+             n_edges, n_ghost, cell_order, perm_crc, geometry_id, sgs_tables_crc
+/state       datasets (simulation order): volume (float64), water_depth,
+             qvec_u, qvec_v, ghost_flux_prev, ghost_is_Q (uint8); standard flow
+             flux; SGS flux_Q, face_A; SWE clamp_vol (float64)
+             attrs: flow_model, precision (Float64 | Float32), vol_removed, levels
+/accounting  attrs: vol_applied, vol_removed, vol_domain, initial_volume,
+             clamp_total (SWE), vol_added (when the writer gives it)
+/output      attrs: parent_output, output_interval, frame_count, last_write_t,
+             edge_series, stats_interval, flood_depth, last_stats_t, stats
+  stats/     the raw statistics accumulator — attrs n, hazards, flood_depth,
+             nf, t1, t2, have_v; datasets pending (uint8), md, tmax, tfirst,
+             dur, mv, mdv, mar, mhr, mhd (float32, file order)
+/sources     attrs (information only): per source, its cumulative volume at t
+```
+
+- **What is saved.** Exactly the snapshot of `_snapshot_state`
+  (FloodModel.jl): everything that carries from step to step — the cell
+  volumes and depths (Δt is computed from the end-of-step depth, which is
+  not always V/A), the edge momentum (standard `flux` m²/s, SGS `flux_Q`
+  m³/s), the SGS faces' flow areas of the last step `face_A` (they set the
+  next Δt), the cells' discharge vectors, the ghost edges' momentum and
+  kind, the outflow and SWE clamping totals, t (the exact sum of the steps),
+  the step count, the applied source volume and the output's position
+  (`frame_count`, `last_write_t`: the next frame is due `output_interval`
+  after it). The statistics are saved raw: the latest frame's duration
+  weight is not known yet, so `/statistics` of the output cannot rebuild
+  them. `initial_volume` is the water at t = 0 (a start depth), for the
+  mass balance of a restarted run. Non-finite values (`last_write_t = −Inf`
+  before the first frame, `stats_interval = NaN`, NaN statistics) are stored
+  as they are.
+- **Precision.** `volume` and `clamp_vol` are float64 at any precision. In a
+  Float32 run (`precision = Float32`) the solver's arrays (`water_depth`,
+  `qvec_u`, `qvec_v`, `flux`, `ghost_flux_prev`, and `flux_Q`, `face_A`) are
+  float32 when every value is exactly a Float32 — always after a step; a
+  checkpoint before the first step holds the host's float64 depths V/A and
+  keeps them float64. The reader returns float64 arrays (exact) and the
+  `precision` attribute.
+- **Checks.** Each dataset has a `crc32c` attribute (CRC32c of its stored
+  bytes). An array that is all zeros (+0.0) is not written: the dataset
+  keeps its type and length and has the attribute `zero = 1`. `state_id` is
+  the SHA-256 (hex) over the datasets' paths, types, lengths and CRCs, t,
+  step, `vol_applied` and `vol_removed` — it names the state, not the file's
+  bytes (two writes of one state have the same `state_id`).
+  `FO.read_checkpoint` refuses (`FO.CheckpointError`) another format or
+  format version, `complete ≠ 1`, a CRC that does not match and a
+  `state_id` that does not match the datasets.
+- **The mesh.** `geometry_id` is the CRC32c (8 hex digits) over the cell ids,
+  bed elevations and areas, the edges' cells, widths, lengths and sills, the
+  ghost edges' cells and sills, and the SGS tables (`sgs_tables_crc`), all in
+  simulation order (`_geometry_id`); `perm_crc` the CRC32c of the
+  simulation → file permutation (int64; empty for file order). `kind =
+  parquet`: `path` is a GeoParquet mesh holding exactly the run's mesh, with
+  its `sha256`; `output`: the run's output, which embeds the mesh.
+- **Atomic overwrite.** The file is written to `PATH.partial`, `complete` is
+  set to 1 last, and the file is then renamed over `PATH`
+  (`Base.Filesystem.rename`: on Windows `MoveFileExW` with
+  `REPLACE_EXISTING`, never delete-then-move). A write that fails leaves the
+  previous checkpoint and a `.partial` the reader refuses. If the rename
+  fails (on Windows: the old file is open in another program), the previous
+  checkpoint is kept, the new one stays complete in `PATH.partial`, and a
+  warning is logged.
+- **Size** (uncompressed, contiguous). Per cell: volume 8 bytes, depth and
+  discharge vector 3 × 8 (Float32: 3 × 4), the momentum 8 (4) per edge — SGS
+  16 (flux_Q, face_A), SWE none but clamp_vol 8 per cell — about 2 edges
+  per cell on squares, 2.5 on A5 pentagons, 3 on hexagons; with statistics
+  another 37 (9 float32 + 1). All-zero arrays take
+  nothing. A 961-cell square grid (1 860 edges), with statistics: standard
+  Float64 90 kB, SGS 106 kB, SWE Float32 64 kB; about 0.3–0.8 GB at 10.6M
+  cells (design §2.5).
+
+```julia
+snap = FO.read_checkpoint("run.ckpt.h5")       # the snapshot (simulation order)
+FO.checkpoint_info("run.ckpt.h5")              # attrs, /run, /mesh_ref, /accounting, /output, …
+```
+
+### History
+
+| Version | Change | LEGACY.md |
+|---|---|---|
+| 0.14.3 | Checkpoint format version 1 | — |
 
 ---
 

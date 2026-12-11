@@ -42,6 +42,10 @@ Layout (format_version 2)
 Chunks are one frame × up to 4096 cells (deflate 4, as format 1): a frame is a
 contiguous read, a cell's time series one small read per frame.
 
+Checkpoint files (format "FloodA5 checkpoint" 1: the state a run carries from
+step to step) are written and read here too: io/FloodA5Checkpoint.jl,
+`write_checkpoint`, `read_checkpoint`, `checkpoint_info` (DATA_FORMATS §2b).
+
 Format 1 (FloodA5 ≤ 0.3.x: one `/frames/NNNNNN` group per output time, no
 `/run`, no geometry) is still readable through the same functions.
 
@@ -165,9 +169,10 @@ function _write_run!(f, run::AbstractDict, inputs, embed_max_bytes)
         a["argv_value"] = String(inp.argv_value)
         a["original_path"] = abspath(inp.path)
         if isfile(inp.path)
-            sz = filesize(inp.path)
+            # (`input_records`: size and checksum worked out once, for checkpoints)
+            sz = hasproperty(inp, :size) ? inp.size : filesize(inp.path)
             a["size"] = sz
-            a["sha256"] = sha256_file(inp.path)
+            a["sha256"] = hasproperty(inp, :sha256) ? inp.sha256 : sha256_file(inp.path)
             emb = sz <= embed_max_bytes
             a["embedded"] = emb
             emb && sz > 0 && (gk["bytes"] = read(inp.path))
@@ -567,14 +572,7 @@ function run_info(f::HDF5.File)
     d = Dict{String,Any}("format_version" => format_version(f))
     d["format_version"] >= 2 || return d
     for (k, v) in attrs_dict(f) ; d[k] = v; end
-    g = f["run"]
-    for (k, v) in attrs_dict(g); d[k] = v; end
-    d["argv"] = String.(JSON3.read(read(g["argv"])))
-    d["options"] = Dict{String,Any}(String(k) => v for (k, v) in JSON3.read(read(g["options"]); allow_inf = true))
-    for k in ("git_diff", "project", "manifest")
-        d[k] = haskey(g, k) ? read(g[k]) : ""
-    end
-    d["inputs"] = [attrs_dict(g["inputs"][k]) for k in sort(collect(keys(g["inputs"])))]
+    merge!(d, _run_dict(f["run"]))
     d["mesh_source"] = haskey(f["mesh"], "source") ? attrs_dict(f["mesh/source"]) : Dict{String,Any}()
     d["summary"] = haskey(f, "summary") ? attrs_dict(f["summary"]) : Dict{String,Any}()
     haskey(f, "statistics") && (d["statistics"] = attrs_dict(f["statistics"]))
@@ -852,5 +850,8 @@ function rerun_argv(h5path::AbstractString; output::AbstractString,
         return out
     end
 end
+
+# Checkpoint files (format "FloodA5 checkpoint"; DATA_FORMATS §2b)
+include(joinpath(@__DIR__, "FloodA5Checkpoint.jl"))
 
 end # module
