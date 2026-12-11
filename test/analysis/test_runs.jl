@@ -25,3 +25,26 @@ end
     @test FA.storage(s) == FA.stored_volume(s)
     @test FA.compare(s, s).storage_ratio == 1.0 && FA.compare(r, s).storage == FA.stored_volume(s)
 end
+
+@testset "A-runs — point_cells, point_value, point_series" begin
+    # 5 m squares, centres at 2.5 + 5i m east and north of (0°, 51°)
+    mlon = FA.R_EARTH * cosd(51.0) * π / 180; mlat = FA.R_EARTH * π / 180
+    xs = [2.5 + 5i for i in 0:9 for _ in 0:9]; ys = [2.5 + 5j for _ in 0:9 for j in 0:9]
+    n = length(xs)
+    m = FA.MeshGeom(string.(1:n), xs ./ mlon, 51.0 .+ ys ./ mlat, zeros(n), fill(25.0, n),
+                    Matrix{Float64}[], zeros(Int32, 0, n), Dict{String,Vector{Float64}}(), "")
+    at(x, y) = FA.point_cells(m, x / mlon, 51.0 + y / mlat)
+    @test sort(collect(zip(xs[at(20, 20)], ys[at(20, 20)]))) ==
+          [(17.5, 17.5), (17.5, 22.5), (22.5, 17.5), (22.5, 22.5)]      # a corner: its four cells
+    @test at(22.5, 22.5) == findall((xs .== 22.5) .& (ys .== 22.5))    # a centre: that cell alone
+    @test length(at(20, 22.5)) == 2                                     # a side: its two cells
+    @test at(500, 500) == [n]                                           # far off: the nearest
+    @test length(FA.point_cells(m, 20 / mlon, 51.0 + 20 / mlat; radius = 8.0)) == 12
+    @test FA.point_value([1.0, NaN, 3.0], [1, 2, 3]) == 2.0
+    @test isnan(FA.point_value([NaN], [1]))
+    r = FA.load_run(FIX_H5)
+    c = FA.point_cells(r.mesh, FIX_SRC...)
+    @test FA.point_series(r, "water_depth", c) ≈
+          [FA.point_value(FA.depth(r, k), c) for k in 1:FA.nframes(r)]
+    @test FA.point_series(r, "speed", c)[end] == FA.point_value(FA.speed(r), c)
+end

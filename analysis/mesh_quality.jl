@@ -19,13 +19,17 @@
 #                     directions), a regular hexagonal one m6 = 1 and
 #                     m2 = m4 = 0; a direction-free mesh has all three → 0
 #   vertex valence    cells meeting at each vertex whose cells are all interior
+#   ℓ = 4A/P          each cell's hydraulic diameter (the length of the time
+#                     step, HYDRAULICS §5) and ℓ/√A, its shape factor: 1 for
+#                     a square, 1.075 for a regular hexagon, 0.877 for an
+#                     equilateral triangle
 #
 # Faces are projected about their own mid-latitude, as the model does
 # (A5Grid._edge_geometry), so the non-orthogonality is the model's. Pure
 # functions of arrays (`face_geometry`, `orientation_moments`) plus a
 # MeshGeom wrapper (`mesh_quality`).
 
-export face_geometry, orientation_moments, mesh_quality
+export face_geometry, orientation_moments, mesh_quality, quality_row
 
 "Index pairs (a, b) of the vertices `P[:, a]` and `Q[:, b]` that coincide (to `tol` degrees)."
 function _shared_vertices(P::AbstractMatrix, Q::AbstractMatrix; tol = 1e-7)
@@ -100,6 +104,18 @@ function orientation_moments(azimuth_deg::AbstractVector, width::AbstractVector;
             for kk in k]
 end
 
+"Perimeter (m) of a (lon, lat) ring, in the equirectangular frame about its mean latitude (as `polygon_area_m2`)."
+function polygon_perimeter_m(P::AbstractMatrix)
+    nv = _nvert(P)
+    k = cosd(sum(@view P[2, 1:nv]) / nv)
+    s = 0.0
+    for a in 1:nv
+        b = a == nv ? 1 : a + 1
+        s += hypot(deg2rad(P[1, b] - P[1, a]) * R_EARTH * k, deg2rad(P[2, b] - P[2, a]) * R_EARTH)
+    end
+    return s
+end
+
 """Polygon centroid (lon, lat) by the shoelace formula on a local
 equirectangular plane. Coordinates are taken relative to the first vertex:
 in absolute degrees the cross products cancel catastrophically (a 25 m
@@ -126,10 +142,14 @@ _q(v, p) = isempty(v) ? NaN : quantile(filter(isfinite, v), p)
 Summary and per-face geometry of a mesh (see the file header): `n_cells`,
 `n_interior`, `n_faces`, `valence` (Dict valence => count, interior cells),
 `area_mean`, `area_cv`, `area_ratio`, `nonorth_median`/`_p95`/`_max` (°),
-`skew_median`/`_max`, `centre_offset_max` (/√area, interior cells),
-`orientation` ([m2, m4, m6]), `vertex_valence` (Dict), and `faces` (the
-`face_geometry` arrays). Needs polygons and neighbours (format-2 output or
-`load_mesh_parquet`).
+`skew_median`/`_p95`/`_max` (a face centimetres wide can make the maximum
+large: compare the 95th percentile), `centre_offset_max` (/√area, interior cells),
+`valence_mean`/`_min`/`_max` (interior cells), `ell_min`/`_median`/`_max`
+(m, ℓ = 4A/P over all cells, domain-edge sides included as in the model),
+`ell_shape_median` (median ℓ/√A), `orientation` ([m2, m4, m6]),
+`vertex_valence` (Dict), and `faces` (the `face_geometry` arrays). Needs
+polygons and neighbours (format-2 output or `load_mesh_parquet`).
+`quality_row` flattens it into one table row.
 """
 function mesh_quality(g::MeshGeom)
     isempty(g.polygons) && error("mesh_quality: the mesh has no polygons")
@@ -156,13 +176,41 @@ function mesh_quality(g::MeshGeom)
         all(i -> F.interior[i], cs) || continue
         vval[length(cs)] = get(vval, length(cs), 0) + 1
     end
+    ell = Float64[]; shape = Float64[]
+    for (i, P) in enumerate(g.polygons)
+        (isfinite(g.area[i]) && g.area[i] > 0) || continue
+        l = 4 * g.area[i] / polygon_perimeter_m(P)
+        push!(ell, l); push!(shape, l / sqrt(g.area[i]))
+    end
+    nval = sum(values(val); init = 0)
     return (; n_cells = length(g.polygons), n_interior = length(inter), n_faces = length(F.width),
-            valence = val, area_mean = mean(a), area_cv = std(a) / mean(a),
+            valence = val,
+            valence_mean = nval == 0 ? NaN : sum(k * v for (k, v) in val) / nval,
+            valence_min = nval == 0 ? 0 : minimum(keys(val)),
+            valence_max = nval == 0 ? 0 : maximum(keys(val)),
+            ell_min = minimum(ell), ell_median = _q(ell, 0.5), ell_max = maximum(ell),
+            ell_shape_median = _q(shape, 0.5),
+            area_mean = mean(a), area_cv = std(a) / mean(a),
             area_ratio = maximum(a) / minimum(a),
             nonorth_median = _q(F.nonorth_deg, 0.5), nonorth_p95 = _q(F.nonorth_deg, 0.95),
             nonorth_max = isempty(F.nonorth_deg) ? NaN : maximum(F.nonorth_deg),
-            skew_median = _q(F.skew, 0.5), skew_max = _q(F.skew, 1.0),
+            skew_median = _q(F.skew, 0.5), skew_p95 = _q(F.skew, 0.95), skew_max = _q(F.skew, 1.0),
             centre_offset_max = isempty(off) ? NaN : maximum(off),
             orientation = orientation_moments(F.azimuth_deg, F.width),
             vertex_valence = vval, faces = F)
 end
+
+"""
+    quality_row(q; name = "") -> NamedTuple
+
+One flat row of `mesh_quality`'s summary (no Dicts or arrays), for a table
+such as Paper 1's Table 2: `name`, `n_cells`, `n_interior`, `valence_mean`,
+`valence_min`, `valence_max`, `area_mean`, `area_cv`, `area_ratio`,
+`ell_min`, `ell_median`, `ell_shape_median`, `nonorth_median`, `nonorth_p95`,
+`nonorth_max`, `skew_median`, `skew_p95`, `skew_max`, `centre_offset_max`, `m2`, `m4`, `m6`.
+"""
+quality_row(q; name::AbstractString = "") =
+    (; name = String(name), q.n_cells, q.n_interior, q.valence_mean, q.valence_min, q.valence_max,
+     q.area_mean, q.area_cv, q.area_ratio, q.ell_min, q.ell_median, q.ell_shape_median,
+     q.nonorth_median, q.nonorth_p95, q.nonorth_max, q.skew_median, q.skew_p95, q.skew_max, q.centre_offset_max,
+     m2 = q.orientation[1], m4 = q.orientation[2], m6 = q.orientation[3])

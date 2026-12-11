@@ -133,6 +133,9 @@ log_volume_at(logpath::AbstractString, t::Real) = log_volume_at(parse_log_volume
 
 Outflow between the log's step lines nearest `t0` and `t1`, as a fraction of
 the inflow `Q`: Δvol_removed / (Q Δt). NaN if the log has no such interval.
+The log needs step lines close to `t0` and `t1`: run with `--info-steps 50`.
+Since 0.10.1 the default is a line every 1000 steps, too sparse for a 900 s
+window; the channel cases set it.
 """
 function log_outflow(logpath::AbstractString, t0::Real, t1::Real; Q = CHANNEL.Q, kw...)
     e = parse_log_volumes(logpath)
