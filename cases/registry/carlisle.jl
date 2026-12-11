@@ -317,6 +317,13 @@ let
                 # the 0.7.x SGS hydraulics (no critical-flow limit) on the same tables
                 Job("a5_sgs_nocrit", vcat(["--meshload", sgsmesh, "--flow-model", "sgs", "--sgs-critical", "off"],
                                           _CARL_PEAK_RUN);
+                    mesh = "a5", solver = "sgs", reference = "a5_swe"),
+                # SGS with momentum terms (HYDRAULICS §9.8), compared with the 5 m runs in carlisle_peak_fine
+                Job("a5_sgs_loss", vcat(["--meshload", sgsmesh, "--flow-model", "sgs", "--sgs-momentum", "loss"],
+                                        _CARL_PEAK_RUN);
+                    mesh = "a5", solver = "sgs", reference = "a5_swe"),
+                Job("a5_sgs_adv", vcat(["--meshload", sgsmesh, "--flow-model", "sgs", "--sgs-momentum", "advection"],
+                                       _CARL_PEAK_RUN);
                     mesh = "a5", solver = "sgs", reference = "a5_swe")],
         analyse = _carl_peak_metrics,
         checks = [Check("mass conserved (|conservation error| < 1e-6 of the volume applied)",
@@ -363,7 +370,7 @@ end
 # `carlisle_peak`, which runs on a CPU. The mesh is the benchmark suite's
 # (`julia --project=. benchmarks/run.jl`, test/case_runs/perf/).
 "The 22 m runs of `carlisle_peak` compared with the 5 m runs (`_carl_fine_metrics`)."
-const _CARL_FINE_VS = ("a5_swe", "a5_li", "a5_sgs", "a5_sgs_nocrit", "cart_swe", "cart_li")
+const _CARL_FINE_VS = ("a5_swe", "a5_li", "a5_sgs", "a5_sgs_nocrit", "a5_sgs_loss", "a5_sgs_adv", "cart_swe", "cart_li")
 
 """
 Metrics of `carlisle_peak_fine`: each 5 m run's storage, and for each 22 m run
