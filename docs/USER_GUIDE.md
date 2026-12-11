@@ -694,6 +694,7 @@ cells, about a second to write on an NVMe disk.
 |---|---|---|
 | `--vis [MODE]` | off | Live visualisation. `makie` (the GLMakie window; also a bare `--vis`), `cesium` or `giro3d` (the web globe viewers, §6.2). |
 | `--vis-port PORT` | 8080 | HTTP port of the globe viewers' server. Ignored for `--vis makie`. |
+| `--open` | off | With `--vis cesium\|giro3d`: open the viewer in the default browser once the run is set up and the server listens. |
 | `--replay FILE.h5` | — | Replay a recorded run instead of simulating: in the GLMakie window (options `--fps N`, `--var depth\|saturation\|volume\|velocity\|ring`, `--from T`, `--paused`, `--png OUT.png`, `--mesh FILE.parquet` for format-1 files), or with `--vis cesium\|giro3d [--vis-port P]` in a globe viewer (also `--offset M`, `--autoplay`, `--open`). §6.1, §6.2. |
 
 ---
@@ -1021,12 +1022,15 @@ the same controls and behaviour on two rendering engines —
 them: docs/GLOBE_VIEWERS.md. The server always offers both:
 `/viz/cesium/index.html` and `/viz/giro3d/index.html`; `--vis` picks the one
 `/` opens. Open the printed URL (default `http://localhost:8080`) in a
-browser with WebGL 2 (any current Chrome, Edge or Firefox).
+browser with WebGL 2 (any current Chrome, Edge or Firefox); `--open` opens it
+for you. A live run prints it once the run is set up, just before the time
+loop: nothing could be served while the mesh is loaded and the model set up
+(minutes on meshes of millions of cells).
 
 ```bash
 # live: the viewer follows the run; after the run it keeps serving until Ctrl-C
 julia --project=. --threads auto FloodModel.jl --meshload mesh.parquet \
-    --rainfall 30 --sim-duration 3600 --output run.h5 --vis cesium [--vis-port 8091]
+    --rainfall 30 --sim-duration 3600 --output run.h5 --vis cesium [--vis-port 8091] [--open]
 #   … --vis giro3d                                       (the Giro3D viewer)
 
 # replay an output file (format 2: the mesh is in the file)
@@ -1331,10 +1335,21 @@ basemap's heights at about 300 cells (Google tiles: the 30th percentile,
 since buildings and trees only raise them; terrain: the median) and reports
 the spread. The panel says where the current value came from.
 
-**Live frames.** The server keeps one frame per second of wall-clock time
-(`FLOODA5_VIS_INTERVAL`, seconds) within 1 GB (`FLOODA5_VIS_BUDGET_MB`): when
-the budget is reached it drops every second frame, so the whole run stays
-viewable at a coarser time step. The end state is always sent. The HDF5
+**Live frames.** A live run takes frames for the viewer only while a page is
+connected (the first frame always, and one at once when a page connects or
+reloads; frames from before are not made up). It takes at most one per second
+of wall-clock time (`FLOODA5_VIS_INTERVAL`, seconds), and fewer when a frame
+costs more: the time to copy the state (from the GPU) and send it is
+measured, and frames are spaced so that the viewer takes at most 5 % of the
+run's wall time (`FLOODA5_VIS_OVERHEAD`, a fraction); the log says when the
+spacing grows. Frames are kept within 1 GB (`FLOODA5_VIS_BUDGET_MB`), but at
+least 16 of them whatever their size (`FLOODA5_VIS_MIN_FRAMES`; a warning
+when they exceed the budget): when it is reached, the frame closest in time
+to its neighbours is dropped, so the whole run stays viewable at a coarser
+time step. On meshes of more than a million cells live frames carry depth
+and speed only (the hazard variables are derived from them; no flow
+particles, no wetted fraction): `FLOODA5_VIS_VARS=all` keeps all five,
+`hazard` keeps the two on any mesh. The end state is always sent. The HDF5
 output keeps every output interval; replay it for the full record. A page
 opened after the run ended, or reloaded, shows the complete run.
 `FLOODA5_VIS_LINGER=S` stops serving S seconds after the run instead of

@@ -205,6 +205,43 @@ function _device_sync!(dev::DeviceRun{K}, state::FlowState) where {K}   # :std, 
 end
 
 """
+    _device_sync_vis!(dev, state, stage)
+
+What the live web viewer reads, and no more (0.15.1): the depth and the
+discharges the cell speeds come from (`_compute_velocity!`: the edge flux,
+SGS `flux_Q`; `_swe_velocity!`: the cell discharges). A Float32 device array
+goes through a host buffer of its own type kept in `stage` (a Dict, reused
+from frame to frame) rather than a new `Array` each time. The rest of the
+host state (volume, outflow, ghost edges) is left as it was: every other
+reader of it syncs with `_device_sync!` first, and nothing on the device
+changes — results are untouched.
+"""
+function _device_sync_vis!(dev::DeviceRun{:swe}, state::FlowState, stage::AbstractDict)
+    synchronize!(dev.be)
+    a = dev.a
+    _pull_staged!(state.water_depth, a.d, stage, :d)
+    _pull_staged!(state.qvec_u, a.qx, stage, :qx); _pull_staged!(state.qvec_v, a.qy, stage, :qy)
+    return nothing
+end
+function _device_sync_vis!(dev::DeviceRun{K}, state::FlowState, stage::AbstractDict) where {K}   # :std, :sgs
+    synchronize!(dev.be)
+    a = dev.a
+    _pull_staged!(state.water_depth, a.water_depth, stage, :d)
+    K === :sgs ? _pull_staged!(state.edges.flux_Q, a.flux_Q, stage, :flux_Q) :
+                 _pull_staged!(state.edges.flux, a.flux, stage, :flux)
+    return nothing
+end
+
+# `_pull!` through a reused host buffer of the device array's own element type
+_pull_staged!(dst::Array{T}, src::AbstractArray{T}, stage, key) where {T} = _pull!(dst, src)
+function _pull_staged!(dst::Array, src::AbstractArray, stage, key)
+    buf = get!(() -> Vector{eltype(src)}(undef, length(src)), stage, key)::Vector{eltype(src)}
+    copyto!(buf, src)
+    dst .= buf
+    return dst
+end
+
+"""
     _device_sync_ckpt!(dev, state)
 
 `_device_sync!` plus the device state only a checkpoint needs
