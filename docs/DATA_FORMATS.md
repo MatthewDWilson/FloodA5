@@ -229,10 +229,17 @@ Read with `FO.restart_info(f)` (`run_info` includes it as `restart`).
 | Item | Kind | Description |
 |---|---|---|
 | `checkpoint`, `state_id`, `kind`, `sequence`, `t_requested` | attrs | The checkpoint (absolute path) and what it records |
-| `mode` | attr | `continuation`: the same run, on (the only mode for now) |
+| `mode` | attr | `continuation`: the same run, on; `branch`: a scenario branch from the checkpoint's state (`--restart-mode branch`) |
+| `changes` | dataset, JSON array | A branch's changed options and input files, one object each: `key` (the `options` key, or `input --flag` for an input file's content), `class` (`numerics`, `scenario`, `statistics`; `RESTART_OPTION_CLASSES`), `parent`, `child` (values; for files the SHA-256 prefixes), `physics` (true for friction). Empty for a continuation |
+| `changed_classes` | attr | The classes in `changes`, comma-separated (empty: none) |
+| `physics_changed` | attr | 1 when a friction option or file changed |
+| `groups_replaced`, `groups_cleared` | attrs | The flag groups (`rain`, `sources`, `boundaries`) the overrides replaced and `--restart-clear` dropped |
+| `restart_stats` | attr | `continue` or `reset` (`--restart-stats`) |
+| `vol_added_offset_m3` | attr | $`V_{added}(t_0) - I(t_0)`$, added to the run's exact input $`I(t)`$: 0 in a continuation of a run from $`t = 0`$; a branch's piecewise input (USER_GUIDE §4.6a) |
+| `ghost_bc_changed`, `ghost_momentum_zeroed` | attrs | A branch: the boundary edges whose condition differs from the checkpoint's (they start with no momentum), and how many of them had momentum |
 | `t0`, `step0` | attrs | The time and step the run continues from |
 | `frame_count0`, `last_write_t0` | attrs | The parent output's frames up to `t0`, and the time of the last of them (the next frame is due `output_interval` after it); 0 and absent for a checkpoint of a run without output |
-| `statistics` | attr | `continued` (the parent's `/statistics`, carried on: equal to the uninterrupted run's) or `from t0` (no parent output: from the state at `t0`) |
+| `statistics`, `statistics_reason` | attrs | `continued` (the parent's `/statistics`, carried on: equal to the uninterrupted run's) or `from t0` (from the state at `t0`), with the reason: `no parent output`, `statistics options changed` (a branch) or `--restart-stats reset` |
 | `parent_run_uuid`, `parent_state_id`, `parent_output`, `parent_flooda5_version`, `parent_git_commit` | attrs | The run that wrote the checkpoint: its `run_uuid`, the state it had itself restarted from (if it did), its output and code |
 | `vol_initial_m3`, `vol_domain0_m3`, `vol_applied0_m3`, `vol_removed0_m3`, `vol_added0_m3`, `clamp_total0_m3` | attrs | The event's totals at `t0`: the water at $`t = 0`$, in the domain, applied by the steps, removed at open boundaries, the exact input, and (SWE) added by clamping |
 | `overrides` | dataset, JSON array | The flags given after `--restart FILE` |
@@ -448,6 +455,7 @@ with h5py.File("sim.h5") as f:
 | 0.12.0 | `/mesh/manning_n`; `options` include `friction_sampling`, `friction_epsg`, `friction_face`. `--rerun` of a file without `friction_face` adds `--friction-face legacy` (and `--friction-sampling centroid` with `--friction`), the rules it ran with | — |
 | 0.13.0 | `/run` attr `crs_operations`; `options` include `crs_op` (`pinned` or `per-point`); the mesh metadata `crs_operations` among the `/mesh` attributes | §G3 |
 | 0.16.1 | `--restart`: `/run/restart`, `/run` attr `argv_effective`, the input attr `state_id`, `/initial` with `source = restart`, `/summary` attrs `restart_t0`, `n_steps_segment` | — |
+| 0.16.2 | Scenario branches (`--restart-mode branch`): `/run/restart` `mode = branch`, dataset `changes`, attrs `changed_classes`, `physics_changed`, `groups_replaced`, `groups_cleared`, `restart_stats`, `statistics_reason`, `vol_added_offset_m3`, `ghost_bc_changed`, `ghost_momentum_zeroed`; checkpoints: `/boundaries/ghost_bc`, `/mesh_ref` `prepared_mesh_id` written | — |
 
 ---
 
@@ -491,6 +499,10 @@ and `/sources` the volume each source label has given by t (rain as
              nf, t1, t2, have_v; datasets pending (uint8), md, tmax, tfirst,
              dur, mv, mdv, mar, mhr, mhd (float32, file order)
 /sources     attrs (information only): per source, its cumulative volume at t
+/boundaries  dataset ghost_bc (uint8, simulation order; attr crc32c): the ghost
+             edges' boundary conditions (attr codes: 0 Closed, 1 ZeroGradient,
+             2 Critical, 3 FixedWSE, 4 FixedQ) — set-up, not state (outside
+             state_id); a branch resets the momentum where they change
 ```
 
 - **What is saved.** Exactly the snapshot of `_snapshot_state`
@@ -531,6 +543,10 @@ and `/sources` the volume each source label has given by t (rain as
   simulation → file permutation (int64; empty for file order). `kind =
   parquet`: `path` is a GeoParquet mesh holding exactly the run's mesh, with
   its `sha256`; `output`: the run's output, which embeds the mesh.
+  `prepared_mesh_id`: the SHA-256 of the prepared mesh's key (the mesh
+  file's SHA-256, builder digest and variant; `/run` `prep_*`) when the run
+  used one — a restart with another prepared mesh warns (the geometry is
+  compared by `geometry_id`).
 - **Atomic overwrite.** The file is written to `PATH.partial`, `complete` is
   set to 1 last, and the file is then renamed over `PATH`
   (`Base.Filesystem.rename`: on Windows `MoveFileExW` with

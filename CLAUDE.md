@@ -12,7 +12,7 @@ A5 pentagonal DGGS (plus a Cartesian backend). The core is a flat script,
 Physics plan of record: `projectinstructions/FloodA5_Review_and_ForwardPlan_2026-10.md`
 (work packages WP0–WP7). Branch per work package (CI runs on `main`, `wp*` and
 `maint-*` pushes); every merged PR bumps the version and is tagged
-(`VERSIONING.md`). Status (2026-12-11): 0.16.1 — the default engine is
+(`VERSIONING.md`). Status (2026-12-11): 0.16.2 — the default engine is
 `--flow-model standard` (SGS opt-in; `swe` a full option). Before: WP0–WP5, the SWE engine, the
 Δt-consistent 0.3.0 scheme, CPU/GPU backends, the channel series, output
 format 2 (0.4.0). The **consolidation** phase
@@ -140,6 +140,7 @@ is smooth or checkerboarded by round-off (known limitation, HYDRAULICS §9.7;
 0.15.2 (Paper 1 Phase 2, tests only — no default result changes): mesh-family tests T1–T3 (`test/test_{face_gradient,frozen_isotropy,conservation}_families.jl`, meshes in `test/family_meshes_lib.jl`), reduction to Bates 2010 (`test/bates2010_reference.jl`; flags `--scheme legacy --q-centre-theta 1 --limiter positivity`), planar-front harness (`analysis/front.jl`, `test/planar_front_lib.jl`), graded Voronoi (`mesh_families.py voronoi --dx-fine`), `FA.quality_row`, gauges (`FA.point_cells`), case `ea_test4` (TEST_CASES §9; family meshes via `cases/registry/_mesh_common.jl`).
 0.16.0 (⚠ Paper 1 F2): vertex matching — `A5Grid._shared_edge` no longer takes a polygon's closing repeat for a second vertex, and matches copies in neighbouring rounding bins within `_VERTEX_TOL` = 1e-12° (A5 copies differ by ≤ 1.1e-13°); the diamond table merges them the same way (`DiamondFlux._vertex_canon`). Results change only on meshes with such copies (some A5 meshes); `test/test_vertex_match.jl`.
 0.16.1: checkpoint/restart step 4 — `--restart CK` continues a run bit for bit (stored argv + overrides, mesh from `/mesh_ref`, identity and option-class checks in `boundaryinputs/restart.jl` `RESTART_OPTION_CLASSES`, `/run/restart`, frames t > t0, event-wide summary, `FA.stitch_restart`); branches later.
+0.16.2: checkpoint/restart step 5 — scenario branches (`--restart-mode branch`: numerics warned, scenario and statistics allowed, friction flagged; groups rain/sources/boundaries replaced as a whole, `--restart-clear`, `--restart-stats`); piecewise `vol_added`; changed boundaries zero their ghost momentum (`/boundaries/ghost_bc`); `prepared_mesh_id` in `/mesh_ref`.
 Next and open findings: `projectinstructions/PROJECT_STATE.md`
 "Pending Work → Current plan". Physics results: `docs/HYDRAULICS.md` §15
 (§15.11 the 0.3.0 defaults, §15.12 channel series, §15.13–15.16 SGS). SGS meshes
@@ -187,7 +188,11 @@ without `_orient_collinear!`-style signs.
   flag that only generates the mesh or writes output into `FO._DROP_FLAGS`, and
   a new set-up step that would change the state at t = 0 must be skipped on a
   restart (as `--start-depth` is). A restarted output's frames are t > t0 only;
-  its `/summary` volumes and steps are the event's.
+  its `/summary` volumes and steps are the event's. A new rain, point-source or
+  boundary flag goes into its group in `FO.RESTART_FLAG_GROUPS` (a branch
+  replaces a group as a whole); set-up that is not state but matters to a
+  branch (as the ghost edges' boundary conditions) is recorded in the
+  checkpoint outside `state_id`.
 - Prepared mesh (`X.prep.h5` beside `X.parquet`; `io/FloodA5Prep.jl`,
   `mesh/prepare/prepared_file.jl`, DATA_FORMATS §8): runs read it when its
   key matches — the mesh file's SHA-256, `PREP_LAYOUT`, Julia, the cell

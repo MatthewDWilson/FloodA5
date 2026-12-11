@@ -33,6 +33,48 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+## [0.16.2] — 2026-12-11
+
+Checkpoint/restart step 5: scenario branches from a checkpoint, `--restart-mode branch` (PATCH; existing runs unchanged).
+
+### Added
+- Scenario branches (design §3.1, §3.3, §3.6, §5 item 5; `docs/USER_GUIDE.md` §4.6a):
+  `--restart FILE --restart-mode branch [flags…]` runs another scenario from a
+  checkpoint's state. `RESTART_MODE_CLASSES[:branch]` allows the `numerics` (Courant
+  number, Δt cap, source order: a warning), `scenario` (rain, point sources, inflows,
+  `.bci`/`.bdy`, `--bc-file`, closed boundaries, friction — friction flagged as a
+  physics change, a warning) and `statistics` classes besides `free`; the `scheme`
+  class and the mesh are refused as before. The default mode stays `continuation`:
+  any non-free change is refused, the message now naming `--restart-mode branch`.
+  A branch that changes nothing is the continuation, bit for bit.
+- The group rule (`FO.RESTART_FLAG_GROUPS`, `FO.restart_replaced_flags`;
+  `FO.restart_argv(…; clear)`): a rain flag (`--rainfall`, `--rainfall-series`,
+  `--rainfall-grid`) replaces the stored rain with its modifiers, a point-source flag
+  (`--injection-point`, `--rainpoint`, `--inflow-point`) all stored point sources, a
+  boundary flag (`--bc-file`, `--inflow-bci`, `--closed-boundaries`) the stored
+  boundaries with `--inflow-bdy`, `--bc-epsg`. `--restart-clear rain,sources,boundaries`
+  drops a group without a replacement.
+- Piecewise mass balance: `vol_added(t) = vol_added(t0) + I(t) − I(t0)`
+  (`_restart_input_offset`; `run_simulation!(…; vol_added_offset)`, also in the
+  checkpoints a branch writes, so that a branch can be continued or branched again).
+  Sources keep the event's clock. A continuation's offset is exactly 0.
+- A ghost edge whose boundary condition differs from the checkpoint's starts with no
+  momentum. Checkpoints record the ghost edges' boundary conditions
+  (`/boundaries/ghost_bc`, outside `state_id`; `FO.checkpoint_ghost_bc`); from a
+  checkpoint without them (0.16.0–0.16.1), every ghost edge is reset when a boundary
+  option or file changed (a warning).
+- Statistics: changed statistics options (`--flood-depth`, `--stats-interval`) start
+  the restarted output's statistics with the state at t0; `--restart-stats reset` does
+  so in any restart.
+- The record: `/run/restart` `mode = branch`, dataset `changes` (key, class, parent,
+  child, physics per changed option or input file), attrs `changed_classes`,
+  `physics_changed`, `groups_replaced`, `groups_cleared`, `restart_stats`,
+  `statistics_reason`, `vol_added_offset_m3`, `ghost_bc_changed`,
+  `ghost_momentum_zeroed` (DATA_FORMATS §2). `--rerun` of a branch reproduces it.
+- Checkpoints' `/mesh_ref` has `prepared_mesh_id` (the SHA-256 of the prepared mesh's
+  key) when the run used a prepared mesh; a restart whose prepared mesh differs warns.
+- Tests: `test/test_restart.jl` B1–B6 (design §4 C6).
+
 ## [0.16.1] — 2026-12-11
 
 Checkpoint/restart step 4: `--restart`, an exact continuation from a checkpoint (PATCH; results unchanged).

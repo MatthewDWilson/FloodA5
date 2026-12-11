@@ -52,7 +52,7 @@ Bump PATCH for pure bug fixes with no behaviour/CLI change, MINOR for new
 features, flags, or intentional behaviour changes, and reserve 1.0.0 for
 the first release considered validated against real-world data.
 """
-const FLOODA5_VERSION = "0.16.1"
+const FLOODA5_VERSION = "0.16.2"
 
 # Guard against double-include when FloodModel.jl is included from a test
 # harness that has already loaded A5Grid or stubbed the vis modules.
@@ -3663,6 +3663,23 @@ function _geometry_id(state::FlowState)
 end
 
 """
+    _prepared_mesh_id(prep_record) → String or nothing
+
+The identity of the prepared mesh a run used (fast start-up stage C; the
+record of `prepared_mesh_for_run`, as `/run` `prep_*` has it): the SHA-256
+(hex) of its key — the mesh file's SHA-256, the builder digest and the
+variant —, or `nothing` when the run used none (`--no-prep`) or the key is
+incomplete. Recorded in a checkpoint's `/mesh_ref`; a restart whose
+prepared mesh differs warns (the geometry is compared by `geometry_id`).
+"""
+function _prepared_mesh_id(rec::AbstractDict)
+    String(get(rec, "status", "off")) == "off" && return nothing
+    parts = [String(get(rec, k, "")) for k in ("mesh_sha256", "builder_digest", "variant")]
+    any(isempty, parts) && return nothing
+    return bytes2hex(FO.SHA.sha256(join(parts, "\n")))
+end
+
+"""
     _ckpt_mesh_ref(state, mesh; mesh_path, cell_order, cell_perm, output_path,
                    prepared_mesh_id) → Dict
 
@@ -3875,20 +3892,26 @@ mutable struct _CheckpointPlan{C}
     rainfall_rate :: Float64
     rainfall      :: Union{AbstractRainfall,Nothing}
     cell_area     :: Vector{Float64}
+    # a branch (--restart-mode branch): vol_added(t) = I(t) + vol_added_offset
+    vol_added_offset :: Float64
+    # the ghost edges' boundary conditions (BCType codes; /boundaries/ghost_bc)
+    ghost_bc      :: Vector{UInt8}
 end
 
 function _CheckpointPlan(; every = nothing, every_path::AbstractString = "", at = Float64[],
                          at_paths = String[], clock = time, run = Dict{String,Any}(), inputs = NamedTuple[],
                          mesh_ref = Dict{String,Any}(), output_path = "", run_uuid = _new_run_uuid(),
                          parent_state_id = "", sources = AbstractSource[], rainfall_rate = 0.0,
-                         rainfall = nothing, cell_area = Float64[])
+                         rainfall = nothing, cell_area = Float64[], vol_added_offset = 0.0,
+                         ghost_bc = UInt8[])
     length(at) == length(at_paths) || throw(ArgumentError("checkpoint plan: $(length(at)) times, $(length(at_paths)) paths"))
     return _CheckpointPlan(every === nothing ? Inf : Float64(every), String(every_path),
                            Vector{Float64}(at), Vector{String}(at_paths), 1, NaN, 0, 0, 0,
                            Dict{String,Any}[], clock, Dict{String,Any}(run), Vector{NamedTuple}(inputs),
                            Dict{String,Any}(mesh_ref), String(something(output_path, "")), String(run_uuid),
                            String(parent_state_id), Vector{AbstractSource}(sources), Float64(rainfall_rate),
-                           rainfall, Vector{Float64}(cell_area))
+                           rainfall, Vector{Float64}(cell_area), Float64(vol_added_offset),
+                           Vector{UInt8}(ghost_bc))
 end
 
 _checkpoint_start!(cb, t, wall) = nothing
@@ -3938,11 +3961,13 @@ function _ckpt_write!(p::_CheckpointPlan, snap::NamedTuple, kind::Symbol, path::
     w0 = time()
     try
         acc = Dict{String,Any}("vol_added" => total_cumulative_input(p.sources, p.rainfall_rate, p.cell_area,
-                                                                    snap.t; rainfall = p.rainfall))
+                                                                    snap.t; rainfall = p.rainfall) +
+                                              p.vol_added_offset)
         r = FO.write_checkpoint(path, snap; kind, sequence, t_requested, run = p.run, inputs = p.inputs,
                                 mesh_ref = p.mesh_ref, output_path = p.output_path, accounting = acc,
                                 sources = _ckpt_sources(p, snap.t), flooda5_version = FLOODA5_VERSION,
-                                run_uuid = p.run_uuid, parent_state_id = p.parent_state_id)
+                                run_uuid = p.run_uuid, parent_state_id = p.parent_state_id,
+                                ghost_bc = p.ghost_bc)
         wall = time() - w0
         p.n_writes += 1
         rec = Dict{String,Any}("path" => path, "written_to" => r.path, "kind" => String(kind),
@@ -4022,6 +4047,10 @@ Checkpoint/restart (projectinstructions/FloodA5_Checkpoint_Design_2026-12.md)
                      method is defined: `_CheckpointPlan` starts its
                      wall-clock interval there).
   clock            — the wall clock `info.wall` reads (tests inject one).
+  vol_added_offset — added to the exact input `total_cumulative_input(t)` in
+                     the mass balance (log, `timing.vol_added`): a branch's
+                     `vol_added(t0) − I_new(t0)` (`_restart_input_offset`;
+                     0 otherwise).
 
 Backward compatibility
 ----------------------
@@ -4048,6 +4077,7 @@ function run_simulation!(state            :: FlowState,
                          backend          :: ComputeBackend = CPUThreads(),
                          info_steps       :: Int = 1000,
                          vol_initial      :: Float64 = 0.0,
+                         vol_added_offset :: Float64 = 0.0,
                          initial_frame    :: Bool    = false,
                          resume           :: Union{NamedTuple, Nothing} = nothing,
                          checkpoint                                 = nothing,
@@ -4260,7 +4290,7 @@ function run_simulation!(state            :: FlowState,
                 sat = saturation_fraction(state)
                 _vis_vol_added = total_cumulative_input(merged_sources,
                                                          rainfall_rate,
-                                                         state.cell_area, t; rainfall)
+                                                         state.cell_area, t; rainfall) + vol_added_offset
                 _vis_vol_domain = sum(state.volume)
                 _vis_n_wet      = count(>(1e-4), state.water_depth)
                 MakieVisualiser.push_frame!(
@@ -4299,7 +4329,7 @@ function run_simulation!(state            :: FlowState,
             # Mass balance: vol_initial + input_vol = domain_vol + vol_removed (open BCs)
             # For closed-boundary runs vol_removed stays 0 and mb_err ≈ 0.
             input_vol  = total_cumulative_input(merged_sources, rainfall_rate,
-                                                 state.cell_area, t; rainfall)
+                                                 state.cell_area, t; rainfall) + vol_added_offset
             domain_vol = sum(v for v in state.volume if isfinite(v); init=0.0)
             nan_vols   = count(isnan, state.volume)
             mb_err     = vol_initial + input_vol - domain_vol - state.vol_removed
@@ -4321,7 +4351,8 @@ function run_simulation!(state            :: FlowState,
                                                vol_initial = vol_initial, flow_model = flow_model), output))
     @info "Simulation finished at t=$(round(t,digits=1))s  ($(step) steps)"
     if timing !== nothing     # end-of-run mass balance: timing report and the output's /summary
-        timing.vol_added   = total_cumulative_input(merged_sources, rainfall_rate, state.cell_area, t; rainfall)
+        timing.vol_added   = total_cumulative_input(merged_sources, rainfall_rate, state.cell_area, t; rainfall) +
+                             vol_added_offset
         timing.vol_domain  = sum(v for v in state.volume if isfinite(v); init = 0.0)
         timing.vol_removed = state.vol_removed
         timing.vol_initial = vol_initial
@@ -5247,7 +5278,7 @@ function run_flood_model(;
     # --restart: the mesh as set up must be the checkpoint's; the water at t = 0
     # (the mass balance's initial volume) is the event's, from the checkpoint
     if rs !== nothing
-        _restart_check_mesh(rs, flow_state, cell_perm)
+        _restart_check_mesh(rs, flow_state, cell_perm; prepared_mesh_id = _prepared_mesh_id(prep_rec))
         vol_initial = rs_snap.vol_initial
     end
 
@@ -5558,9 +5589,6 @@ function run_flood_model(;
                                                               flow_state, output_path))
         end
     end
-    # --restart: the output records where it starts (/run/restart, /initial at t0)
-    rs === nothing || _restart_record!(sim_output, rs, rs_snap)
-
     # 9. Simulation loop
     LIMITER_STATS[] = limiter_stats
     boundary_limiter in (:legacy, :positivity) ||
@@ -5572,8 +5600,13 @@ function run_flood_model(;
     SGS_PATH[] = sgs_path
     SGS_CRITICAL[] = sgs_critical
     limiter_stats && _lstats_reset!(flow_state.edges.n_edges)
-    # --restart: the checkpoint's state, output position and statistics
+    # --restart: the checkpoint's state, output position and statistics; a
+    # branch's exact input from t0 (piecewise vol_added); the output records
+    # where it starts (/run/restart, /initial at t0)
     resume = rs === nothing ? nothing : _restart_restore!(rs, rs_snap, flow_state, sim_output, method_obj)
+    vol_added_offset = rs === nothing ? 0.0 :
+        _restart_input_offset(rs, all_sources, rainfall_rate, flow_state.cell_area, rain_obj)
+    rs === nothing || _restart_record!(sim_output, rs, rs_snap)
 
     # Checkpoints (--checkpoint-every / --checkpoint-at): what every file
     # records is worked out once — the mesh's identity, the input files' checksums
@@ -5583,7 +5616,8 @@ function run_flood_model(;
                          _mesh_save_path(mesh_source)
         mref = _ckpt_mesh_ref(flow_state, mesh; mesh_path = ckpt_mesh_path,
                               cell_order = isempty(cell_perm) ? :file : :spatial, cell_perm,
-                              output_path = embed_mesh === :full ? output_path : nothing)
+                              output_path = embed_mesh === :full ? output_path : nothing,
+                              prepared_mesh_id = _prepared_mesh_id(prep_rec))
         mref["kind"] == "unsaved" &&
             throw(ArgumentError("checkpoints refer to the mesh, which this run changed and does not save: " *
                                 "save the mesh with --meshout FILE.parquet (or write an --output with the mesh embedded)"))
@@ -5593,7 +5627,8 @@ function run_flood_model(;
                                     output_path = output_path === nothing ? "" : abspath(output_path),
                                     run_uuid = run["run_uuid"], sources = all_sources, rainfall_rate,
                                     parent_state_id = rs === nothing ? "" : rs.state_id,
-                                    rainfall = rain_obj, cell_area = flow_state.cell_area)
+                                    rainfall = rain_obj, cell_area = flow_state.cell_area, vol_added_offset,
+                                    ghost_bc = UInt8[Int(b) for b in flow_state.ghost_cell_bc])
         ckpt_every === nothing ||
             @info "Checkpoints: every $(ckpt_every) s of wall-clock time and at the end → $ckpt_every_path " *
                   "(overwritten)"
@@ -5640,6 +5675,7 @@ function run_flood_model(;
                       backend       = compute,
                       info_steps    = info_steps,
                       vol_initial   = vol_initial,
+                      vol_added_offset = vol_added_offset,
                       initial_frame = start !== nothing,
                       resume        = resume,
                       checkpoint    = ckpt_plan,
@@ -6354,11 +6390,32 @@ Checkpoint options (off by default; docs/USER_GUIDE.md §4.6a):
                      backend, log, checkpoints and viewer may change: another
                      mesh, model, scheme, precision, cell order, source,
                      boundary, friction, Courant number or statistics option
-                     is refused (restarts that change the scenario come in a
-                     later version). A checkpoint whose data fail their
-                     checks is refused; different code is a warning.
-                     --rerun of a restarted output restarts from the same
-                     checkpoint (it must still hold the same state).
+                     is refused unless --restart-mode branch is given. A
+                     checkpoint whose data fail their checks is refused;
+                     different code is a warning. --rerun of a restarted
+                     output restarts from the same checkpoint (it must still
+                     hold the same state).
+  --restart-mode continuation|branch
+                     With --restart. continuation (default): the run, on.
+                     branch: a scenario branch from the checkpoint's state —
+                     rain, point sources, inflows, boundaries, friction
+                     (flagged as a physics change), Courant number, Δt cap,
+                     source order (a warning) and statistics options may
+                     change; the model, scheme and mesh may not. Giving one
+                     flag of a group replaces the stored group: rain
+                     (--rainfall, --rainfall-series, --rainfall-grid),
+                     point sources (--injection-point, --rainpoint,
+                     --inflow-point), boundaries (--bc-file, --inflow-bci,
+                     --closed-boundaries). Sources keep the event's clock;
+                     vol_added = vol_added(t0) + new input since t0; a ghost
+                     edge whose boundary changes starts with no momentum;
+                     changed statistics options start the statistics at t0.
+  --restart-clear GROUP[,GROUP…]
+                     With --restart: drop the stored rain, sources and/or
+                     boundaries group without a replacement (a branch).
+  --restart-stats continue|reset
+                     With --restart: continue the parent's statistics
+                     (default) or start them again with the state at t0.
 
 Examples:
   # A 20 m Cartesian mesh with elevations from a DEM (generated once, reused)
@@ -6678,7 +6735,10 @@ function main(args=String[])
         ck = get(args, rsi + 1, nothing)
         (ck === nothing || startswith(ck, "--")) && throw(ArgumentError("--restart needs a checkpoint file"))
         overrides = String.(deleteat!(copy(args), [rsi, rsi + 1]))
-        spec = _restart_spec(ck; overrides, argv = String.(copy(args)), expect_state_id = _RERUN_STATE_ID[])
+        # --restart-mode, --restart-stats, --restart-clear: the restart's own (boundaryinputs/restart.jl)
+        overrides, rmode, rstats, rclear = _restart_cli(overrides)
+        spec = _restart_spec(ck; overrides, argv = String.(copy(args)), expect_state_id = _RERUN_STATE_ID[],
+                             mode = rmode, stats = rstats, clear = rclear)
         @info "Restarting from $ck" spec.argv_effective
         crs_before = _RERUN_CRS_OPS[]
         _RERUN_CRS_OPS[] = string(get(spec.info["run"], "crs_operations", ""))   # the checkpoint run's
@@ -6695,6 +6755,9 @@ function main(args=String[])
     restart_spec = _RESTART[]
     _RESTART[] = nothing
     restart_spec === nothing || (run_argv = restart_spec.argv)
+    for f in ("--restart-mode", "--restart-stats", "--restart-clear")
+        f in args && throw(ArgumentError("$f is used with --restart CHECKPOINT"))
+    end
 
     # --vis [mode]
     vis_mode = :none
