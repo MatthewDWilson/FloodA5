@@ -392,10 +392,13 @@ only. `--closed-boundaries` makes them all walls; a GeoJSON `--bc-file`
 assigns `Closed`, `ZeroGradient` or `Critical` to boundary segments (§4.5,
 DATA_FORMATS.md §4). Boundary cells are those with a polygon side that no
 neighbour shares. On a raster-aligned Cartesian mesh the sides that faced the
-raster's nodata pixels start closed; in order, the types are: the default
-(open), those sides closed, `.bci` edge entries (`N`/`E`/`S`/`W`), `.bci`
-FREE points, `--bc-file` features, and last `--closed-boundaries` (all
-closed).
+raster's nodata pixels start closed. In order, the types are set by: the
+default (open, or all closed with `--closed-boundaries`), those nodata sides
+closed, `.bci` edge entries (`N`/`E`/`S`/`W`), `.bci` FREE points, and last
+`--bc-file` features. So in a closed domain the `.bci` and `--bc-file`
+entries open the sides they name, as in LISFLOOD-FP (closed by default, the
+`.bci` opens). Before 0.17.0 `--closed-boundaries` came last and closed
+those too (LEGACY.md §U3.5).
 
 ---
 
@@ -595,7 +598,7 @@ rates in mm/h.
 | Flag | Default | Description |
 |---|---|---|
 | `--bc-file FILE` | — | GeoJSON file assigning BC types to boundary segments. Each feature must have a `"bc_type"` property: `Closed`, `ZeroGradient`, or `Critical`. Boundary cells within $`1.5\times`$ the cell diameter of each feature are assigned the specified type. Cells not covered stay `ZeroGradient` (open), or closed where they faced a raster's nodata pixels (§3.5). |
-| `--closed-boundaries` | off | Treat all domain-edge cells as closed walls (no outflow). Overrides `--bc-file`. Useful for mass-balance benchmarking. |
+| `--closed-boundaries` | off | Every boundary side starts closed (no outflow); `.bci` and `--bc-file` entries then open the sides they name (§3.5). Useful for mass-balance benchmarking. |
 | `--bc-epsg CODE` | WGS 84 | Treat coordinates in `--inflow-bci` files as projected (easting/northing) in the given EPSG code: points are converted to longitude/latitude, and `N`/`E`/`S`/`W` ranges are matched against the boundary sides transformed into the CRS. Example: `--bc-epsg 27700` for British National Grid. |
 
 ### 4.5a Initial state options

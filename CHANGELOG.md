@@ -33,6 +33,17 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+### Changed
+- ⚠ `--closed-boundaries` is applied first, as the default for every boundary
+  side, and the `.bci` entries (FREE points, `N`/`E`/`S`/`W` FREE ranges) and
+  `--bc-file` features are applied over it. A closed domain with a `.bci` FREE
+  range therefore drains through that range, as in LISFLOOD-FP (closed by
+  default, the `.bci` opens). Until now `--closed-boundaries` came last and
+  closed those sides again. Results change only for runs that combine
+  `--closed-boundaries` with `--inflow-bci` FREE entries or open `--bc-file`
+  features (USER_GUIDE.md §3.5; the old order in LEGACY.md §U3.5;
+  `test/test_bci_edges.jl` E7).
+
 ## [0.17.1] — 2026-12-12
 
 CI runs once per change (PATCH; no code or results change).

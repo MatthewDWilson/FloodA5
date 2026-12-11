@@ -20,6 +20,8 @@
 #       opened range only
 #   E6  the CLI: an S QFIX inflow (q × width, exact volume) and an N FREE
 #       outlet under --bc-epsg; --rerun reproduces it bit for bit
+#   E7  --closed-boundaries then the .bci (0.17.0): its FREE range opens a
+#       side of a closed domain
 #
 #   FLOODA5_NO_VIS=1 julia --project=. test/test_bci_edges.jl
 
@@ -269,4 +271,39 @@ end
         mv(bci * ".away", bci)
     end
     @test _same_results(o, r)
+end
+
+@testset "E7 — --closed-boundaries then the .bci: its FREE entries open sides (0.17.0)" begin
+    # a raster without nodata (every side open by default), bed falling to the north
+    z = [5.0 + 0.05r for c in 1:NX, r in 1:NY]
+    mesh = joinpath(DIR, "open.parquet")
+    _quiet(() -> save_mesh_geoparquet(_mesh(_raster(joinpath(DIR, "open.tif"), z)), mesh))
+    q, T = 0.01, 1200.0
+    go(bci_text, name; closed = true) = begin
+        f = joinpath(DIR, name * ".bci"); write(f, bci_text)
+        o = joinpath(DIR, name * ".h5")
+        _run(vcat(["--meshload", mesh, "--inflow-bci", f, "--bc-epsg", "27700", "--sim-duration", string(T),
+                   "--output", o, "--output-interval", "600"], closed ? ["--closed-boundaries"] : String[]))
+        o
+    end
+    # closed domain, inflow only: nothing leaves
+    s_in = FO.run_info(go("S $(X0 + 20) $(X0 + 40) QFIX $q\n", "e7_in"))["summary"]
+    @test s_in["vol_removed_m3"] == 0.0
+    # closed domain with an N FREE range: water leaves through it (before 0.17.0
+    # --closed-boundaries came last and closed it again: vol_removed was 0)
+    o = go("S $(X0 + 20) $(X0 + 40) QFIX $q\nN $(X0 + 60) $(X0 + 100) FREE\n", "e7_free")
+    s = FO.run_info(o)["summary"]
+    @test s["vol_removed_m3"] > 0.0
+    @test abs(s["mass_balance_error_m3"]) < 1e-9 * s["vol_added_m3"]
+    # the E6 margin catchment (sides closed by the nodata) gives the same with or
+    # without --closed-boundaries: the .bci opens the same N range either way
+    margin = joinpath(DIR, "margin.parquet")
+    f6 = joinpath(DIR, "edges.bci")
+    a6 = ["--meshload", margin, "--inflow-bci", f6, "--bc-epsg", "27700", "--sim-duration", string(T),
+          "--output-interval", "600"]
+    o6 = joinpath(DIR, "e7_margin.h5"); o6c = joinpath(DIR, "e7_margin_closed.h5")
+    _run(vcat(a6, ["--output", o6]))
+    _run(vcat(a6, ["--output", o6c, "--closed-boundaries"]))
+    @test FO.run_info(o6c)["summary"]["vol_removed_m3"] > 0.0
+    @test _same_results(o6, o6c)
 end

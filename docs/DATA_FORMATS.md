@@ -902,8 +902,8 @@ geometry (`load_bc_file`, `boundaryinputs/boundary_conditions.jl`).
 ```
 
 Boundary sides not matched by any feature keep the default, `ZeroGradient`
-(open). `--closed-boundaries` closes every boundary side, after and over
-`--bc-file`.
+(open), or `Closed` with `--closed-boundaries`: the file's features are
+applied over that default (USER_GUIDE.md §3.5).
 
 ---
 

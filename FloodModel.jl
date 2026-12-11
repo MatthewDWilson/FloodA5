@@ -5401,6 +5401,20 @@ function run_flood_model(;
               "peak=$(round(maximum(Q_m3s),sigdigits=3)) m³/s"
     end
 
+    # --closed-boundaries: every ghost edge starts Closed (instead of the default
+    # ZeroGradient). Applied before the .bci and --bc-file entries (0.17.0), so
+    # their FREE / open entries open sides of a closed domain, as in LISFLOOD-FP
+    # (closed by default, the .bci opens). Before 0.17.0 it was applied last and
+    # closed those too (LEGACY.md §U3.5).
+    if closed_boundaries
+        for i in eachindex(flow_state.ghost_cell_bc)
+            flow_state.ghost_cell_bc[i] = Closed
+        end
+        @info "Closed boundaries: all ghost edges set to Closed" *
+              (inflow_bci_path !== nothing || bc_file_path !== nothing ?
+               " (before the .bci / --bc-file entries, which may open some)" : " (no outflow)")
+    end
+
     # Resolve --inflow-bci file
     if inflow_bci_path !== nothing
         @info "Loading BCI file: $inflow_bci_path"
@@ -5490,14 +5504,6 @@ function run_flood_model(;
             bc_file_path, mesh.cells, flow_state.boundary_mask,
             flow_state.ghost_edges, flow_state.ghost_cell_bc,
             closed_boundaries ? Closed : ZeroGradient)
-    end
-
-    # Apply --closed-boundaries flag (overrides default ZeroGradient)
-    if closed_boundaries
-        for i in eachindex(flow_state.ghost_cell_bc)
-            flow_state.ghost_cell_bc[i] = Closed
-        end
-        @info "Closed boundaries: all ghost edges set to Closed (no outflow)"
     end
 
     # For Makie source_indices include inflow points
@@ -6337,9 +6343,10 @@ Boundary condition options:
                      Default if omitted: ZeroGradient (open outflow) for all
                      boundary cells.
   --closed-boundaries
-                     Treat all domain-edge cells as closed walls (no outflow).
-                     Useful for mass-balance benchmarking and catchment studies.
-                     Overrides --bc-file.
+                     Every boundary side starts closed (no outflow); .bci and
+                     --bc-file entries then open the sides they name (as in
+                     LISFLOOD-FP). Useful for mass-balance benchmarking and
+                     catchment studies.
   --bc-epsg CODE     Treat coordinates in --inflow-bci files as projected
                      (easting/northing) in the given EPSG code (points are
                      converted to lon/lat, the boundary sides into the CRS
