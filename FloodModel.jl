@@ -332,6 +332,8 @@ end
 include(joinpath(@__DIR__, "mesh", "DiamondFlux.jl"))
 # SWEWork (R1 shallow-water reference solver), for FlowState.swe
 include(joinpath(@__DIR__, "surfacewater", "swe_types.jl"))
+# SGSMomWork (--sgs-momentum, 0.15.0), for FlowState.sgs_mom
+include(joinpath(@__DIR__, "surfacewater", "sgs_momentum_types.jl"))
 # WP5: compute backends (CPU threads, KernelAbstractions devices)
 include(joinpath(@__DIR__, "surfacewater", "precision.jl"))   # 0.6.0: --precision
 include(joinpath(@__DIR__, "surfacewater", "backend.jl"))
@@ -714,11 +716,19 @@ mutable struct FlowState
     # faces take the boundary cell's n either way. Set via --friction-face;
     # see `_face_n_std` / `_face_n_mean` (surfacewater/kernels.jl).
     friction_face     :: Symbol
+    # ── SGS momentum (0.15.0, Track M) ────────────────────────────────────
+    # Face geometry and scratch of `--sgs-momentum loss|advection`
+    # (surfacewater/sgs_momentum.jl, HYDRAULICS §9.8); `nothing` under the
+    # default `none` and for the other flow models. No state of its own: the
+    # discharges stay in edges.flux_Q.
+    sgs_mom           :: Union{Nothing,SGSMomWork}
 end
 
 # 0.12.0: `friction_face` was appended as field 44. The 43-argument form
 # defaults it to :legacy (the face rules before 0.12.0; the same for uniform n).
 FlowState(args::Vararg{Any,43}) = FlowState(args..., :legacy)
+# 0.15.0: `sgs_mom` was appended as field 45; the 44-argument form has none.
+FlowState(args::Vararg{Any,44}) = FlowState(args..., nothing)
 
 # ---------------------------------------------------------------------------
 # Backward-compatible FlowState constructor (cartesian-formulation branch)
@@ -2574,12 +2584,14 @@ function initialise_flow_model(mesh::A5Mesh,
                                 open_boundary             :: Symbol  = :legacy,
                                 friction_sampling         :: Symbol  = :centroid,
                                 friction_epsg             :: Union{Integer,Nothing} = nothing,
-                                friction_face             :: Symbol  = :legacy)::FlowState
+                                friction_face             :: Symbol  = :legacy,
+                                sgs_momentum              :: Symbol  = :none)::FlowState
     _check_init_options(method; q_centre_mode, momentum_model, face_flux_method, friction_model,
                         limiter, cfl_mode, eta_filter, momentum_damping, momentum_damping_scale,
                         gradient_correction, open_boundary, friction_face)
     method isa SWEFlow && _check_swe_options(swe_order, swe_viscosity)
     method isa SGSFlow && _check_sgs_layout(mesh)
+    _check_sgs_momentum(sgs_momentum)
     # ── Manning's n ────────────────────────────────────────────────────────
     # A friction raster (sampled now, into the mesh's `friction` column) or
     # the mesh's own column; where neither gives a finite n > 0, the global n.
@@ -2588,8 +2600,9 @@ function initialise_flow_model(mesh::A5Mesh,
     end
     # Fast start-up stage B: the mesh's part (mesh/prepare/prepared_mesh.jl),
     # with the optional pieces only when these options use them
+    # (the SGS momentum terms use the SWE face geometry: polygon normals, midpoints)
     pm = prepare_mesh(mesh; diamond = face_flux_method in (:diamond, :diamond_wetdry),
-                      swe = method isa SWEFlow)
+                      swe = method isa SWEFlow || (method isa SGSFlow && sgs_momentum !== :none))
     sgs_tables, sgs_sills = method isa SGSFlow ? sgs_flow_tables(mesh, pm) : (SGSTable[], nothing)
     return assemble_state(pm, method;
                           manning_n, sgs_tables, sgs_edge_sills = sgs_sills,
@@ -2597,7 +2610,7 @@ function initialise_flow_model(mesh::A5Mesh,
                           gradient_correction_alpha, momentum_model, face_flux_method,
                           friction_model, limiter, cfl_mode, eta_filter, momentum_damping,
                           momentum_damping_scale, swe_order, swe_viscosity, swe_open_inflow,
-                          open_boundary, friction_face, share = true)
+                          open_boundary, friction_face, sgs_momentum, share = true)
 end
 
 # Backwards-compatible no-method overload
@@ -3254,10 +3267,25 @@ function step_sgs!(state::FlowState, dt::Float64; velocity::Bool = true)
 
     # Phase A as a kernel (WP4 stage 2, surfacewater/kernels.jl); the loop body
     # it replaces is preserved verbatim in step_sgs_reference!.
-    if !LIMITER_STATS[] && _active_edges!(state, ws, true)   # WP4 stage 3; stats: full pass
-        _face_flux_sgs_list!(SGSOpts(state), _sgs_arrays(state, ws), ws.act, ws.n_act, dt)
+    sm = state.sgs_mom
+    if sm === nothing
+        if !LIMITER_STATS[] && _active_edges!(state, ws, true)   # WP4 stage 3; stats: full pass
+            _face_flux_sgs_list!(SGSOpts(state), _sgs_arrays(state, ws), ws.act, ws.n_act, dt)
+        else
+            _face_flux_sgs_all!(SGSOpts(state), _sgs_arrays(state, ws), ne, dt)
+        end
     else
-        _face_flux_sgs_all!(SGSOpts(state), _sgs_arrays(state, ws), ne, dt)
+        # 0.15.0 (--sgs-momentum loss|advection): face velocities, cell
+        # velocities and inflows from the start-of-step discharges (passes
+        # A0–A2), then Phase A with the momentum terms (surfacewater/sgs_momentum.jl).
+        # An edge between two dry cells still returns at the both-dry exit
+        # before any term is read, so the active-edge skip holds.
+        M = _sgs_mom_prepass!(state, ws, sm)
+        if !LIMITER_STATS[] && _active_edges!(state, ws, true)
+            _face_flux_sgs_list!(SGSOpts(state), M, ws.act, ws.n_act, dt)
+        else
+            _face_flux_sgs_all!(SGSOpts(state), M, ne, dt)
+        end
     end
 
     # ── Phase B: serial dV scatter with per-edge donor limiter ────────────
@@ -3290,6 +3318,7 @@ end
 include(joinpath(@__DIR__, "surfacewater", "reference_steps.jl"))
 include(joinpath(@__DIR__, "surfacewater", "limiter_stats.jl"))
 include(joinpath(@__DIR__, "surfacewater", "kernels.jl"))
+include(joinpath(@__DIR__, "surfacewater", "sgs_momentum.jl"))     # 0.15.0: --sgs-momentum
 include(joinpath(@__DIR__, "surfacewater", "eta_filter.jl"))
 include(joinpath(@__DIR__, "surfacewater", "momentum_damping.jl"))
 include(joinpath(@__DIR__, "surfacewater", "swe_reference.jl"))
@@ -4284,6 +4313,7 @@ function run_flood_model(;
     sgs_sampling     :: Symbol  = :bilinear, # 0.9.2: :pixels = tables from the DEM's pixels (mesh generation)
     sgs_path         :: Bool    = true,     # 0.7.0: flow-path geometry of partly wet cells
     sgs_critical     :: Bool    = true,     # 0.8.0: critical-flow limit on SGS faces
+    sgs_momentum     :: Symbol  = :none,    # 0.15.0: momentum terms on SGS faces (:none | :loss | :advection)
     manning_n        :: Float64 = 0.03,
     friction_source             = nothing,
     friction_sampling :: Symbol  = :harmonic,  # 0.12.0: :harmonic (Wilson & Atkinson 2007, eq. 5) | :centroid
@@ -4688,6 +4718,7 @@ function run_flood_model(;
     flow_method === :swe && source_order_r === :post &&
         throw(ArgumentError("--source-order post is not available with --flow-model swe"))
     courant = courant !== nothing ? Float64(courant) : flow_method === :sgs ? SGS_DEFAULT_COURANT : 0.7
+    _check_sgs_momentum_run(sgs_momentum, flow_method, backend, q_centre_theta)
     @info "Initialising flow model ($(flow_method)) on $(length(mesh)) cells..."
     t0 = time()
     flow_state = initialise_flow_model(mesh, method_obj;
@@ -4708,7 +4739,8 @@ function run_flood_model(;
                                         open_boundary             = open_boundary,
                                         swe_order                 = swe_order,
                                         swe_viscosity             = swe_viscosity,
-                                        friction_face             = friction_face)
+                                        friction_face             = friction_face,
+                                        sgs_momentum              = sgs_momentum)
     tl.flow_init = time() - t0
     @info "Flow model ready in $(_fmt_elapsed(tl.flow_init))  " *
           "(adjacency: $(length(flow_state.adjacency)) cells, " *
@@ -4959,6 +4991,7 @@ function run_flood_model(;
             "momentum_damping_scale" => momentum_damping_scale,
             "open_boundary" => open_boundary, "boundary_limiter" => boundary_limiter,
             "sgs_conveyance" => sgs_conveyance, "sgs_path" => sgs_path, "sgs_critical" => sgs_critical,
+            "sgs_momentum" => sgs_momentum,
             "swe_order" => swe_order, "swe_viscosity" => swe_viscosity,
             "manning_n" => manning_n, "friction" => friction_source,
             "friction_sampling" => friction_sampling, "friction_epsg" => friction_epsg,
@@ -5302,6 +5335,19 @@ Flow model options:
                      critical depth below the upstream cell's level (a weir
                      or notch passes at most its weir discharge; the outflow
                      edges too). off: the local-inertial flux alone (0.7.x).
+  --sgs-momentum none|loss|advection
+                     (SGS, CPU backend) momentum terms on the faces (0.15.0;
+                     HYDRAULICS §9.8). none (default): local-inertial, as
+                     before. advection: convective momentum carried upwind
+                     between faces (momentum conserved where the flow
+                     expands, energy where it contracts), so the model loses
+                     head at an abrupt widening (Borda–Carnot), draws the
+                     water surface down into a contraction, carries
+                     supercritical flow and forms hydraulic jumps; the
+                     critical-flow limit gains the approach velocity head and
+                     the time step the flow speed. loss: local-inertial with
+                     a Borda–Carnot head loss where a cell's flow section
+                     widens.
   --manning-n N      Global Manning's roughness coefficient (default: 0.03);
                      the n of cells that --friction (or the mesh's own
                      friction column) gives no value.
@@ -6123,6 +6169,11 @@ function main(args=String[])
     sgs_path = sgs_onoff("--sgs-path", sgs_path_val)
     sgs_crit_val, args = _pop_flag(args, "--sgs-critical")
     sgs_critical = sgs_onoff("--sgs-critical", sgs_crit_val)
+    sgs_mom_val, args = _pop_flag(args, "--sgs-momentum")     # 0.15.0
+    sgs_mom_val === nothing || sgs_mom_val in ("none", "loss", "advection") ||
+        (println("ERROR: --sgs-momentum requires 'none', 'loss' or 'advection' (got '$sgs_mom_val')
+"); print_help(1))
+    sgs_momentum = sgs_mom_val === nothing ? :none : Symbol(sgs_mom_val)
     manning_n    = manning_n_val    !== nothing ? parse(Float64, manning_n_val) : 0.03
     # --friction-sampling harmonic|centroid, --friction-epsg CODE,
     # --friction-face harmonic|legacy (0.12.0)
@@ -6607,6 +6658,7 @@ function main(args=String[])
         sgs_sampling    = sgs_sampling,
         sgs_path        = sgs_path,
         sgs_critical    = sgs_critical,
+        sgs_momentum    = sgs_momentum,
         manning_n       = manning_n,
         friction_source = friction_source,
         friction_sampling = friction_sampling,

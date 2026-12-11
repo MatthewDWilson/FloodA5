@@ -941,9 +941,13 @@ function _cfl_dt_local(state::FlowState, method::FlowMethod, courant::Float64)::
     ws = state.ws                             # SGS: face areas of the last step, once a step has run
     faces = is_sgs && length(ws.face_A) == state.edges.n_edges &&
             length(ws.cptr) == length(state.cell_ids) + 1
+    # 0.15.0: under --sgs-momentum advection limit (i) is (|ū| + √(g h))/ℓ
+    sm = is_sgs ? state.sgs_mom : nothing
+    adv = sm !== nothing && sm.mode === :advection && faces
     for i in eachindex(state.cell_ids)
         h = state.water_depth[i]
         h > 1e-4 || continue                  # also skips NaN
+        ub = 0.0
         if is_sgs
             tbl = state.sgs_tables[i]
             if !isnan(tbl.z_min)
@@ -951,6 +955,7 @@ function _cfl_dt_local(state::FlowState, method::FlowMethod, courant::Float64)::
                     aw = max(wetted_area_from_wse(tbl, tbl.z_min + h), SGS_CFL_AREA_FLOOR * tbl.cell_area)
                     r = _sgs_face_rate(i, ws.cptr, ws.cedge, ws.face_A, state.edges.L, aw)
                     r > rate_max && (rate_max = r)
+                    adv && (ub = _sgs_mom_speed(state, ws, sm, i, aw))
                 end
                 h = _sgs_cfl_depth(tbl, state.volume[i], h)
             end
@@ -958,7 +963,7 @@ function _cfl_dt_local(state::FlowState, method::FlowMethod, courant::Float64)::
         end
         ℓ = has_len ? state.cell_length[i] : sqrt(state.cell_area[i])
         ℓ > 0.0 || continue
-        rate = sqrt(_G * h) / ℓ
+        rate = adv ? (ub + sqrt(_G * h)) / ℓ : sqrt(_G * h) / ℓ
         rate > rate_max && (rate_max = rate)
     end
     rate_max > 0.0 || return 60.0             # all cells dry — safe default
