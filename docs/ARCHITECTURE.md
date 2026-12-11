@@ -39,6 +39,7 @@ importable for any run, whatever the mesh family.
 | `mesh/DGGSGrid.jl` | `--meshgen-dggs`: runs `mesh/dggs_families.py` and loads its mesh |
 | `mesh/DiamondFlux.jl` | The diamond face-normal gradient (`DiamondFluxTable`, vertex records) |
 | `mesh/prepare/prepared_mesh.jl` | The model's start-up in two parts: `prepare_mesh` (mesh-only arrays, `PreparedMesh`) and `assemble_state` (the run options' part) |
+| `mesh/prepare/prepared_file.jl` | The prepared mesh kept in a file beside the mesh (`X.prep.h5`): `PreparedMesh` ↔ named arrays, `prepared_mesh_for_run` (read if valid, else prepare and write), the builder digest |
 | `mesh/a5_bridge.py` | A5 mesh generation with pya5 (0.x and 1.x), run as a subprocess |
 | `mesh/dggs_families.py` | H3, IGEO7, ISEA3H, HEALPix, rHEALPix meshes |
 | `mesh/mesh_families.py` | Planar meshes: hexagons, rotated Cartesian, Voronoi (jittered, centroidal), imported polygons |
@@ -132,6 +133,15 @@ command-line defaults (`--flow-model standard`; Courant 0.7, or 0.5 for
    fluxes. A `PreparedMesh` can be assembled with any options; the same state
    as the code before the split, bit for bit (frozen copy
    `surfacewater/reference_init.jl`, `test/test_prepare_mesh.jl`).
+   The `PreparedMesh` comes from the mesh's prepared file when that is valid
+   (`prepared_mesh_for_run`, `mesh/prepare/prepared_file.jl`; the file
+   `X.prep.h5` beside `X.parquet`, `io/FloodA5Prep.jl`, DATA_FORMATS §8):
+   keyed on the mesh file's SHA-256, the builder digest (the source of
+   `prepare_mesh` and all it calls), the Julia version and the cell order;
+   otherwise it is prepared (all optional parts included) and the file
+   written, atomically. Then `assemble_state` as above. `--no-prep` calls
+   `initialise_flow_model` instead. The run still loads the `A5Mesh` (the
+   viewers, sources, boundary files, output metadata and SGS tables use it).
 7. **Sources and boundaries.** Point sources are resolved to their nearest
    cells (`InjectionPoint`, `RainPoint`, `InflowPoint`; `.bci` `QVAR`/`QFIX`
    entries; `.bci` edge `QVAR`/`QFIX` per selected cell), then boundary
@@ -195,7 +205,8 @@ state is `state.volume` and the cell discharge `state.qvec_u`/`qvec_v`.
 then the types `FlowMethod`, `EdgeList`; `mesh/DiamondFlux.jl`,
 `surfacewater/swe_types.jl`, `precision.jl`, `backend.jl`; `StepWorkspace`,
 `BCType`, `GhostEdge`, the source types, `FlowState`; the mesh-geometry and
-initialisation functions (with `mesh/prepare/prepared_mesh.jl`);
+initialisation functions (with `mesh/prepare/prepared_mesh.jl` and
+`prepared_file.jl`, which includes `io/FloodA5Prep.jl`);
 `surfacewater/flow2d.jl`;
 `boundaryinputs/boundary_conditions.jl`, `sources.jl`, `timeseries_io.jl`,
 `rainfall.jl`, `rainfall_grid.jl`, `start_depth.jl`;
@@ -325,6 +336,22 @@ ghost-edge builder is split the same way (`_build_ghost_geometry`,
 `_assemble_ghost_edges` in `boundaryinputs/boundary_conditions.jl`), and so
 is SWE's (`_swe_face_geometry`, `_swe_work`).
 
+**`prepare/prepared_file.jl`** (plain include, after `prepared_mesh.jl`).
+The prepared mesh in a file: `_prepared_record` / `_prepared_from_record`
+(a `PreparedMesh` as named arrays — the adjacency Dict as cell indices,
+the diamond vertex table as sorted keys plus the CSR arrays — and back, bit
+for bit; the Dicts get the same entries, not necessarily the same iteration
+order, which nothing reads), `prep_builder_digest` (the file's code key:
+`FloodA5Prep.builder_digest` from `prepare_mesh` and these two functions,
+once per session), `prepared_mesh_for_run` (read if valid and its cells are
+the mesh's, else prepare and write; in memory only for a mesh without a
+GeoParquet file or a file that cannot be written) and `_prep_run_attrs`
+(the run record's `prep_*`). **Rule:** code that produces prepared data must
+be reached from `prepare_mesh` through functions of the code base (not
+through methods added to Base or package functions, globals holding
+functions, or Python), or it escapes the digest and an edit to it leaves old
+files valid; if that cannot be avoided, bump `PREP_LAYOUT`.
+
 **Python generators.** `a5_bridge.py` (`mesh_for_aoi`, `check`),
 `dggs_families.py`, `mesh_families.py` and `migrate_mesh_ids.py` write
 GeoParquet meshes in the contract; `a5_cell_geometry.py` and
@@ -401,6 +428,15 @@ analysis code and notebooks can load it without `FloodModel.jl`.
   format 1 (≤ 0.3.x). Read output only through these, never by dataset path.
 - **Reproduction** — `extract_mesh`, `rerun_argv` (used by `--rerun`), with
   the flag sets `_BOOL_FLAGS` and `_DROP_FLAGS` (§4).
+
+**`FloodA5Prep.jl`** (module `FloodA5Prep`, `PREP` in `FloodModel.jl`): the
+prepared-mesh file (layout in DATA_FORMATS.md §8): `prep_path`, `PrepKey`,
+`check` (is a file valid for a key and cell order, and if not why),
+`read_variant` / `write_variant` (named arrays ↔ one group; atomic write
+through a temporary file and a rename, the other cell order carried over),
+`builder_digest` (the source of the code reached from given functions,
+followed through their lowered code). What goes in the file is
+`mesh/prepare/prepared_file.jl`; depends only on HDF5, SHA, Dates.
 
 **`FloodA5Keys.jl`** (module `FloodA5Keys`): `flooda5_key(name)` looks a key
 up in the environment, then `$FLOODA5_KEYS`, `keys.json` in the repository
@@ -770,7 +806,8 @@ Flags are popped in `main()`; leftovers are an error. For `--rerun` to
 reproduce a run: a boolean flag goes in `FO._BOOL_FLAGS`; a mesh-generation
 or output flag in `FO._DROP_FLAGS`; a flag that reads a file in `_run_inputs`
 (so the file is embedded in the output). `test/test_output_format.jl` checks
-that a rerun is bit-identical.
+that a rerun is bit-identical. Flags that only change how the run gets to
+the same state (the prepared mesh's `--prep*`) go in `FO._DROP_FLAGS` too.
 
 ### Adding an output variable
 
@@ -1107,7 +1144,7 @@ the viewer's `node --test`, and then the thread-determinism check (1 against
 | Meshes and DEM | `test_pya5_compat.jl` (pya5 0.x/1.x, ID schemes), `test_mesh_families.jl` (planar families), `test_dggs_meshes.jl` (DGGS families), `test_dem_registration.jl` (pixel-centre sampling), `test_edge_geometry.jl` (`_edge_geometry`) |
 | SGS | `test_sgs_general.jl` (tables on a hexagonal mesh, slot order), `test_sgs_pixels.jl` (`--sgs-sampling pixels`), `test_sgs_unit.jl` (lookups, a 5-cell chain), `test_sgs_edge_ra_tables.jl` (face tables, critical-flow limit), `test_sgs_connectivity.jl` (connectivity, flow-path geometry) |
 | Scheme and hydraulic options | `test_default_scheme.jl` (`--scheme`), `test_qcentre.jl` (Q-centring orientation), `test_wp1_vector_friction.jl`, `test_wp2_momentum_limiters.jl`, `test_limiter_stats.jl`, `test_eta_filter.jl`, `test_momentum_damping.jl`, `test_noc_correction.jl` (WLSQ gradient), `test_gradient_direction.jl`, `test_mirror_symmetry.jl`, `test_cell_momentum.jl` |
-| Solvers and backends | `test_swe_reference.jl` (SWE), `test_wp4_equivalence.jl` (fast paths `===` the code they replaced), `test_wp4_stage2.jl` (live steps against `reference_steps.jl`, cell order, active edges), `test_startup_equivalence.jl` (start-up builders against the code they replaced), `test_prepare_mesh.jl` (`prepare_mesh` + `assemble_state` against `reference_init.jl`), `test_backend.jl` (device path on the CPU bit-identical), `test_precision.jl` (Float32) |
+| Solvers and backends | `test_swe_reference.jl` (SWE), `test_wp4_equivalence.jl` (fast paths `===` the code they replaced), `test_wp4_stage2.jl` (live steps against `reference_steps.jl`, cell order, active edges), `test_startup_equivalence.jl` (start-up builders against the code they replaced), `test_prepare_mesh.jl` (`prepare_mesh` + `assemble_state` against `reference_init.jl`, also through a prepared file), `test_prepared_file.jl` (prepared file: no file, cold, warm runs identical; invalidation; builder digest), `test_backend.jl` (device path on the CPU bit-identical), `test_precision.jl` (Float32) |
 | Sources and boundaries | `test_inflow_point.jl` (hydrographs, `.bdy`/`.bci`), `test_open_boundary.jl` (ghost edges, BC types, outflow, mass balance) |
 | Output and analysis | `test_output_format.jl` (format 2, run record, `--rerun` bit-identical, format-1 reader), `test_run_statistics.jl` (`/statistics`), `test_analysis.jl` (runs `test/analysis/test_*.jl`) |
 | Visualisation | `test_replay.jl` (replay data), `test_vis_server.jl` (protocol 2), `test_keys.jl`, `test_vis_live.jl` (a live run with the server), `test_vis_local.jl` (browser-side reader against the server), `test_plots.jl` (FP without CairoMakie) |

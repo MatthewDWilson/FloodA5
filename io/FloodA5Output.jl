@@ -248,7 +248,9 @@ function _write_mesh!(f, c, mesh_source)
     a["original_path"] = mesh_source.original_path === nothing ? "" : abspath(mesh_source.original_path)
     p = mesh_source.path
     if p !== nothing && isfile(p)
-        a["sha256"] = sha256_file(p)
+        # (a checksum the run already computed for this file: its prepared mesh's, fast start-up stage C)
+        sha = haskey(mesh_source, :sha256) ? mesh_source.sha256 : nothing
+        a["sha256"] = sha === nothing ? sha256_file(p) : String(sha)
         a["size"] = filesize(p)
         mesh_source.embed === :full && (s["parquet"] = read(p))
         prj = splitext(p)[1] * ".prj"
@@ -713,7 +715,7 @@ extract_mesh(path::AbstractString, dir::AbstractString) = _reader(f -> extract_m
 
 # CLI flags (FloodModel.jl main) that rerun_argv must know about.
 const _BOOL_FLAGS = Set(["--closed-boundaries", "--dem-strict", "--limiter-stats", "--mesh-only",
-                         "--keep-nodata"])
+                         "--keep-nodata", "--no-prep", "--prep-rebuild"])
 # Mesh-generation and output flags: dropped (the rerun loads the embedded mesh).
 # The checkpoint flags too: a rerun writes no checkpoints (give them again to).
 const _DROP_FLAGS = Set(["--meshgen", "--meshres", "--meshgen-cartesian", "--dx",
@@ -722,7 +724,9 @@ const _DROP_FLAGS = Set(["--meshgen", "--meshres", "--meshgen-cartesian", "--dx"
                          "--dem-method", "--dem-samples", "--dem-seed", "--dem-strict",
                          "--sgs-bins", "--sgs-samples", "--sgs-connectivity", "--sgs-sampling", "--mesh-only", "--output",
                          "--vis-port", "--embed-mesh",
-                         "--checkpoint-every", "--checkpoint-at", "--checkpoint-path"])
+                         "--checkpoint-every", "--checkpoint-at", "--checkpoint-path",
+                         # the prepared mesh (stage C): a rerun prepares its mesh afresh
+                         "--prep", "--no-prep", "--prep-rebuild", "--prep-file"])
 const _VIS_MODES = Set(["cesium", "giro3d", "makie"])
 # Flags whose value is FILE[:NAME] (0.11.2): the input file is FILE
 const _FILE_SPEC_FLAGS = Set(["--rainfall-series", "--rainfall-grid"])

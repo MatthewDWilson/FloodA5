@@ -2,8 +2,8 @@
 
 The files FloodA5 reads and writes, as of version 0.9.8: the GeoParquet mesh
 file (§1), the HDF5 simulation output (§2) and checkpoint (§2b), the hydrograph and boundary
-inputs (§3–§5), and the protocol and configuration of the web globe viewers
-(§6–§7). Earlier layouts are listed at the end of each section, with the
+inputs (§3–§5), the protocol and configuration of the web globe viewers
+(§6–§7), and the prepared-mesh file kept beside a mesh (§8). Earlier layouts are listed at the end of each section, with the
 full detail in `LEGACY.md` §D.
 
 ---
@@ -208,6 +208,7 @@ Files of FloodA5 ≤ 0.3.x (format 1) are read by the same functions
 | `git_diff` | dataset, text | The uncommitted patch (only when `git_dirty`) |
 | `project`, `manifest` | datasets, text | `Project.toml` and `Manifest.toml` of the active environment (exact package versions) |
 | `julia_version`, `hostname`, `cwd`, `backend`, `precision` (since 0.6.0), `threads`, `cell_order`, `flow_model`, `started_utc` | attrs | Environment and run settings |
+| `prep_status`, `prep_path`, `prep_variant`, `prep_reason`, `prep_seconds`, `prep_mesh_sha256`, `prep_builder_digest`, `prep_layout` | attrs | The prepared mesh (§8): `hit` (read from `prep_path`), `built` (prepared and written there), `memory` (prepared, not written: no GeoParquet file, or the file could not be written — `prep_reason`) or `off` (`--no-prep`); the cell order (`spatial` or `file`), why it was built, the time taken (s), and the file's key |
 | `crs_operations` | attr, JSON array | The coordinate operations the run used, one per CRS (since 0.13.0; the objects of the mesh metadata `crs_operations`, §1; `[]` for none or with `--crs-op per-point`). `--rerun` registers them before it loads the mesh; the mesh's own (in `/mesh`) are registered too |
 | `inputs/NN/` | groups | One per input file the run read (`--friction`, `--inflow-point` hydrographs, `--inflow-bci` and its `.bdy`, `--bc-file`, `--rainfall-series`, `--rainfall-grid`, `--start-depth`). Attrs `role`, `flag`, `argv_value` (as written in `argv`; empty for a `.bdy` found next to the `.bci`; the FILE part of a `FILE:NAME` argument), `original_path`, `sha256`, `size`, `embedded`; dataset `bytes` (the file) when `embedded`. Files over 64 MB are referenced by path and checksum only. |
 
@@ -1254,3 +1255,98 @@ keeping the first and the last), `FLOODA5_VIS_CACHE_MB` (memory for the
 frames a replay has read from its file, default 1024, at most 48 frame ×
 variable arrays), `FLOODA5_VIS_LINGER` (stop serving this
 many seconds after a run instead of waiting for Ctrl-C).
+
+---
+
+## 8. Prepared mesh file (`X.prep.h5`)
+
+What the model derives from a mesh before it runs — cell areas, the edge
+list and its geometry, the boundary (ghost) edges, connectivity, the
+gradient and momentum weights, the per-cell CFL length, the diamond
+face-gradient table and the SWE face geometry: everything of the initial
+state that depends on the mesh alone (`prepare_mesh`, `PreparedMesh`) —
+kept beside the mesh file so that a later run on the same mesh reads it
+instead of computing it (fast start-up). `X.parquet` →
+`X.prep.h5` (`--prep-file` names another); written by the run that first
+needs it, by mesh generation to a `.parquet` file and by
+`--meshload X --mesh-only` (`USER_GUIDE.md` §2.4). Results are the same
+with or without it, bit for bit. The reader and writer are
+`io/FloodA5Prep.jl` (`PREP` in `FloodModel.jl`); which fields go in it,
+`mesh/prepare/prepared_file.jl`. A cache: delete it at will.
+
+```
+/                 attrs: format = "flooda5-prepared-mesh", layout = 1,
+                         flooda5_version, created_utc, mesh_sha256, mesh_size,
+                         mesh_path, builder_digest, julia_version, blas, cpu
+/order_spatial    the mesh prepared in spatial (Morton) cell order
+/order_file       … in the mesh file's cell order
+```
+
+Each order ("variant") is a group, written when a run first needs it (a
+run keeps the file's order with `--cell-order file` and with unoriented
+Q-centring, θ < 1 — SWE and `--scheme legacy`); a file can hold both. In a
+group, one dataset per `PreparedMesh` field, named as the field: 1-D,
+contiguous and uncompressed, the array in Julia's column-major order. The
+group attribute `fields` is the table of contents, one line per field —
+`name`, `kind`, `storage`, `dims` separated by tabs: `kind` is how to read
+it back (`Float64`; `Int`, 1-based indices, 0 = none, as in Julia; `Bool`,
+`BitArray`; `String`; `UInt8`), `storage` the dataset's type (`float64`,
+`int32` — indices that fit —, `int64`, `uint8`) and `dims` its Julia shape
+(`8x472681`; strings `width x n`, fixed-width bytes, zero-padded). Scalar
+fields (`n_cells`, `max_neighbours`, `n_edges`, `n_boundary`, `has_sgs`,
+`has_swe`, `has_diamond`) have storage `scalar` and their value in place of
+`dims`. Other group attributes: `variant`, `built_utc`, `build_seconds`.
+
+| Item | Description |
+|---|---|
+| `perm` | The cell order's permutation of the mesh file's cells (empty: the file's order) |
+| `cell_ids`, `elevation`, `friction`, `cell_area`, `cell_lons`, `cell_lats`, `cell_length`, `boundary_mask`, `component` | Per cell, in the variant's order: normalised IDs, the mesh's columns (`friction` empty if none), plan area, centre, CFL length $`4A/P`$, boundary flag, connected-component label |
+| `adj_matrix`, `wlsq_weights`, `cell_edge_index`, `mom_weights` | Per cell and neighbour slot (max_neighbours × n, or 2·max_neighbours × n) |
+| `edge_*` | The edge list (`cell_i < cell_j`): cells, width, `L`, `cos_theta`, the Q-centring partners (not oriented), skew, `dx_m`/`dy_m`, the face normal |
+| `ghost_*` | The boundary sides: cell, width, `L`, outward normal, midpoint offset, the interior neighbour and its distance under both `--open-boundary` rules (`_in`, `_leg`), `nodata` (faced a dropped nodata pixel), SGS slot, outflow slope and sill (meshes with SGS tables) |
+| `swe_*` | The SWE interior-face geometry |
+| `adjacency/` | The neighbour lists by cell ID: `keys` and `values` (CSR, `offsets` 0-based) as cell indices; IDs that are not cells of the mesh as negative indices into `extra` |
+| `diamond_table/` | The diamond face-gradient table: its vertices (`vkey_lon`, `vkey_lat`, sorted; their stencils `vptr`/`vcell`/`vw`, `vcond`, `vfallback` 0–3 = none, distance_avg, single, degenerate) and per edge `c_i`, `c_va`, `c_j`, `c_vb`, `valid`, `va_idx`/`vb_idx`, the vertex keys `va_key`/`vb_key` as vertex indices (`*_key_missing*`: the few that are not vertices) |
+
+**When it is used.** Only if all of these match; otherwise the run prepares
+the mesh, logs why (`prep_reason` in the output's run record) and writes
+the file again:
+
+- `format` and `layout` (this version's `PREP_LAYOUT`);
+- `mesh_sha256`, the SHA-256 of the mesh file's bytes (no time-stamp
+  shortcut; computed once per run and shared with the output's
+  `/mesh/source`);
+- `builder_digest`, the SHA-256 of the source text of the code that
+  prepares a mesh — `prepare_mesh` and every function of the code base it
+  reaches, followed through the compiled code (closures, keyword bodies,
+  constructors, `Module.f` calls), with the plain constants they read, and
+  the file's own record functions (`FloodA5Prep.builder_digest`) — so a
+  change to that code makes every older file a miss;
+- `julia_version` (the BLAS library and CPU are recorded, not compared);
+- the variant's group.
+
+A run also checks that the file's cells are the mesh's (count, cell order,
+centres, elevations) and prepares in memory if not. Writing is atomic: the
+file is written as `X.prep.h5.tmp-<pid>` and renamed over the old one,
+carrying over the old file's other variant when that was valid. If the file
+cannot be written or renamed (a read-only folder; on Windows, another
+process reading it), the run warns and goes on with the mesh prepared in
+memory. A mesh the run changes (DEM sampled, SGS tables built) is re-saved
+first and so has a new checksum; a generated mesh not saved as GeoParquet
+is prepared in memory only. `--rerun` prepares its extracted mesh afresh
+(the recorded `--prep*` flags are dropped).
+
+Size: about 0.9–1 KB per cell per cell order (Carlisle res-20, 472,681
+cells: 388 MiB beside a 68 MB mesh file; uncompressed, so that it reads
+fast).
+
+```julia
+P = FloodA5Prep
+P.file_info("m.prep.h5")                     # root attributes and "variants"
+r = P.read_variant("m.prep.h5", "spatial")   # every field, typed back (Dict)
+pm = _prepared_from_record(r)                # the PreparedMesh (FloodModel.jl)
+```
+
+### History
+
+Layout 1 is the first (fast start-up stage C; `CHANGELOG.md`).
