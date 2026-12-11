@@ -70,7 +70,7 @@ explicit flags always win. `--scheme v0.2` reproduces the 0.2.x defaults and
 | `--open-boundary` | `normal` | `normal` | — (own transmissive boundary) |
 | `--source-order` | `pre` | `post` | `pre` (only) |
 | `--dt-max` | 60 s | 60 s | 60 s |
-| SGS only | — | `--sgs-conveyance 2d`, `--sgs-path on`, `--sgs-critical on`; at mesh generation `--sgs-connectivity on`, `--sgs-sampling bilinear`, `--sgs-samples 1600`, `--sgs-bins 100` | — |
+| SGS only | — | `--sgs-conveyance 2d`, `--sgs-path face`, `--sgs-critical on`; at mesh generation `--sgs-connectivity on`, `--sgs-sampling bilinear`, `--sgs-samples 1600`, `--sgs-bins 100` | — |
 | SWE only | — | — | `--swe-order 2`, `--swe-viscosity 0` |
 
 The scheme options do not apply to `--flow-model swe` (`scheme_options`
@@ -685,7 +685,7 @@ converges to. `lumped`: $`R = A/P`$, one hydraulic radius for the whole face;
 overbank this gives the level of a cell-mean bed (strip: +0.04 m, +8%
 storage) and is kept for the record.
 
-**Flow-path geometry** (`--sgs-path`, default on, `_sgs_path`). The head
+**Flow-path geometry** (`--sgs-path`, default `face`, `_sgs_path`). The head
 difference $`\Delta\eta`$ is between the water bodies of the two cells. For partly wet
 cells those are around their wetted-area centroids, not the cell centres: a
 channel that crosses the mesh obliquely has its water on a line $`\mathbf{u}`$ shorter
@@ -701,6 +701,16 @@ normal); the two are blended by the mean wetted fraction $`w`$ of the two cells,
 $`s = \text{clamp}(2w - 1, 0, 1)`$, so cells less than half wet are treated as channels.
 On the A5 strip in bank this takes the level from 0.054 m above the analytic
 one to 0.009 m below it (§15.13).
+
+The wetted areas, their centroids and $`w`$ are taken at the face's flow
+level — the higher of the two water levels, the level that also sets $`A`$ —
+for both cells. The geometry of a face then changes only with that level,
+as $`A`$ does, and not with the lower cell's own level: a nearly empty cell
+whose level swings by centimetres from step to step no longer swings the
+face's $`A/L`$, which also sets the time step (§9.4). `--sgs-path cell` takes
+each cell's wetted area at its own level, the geometry of 0.7.0–0.14.x, under
+which such a cell set a time step oscillating with it and drove a lasting
+checkerboard on some meshes (§15.17; `LEGACY.md §H15.17`).
 
 **Critical-flow limit** (`--sgs-critical`, default on since 0.8.0;
 `_sgs_critical_q`). The local-inertial equations have no advection term, so
@@ -791,7 +801,11 @@ storage per basin is a possible next step.
 - **Courant number 0.5** (the command line's default for SGS, since 0.7.0).
   At 0.7 the SGS water surface in deep, fast channel flow breaks into
   cell-scale oscillations (Carlisle at the Eden's peak); 0.5 and 0.35 give
-  the same answer (5.94 / 5.96 Mm³, §15.13).
+  the same answer (5.94 / 5.96 Mm³, §15.13). Rechecked in 0.15.0 with the
+  flow path at the face's level (§15.17): at 0.7 A5 res 18 stays smooth
+  (storage 0.7% below 0.5's at 55.5 h), rHEALPix checkerboards with either
+  path geometry (0.46 of the wet cells local extrema, storage 1.08e7 m³
+  against 6.40e6 m³) — 0.5 stays the SGS default.
 
 ### 9.5 Options shared with standard flow
 
@@ -843,21 +857,17 @@ local-inertial hydraulics. In detail (§15.13–§15.16):
   default bilinear tables, against 11.6 mm for cell-mean beds (§15.16).
 - *Smoothness on every mesh:* since the source-order change, the mesh
   families at ~22 m are smooth through the Carlisle peak (local extrema
-  0.004–0.017 of fully wet cells, was up to 0.42) (§15.15) — **except
-  rHEALPix, where it is marginal (known limitation, 0.10.0).** There, round-off
-  in the bed decides whether the run stays smooth (extrema 0.004) or
-  checkerboards from 9–10 h (0.32 at the peak, storage falling on the rising
-  limb). The mesh built on a Ryzen 9 9950X3D differs from the one built on an
-  Intel Xeon E-2278G by ≤ 2e-12 m in 1,336 of 48,871 cell elevations (every
-  other column identical) and checkerboards; the flow run itself is
-  bit-identical across the two CPUs. Of eight round-off-sized versions of the
-  bed (the two machines' and six with ±1e-10 m noise on the DEM) two
-  checkerboard, one of them returning to smooth at 46–48 h; neither of two with ±1 mm
-  noise, and neither hexagonal run with ±1e-10 m
-  (`test/diag_sgs_roundoff.jl`). A disturbance from round-off can thus grow
-  on rHEALPix and settle into a lasting checkerboard; on the other meshes it
-  has not. The case leaves rHEALPix out of its SGS smoothness check
-  (TEST_CASES §8). Not yet understood.
+  0.004–0.017 of fully wet cells, was up to 0.42) (§15.15). On rHEALPix
+  this held only since 0.15.0: before it, round-off in the bed decided
+  whether SGS stayed smooth or checkerboarded from 9–10 h (5 of 12 meshes
+  with seeded noise of 1e-8–1e-4 m on the DEM, and the mesh as built on one
+  of two CPUs). The flow-path geometry, taken at each cell's own level, let a
+  nearly empty sub-grid pit swing the global time step every two or three
+  steps; at the face's flow level (§9.2) Δt is steady and the eight
+  rHEALPix beds tried, seven of which checkerboarded before, are smooth to
+  55.5 h (extrema ≤ 0.006, storage within 1.3e-5 of each other and 0.05%
+  below the old smooth runs) (§15.17). Meshes also build the same on every
+  CPU now (coordinate operations evaluated in Julia; `MESHES.md` §2).
 - *Against 5 m standard flow* — the like-for-like reference for SGS as it is,
   local-inertial on its tables: on A5 res 18 at the Carlisle peak SGS stores
   0.87 of it, level −0.12 m (rms 0.16 m), CSI 0.85, closer in level and
@@ -1293,9 +1303,9 @@ Selectable earlier schemes: `--scheme v0.2` (the 0.2.x defaults) and
 ## 15. Development Record (index)
 
 The results that justified each formulation, recorded as they were obtained
-(2026-10 to 2026-11). The full text of each record, with its tables, run
+(2026-10 to 2026-12). The full text of each record, with its tables, run
 commands and test names, is in `LEGACY.md` under the same number (§H15.x).
-"Default" inside a record means the default of its version. Records 15.13–15.16
+"Default" inside a record means the default of its version. Records 15.13–15.17
 are still current evidence for SGS and are summarised in §9.7; records 15.10
 and 15.11 for SWE and standard flow in §10.4 and §1.
 
@@ -1317,3 +1327,4 @@ and 15.11 for SWE and standard flow in §10.4 and §1.
 | 15.14 | 0.8.0 | DEM registration, critical-flow limit | DEM samples moved to pixel centres; SGS faces capped at critical flow; 5 m SWE becomes the Carlisle benchmark; SGS closest to 5 m local-inertial, short of 5 m SWE. | §H15.14 |
 | 15.15 | 0.9.0 | SGS checkerboard | Sources added before the fluxes, with the adaptive $`\Delta t`$, seeded a checkerboard at inflow cells; adding them after the flux update makes every mesh family smooth. | §H15.15 |
 | 15.16 | 0.9.2 | Geometry, grid, equations | SGS's volumes are exact (pixel tables); its gap to 5 m SWE is the head lost at constrictions, which needs convective momentum or form losses. | §H15.16 |
+| 15.17 | 0.15.0 | SGS round-off checkerboard; deterministic meshes | On rHEALPix the flow-path geometry, taken at each cell's own level, let a nearly empty sub-grid pit swing the global time step every few steps, which pumped weakly damped modes into a checkerboard decided by round-off; taken at the face's flow level, Δt is steady and every perturbed bed stays smooth. Coordinate operations evaluated in Julia make a mesh the same on every CPU. | §H15.17 |

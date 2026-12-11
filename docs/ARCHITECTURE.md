@@ -265,8 +265,12 @@ family:
   0.13.0) — `to_wgs84!` / `from_wgs84!`, the one path between a CRS and
   WGS 84 for every caller above and below (and `CartesianGrid.jl`, `--bc-epsg`):
   one PROJ operation per CRS for the run (`CRSOp`, a process registry under a
-  lock, chosen for the mesh's or raster's extent: `pin_crs_op!`), run through
-  PROJ directly (PROJ_jll; a context and pipeline object per task), recorded
+  lock, chosen for the mesh's or raster's extent: `pin_crs_op!`), evaluated in
+  pure Julia from the operation's PROJ pipeline string (`mesh/CRSEval.jl`:
+  `parse_pipeline` / `eval_pipeline!`, 0.15.0; same bits on every machine,
+  unlike PROJ through the platform libm) or, for a pipeline it cannot parse
+  or with `--crs-eval proj`, through PROJ directly (PROJ_jll; a context and
+  pipeline object per task), recorded
   in `mesh.meta["crs_operations"]` (`record_crs_ops!`) and registered from a
   loaded mesh or a `--rerun` (`register_crs_ops!`); `reset_crs_ops!` at the
   start of `run_flood_model`. `--crs-op per-point` uses GDAL's per-point
@@ -880,7 +884,7 @@ for pya5 0.x: `LEGACY.md` §A3.
   `--crs-op per-point`, `sample_dem_mean!` and `build_sgs_tables!` create GDAL
   coordinate transformations (`ArchGDAL.createcoordtrans`) inside
   `Threads.@threads` loops while PyCall is loaded (since 0.13.0 the default
-  runs PROJ pipelines made once per task instead, `mesh/CRSOps.jl`), and a garbage collection on a non-main thread during such a call
+  runs the pinned pipelines, in Julia or through PROJ objects made once per task, `mesh/CRSOps.jl`), and a garbage collection on a non-main thread during such a call
   has crashed with a low-level fault (`EXCEPTION_ACCESS_VIOLATION` from a
   PyCall finaliser). Two such loops were made serial (`_shared_edge`, the SGS
   edge-sill loop); the two above still run threaded and usually succeed with

@@ -2,7 +2,7 @@
 
 The other documents describe FloodA5 as it is now (0.9.8). This one keeps what they no longer carry: the full
 description of earlier formulations, defaults and layouts, superseded results, and the development record behind
-the current choices (above all `HYDRAULICS.md` §15, whose sections 15.1–15.16 are here in full as §H15.1–§H15.16).
+the current choices (above all `HYDRAULICS.md` §15, whose sections 15.1–15.17 are here in full as §H15.1–§H15.17).
 
 Each part holds the material moved out of one document, under an ID that begins with that document's letter:
 H — HYDRAULICS.md, M — METHODS.md, G — MESHES.md, Q — A5_QUIRKS.md, U — USER_GUIDE.md, A — ARCHITECTURE.md,
@@ -49,6 +49,7 @@ document keeps a line pointing to it.
   - H15.14 DEM registration and the SGS critical-flow limit (0.8.0)
   - H15.15 The SGS checkerboard: sources and the adaptive time step (0.9.0)
   - H15.16 What separates SGS from the 5 m runs: geometry, the grid, the equations (0.9.2)
+  - H15.17 The SGS round-off checkerboard on rHEALPix: the flow path at the face's level; deterministic meshes (0.15.0)
 - **M — material from METHODS.md**
   - M1 The A5 pentagonal grid as the model's basis (≤ 0.7.0; presentation superseded from 0.7.1)
   - M2 A5 mesh generation as first described (≤ 0.8.x documentation)
@@ -63,6 +64,7 @@ document keeps a line pointing to it.
   - G1 Plan of the mesh-family work (0.7.1–0.9.3)
   - G2 A raster's nodata pixels as inert cells (0.2.0–0.10.x default; `--keep-nodata` since 0.11.0)
   - G3 Coordinate operations chosen per point (to 0.12.x; `--crs-op per-point` since 0.13.0)
+  - G4 Pinned coordinate operations evaluated by PROJ (0.13.0–0.14.x; `--crs-eval proj` since 0.15.0)
 - **Q — material from A5_QUIRKS.md**
   - Q1 The dual-sublattice bug and its first fix (2026-03; pya5 0.x)
   - Q2 Parent–child relationship and multi-resolution (AMR) plans ("Phase 3"; never implemented)
@@ -1936,6 +1938,120 @@ variants) before Carlisle.
 
 ---
 
+### H15.17 The SGS round-off checkerboard on rHEALPix: the flow path at the face's level; deterministic meshes (0.15.0)
+
+Recorded in 0.15.0 (Track S of `projectinstructions/FloodA5_SGS_Stability_Momentum_Plan_2026-12.md`). The geometry is described in HYDRAULICS.md §9.2, the summary in §9.7; the coordinate evaluator in MESHES.md §2 "Coordinate transformations".
+
+*Symptom (0.10.0–0.14.x).* On the rHEALPix Carlisle mesh at ~22 m (level 12,
+48,871 cells of 300 m²) SGS was smooth or checkerboarded depending on
+round-off in the bed. The mesh built on a Ryzen 9 9950X3D differs from the
+one built on a Xeon E-2278G by ≤ 2e-12 m in 1,336 cell elevations and
+checkerboarded from 9–10 h (0.32 of the wet cells local level extrema at
+55.5 h, storage falling 22–41% on the rising limb); the Xeon's stayed smooth.
+Of 12 meshes with seeded noise of ±1e-8, 1e-6 or 1e-4 m on the DEM, 5
+checkerboarded, at every amplitude. The text of the limitation as it stood
+in HYDRAULICS.md §9.7 (0.10.0–0.14.x):
+
+> **except rHEALPix, where it is marginal (known limitation, 0.10.0).** There, round-off
+> in the bed decides whether the run stays smooth (extrema 0.004) or
+> checkerboards from 9–10 h (0.32 at the peak, storage falling on the rising
+> limb). […] Of eight round-off-sized versions of the bed (the two machines'
+> and six with ±1e-10 m noise on the DEM) two checkerboard, one of them
+> returning to smooth at 46–48 h; neither of two with ±1 mm noise, and
+> neither hexagonal run with ±1e-10 m. […] The case leaves rHEALPix out of
+> its SGS smoothness check (TEST_CASES §8). Not yet understood.
+
+*Diagnosis.* (i) Twin runs from beds 1e-10 m apart decorrelate within 1.4 h:
+the flip is chaotic, not a threshold. (ii) The SGS step's Jacobian at 9.4 h
+(Arnoldi, `test/diag_sgs_step_spectrum.jl`; Δt fixed or adaptive, Courant
+0.3–0.5, smooth and flipping meshes) has no mode with $`\lvert\mu\rvert > 1`$; the least
+damped are deep-river discharge pairs, $`\lvert\mu\rvert \approx 0.999`$, period ≈ 6.5 s. The
+instability is nonlinear, driven by a switch. (iii) Ablations on the five
+flipping meshes to 55.5 h: `--sgs-path off` 0/5 checkerboarded (storage
++0.05%), `--q-centre-theta 0.9` 0/5 but +56% storage, component friction
+4/5, `--sgs-critical off` 5/5. Courant 0.4 kept all six flipping meshes
+smooth. The flow-path geometry (`_sgs_path`, 0.7.0) was the switch.
+
+*Mechanism.* `_sgs_path` takes the path factor
+$`a = \lvert \hat{\mathbf{n}} \cdot \hat{\mathbf{u}} \rvert`$ (floor 0.1) and the path length
+$`L_g = \lvert \mathbf{u} \rvert`$ (floor 0.2 L) from the two cells' wetted-area centroids,
+blended by their wetted fractions. Each cell's centroid and fraction were
+taken at its *own* level. A nearly empty sub-grid pit then changes the
+geometry of all its faces at every step as it fills and empties — and its
+faces' rate $`\sum A_f/L_f`$, raised up to fivefold by the short path, sets the time
+step of the whole domain (limit (ii) of §9.4). A per-step log of Δt
+(`FLOODA5_DTLOG`, experiment branch) on the flipping mesh at 8–10 h: limit
+(ii) set Δt in 8,056 of 8,060 steps, one pit (cell 48209, 0.6–2.5 m³)
+in 4,812 of them, and Δt swung with the pit's 2–3-step cycle — mean
+0.89 s, range 0.26–1.18 s, standard deviation 0.167 s, median change from one
+step to the next 12.7% (95th percentile 61%). As at the inflow cells of
+§H15.15, a time step that varies from step to step pumps the weakly damped
+modes, and round-off decides whether one takes hold. The same ensembles on
+Cartesian (4 seeds), rotated Cartesian (3) and H3 (2) meshes, ±1e-6 m, stayed
+smooth; why rHEALPix's modes are the ones that take hold is not established.
+
+*Screening* (the seven flipping meshes — the 9950X3D's, one with ±1e-10 m
+and five with ±1e-8 to 1e-4 m — Courant 0.5, 12 h; checkerboard = extrema
+≥ 0.05):
+
+| variant | checkerboarded | storage at 12 h (m³) |
+|---|---|---|
+| each cell's own level (0.14.x) | 7/7 | 1.73–1.89e6 (noise) |
+| … with the face rates from the current state | 7/7 (onset 7–8 h) | — |
+| path factor only ($`L_g`$ = centre distance) | 0/7 | 1.6691e6 |
+| path length only ($`a = 1`$) | 2/7 | 1.6642e6 |
+| $`L_g \ge a \cdot L \cos\theta`$ | 0/7 | 1.6692e6 |
+| $`L_g \ge 0.5 L`$ | 0/7 | 1.6648e6 |
+| **both cells at the face's flow level** | **0/7** | **1.66477–1.66478e6** |
+
+(Smooth runs of the old geometry: 1.6653e6.) Taking the face areas for the
+time step from the current state instead of the last step made it worse:
+the time step itself is the carrier. Every variant that stops the lower
+cell's own level from moving the geometry works; the one kept is the most
+direct.
+
+*Fix.* `--sgs-path face` (the default): the wetted fractions and centroids
+of both cells are taken at the face's flow level, the higher of the two
+levels — the level that also sets the flow area $`A`$. The geometry of a face
+then moves only with the water that flows through it, and a pit's own level
+no longer moves its faces' rate. On the flipping mesh at 8–10 h Δt is
+steady: mean 0.998 s, range 0.71–1.008 s, standard deviation 0.006 s, median
+change 0 — still set by the same pit, but steadily. `--sgs-path cell` keeps
+the old geometry bit for bit (a 4 h run on the flipping mesh equals 0.14.2's,
+every frame and variable); `off` is unchanged.
+
+*Validation, rHEALPix* (Courant 0.5, to 55.5 h; the experiment branch's
+`face` variant, bit-identical to `--sgs-path face` over a 4 h run): the eight
+meshes — the 9950X3D's, one with ±1e-10 m, two each with ±1e-8 and ±1e-6 m
+and two with ±1e-4 m on the DEM; seven of them checkerboarded under the old
+geometry — are all smooth: extrema 0.0045–0.0056 at 55.5 h, storage never
+falling on the rising limb, storage 6.39963–6.39971e6 m³ (a spread of
+1.3e-5; smooth runs of the old geometry: 6.4032e6, −0.05%).
+
+*Why the time step.* Two more screens (seven flipping meshes, 12 h): with
+the face areas for the time step taken without the path factors (the
+fluxes keep them) all seven checkerboard, so it is not the size of the
+path-shortened step; with the step's growth capped at 1% a step
+(`FLOODA5_DT_GROWTH=1.01`) and the old geometry, none does. It is the
+variation of Δt from step to step, as in §H15.15.
+
+@@CASES@@
+
+*Deterministic meshes.* The round-off that decided the flip came from PROJ:
+with the same pinned pipeline string (0.13.0), `proj_trans_generic` through
+the C library's libm gave 7 x and 8 y values in 200,000 points up to 7 ulps
+(8e-10 m) apart on the two CPUs, which the DEM sampling turned into the
+2e-12 m elevation differences. Since 0.15.0 the pinned pipelines are
+evaluated in Julia (`mesh/CRSEval.jl`): tmerc (Poder/Engsager, the 6th-order
+Krüger series PROJ uses), cart, helmert (position vector and coordinate
+frame), molobadekas, unitconvert, axisswap, push/pop — what BNG, LUREF, UTM
+and NZTM need; anything else goes to PROJ with a warning. Against PROJ:
+$`\le 3.6 \cdot 10^{-9}`$ m to the CRS and $`\le 3.1 \cdot 10^{-9}`$ m to lon/lat (BNG, LUREF, UTM
+31N, NZTM; `test/test_crs_eval.jl`). The rHEALPix SGS mesh built on the Xeon
+and on the 9950X3D is now the same in every column (cell IDs, geometry,
+elevations, all SGS tables; per-column hashes), and so is a digest of 2,000
+BNG coordinates (test E5).
+
 ## M. Material from METHODS.md
 
 Text that METHODS.md carried up to 0.9.3 and that describes superseded behaviour or presents FloodA5 as a
@@ -2492,6 +2608,24 @@ positions were wrong. `--crs-op per-point` (FLOODA5_CRS_OP=per-point) still
 makes these transformations.
 
 ---
+
+### G4 Pinned coordinate operations evaluated by PROJ (0.13.0–0.14.x; `--crs-eval proj` since 0.15.0)
+
+From 0.13.0 to 0.14.x the one operation per CRS (§G3, MESHES §2 "Coordinate
+transformations") was run by PROJ (`proj_trans_generic` on the pipeline
+string), and MESHES said: "lon/lat → CRS uses that operation's inverse as PROJ
+writes it, so where PROJ would have chosen the same operation the results are
+PROJ's own, to the bit (British National Grid: "OSGB36 to WGS 84 (6)" covers
+Great Britain, and Carlisle meshes and results are unchanged)". PROJ evaluates
+with the platform's C maths library: the same pipeline gave 7 x and 8 y values
+in 200,000 points up to 7 ulps (8e-10 m) apart on an Intel Xeon E-2278G and an
+AMD Ryzen 9 9950X3D, and the rHEALPix Carlisle SGS mesh built on the two
+machines differed by ≤ 2e-12 m in 1,336 of 48,871 cell elevations and in every
+SGS table column (every geometry column identical). Each machine reproduced its
+own mesh exactly. Since 0.15.0 FloodA5 evaluates the pipelines itself
+(`mesh/CRSEval.jl`); `--crs-eval proj` (or `FLOODA5_CRS_EVAL=proj`) restores
+PROJ's evaluation, and with it the 0.13.0–0.14.x meshes of the machine they are
+built on.
 
 ## Q. Material from A5_QUIRKS.md
 

@@ -225,7 +225,7 @@ const _MF_CARL_FAMS = ["cart", "rotcart", "hex", "voronoi", "voronoi_jit", "tri_
 const _MF_CARL_PEAK = ("a5_li", "a5_sgs", "cart_li")     # from carlisle_peak
 const _MF_CARL_RISE = 40 * 3600.0                          # rising limb from here to the peak
 const _MF_CARL_EXTREMA = 0.05    # checkerboard: fraction of wet cells that are local level extrema
-const _MF_CARL_SGS_ROUNDOFF = ("rhealpix_sgs",)   # SGS smoothness decided by round-off (HYDRAULICS §9.7, 0.10.0)
+const _MF_CARL_SGS_ROUNDOFF = ()   # SGS runs left out of the smoothness check (rHEALPix in 0.10.0–0.14.x; HYDRAULICS §15.17)
 
 """
 Metrics of `mesh_families_carlisle`: every run (and `carlisle_peak`'s
@@ -351,15 +351,12 @@ let
                   # An expected failure until the sources moved after the flux
                   # update (--source-order post, HYDRAULICS §15.15): 0.36–0.42
                   # on Cartesian, rotated Cartesian and rHEALPix before.
-                  # rHEALPix is left out since 0.10.0 (HYDRAULICS §9.7, known
-                  # limitation): round-off in the bed decides whether its SGS
-                  # run stays smooth (0.004) or checkerboards from 9–10 h
-                  # (0.32 at 55.5 h, storage falling) — the mesh built on a
-                  # Zen 5 CPU differs by ≤ 2e-12 m from one built on an AVX2
-                  # CPU and flips it; 2 of 8 round-off-sized bed variants
-                  # flip (test/diag_sgs_roundoff.jl). Its values stay in the
-                  # detail and in the expected file.
-                  Check("SGS smooth on every mesh but rHEALPix: storage never falls on the rising limb (40–55.5 h), " *
+                  # rHEALPix was left out in 0.10.0–0.14.x: round-off in the
+                  # bed decided whether its SGS run stayed smooth or
+                  # checkerboarded, through the flow-path geometry taken at
+                  # each cell's own level; since 0.15.0 (--sgs-path face,
+                  # HYDRAULICS §15.17) it is checked like every other mesh.
+                  Check("SGS smooth on every mesh: storage never falls on the rising limb (40–55.5 h), " *
                         "< $(_MF_CARL_EXTREMA) of the wet cells local level extrema at 55.5 h",
                         m -> all(d["storage_drop_rel"] == 0 && d["noise_extrema_w1"] < _MF_CARL_EXTREMA
                                  for (k, d) in m if endswith(k, "_sgs") && !(k in _MF_CARL_SGS_ROUNDOFF));

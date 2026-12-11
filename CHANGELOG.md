@@ -33,6 +33,58 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+## [0.15.0] — 2026-12-11
+
+SGS stability (Track S): the flow-path geometry at the face's flow level ends the round-off checkerboard on rHEALPix; coordinate operations evaluated in Julia, so a mesh is the same on every machine (MINOR; ⚠ SGS results change).
+
+### Changed
+- ⚠ SGS flow-path geometry at the face's flow level (`--sgs-path face`, the new
+  default; HYDRAULICS §9.2, §15.17, `LEGACY.md §H15.17`). The wetted fraction
+  and wetted-area centroid of both cells of a face are taken at the face's flow
+  level (the higher water level, which also sets the flow area), not at each
+  cell's own level. Under the old geometry (`--sgs-path cell`, also `on`;
+  0.7.0–0.14.x) a nearly empty sub-grid pit whose level swings from step to
+  step swung its faces' path factor and length, and so the face rate that sets
+  the global time step: on the rHEALPix Carlisle mesh one such cell set Δt in
+  60% of the steps over 8–10 h, Δt oscillated with its 3-step cycle (0.26–1.18 s),
+  and that modulation pumped the weakly damped grid modes into a lasting
+  checkerboard on 2 in 8 round-off-sized versions of the bed. VALIDATION
+  `--sgs-path off` is unchanged. Standard flow and SWE are bit-identical.
+- ⚠ Pinned coordinate operations (0.13.0) are evaluated in pure Julia from
+  their PROJ pipeline (`mesh/CRSEval.jl`, `--crs-eval julia`, the default; also
+  `FLOODA5_CRS_EVAL`): Transverse Mercator (Poder/Engsager, as PROJ's `tmerc`),
+  geocentric conversions, Helmert (position vector and coordinate frame) and
+  Molodensky–Badekas shifts, unit conversions, axis swaps, push/pop. Within
+  4e-9 m of PROJ for British National Grid, LUREF, UTM and NZTM, and the same
+  bits on every machine (PROJ goes through the platform's libm and differed
+  by up to 7 units in the last place between a Xeon E-2278G and a Ryzen 9
+  9950X3D: 1,336 of 48,871 cell elevations of the rHEALPix Carlisle mesh, by
+  ≤ 2e-12 m). A pipeline it cannot evaluate (grid shifts, other projections)
+  goes to PROJ with a warning; `--crs-eval proj` is the former behaviour
+  (`LEGACY.md §G4`). Meshes and runs record the evaluator with each operation
+  (`crs_operations[].evaluator`). Meshes built from projected rasters move by
+  ~1e-9 m in their cell geometry and by round-off in their elevations and SGS
+  tables; rebuild them to match. HASHES
+
+### Added
+- `--dem-perturb E,SEED`: a deterministic uniform perturbation of ±E m on
+  every valid DEM pixel as it is read (SplitMix64 from the seed), for
+  round-off and sensitivity studies; recorded in the mesh's metadata
+  (`dem_perturb`) and the output's options. `test/diag_sgs_roundoff.jl` uses
+  it (was: a perturbed copy of the DEM) and takes `--run-args`, `--tag`,
+  `--duration`.
+- Track S diagnostics (`test/diag_sgs_roundoff.jl` on any mesh family, the SGS
+  step spectrum at a run's state).
+- Tests: `test/test_crs_eval.jl` (Julia against PROJ, fallback, the evaluator
+  recorded, a fixed digest of BNG coordinates), `test/test_sgs_path_level.jl`
+  (in `face` mode a face's geometry does not move with the lower cell's level;
+  level water gives the same faces in both modes; option parsing).
+  `test/test_wp4_stage2.jl` and `test/test_friction.jl` compare against the
+  frozen reference steps under `--sgs-path cell`, the geometry they froze.
+
+### Re-recorded
+- RERECORD
+
 ## [0.14.2] — 2026-12-10
 
 Checkpoint/restart step 1: the model state saved and restored in memory (PATCH, bit-identical; no file or flag yet).

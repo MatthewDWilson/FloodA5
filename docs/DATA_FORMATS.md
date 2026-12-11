@@ -125,7 +125,8 @@ The Parquet schema metadata carries a `flooda5` key with a JSON object:
 | `target_dx_m` | the same, generated with `--dx` | The requested cell size (m) |
 | `dx_m`, `angle_deg`, `jitter`, `lloyd`, `seed`, `centre`, `clip`; `source` | planar families (as generated); `import` | The generator's parameters; the imported file's name |
 | `friction_source`, `friction_sampling`, `friction_epsg` | meshes saved with a `friction` column from `--friction` (0.12.0) | The raster's file name, the sampling (`harmonic` or `centroid`) and the EPSG code given for it (absent if the file had its own CRS) |
-| `crs_operations` | meshes made from or sampled from a raster in a CRS other than WGS 84 (0.13.0), and `mesh_families.py import` of a projected file | A JSON array (a string), one object per CRS: `crs` (its name), `crs_wkt` (its horizontal part as WKT2, axes easting/northing), `operation` (PROJ's name), `pipeline` (PROJ string, CRS → lon/lat, x = easting, y = northing), `pipeline_inverse` (lon/lat → CRS as PROJ writes it; empty: `pipeline` inverted), `accuracy_m` (−1 unknown), `area_of_use` and `chosen_for` (lon/lat west, south, east, north). A run that loads the mesh uses these operations for those CRSs (`MESHES.md` §2 "Coordinate transformations"). Absent with `--crs-op per-point` |
+| `crs_operations` | meshes made from or sampled from a raster in a CRS other than WGS 84 (0.13.0), and `mesh_families.py import` of a projected file | A JSON array (a string), one object per CRS: `crs` (its name), `crs_wkt` (its horizontal part as WKT2, axes easting/northing), `operation` (PROJ's name), `pipeline` (PROJ string, CRS → lon/lat, x = easting, y = northing), `pipeline_inverse` (lon/lat → CRS as PROJ writes it; empty: `pipeline` inverted), `accuracy_m` (−1 unknown), `area_of_use` and `chosen_for` (lon/lat west, south, east, north), `evaluator` (0.15.0: `julia` — FloodA5's evaluation of the pipeline, the same on every CPU — or `proj`; absent before 0.15.0, when PROJ evaluated every pipeline). A run that loads the mesh uses these operations for those CRSs (`MESHES.md` §2 "Coordinate transformations"). Absent with `--crs-op per-point` |
+| `dem_perturb` | meshes sampled with `--dem-perturb E,SEED` (0.15.0) | `"E,SEED"`: the DEM had uniform noise in [−E, E] m on every valid pixel (SplitMix64 stream from SEED, the raster's column-major order) when the elevations and SGS tables were sampled — a round-off sensitivity ensemble member, not the DEM itself |
 
 Since 0.8.1 FloodA5 keeps these keys when it re-saves a mesh (after DEM
 sampling, SGS tables) and writes them to the output's `/mesh` attributes
@@ -172,6 +173,7 @@ t = FA.load_sgs_tables("mesh.parquet")       # the SGS volume/area tables
 | 0.11.0 | `nodata_sides` (a raster's nodata pixels dropped); a `neighbours` list may be empty in any row, the first included | — |
 | 0.12.0 | `friction` saved at mesh generation (`--friction`), by the area-weighted harmonic mean; metadata `friction_source`, `friction_sampling`, `friction_epsg` | — |
 | 0.13.0 | `crs_operations`: the coordinate operation of each CRS the mesh was made or sampled with (one per CRS; before, PROJ chose per point) | §G3 |
+| 0.15.0 | `crs_operations` objects name their `evaluator`; `dem_perturb` | §G4 |
 
 ---
 
@@ -402,6 +404,7 @@ with h5py.File("sim.h5") as f:
 | 0.11.1 | `/initial` (`--start-depth`); `/summary` attr `vol_initial_m3`, counted in the two errors | — |
 | 0.12.0 | `/mesh/manning_n`; `options` include `friction_sampling`, `friction_epsg`, `friction_face`. `--rerun` of a file without `friction_face` adds `--friction-face legacy` (and `--friction-sampling centroid` with `--friction`), the rules it ran with | — |
 | 0.13.0 | `/run` attr `crs_operations`; `options` include `crs_op` (`pinned` or `per-point`); the mesh metadata `crs_operations` among the `/mesh` attributes | §G3 |
+| 0.15.0 | `options` include `crs_eval` (`julia` or `proj`) and `dem_perturb` (`[E, SEED]` or null); `sgs_path` is `face`, `cell` or `off` (was true/false; true was `cell`) | §G4, §H15.17 |
 
 ---
 

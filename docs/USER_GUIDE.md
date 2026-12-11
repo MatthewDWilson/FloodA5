@@ -386,6 +386,7 @@ Exactly one of `--meshgen`, `--meshgen-cartesian`, `--meshgen-dggs` and
 | `--meshgen-cartesian FILE` | Cartesian (4-connected, square-cell) mesh, pure Julia (`mesh/CartesianGrid.jl`). Given a GeoJSON AOI: a lon/lat grid over the AOI's **bounding box** (not its polygon), cell size `--dx`. Given a raster (`.tif`, `.tiff`, `.asc`): one cell per pixel, aligned cell-for-cell with the raster in its own (projected) CRS, with the raster as bed elevation; `--dx` is ignored and no `--dem` is needed. The raster's nodata pixels are left out and the sides that faced them are closed walls (a `--bc-file` feature, a `.bci` FREE point near them or a `.bci` edge entry opens them; `MESHES.md` §2). Rotated rasters are refused. |
 | `--keep-nodata` | With `--meshgen-cartesian` on a raster: keep the nodata pixels as cells with a NaN elevation, which are inert (their faces walls) — the mesh before 0.11.0. |
 | `--crs-op MODE` | How coordinates are transformed between a raster's CRS (and `--bc-epsg`) and WGS 84, for mesh generation and every raster a run reads: `pinned` (default) — one operation per CRS, PROJ's best for the mesh's (or the raster's) extent, logged with its accuracy and area of use, a warning when the extent reaches beyond that area, recorded in the mesh and the output; `per-point` — PROJ's choice per point, the behaviour before 0.13.0 (`MESHES.md` §2 "Coordinate transformations"; `LEGACY.md §G3`). Also `FLOODA5_CRS_OP`. |
+| `--crs-eval julia\|proj` | Who evaluates a pinned operation: `julia` (default) — FloodA5's own evaluator of the operation's PROJ pipeline (`mesh/CRSEval.jl`; Transverse Mercator, geocentric conversions, Helmert and Molodensky–Badekas shifts, unit conversions, axis swaps), within $`10^{-8}`$ m of PROJ and the same to the bit on every machine; an operation it cannot evaluate (grid shifts, other projections) goes to PROJ with a warning. `proj` — PROJ itself, whose results move by a few units in the last place between CPUs (0.13.0–0.14.x; `LEGACY.md §G4`). The evaluator is recorded with each operation in the mesh and the output. Also `FLOODA5_CRS_EVAL`. |
 | `--dx METRES` | Cell size: required with `--meshgen-cartesian` on an AOI; with `--meshgen-dggs`, the target cell size (see `--dggs`). |
 | `--cartesian-lat-ref DEG` | Reference latitude for the `--dx` metres→degrees conversion of a lon/lat Cartesian grid (default: the AOI bounding box's mid-latitude). Cells are exactly square in metres only at this latitude. Only with `--meshgen-cartesian`. |
 | `--meshout FILE` | Save the mesh to `.parquet` (GeoParquet, recommended) or `.geojson` (`--meshgen-dggs`: `.parquet` only). With `--meshload`, a mesh that the run changes (DEM sampled, SGS tables built) is saved here — or, without `--meshout`, back into the loaded file. |
@@ -415,6 +416,7 @@ centres (a non-orthogonal mesh). Then add the DEM with `--meshload … --dem`
 | `--dem-method mean\|centroid` | `mean` | `mean`: arithmetic mean of Halton-distributed points within the cell polygon. `centroid`: one bilinear sample at the cell centre (fast). |
 | `--dem-samples N` | 256 | Halton candidate points per cell for `mean` sampling. |
 | `--dem-seed N` | 0 | Halton sequence offset. Use different values for independent Monte Carlo uncertainty estimates. |
+| `--dem-perturb E,SEED` | — | Adds to every valid DEM pixel, as it is read, a deterministic uniform perturbation in $`[-E, E]`$ m from the seed (SplitMix64), for sensitivity and round-off studies (`test/diag_sgs_roundoff.jl`). Recorded in the mesh's metadata (`dem_perturb`) and the output. |
 
 ### 4.3 Flow model, time step and backend
 
@@ -447,7 +449,7 @@ at run time.
 | `--sgs-connectivity on\|off` | `on` | A point of a face conveys only from the level at which it is connected, below the water, to the main basins of both cells: a barrier inside a cell closes the faces behind it up to its crest (or the sill of a gap through it). `off`: every face point conveys from its own elevation. |
 | `--sgs-sampling bilinear\|pixels` | `bilinear` | `bilinear`: the tables sample a bilinear surface through the DEM's pixel centres. `pixels`: for a Cartesian mesh whose cells are whole blocks of the DEM's pixels (a raster-aligned mesh from a block-mean raster, `cases/scripts/block_dem.jl`), the tables are the pixels themselves — a cell stores exactly what its pixels store at each level, and a face's bed is, per pixel pair across it, the higher of the two. The mesh keeps its block-mean elevation. Any other mesh is refused (`HYDRAULICS.md` §15.16). |
 | `--sgs-conveyance 2d\|lumped` | `2d` | How a face turns its DEM profile into conveyance. `2d`: $`K = \sum h^{5/3}`$ over the profile — each strip of the face carries its own Manning flow. `lumped`: one hydraulic radius $`A/P`$ for the whole face (kept for comparison). |
-| `--sgs-path on\|off` | `on` | The slope across a face is taken over the distance between the wetted areas of the two cells, and the face's flow area projected on that direction, so a channel crossing cells obliquely keeps its own length and width. `off`: centre-to-centre distance and the face's full cut. |
+| `--sgs-path face\|cell\|off` | `face` | The slope across a face is taken over the distance between the wetted areas of the two cells, and the face's flow area projected on that direction, so a channel crossing cells obliquely keeps its own length and width. `face`: both cells' wetted areas are taken at the face's flow level (the higher of the two water levels). `cell` (also `on`): each cell's at its own level — the geometry of 0.7.0–0.14.x, which lets a nearly empty cell's fluctuating level drive the time step and checkerboard some meshes (`HYDRAULICS.md` §15.17). `off`: centre-to-centre distance and the face's full cut. |
 | `--sgs-critical on\|off` | `on` | No face passes more than critical flow: each strip of the face at its own critical depth below the upstream cell's level (a weir or notch passes at most its weir discharge; outflow boundaries too). `off`: the local-inertial flux alone. |
 
 **SWE options.**
@@ -475,7 +477,7 @@ its value from `--scheme` for the flow model you run (`scheme_options` in
 - **sgs** — vector friction; positivity limiter, also at open boundaries;
   local CFL rule; edge momentum without Q-centring; open boundaries at normal
   depth; no gradient correction, no $`\eta`$ filter. SGS's own options
-  (`--sgs-conveyance 2d`, `--sgs-path on`, `--sgs-critical on`, Courant 0.5,
+  (`--sgs-conveyance 2d`, `--sgs-path face`, `--sgs-critical on`, Courant 0.5,
   sources after the flux update) are in §4.3.
 - **swe** — none of these options applies.
 
@@ -1658,3 +1660,4 @@ What changed for users, by version (details: `CHANGELOG.md`).
 | 0.11.0 | `--meshgen-cartesian raster.tif` leaves out the raster's nodata pixels and closes the sides that faced them (`--keep-nodata`: the former mesh). | §2.1, §3.5, §4.1; `LEGACY.md §G2` |
 | 0.12.0 | A friction raster gives each cell the area-weighted harmonic mean of its pixels (was: the value at the cell centre; `--friction-sampling centroid`), each face the harmonic mean of its two cells (was: per model; `--friction-face legacy`); saved in a generated mesh; the n used in the output (`/mesh/manning_n`). | §3.3, §4.3; `LEGACY.md §U3.3` |
 | 0.13.0 | One coordinate operation per CRS ↔ WGS 84 (`--crs-op pinned`; was per point: meshes of rasters whose CRS's datum shifts cover only part of them had a seam and a ~150 m shift — rebuild them). | §4.1; `LEGACY.md §G3` |
+| 0.15.0 | The pinned operations are evaluated in Julia (`--crs-eval julia`; was PROJ: meshes moved by round-off between machines); SGS flow paths at the face's flow level (`--sgs-path face`; was each cell's level, `cell`); `--dem-perturb`. | §4.1, §4.2, §4.3; `LEGACY.md §G4`, `§H15.17` |
