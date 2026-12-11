@@ -126,6 +126,134 @@ Checkpoint/restart step 4: `--restart`, an exact continuation from a checkpoint 
 ### Changed
 - CI: the job time limit is 150 minutes (was 90); the suite takes 60–85 minutes.
 
+## [0.16.0] — 2026-12-11
+
+Vertex matching between neighbouring cells (MINOR, result-changing on meshes whose copies of a
+vertex straddle a rounding half-point: some A5 meshes; every registered case and every DGGS,
+planar and Cartesian mesh checked is bit-identical).
+
+### Fixed
+- ⚠ **A face between two neighbours could be a wall, or get the wrong width** (Paper 1 F2).
+  - A5 polygons are computed per cell, so two cells' copies of a vertex differ by round-off
+    (up to 1.1e-13° measured). Faces were found by matching vertices rounded to 1e-9°; copies
+    on either side of a rounding half-point got different keys, and the face was found with
+    one vertex.
+  - When that vertex came first in the polygon, its closing repeat matched again: a face of
+    zero length, a **wall between two neighbours** (width 0). Otherwise no face was found and
+    the width fell back to √(cell area).
+  - The diamond stencil split the vertex into two records with too few cells each (distance
+    average fallback; 50% error on a linear field at that face).
+  - Now a repeat of a matched vertex is not a second vertex, and when fewer than two
+    vertices match by key, copies within `A5Grid._VERTEX_TOL` = 1e-12° match
+    (`A5Grid._shared_edge`). The diamond's vertex table merges such copies the same way
+    (`DiamondFlux._vertex_canon`). A face with two vertices matched by key is found as
+    before.
+  - Found by Paper 1's T1 on an 18 462-cell A5 mesh (res 19): two faces, one wall (8.76 m
+    side) and one at 11.15 m instead of 9.37 m. About one affected vertex per 2·10⁴ A5
+    cells; DGGS and planar generators snap copies to one, so their meshes are unaffected.
+  - The model state built from 54 meshes is bit-identical except on that A5 mesh: A5,
+    Cartesian, rotated Cartesian, hexagons, Voronoi (graded, stepped, jittered), triangles,
+    H3, IGEO7, ISEA3H, HEALPix and rHEALPix at 10 and 22 m, the Carlisle A5, Cartesian and
+    mesh-family meshes, and the channel-series meshes.
+  - `test/test_vertex_match.jl` (CI): `_shared_edge` with copies across a half-point (also
+    with the closing-repeat case), and a mesh with one copy moved across a half-point giving
+    the same faces and diamond table as without.
+  - The prepared-mesh file's builder digest covers this code: files written by 0.15.x are
+    rebuilt on first use. MESHES §1 rule 1.
+
+## [0.15.2] — 2026-12-11
+
+Paper 1 Phase 2: tests, analysis and a benchmark case (PATCH: default results unchanged; every
+registered case is bit-identical to its recorded values).
+
+### Added
+- **Face-gradient exactness on every mesh family** (Paper 1 T1):
+  - `FA.gradient_errors` (errors of a face-normal gradient against exact values, by
+    non-orthogonality angle) and `FA.observed_order` (`analysis/face_gradients.jl`).
+  - `test/face_gradient_lib.jl`: the solver's two-point, WLSQ-skew and diamond face
+    gradients on any mesh for a manufactured field.
+  - `test/test_face_gradient_families.jl` (CI) checks a linear field on 14 families at the
+    equator. The diamond is exact to round-off; WLSQ-skew is exact to the local frames'
+    consistency (~1e-8); two-point is exact only on orthogonal meshes and is bounded by
+    |∇η| sin θ_f elsewhere. HYDRAULICS §7.2.
+- **Frozen-coefficient isotropy on every mesh family** (Paper 1 T2):
+  `test/test_frozen_isotropy_families.jl` (CI) runs the test of `test/frozen_isotropy_lib.jl`
+  on the same 14 meshes. `--scheme recommended` is isotropic on all of them (deflection
+  ≤ 0.001°, conductance ratio 1.0000); `--scheme legacy` is biased by 5–25°. The meshes
+  are shared through `test/family_meshes_lib.jl`. HYDRAULICS §7.4.
+- **Lake at rest and closed-domain mass on every mesh family** (Paper 1 T3):
+  - `test/conservation_lib.jl`: `lake_at_rest` (a still surface over an uneven bed with a
+    dry island) and `closed_sloshing` (a tilted surface in a closed domain), with the
+    solver's own step and Δt; `conservation_rows` gives one row per mesh × scheme.
+  - `test/test_conservation_families.jl` (CI) runs them on the 14 meshes. Every scheme
+    keeps the volume to round-off (≤ 7e-16 relative) and no cell goes negative. Under
+    `--scheme recommended` the lake stays at rest (≤ 7e-15 m, ≤ 9e-11 m²/s) and the
+    island stays dry.
+  - `--cfl-mode legacy` (√area, used by `--scheme legacy`) is unstable on triangles at the
+    default Courant 0.7: round-off grows until the lake moves by 0.7–0.9 m. It holds at 0.3.
+    HYDRAULICS §5, §11.4.
+- **Reduction to Bates et al. (2010)** (Paper 1 T11):
+  - `test/bates2010_reference.jl`: a stand-alone implementation of Bates et al. (2010)
+    eq. 9 on a rectangular grid (θ < 1: de Almeida et al. 2012), with no FloodA5 code.
+  - `test/test_reduction_bates.jl` (CI; the comparison in `test/reduction_bates_lib.jl`): on
+    orthogonal Cartesian meshes the diamond
+    stencil is the two-point one. `--scheme legacy --q-centre-theta 1 --limiter positivity`
+    matches the reference to 7e-15 m over 500 steps (so does `--limiter legacy` there,
+    whose donor caps do not bind in that problem; they do on a fast front, N2).
+  - With θ = 0.9, FloodA5's friction term uses the centred discharge where de Almeida
+    et al. use the face's own: a 4e-5 m difference, round-off once the reference does
+    the same. HYDRAULICS §1, §8.2.
+- **Planar-front harness** (Paper 1 N2):
+  - `FA.planar_front_depth`, `FA.planar_front_position` and `FA.front_metrics`
+    (`analysis/front.jl`): the analytic wave of Hunter et al. (2005) (Bates et al. 2010,
+    Test 1), depth errors and the 1 cm front's position, straightness and angle.
+  - `test/planar_front_lib.jl`: the front at any angle on any mesh, with the analytic
+    solution held on a frame of cells along the domain edge. No solver change.
+  - `test/test_planar_front.jl` (CI): recommended on five families at 0°–45° (mean
+    error ≤ 1.4 cm, front within 1.6 cells, angle ≤ 1°). Legacy lags by 1–6 cells at
+    Courant 0.7 because its donor caps bind. HYDRAULICS §1.
+- **Graded and mixed-resolution Voronoi meshes** (Paper 1 N3):
+  - `mesh/mesh_families.py voronoi --dx-fine F [--refine-bbox …] [--grade-width W]`:
+    a smooth gradation (generator density 1/dx², density-weighted Lloyd) or an abrupt
+    change (two lattices meeting along a line). No hanging nodes; the options are kept
+    in the mesh metadata. MESHES "Mixed resolution".
+  - `test/family_meshes_lib.jl` gains four of them (r = 2 and 4, graded and abrupt), so
+    T1, T2 and T3 run on them too, and all pass.
+  - `test/planar_slope_lib.jl`: a CI-sized planar slope on any mesh.
+  - `test/test_mesh_families_n3.jl` (CI) checks the generator, the planar slope (plume
+    direction ≤ 0.8° across the patch) and the planar front across a 4:1 change
+    (angle ≤ 1.9°).
+- **Mesh quality for a table** (Paper 1 Table 2): `FA.mesh_quality` adds the valence's
+  mean and range, ℓ = 4A/P (smallest, median, largest), the shape factor ℓ/√A and the
+  95th-percentile skew. `FA.quality_row` gives one flat row per mesh. MESHES §3.
+- **EA benchmark Test 4** (Paper 1 N8): the case `ea_test4` (full tier, TEST_CASES §9).
+  - Néelz & Pender (2013, EA report SC120002): a flood spreading over a flat
+    1 × 2 km floodplain from a 20 m³/s trapezoidal inflow. Run on the report's 5 m grid
+    and on A5 res 20, hexagons, Voronoi and Delaunay triangles at that cell size.
+  - Everything is taken from the report (the EA data files were not used: licence
+    unchecked). It is checked against the range of the 17 published packages, read off
+    the report's figures.
+  - Levels at 4 h and speeds at 2 h are inside that range on every mesh, and the meshes
+    agree within 6 mm. The flood reaches point 1 (50 m from the inflow) ~4 min earlier
+    than the published curves; from 200 m on it arrives within their range.
+  - `FA.point_cells`, `point_value`, `point_series`: values at a gauge (the cells
+    within 0.75 cell sizes of it).
+  - The mesh-family preparation `_mf_mesh` moved to `cases/registry/_mesh_common.jl`
+    and takes a cell size.
+
+### Fixed
+- **The channel cases run with `--info-steps 50`** (`channel`, `channel_series`,
+  `mesh_families_channel`).
+  - Their `outflow` metric is read from the log's mass-balance lines (`FA.log_outflow`).
+  - Since 0.10.1 the default is a line every 1000 steps, so the 900 s window often held no
+    line (NaN) or different samples.
+  - Found by checking 0.12.0's standard tier on the 9950X3D against the 0.10.0 values:
+    every other metric of every case matched exactly.
+  - Flow results are unchanged and the recorded values still hold.
+- **The run summary's mass-balance table no longer prints "km³" for thousands of m³.**
+  It printed 4000 m³ as "4.0 km³", which reads as cubic kilometres. Volumes of
+  10³ m³ and more now read "4.0 × 10³ m³". Log text only (`test/test_info_steps.jl` I4).
+
 ## [0.15.1] — 2026-12-11
 
 The live globe viewer on large meshes (PATCH; results unchanged).

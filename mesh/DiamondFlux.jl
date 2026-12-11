@@ -211,7 +211,9 @@ edge (same 1:n_edges indexing as `edges.cell_i`/`edges.cell_j`).
 `va_key`/`vb_key` are (round(lon,9), round(lat,9)) lookup keys into
 `vertex_table`, matching `A5Grid._shared_edge`'s own tolerance
 convention exactly (do not change the rounding digits independently of
-`_shared_edge`).
+`_shared_edge`). Copies of a vertex within `A5Grid._VERTEX_TOL` in
+neighbouring rounding bins share the key of the first seen (0.16.0,
+`_vertex_canon`).
 
 `valid[e] == false` means this edge's diamond could not be built (no
 shared edge found, degenerate face normal, or degenerate diamond area --
@@ -291,6 +293,28 @@ single global frame is inadequate for this one.
 build_diamond_flux_table(cells::Vector{A5Cell}, edges::EdgeList)::DiamondFluxTable =
     _with_blas_threads(() -> _build_diamond_flux_table(cells, edges), 1)   # 0.10.0
 
+"""
+    _vertex_canon(canon, vertex_pos, k, pt) → key
+
+The vertex key for a copy `pt` of a vertex whose rounded key `k` is new: the
+key of a vertex already seen in a neighbouring rounding bin (±1e-9° in each
+coordinate) whose position is within `A5Grid._VERTEX_TOL` of `pt` in each
+coordinate, else `k` (0.16.0, Paper 1 F2). Keys within the tolerance are at
+most one bin apart; the neighbours are tried in a fixed order.
+"""
+function _vertex_canon(canon, vertex_pos, k::Tuple{Float64,Float64}, pt)
+    tol = A5Grid._VERTEX_TOL
+    for dlon in (-1, 0, 1), dlat in (-1, 0, 1)
+        (dlon == 0 && dlat == 0) && continue
+        nk = (round(k[1] + dlon * 1e-9, digits=9), round(k[2] + dlat * 1e-9, digits=9))
+        root = get(canon, nk, nothing)
+        root === nothing && continue
+        p = vertex_pos[root]
+        abs(p[1] - pt[1]) <= tol && abs(p[2] - pt[2]) <= tol && return root
+    end
+    return k
+end
+
 function _build_diamond_flux_table(cells::Vector{A5Cell}, edges::EdgeList)::DiamondFluxTable
     n = length(cells)
     lon0 = mean(c.center_lon for c in cells)
@@ -310,9 +334,20 @@ function _build_diamond_flux_table(cells::Vector{A5Cell}, edges::EdgeList)::Diam
     vertex_pos = Dict{Tuple{Float64,Float64}, Tuple{Float64,Float64}}()
     # each cell's vertices rounded once: the keys here, `_shared_edge` below (0.10.0)
     rnd = [A5Grid._rounded_boundary(c.boundary) for c in cells]
+    # A key's vertex: the key itself, or (0.16.0, Paper 1 F2) the key of a copy seen
+    # earlier within `_VERTEX_TOL` in the next rounding bin — copies of one vertex that
+    # differ by round-off and straddle a rounding half-point, as `_shared_edge` matches them.
+    canon = Dict{Tuple{Float64,Float64}, Tuple{Float64,Float64}}()
     for i in 1:n
         for (a, pt) in enumerate(cells[i].boundary)
             k = rnd[i][a]                       # = _key(pt[1], pt[2])
+            if haskey(canon, k)
+                k = canon[k]
+            else
+                root = _vertex_canon(canon, vertex_pos, k, pt)
+                canon[k] = root
+                k = root
+            end
             haskey(vertex_pos, k) || (vertex_pos[k] = (pt[1], pt[2]))
             push!(get!(Vector{Int}, vertex_cells, k), i)
         end
@@ -366,8 +401,8 @@ function _build_diamond_flux_table(cells::Vector{A5Cell}, edges::EdgeList)::Diam
             continue
         end
         valon, valat, vblon, vblat = shared
-        va_keys[e] = _key(valon, valat)
-        vb_keys[e] = _key(vblon, vblat)
+        va_keys[e] = canon[_key(valon, valat)]   # the vertex of cell ci, seen above
+        vb_keys[e] = canon[_key(vblon, vblat)]
 
         nx, ny = edges.nf_x[e], edges.nf_y[e]
         if nx == 0.0 && ny == 0.0

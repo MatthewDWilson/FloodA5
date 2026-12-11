@@ -40,6 +40,7 @@ TESTS=(
   test/test_wp1_vector_friction.jl
   test/test_wp2_momentum_limiters.jl
   test/test_edge_geometry.jl
+  test/test_vertex_match.jl
   test/test_noc_correction.jl
   test/test_sgs_unit.jl
   test/test_sgs_edge_ra_tables.jl
@@ -50,6 +51,12 @@ TESTS=(
   test/test_mirror_symmetry.jl
   test/test_cell_momentum.jl
   test/test_gradient_direction.jl
+  test/test_face_gradient_families.jl
+  test/test_frozen_isotropy_families.jl
+  test/test_conservation_families.jl
+  test/test_reduction_bates.jl
+  test/test_planar_front.jl
+  test/test_mesh_families_n3.jl
   test/test_open_boundary.jl
   test/test_startup_equivalence.jl
   test/test_prepare_mesh.jl

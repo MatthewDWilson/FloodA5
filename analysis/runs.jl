@@ -2,7 +2,8 @@
 
 export MeshGeom, Run, load_run, mesh_geometry, nframes, times, frame_at,
        matched_frames, field, has_field, series, depth, volume, speed, wse,
-       storage, stored_volume, local_xy, source_cell, check_frame, print_frames,
+       storage, stored_volume, local_xy, source_cell, point_cells, point_value, point_series,
+       check_frame, print_frames,
        R_EARTH
 
 "Mean Earth radius (m), as `A5Grid._EARTH_R`."
@@ -261,6 +262,49 @@ cell where FloodA5 injects a point source at that location.
 """
 source_cell(m::MeshGeom, lon::Real, lat::Real) =
     argmin((m.lon .- lon) .^ 2 .* cosd(lat)^2 .+ (m.lat .- lat) .^ 2)
+
+"""
+    point_cells(mesh, lon, lat; radius = nothing) -> Vector{Int}
+
+The cells that stand for a gauge at (lon, lat): those whose centres lie
+within `radius` m of it (default: 0.75 × √(mean cell area)), or the nearest
+cell if none does. A gauge on a cell corner of a square grid (EA Test 4's
+points fall on the report's grid nodes, corners of FloodA5's 5 m cells) then
+takes the four cells around it rather than one picked by round-off, while a
+gauge at a centre takes that cell alone (its neighbours lie at 1 × the size).
+"""
+function point_cells(m::MeshGeom, lon::Real, lat::Real; radius = nothing)
+    if radius === nothing
+        isempty(m.area) && error("point_cells: no cell areas — give `radius`")
+        radius = 0.75 * sqrt(sum(m.area) / length(m.area))
+    end
+    x, y = local_xy(m, lon, lat)
+    d = hypot.(x, y)
+    c = findall(<=(radius), d)
+    return isempty(c) ? [argmin(d)] : c
+end
+
+"Mean of `v` over `cells`, skipping non-finite values (NaN if none is finite)."
+function point_value(v::AbstractVector, cells)
+    s, n = 0.0, 0
+    for i in cells
+        isfinite(v[i]) && (s += v[i]; n += 1)
+    end
+    return n == 0 ? NaN : s / n
+end
+
+"""
+    point_series(r, var, cells) -> Vector
+
+`var` at a gauge over the frames: per frame the mean over `cells` (see
+`point_cells`), skipping non-finite values. `var = "speed"` gives the mean
+cell speed (`speed`).
+"""
+function point_series(r::Run, var::AbstractString, cells)
+    var == "speed" && return [point_value(speed(r, k), cells) for k in 1:nframes(r)]
+    s = series(r, var, cells)
+    return [point_value(view(s, k, :), eachindex(cells)) for k in axes(s, 1)]
+end
 
 # ─────────────────────────── frame helpers ─────────────────────────────────
 
