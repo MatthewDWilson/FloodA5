@@ -1102,25 +1102,24 @@ checkerboard).
 
 | Mesh ($`\sqrt{\text{mean area}}`$) | LI storage | LI rms (m) | LI CSI | SGS storage | SGS rms (m) | SGS CSI | SGS rms vs 5 m LI | SGS extrema |
 |---|---|---|---|---|---|---|---|---|
-| cart (22.2 m) | 0.935 | 0.274 | 0.849 | 0.740 | 0.482 | 0.883 | 0.127 | 0.007 |
+| cart (22.2 m) | 0.935 | 0.274 | 0.849 | 0.740 | 0.482 | 0.884 | 0.128 | 0.008 |
 | cart (20.0 m, `carlisle_peak`) | 0.946 | 0.289 | 0.853 | – | – | – | – | – |
-| rotcart (22.2 m) | 0.953 | 0.291 | 0.845 | 0.748 | 0.518 | 0.820 | 0.237 | 0.017 |
-| hex (22.2 m) | 0.920 | 0.265 | 0.841 | 0.786 | 0.461 | 0.875 | 0.116 | 0.005 |
-| voronoi (22.2 m) | 0.929 | 0.274 | 0.840 | 0.753 | 0.533 | 0.843 | 0.196 | 0.007 |
-| voronoi_jit (22.2 m) | 0.970 | 0.267 | 0.831 | 0.765 | 0.522 | 0.845 | 0.188 | 0.007 |
-| a5 (22.2 m) | 0.943 | 0.254 | 0.848 | 0.736 | 0.515 | 0.813 | 0.155 | 0.009 |
-| h3 (16.4 m) | 0.868 | 0.283 | 0.877 | 0.716 | 0.508 | 0.816 | 0.221 | 0.005 |
-| igeo7 (22.9 m) | 0.943 | 0.269 | 0.832 | 0.718 | 0.561 | 0.800 | 0.269 | 0.004 |
-| isea3h (23.2 m) | 0.915 | 0.277 | 0.833 | 0.703 | 0.545 | 0.799 | 0.230 | 0.007 |
-| healpix (24.8 m) | 0.995 | 0.300 | 0.823 | 0.766 | 0.436 | 0.826 | 0.244 | 0.014 |
-| rhealpix (17.3 m) | 0.939 | 0.261 | 0.874 | 0.782 † | 0.517 † | 0.855 † | 0.265 † | 0.319 † |
-| tri_delaunay (22.1 m) | 0.960 | 0.290 | 0.839 | 0.747 | 0.483 | 0.859 | 0.174 | 0.017 |
+| rotcart (22.2 m) | 0.953 | 0.291 | 0.845 | 0.748 | 0.517 | 0.818 | 0.240 | 0.020 |
+| hex (22.2 m) | 0.920 | 0.265 | 0.841 | 0.786 | 0.461 | 0.873 | 0.117 | 0.004 |
+| voronoi (22.2 m) | 0.929 | 0.274 | 0.840 | 0.753 | 0.534 | 0.842 | 0.197 | 0.005 |
+| voronoi_jit (22.2 m) | 0.970 | 0.267 | 0.831 | 0.765 | 0.523 | 0.844 | 0.189 | 0.008 |
+| a5 (22.2 m) | 0.943 | 0.254 | 0.848 | 0.735 | 0.521 | 0.813 | 0.156 | 0.005 |
+| h3 (16.4 m) | 0.868 | 0.283 | 0.877 | 0.716 | 0.509 | 0.815 | 0.221 | 0.003 |
+| igeo7 (22.9 m) | 0.943 | 0.269 | 0.831 | 0.718 | 0.561 | 0.799 | 0.269 | 0.005 |
+| isea3h (23.2 m) | 0.915 | 0.277 | 0.833 | 0.703 | 0.545 | 0.799 | 0.229 | 0.005 |
+| healpix (24.8 m) | 0.995 | 0.300 | 0.823 | 0.765 | 0.436 | 0.826 | 0.244 | 0.012 |
+| rhealpix (17.3 m) | 0.939 | 0.262 | 0.874 | 0.763 | 0.499 | 0.850 | 0.183 | 0.005 |
+| tri_delaunay (22.1 m) | 0.960 | 0.290 | 0.839 | 0.747 | 0.483 | 0.860 | 0.175 | 0.019 |
 
-† rHEALPix SGS as recorded on the Ryzen 9 9950X3D: checkerboarded from 9–10 h
-(storage falling on the rising limb, 0.35 of the final volume). Built on another
-CPU (an Intel Xeon E-2278G), the mesh differs by ≤ 2e-12 m in the bed and the
-run is smooth: 0.763, 0.500, 0.851, 0.182, extrema 0.004 (the 0.9.9 values).
-Which of the two a machine gets is decided by round-off; HYDRAULICS §9.7.
+The values are those of 0.15.0 (SGS flow path at the face's flow level,
+HYDRAULICS §15.17). Up to 0.14.x rHEALPix SGS depended on round-off: as built on
+the Ryzen 9 9950X3D it checkerboarded from 9–10 h (extrema 0.319, storage 0.782,
+falling on the rising limb), as built on a Xeon it was smooth (`LEGACY.md §H15.17`).
 
 Local-inertial: on a real event the mesh family matters little at matched
 cell size — storage 0.92–0.97 of the benchmark's, level rms 0.25–0.30 m, CSI
@@ -1131,19 +1130,19 @@ of them are smooth (extrema $`\le 0.008`$, storage rising throughout).
 SGS stores 0.70–0.79 of the benchmark's volume on every mesh, with levels
 0.44–0.56 m rms from it (§15.14: it is local-inertial on the 5 m geometry),
 and stays within 0.12–0.27 m rms of the 5 m local-inertial run, which it
-approximates. It is smooth on every mesh but rHEALPix (extrema $`\le 0.017`$,
-storage rising throughout) since 0.9.0, when the sources moved after the flux update
+approximates. It is smooth on every mesh (extrema $`\le 0.020`$, storage rising
+throughout) since 0.9.0, when the sources moved after the flux update
 (`--source-order post`, the SGS default; HYDRAULICS §15.15). Before that it
 checkerboarded on most meshes, the Cartesian grid included: LEGACY.md §T8.1.
 Notebook 06 §8 maps it per mesh and is the re-check after SGS changes
-(`RERUN_SGS = true`). On rHEALPix it is marginal: round-off in the bed decides
-whether it stays smooth or checkerboards (†; 2 of 8 round-off-sized
-perturbations of the bed flip it, neither of two of 1 mm; `test/diag_sgs_roundoff.jl`),
-and the check leaves it out (0.10.0).
+(`RERUN_SGS = true`). On rHEALPix it was marginal until 0.15.0 — round-off in
+the bed decided whether it stayed smooth — and the check left it out
+(0.10.0–0.14.x); with the flow path at the face's level every perturbed bed
+tried is smooth (HYDRAULICS §15.17).
 
 Checks: mass; volume added = the hydrographs' integral ($`< 2 \cdot 10^{-5}`$); every
 family compared with the 5 m runs at the three times; local-inertial smooth on
-every mesh and SGS on every mesh but rHEALPix (storage never falls on the
+every mesh and SGS on every mesh (storage never falls on the
 rising limb, 40–55.5 h, and $`< 5`$% of the wet cells are local level extrema
 at 55.5 h).
 

@@ -48,8 +48,14 @@ SGS stability (Track S): the flow-path geometry at the face's flow level ends th
   the global time step: on the rHEALPix Carlisle mesh one such cell set Δt in
   60% of the steps over 8–10 h, Δt oscillated with its 3-step cycle (0.26–1.18 s),
   and that modulation pumped the weakly damped grid modes into a lasting
-  checkerboard on 2 in 8 round-off-sized versions of the bed. VALIDATION
-  `--sgs-path off` is unchanged. Standard flow and SWE are bit-identical.
+  checkerboard on 5 of 12 meshes with seeded noise of 1e-8–1e-4 m on the DEM
+  and on the mesh as built on one of two CPUs. At the face's level Δt is
+  steady there (s.d. 0.006 s against 0.167 s) and all eight rHEALPix beds
+  tried, seven of which checkerboarded, are smooth to 55.5 h (extrema
+  0.0045–0.0056, storage 6.39963–6.39971e6 m³, 0.05% below the old geometry's
+  smooth runs); so are seeded ensembles (±1e-6 m, two seeds each) on Cartesian,
+  rotated Cartesian, H3 and rHEALPix. `--sgs-path cell` (or `on`) is the old
+  geometry bit for bit; `off` is unchanged. Standard flow and SWE are bit-identical.
 - ⚠ Pinned coordinate operations (0.13.0) are evaluated in pure Julia from
   their PROJ pipeline (`mesh/CRSEval.jl`, `--crs-eval julia`, the default; also
   `FLOODA5_CRS_EVAL`): Transverse Mercator (Poder/Engsager, as PROJ's `tmerc`),
@@ -64,7 +70,8 @@ SGS stability (Track S): the flow-path geometry at the face's flow level ends th
   (`LEGACY.md §G4`). Meshes and runs record the evaluator with each operation
   (`crs_operations[].evaluator`). Meshes built from projected rasters move by
   ~1e-9 m in their cell geometry and by round-off in their elevations and SGS
-  tables; rebuild them to match. HASHES
+  tables; rebuild them to match. The rHEALPix Carlisle SGS mesh now builds
+  the same on the Xeon and the 9950X3D in every column (per-column hashes).
 
 ### Added
 - `--dem-perturb E,SEED`: a deterministic uniform perturbation of ±E m on
@@ -83,7 +90,20 @@ SGS stability (Track S): the flow-path geometry at the face's flow level ends th
   frozen reference steps under `--sgs-path cell`, the geometry they froze.
 
 ### Re-recorded
-- RERECORD
+- ⚠ Expected values of every case with SGS runs (`oblique_channel`,
+  `planar_embankment`, `planar_wall`, `sgs_pool`, `sgs_strip`, `carlisle`,
+  `carlisle_peak`, `mesh_families_carlisle`) and of the Carlisle cases, whose
+  meshes are sampled from the BNG DEM (local-inertial and SWE move by ≤ 5e-5
+  relative); old values in `cases/expected/v0.14.2/`. Every physical check
+  passes; SGS levels and storage move by ≤ 0.05% at the runs' ends (A5
+  Carlisle at the peak: 6.2461e6 against 6.2496e6 m³). `mesh_families_carlisle`
+  checks rHEALPix SGS for smoothness again (`_MF_CARL_SGS_ROUNDOFF` is empty).
+  The other cases are unchanged (checked with `--fresh`).
+
+### Explored
+- Courant 0.7 for SGS (55.5 h): A5 res 18 stays smooth with either path
+  geometry (storage 0.7% below Courant 0.5's), rHEALPix checkerboards with
+  either (0.46 of the wet cells local extrema). 0.5 stays the SGS default.
 
 ## [0.14.2] — 2026-12-10
 

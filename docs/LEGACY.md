@@ -2035,7 +2035,28 @@ path-shortened step; with the step's growth capped at 1% a step
 (`FLOODA5_DT_GROWTH=1.01`) and the old geometry, none does. It is the
 variation of Δt from step to step, as in §H15.15.
 
-@@CASES@@
+*Seeded ensembles on other families* (`test/diag_sgs_roundoff.jl --jobs
+cart:1e-6:1,cart:1e-6:2,rotcart:1e-6:1,rotcart:1e-6:2,h3:1e-6:1,h3:1e-6:2,rhealpix:1e-6:1,rhealpix:1e-6:2`,
+meshes built with `--dem-perturb`, 55.5 h): all eight smooth — extrema 0.0065–0.0070
+(Cartesian), 0.014–0.020 (rotated Cartesian), 0.0032–0.0033 (H3), 0.0046–0.0048
+(rHEALPix); storage spreads within each family of 1.4e-5, 9e-5, 1e-6 and 7e-6.
+
+*Cases.* Every case run with `--fresh`: every physical check passes, and the
+SGS jobs move by ≤ 0.05% in level and storage at their ends (A5 Carlisle at
+the peak: 6.2461e6 against 6.2496e6 m³; the 22 m families: storage ÷ 5 m SWE
+unchanged to ±0.002 except rHEALPix, 0.782 checkerboarded → 0.763 smooth,
+level rms vs 5 m local-inertial 0.265 → 0.183 m). Threshold metrics move more
+(`planar_embankment`, when water first arrives downstream: 0.98 → 1.65 m³
+of it off the notch, first arrival 962 s with the upstream level 5.268 m
+against 5.263 m). `mesh_families_carlisle` checks rHEALPix
+SGS again: extrema 0.005 at 55.5 h. Local-inertial and SWE runs on meshes
+sampled from the BNG DEM move by round-off from the coordinate evaluator
+(≤ 5e-5 relative in storage); the other cases are unchanged.
+
+*Courant 0.7* (55.5 h; `--courant 0.7`): A5 res 18 is smooth with either path
+geometry (storage 6.2043e6 against 6.2462e6 at 0.5, extrema 0.010); rHEALPix
+checkerboards with either (extrema 0.46–0.47, storage 1.08–1.11e7 m³). The
+face-level geometry does not lift SGS's Courant limit; 0.5 stays the default.
 
 *Deterministic meshes.* The round-off that decided the flip came from PROJ:
 with the same pinned pipeline string (0.13.0), `proj_trans_generic` through
