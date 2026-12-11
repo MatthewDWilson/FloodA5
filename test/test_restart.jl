@@ -15,10 +15,21 @@
 #   R4  a damaged or edited checkpoint is refused
 #   R5  C5 refusals: another mesh (cells, geometry, a changed file), flow
 #       model, cell order, precision, numerics, scenario and statistics changes
-#       ("branches come later"), output/end-time/start-depth/checkpoint paths —
-#       nothing written; the option-class table covers every option
+#       (a continuation: "add --restart-mode branch"), output/end-time/start-
+#       depth/checkpoint paths — nothing written; the option-class table
+#       covers every option
 #   R6  different code: a warning, and the same continuation
 #   R7  SWE; a checkpoint of a run without output (statistics from t0)
+#
+# Scenario branches (step 5, design §3.1, §3.3, §3.6, §4 C6; --restart-mode branch):
+#   B1  more rain from t0: conservation, piecewise vol_added, the parent's
+#       frames up to t0; the record; a branch's checkpoint continued; --rerun
+#   B2  the group rule (FO.restart_argv); a source removed (--restart-clear)
+#   B3  Manning's n (a physics change, flagged); a numerics change warns
+#   B4  closed boundaries: the ghost edges' momentum reset (also from a
+#       checkpoint without its boundary conditions)
+#   B5  statistics: a changed option or --restart-stats reset starts them at t0
+#   B6  refusals: the model in a branch, flags without --restart, bad values
 #
 #   FLOODA5_NO_VIS=1 julia --project=. test/test_restart.jl
 
@@ -198,10 +209,11 @@ end
     @test refused(["--cell-order", "file"]; msg = "cell_order")
     @test refused(["--backend", "ka_cpu", "--precision", "float32"]; msg = "precision")
     @test refused(["--scheme", "v02"]; msg = "scheme")
-    # numerics, scenario, statistics: a continuation keeps them (branches come later)
-    @test refused(["--courant", "0.5"]; msg = "later version")
+    # numerics, scenario, statistics: a continuation keeps them (a branch may change them)
+    @test refused(["--courant", "0.5"]; msg = "--restart-mode branch")
     @test refused(["--rainfall", "50"]; msg = "rainfall_rate_m_per_s")
-    @test refused(["--rainfall", "50"]; msg = "later version")
+    @test refused(["--rainfall", "50"]; msg = "--restart-mode branch")
+    @test refused(["--restart-clear", "sources"]; msg = "injection_points")
     @test refused(["--manning-n", "0.05"]; msg = "manning_n")
     @test refused(["--closed-boundaries"]; msg = "closed_boundaries")
     @test refused(["--flood-depth", "0.2"]; msg = "flood_depth")
@@ -256,4 +268,185 @@ end
     @test t7[1] >= T0 + 60 && t7[end] == 600.0
     @test FO.read_frame(O7, "volume") == FO.read_frame(O1, "volume")       # the same end state
     @test FO.read_statistics(O7)[2]["n_states"] > FO.n_frames(O7)
+end
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Scenario branches (--restart-mode branch)
+# ─────────────────────────────────────────────────────────────────────────────
+
+const S1 = FO.run_info(O1)["summary"]
+const CI = FO.checkpoint_info(CK)
+const SNAP = FO.read_checkpoint(CK)
+const INJ = 0.3                                                # m³/s, BASE's point source
+const TEND = 600.0
+# the domain's area, from the parent's exact input: 40 mm/h × T × A + INJ × T
+const AREA = (S1["vol_added_m3"] - INJ * TEND) / (40 / 3.6e6 * TEND)
+_warned(logs, pat) = any(l -> l.level == Logging.Warn && occursin(pat, string(l.message)), logs)
+function _balanced(p)                                          # conservation; vol_applied = the exact input
+    s = FO.run_info(p)["summary"]
+    return abs(s["conservation_error_m3"]) < 1e-9 * s["vol_added_m3"] &&
+           abs(s["vol_applied_m3"] - s["vol_added_m3"]) < 1e-9 * s["vol_added_m3"]
+end
+
+const B1 = joinpath(DIR, "b1.h5")
+const ARGSB1 = ["--restart", CK, "--restart-mode", "branch", "--rainfall", "80", "--output", B1,
+                "--checkpoint-at", "450"]
+const LOGB1 = first(_run_logged(ARGSB1))
+
+@testset "B1 — C6: more rain from t0" begin
+    s = FO.run_info(B1)["summary"]
+    @test _balanced(B1)
+    # piecewise: the checkpoint's input at t0, then 80 mm/h and the point source
+    @test s["vol_added_m3"] ≈ CI["accounting"]["vol_added"] + (80 / 3.6e6 * AREA + INJ) * (TEND - T0) rtol = 1e-12
+    @test s["vol_added_m3"] > S1["vol_added_m3"] && s["n_steps"] > CI["step"]
+    @test abs(s["mass_balance_error_m3"]) < 1e-9 * s["vol_added_m3"]
+    # the parent's frames up to t0, then the branch's
+    st = FA.stitch_restart(O1, B1, "volume")
+    k = count(<=(T0), FO.frame_times(O1))
+    @test st.t[1:k] == FO.frame_times(O1)[1:k] && isequal(st.values[:, 1:k], FO.read_var(O1, "volume")[:, 1:k])
+    @test FO.frame_times(B1) == FO.frame_times(O1)[_tafter(O1, T0)]          # the same schedule
+    @test sum(FO.read_frame(B1, "volume")) > sum(FO.read_frame(O1, "volume"))  # it diverged
+    # the record
+    r = FO.run_info(B1)["restart"]
+    @test r["mode"] == "branch" && r["changed_classes"] == "scenario" && r["groups_replaced"] == "rain"
+    @test r["physics_changed"] == 0 && r["statistics"] == "continued"
+    ch = only(r["changes"])
+    @test ch["key"] == "rainfall_rate_m_per_s" && ch["class"] == "scenario" && ch["child"] ≈ 80 / 3.6e6
+    @test r["vol_added_offset_m3"] ≈ CI["accounting"]["vol_added"] - (80 / 3.6e6 * AREA + INJ) * T0
+    @test !_warned(LOGB1, "numerics") && !_warned(LOGB1, "friction")
+    # a continuation keeps the parent's offset: vol_added piecewise as before
+    @test FO.run_info(O2)["restart"]["vol_added_offset_m3"] == 0.0
+    ckb = joinpath(DIR, "b1_t000450s.ckpt.h5")
+    cib = FO.checkpoint_info(ckb)
+    @test cib["accounting"]["vol_added"] ≈
+          CI["accounting"]["vol_added"] + (80 / 3.6e6 * AREA + INJ) * (cib["t"] - T0) rtol = 1e-12
+    @test FO.checkpoint_ghost_bc(ckb) == FO.checkpoint_ghost_bc(CK)        # (the same boundaries)
+    B1C = joinpath(DIR, "b1c.h5")
+    _run(["--restart", ckb, "--output", B1C])                              # a continuation of the branch
+    @test _continues(B1, B1C, cib["t"]) && isequal(FO.read_statistics(B1), FO.read_statistics(B1C))
+    sc = FO.run_info(B1C)["summary"]
+    @test sc["vol_added_m3"] ≈ s["vol_added_m3"] rtol = 1e-12
+    @test _balanced(B1C)
+    @test FO.run_info(B1C)["restart"]["mode"] == "continuation"
+    # --rerun of the branch: bit for bit
+    B1R = joinpath(DIR, "b1_rerun.h5")
+    _run(["--rerun", B1, "--output", B1R])
+    @test _same_results(B1, B1R) && isequal(FO.read_statistics(B1), FO.read_statistics(B1R))
+    @test FO.run_info(B1R)["restart"]["mode"] == "branch"
+    @test FO.run_info(B1R)["summary"]["vol_added_m3"] == s["vol_added_m3"]
+end
+
+@testset "B2 — the group rule; a source removed" begin
+    has(argv, f) = f in argv
+    # a rain flag replaces the stored rain (--rainfall 40 and a series exclude each other)
+    a = FO.restart_argv(CI; overrides = ["--rainfall-series", "x.csv"])
+    @test !has(a, "--rainfall") && has(a, "--injection-point") && a[end-1:end] == ["--rainfall-series", "x.csv"]
+    # a point source replaces the stored ones; the rain stays
+    a = FO.restart_argv(CI; overrides = ["--rainpoint", "0.001,0.001,5"])
+    @test count(==("--injection-point"), a) == 0 && has(a, "--rainfall") && has(a, "--rainpoint")
+    # an `also` flag alone replaces itself only
+    a = FO.restart_argv(CI; overrides = ["--rainfall-interp", "step"])
+    @test has(a, "--rainfall")
+    a = FO.restart_argv(CI; clear = ["sources", "boundaries"])
+    @test !has(a, "--injection-point") && has(a, "--rainfall")
+    @test FO.restart_replaced_flags(["--closed-boundaries"])[2] == ["boundaries"]
+    @test_throws ArgumentError FO.restart_argv(CI; clear = ["rivers"])
+    # end to end: the point source stops at t0
+    BS = joinpath(DIR, "bs.h5")
+    _run(["--restart", CK, "--restart-mode", "branch", "--restart-clear", "sources", "--output", BS])
+    s = FO.run_info(BS)["summary"]
+    @test _balanced(BS)
+    @test s["vol_added_m3"] ≈ CI["accounting"]["vol_added"] + 40 / 3.6e6 * AREA * (TEND - T0) rtol = 1e-12
+    r = FO.run_info(BS)["restart"]
+    @test r["groups_cleared"] == "sources" && only(r["changes"])["key"] == "injection_points"
+    @test !("--restart-clear" in r["overrides"]) && FO.run_info(BS)["argv"][3:4] == ["--restart-mode", "branch"]
+end
+
+@testset "B3 — friction (flagged); numerics (a warning)" begin
+    BM = joinpath(DIR, "bm.h5")
+    logs, _ = _run_logged(["--restart", CK, "--restart-mode", "branch", "--manning-n", "0.06", "--output", BM])
+    @test _warned(logs, "friction changed") && _balanced(BM)
+    r = FO.run_info(BM)["restart"]
+    @test r["physics_changed"] == 1 && only(r["changes"])["key"] == "manning_n" && only(r["changes"])["physics"]
+    @test FO.read_frame(BM, "volume") != FO.read_frame(O1, "volume")
+    BN = joinpath(DIR, "bn.h5")
+    logs, _ = _run_logged(["--restart", CK, "--restart-mode", "branch", "--dt-max", "4", "--output", BN])
+    @test _warned(logs, "numerics changed") && _balanced(BN)
+    r = FO.run_info(BN)["restart"]
+    @test r["changed_classes"] == "numerics" && r["physics_changed"] == 0
+    @test FO.run_info(BN)["summary"]["n_steps"] > S1["n_steps"]               # (Δt here is the cap)
+    # the same scenario as a branch: the continuation, bit for bit
+    BE = joinpath(DIR, "be.h5")
+    logs, _ = _run_logged(["--restart", CK, "--restart-mode", "branch", "--output", BE])
+    @test _continues(O1, BE, T0) && isempty(FO.run_info(BE)["restart"]["changes"])
+end
+
+@testset "B4 — closed boundaries: the ghost edges' momentum" begin
+    # a sloping bed (the flat fixture has no outflow at t0): a parent without output
+    MS = joinpath(DIR, "ms.parquet")
+    m = load_mesh_geoparquet(MESH)
+    m.static_vars["elevation"] = collect(range(1.0, 0.0; length = length(m.cells)))
+    save_mesh_geoparquet(m, MS)
+    _run([replace(BASE, MESH => MS); "--checkpoint-at"; "300"; "--checkpoint-path"; joinpath(DIR, "ps")])
+    ckp = joinpath(DIR, "ps_t000300s.ckpt.h5")
+    sp = FO.read_checkpoint(ckp)
+    ng = length(sp.ghost_flux_prev)
+    n_open = count(!=(0.0), sp.ghost_flux_prev)
+    @test n_open > 0 && sp.vol_removed > 0                                 # outflow at t0
+    @test FO.checkpoint_ghost_bc(ckp) == fill(UInt8(1), ng)                # ZeroGradient
+    BC = joinpath(DIR, "bc.h5")
+    cke = joinpath(DIR, "bc_end.ckpt.h5")
+    _run(["--restart", ckp, "--restart-mode", "branch", "--closed-boundaries", "--output", BC,
+          "--checkpoint-every", "1h", "--checkpoint-path", cke])
+    r = FO.run_info(BC)["restart"]
+    @test r["ghost_bc_changed"] == ng && r["ghost_momentum_zeroed"] == n_open
+    @test r["groups_replaced"] == "boundaries"
+    s = FO.run_info(BC)["summary"]
+    @test s["vol_removed_m3"] == sp.vol_removed && _balanced(BC)          # nothing leaves after t0
+    # closed ghost edges are skipped by the steps: their momentum is the one set at t0
+    @test all(iszero, FO.read_checkpoint(cke).ghost_flux_prev)
+    @test all(==(UInt8(0)), FO.checkpoint_ghost_bc(cke))                  # Closed
+    # a checkpoint that does not record its boundary conditions: every ghost edge reset (a warning)
+    ckold = joinpath(DIR, "old.ckpt.h5"); cp(ckp, ckold)
+    h5open(f -> delete_object(f, "boundaries"), ckold, "r+")
+    @test FO.checkpoint_ghost_bc(ckold) === nothing
+    BO = joinpath(DIR, "bo.h5")
+    logs, _ = _run_logged(["--restart", ckold, "--restart-mode", "branch", "--closed-boundaries", "--output", BO])
+    @test _warned(logs, "does not record its boundary conditions")
+    @test FO.run_info(BO)["restart"]["ghost_bc_changed"] == ng
+    @test _same_results(BC, BO)
+end
+
+@testset "B5 — statistics from t0" begin
+    BF = joinpath(DIR, "bf.h5")
+    _run(["--restart", CK, "--restart-mode", "branch", "--flood-depth", "0.002", "--output", BF])
+    r = FO.run_info(BF)["restart"]
+    @test r["statistics"] == "from t0" && r["statistics_reason"] == "statistics options changed"
+    @test r["changed_classes"] == "statistics"
+    @test _continues(O1, BF, T0)                                           # the flow is the parent's
+    st, at = FO.read_statistics(BF)
+    @test at["flood_depth"] == 0.002 && at["n_states"] < FO.read_statistics(O1)[2]["n_states"]
+    tm = filter(isfinite, st["time_max_water_depth"])
+    @test !isempty(tm) && minimum(tm) >= Float32(T0)
+    # a continuation with --restart-stats reset: the same frames, the statistics from t0
+    BR = joinpath(DIR, "br.h5")
+    _run(["--restart", CK, "--restart-stats", "reset", "--output", BR])
+    r = FO.run_info(BR)["restart"]
+    @test r["mode"] == "continuation" && r["statistics_reason"] == "--restart-stats reset"
+    @test _continues(O1, BR, T0) && !isequal(FO.read_statistics(BR), FO.read_statistics(O1))
+    @test FO.read_statistics(BR)[2]["n_states"] == FO.read_statistics(BF)[2]["n_states"]
+end
+
+@testset "B6 — refusals" begin
+    X = joinpath(DIR, "refused_b.h5")
+    e = _refusal(["--restart", CK, "--restart-mode", "branch", "--scheme", "v02", "--output", X])
+    @test e isa ArgumentError && occursin("a branch changes", e.msg) && occursin("scheme", e.msg) && !isfile(X)
+    e = _refusal(["--restart", CK, "--restart-mode", "fork", "--output", X])
+    @test e isa ArgumentError && occursin("continuation or branch", e.msg)
+    e = _refusal(["--restart", CK, "--restart-stats", "drop", "--output", X])
+    @test e isa ArgumentError && occursin("continue or reset", e.msg)
+    e = _refusal([BASE; "--restart-mode"; "branch"; "--output"; X])
+    @test e isa ArgumentError && occursin("used with --restart", e.msg) && !isfile(X)
+    e = _refusal(["--restart", CK, "--restart-mode", "branch", "--restart-clear", "rivers", "--output", X])
+    @test e isa ArgumentError && occursin("unknown group", e.msg)
 end

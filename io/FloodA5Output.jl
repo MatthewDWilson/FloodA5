@@ -346,17 +346,19 @@ function write_initial!(path::AbstractString, vars, attrs::AbstractDict)
 end
 
 """
-    write_restart!(path, attrs; overrides, parent_run)
+    write_restart!(path, attrs; overrides, parent_run, changes)
 
 Record that the run continues a checkpoint (`--restart`; DATA_FORMATS §2):
 `/run/restart` with `attrs` (checkpoint, state_id, t0, step0,
 frame_count0, mode, the segment's start values, …; `nothing` values
-skipped) and two JSON datasets, `overrides` (the flags given with
-`--restart`) and `parent_run` (the checkpoint's run record, `run_record`:
-without the long texts). Read with `restart_info`.
+skipped) and three JSON datasets, `overrides` (the flags given with
+`--restart`), `parent_run` (the checkpoint's run record, `run_record`:
+without the long texts) and `changes` (a branch's changed options and
+input files: `key`, `class`, `parent`, `child`, `physics`). Read with
+`restart_info`.
 """
 function write_restart!(path::AbstractString, attrs::AbstractDict; overrides::AbstractVector = String[],
-                        parent_run::AbstractDict = Dict{String,Any}())
+                        parent_run::AbstractDict = Dict{String,Any}(), changes::AbstractVector = Any[])
     h5open(path, "r+") do f
         haskey(f["run"], "restart") && delete_object(f["run"], "restart")
         g = create_group(f["run"], "restart")
@@ -366,6 +368,7 @@ function write_restart!(path::AbstractString, attrs::AbstractDict; overrides::Ab
         end
         g["overrides"] = JSON3.write(String.(overrides))
         g["parent_run"] = JSON3.write(_plain(parent_run); allow_inf = true)
+        g["changes"] = JSON3.write(changes; allow_inf = true)
     end
     return nothing
 end
@@ -374,7 +377,8 @@ end
     restart_info(f) → Dict
 
 `/run/restart` of a run continued from a checkpoint (`write_restart!`): its
-attributes, `overrides` (Vector{String}) and `parent_run` (Dict); an empty
+attributes, `overrides` (Vector{String}), `parent_run` (Dict) and `changes`
+(a Vector of Dicts; empty for a continuation and before 0.16.2); an empty
 Dict for any other file. `run_info` includes it as `restart`.
 """
 function restart_info(f::HDF5.File)
@@ -383,6 +387,8 @@ function restart_info(f::HDF5.File)
     d = attrs_dict(g)
     d["overrides"] = String.(JSON3.read(read(g["overrides"])))
     d["parent_run"] = _plain(copy(JSON3.read(read(g["parent_run"]); allow_inf = true)))
+    d["changes"] = haskey(g, "changes") ?
+        Any[_plain(copy(c)) for c in JSON3.read(read(g["changes"]); allow_inf = true)] : Any[]
     return d
 end
 

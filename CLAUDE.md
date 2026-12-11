@@ -185,7 +185,11 @@ without `_orient_collinear!`-style signs.
   flag that only generates the mesh or writes output into `FO._DROP_FLAGS`, and
   a new set-up step that would change the state at t = 0 must be skipped on a
   restart (as `--start-depth` is). A restarted output's frames are t > t0 only;
-  its `/summary` volumes and steps are the event's.
+  its `/summary` volumes and steps are the event's. A new rain, point-source or
+  boundary flag goes into its group in `FO.RESTART_FLAG_GROUPS` (a branch
+  replaces a group as a whole); set-up that is not state but matters to a
+  branch (as the ghost edges' boundary conditions) is recorded in the
+  checkpoint outside `state_id`.
 - Prepared mesh (`X.prep.h5` beside `X.parquet`; `io/FloodA5Prep.jl`,
   `mesh/prepare/prepared_file.jl`, DATA_FORMATS §8): runs read it when its
   key matches — the mesh file's SHA-256, `PREP_LAYOUT`, Julia, the cell

@@ -11,6 +11,7 @@
 #   read_checkpoint(path)           → snap (the snapshot's own field names)
 #   checkpoint_info(path)           → Dict (attributes, /run, /mesh_ref, …)
 #   restart_argv(info; overrides)   → the command line of a run continued from it
+#   checkpoint_ghost_bc(path)       → the boundary conditions it was written with
 #
 # Every array is a dataset with its CRC32c (of its stored bytes) in an
 # attribute; an all-zero array is not written (attribute zero = 1, the
@@ -129,7 +130,7 @@ input_records(inputs) =
     write_checkpoint(path, snap; kind = :interval, sequence = 1, t_requested = NaN,
                      run = Dict(), inputs = [], mesh_ref = Dict(), output_path = "",
                      accounting = Dict(), sources = Dict(), flooda5_version = "unknown",
-                     run_uuid = "", parent_state_id = "", levels = "")
+                     run_uuid = "", parent_state_id = "", levels = "", ghost_bc = UInt8[])
         → (path, state_id, renamed, bytes)
 
 Write the snapshot `snap` (FloodModel.jl `_snapshot_state`: `t`, `step`,
@@ -149,6 +150,11 @@ cell and edge arrays in simulation order, `output`) as a checkpoint file
 - `output_path`: the run's output file (the parent of a restarted output).
 - `accounting`: more `/accounting` attributes (`vol_added` at t, …);
   `sources`: information only, per source label its cumulative volume at t.
+- `ghost_bc`: the ghost edges' boundary conditions (FloodModel.jl `BCType`
+  codes, simulation order), `/boundaries/ghost_bc` — not part of the state
+  (`state_id`): a restart that changes the boundaries (a branch) resets the
+  momentum of the ghost edges whose condition changed
+  (`checkpoint_ghost_bc`).
 
 Atomic: the file is written to `path * ".partial"` (an old one is removed
 first), `complete = 1` is set last, and then it is renamed over `path`
@@ -165,6 +171,7 @@ function write_checkpoint(path::AbstractString, snap::NamedTuple;
                           accounting = Dict{String,Any}(), sources = Dict{String,Any}(),
                           flooda5_version::AbstractString = "unknown", run_uuid::AbstractString = "",
                           parent_state_id::AbstractString = "", levels::AbstractString = "",
+                          ghost_bc::AbstractVector{<:Integer} = UInt8[],
                           rename = Base.Filesystem.rename, _hook = nothing)
     kind = String(kind)
     kind in CKPT_KINDS || throw(ArgumentError("checkpoint kind \"$kind\": one of $(join(CKPT_KINDS, ", "))"))
@@ -242,6 +249,15 @@ function write_checkpoint(path::AbstractString, snap::NamedTuple;
         # /sources: information only
         gq = create_group(f, "sources")
         _set_attrs!(gq, sources)
+        # /boundaries: the ghost edges' boundary conditions (set-up, not state:
+        # outside state_id) — a branch zeroes the momentum where they change
+        if !isempty(ghost_bc)
+            gb = create_group(f, "boundaries")
+            x = Vector{UInt8}(ghost_bc)
+            gb["ghost_bc"] = x
+            attributes(gb["ghost_bc"])["crc32c"] = crc32c_array(x)
+            attributes(gb)["codes"] = GHOST_BC_CODES
+        end
         _hook === nothing || _hook(:written)
         state_id = _state_id(entries, Float64(snap.t), snap.step, Float64(snap.vol_applied),
                              Float64(snap.vol_removed))
@@ -405,6 +421,28 @@ function checkpoint_info(path::AbstractString)
     end
 end
 
+"The `BCType` codes of `/boundaries/ghost_bc` (FloodModel.jl's enum order)."
+const GHOST_BC_CODES = "0 Closed, 1 ZeroGradient, 2 Critical, 3 FixedWSE, 4 FixedQ"
+
+"""
+    checkpoint_ghost_bc(path) → Vector{UInt8} or nothing
+
+The ghost edges' boundary conditions when the checkpoint was written
+(`/boundaries/ghost_bc`, `BCType` codes in simulation order; its CRC32c
+checked), or `nothing` for a checkpoint without them (written before they
+were recorded).
+"""
+function checkpoint_ghost_bc(path::AbstractString)
+    return _ckpt_open(String(path)) do f
+        (haskey(f, "boundaries") && haskey(f["boundaries"], "ghost_bc")) || return nothing
+        d = f["boundaries/ghost_bc"]
+        x = Vector{UInt8}(read(d))
+        crc = UInt32(read(attributes(d)["crc32c"]))
+        crc32c_array(x) == crc || throw(CheckpointError("$path: dataset /boundaries/ghost_bc is damaged"))
+        return x
+    end
+end
+
 # ── restart: the command line of a continued run ───────────────────────────
 
 # Flags of the checkpoint's command line a restart does not pass on (besides
@@ -413,7 +451,50 @@ end
 const _RESTART_DROP_FLAGS = union(_DROP_FLAGS, Set(["--start-depth", "--start-depth-epsg", "--restart"]))
 
 """
-    restart_argv(info; overrides = String[], workdir = mktempdir()) → Vector{String}
+    RESTART_FLAG_GROUPS
+
+The flags a restart replaces together (checkpoint design §3.1, the group
+rule): giving any `trigger` flag of a group after `--restart FILE` (or
+naming the group in `--restart-clear`) drops every stored flag of the group
+(`trigger` and `also`), so the overrides are the group's whole new set —
+the rain (one of uniform, series, grid, and how a series is read), the
+point sources (repeatable: one given replaces all) and the boundaries
+(`.bci`/`.bdy`, GeoJSON file, closed boundaries). The `also` flags alone
+(`--rainfall-interp`, `--inflow-bdy`, `--bc-epsg`) replace only themselves.
+"""
+const RESTART_FLAG_GROUPS = (
+    rain       = (trigger = ("--rainfall", "--rainfall-series", "--rainfall-grid"),
+                  also    = ("--rainfall-units", "--rainfall-interp")),
+    sources    = (trigger = ("--injection-point", "--rainpoint", "--inflow-point"),
+                  also    = ()),
+    boundaries = (trigger = ("--bc-file", "--inflow-bci", "--closed-boundaries"),
+                  also    = ("--inflow-bdy", "--bc-epsg")))
+
+"""
+    restart_replaced_flags(overrides; clear = String[]) → (Set{String}, Vector{String})
+
+The stored flags a restart's `overrides` replace: those given, and every
+flag of a `RESTART_FLAG_GROUPS` group one of whose trigger flags is given or
+which `clear` names; and the groups so replaced (sorted).
+"""
+function restart_replaced_flags(overrides::Vector{String}; clear = String[])
+    over = Set(first.(_argv_items(overrides)))
+    bad = setdiff(String.(clear), String.(collect(keys(RESTART_FLAG_GROUPS))))
+    isempty(bad) || throw(ArgumentError("--restart-clear: unknown group $(join(bad, ", ")) " *
+                                        "(groups: $(join(keys(RESTART_FLAG_GROUPS), ", ")))"))
+    out = copy(over)
+    groups = String[]
+    for (name, g) in pairs(RESTART_FLAG_GROUPS)
+        if String(name) in clear || any(in(over), g.trigger)
+            union!(out, g.trigger, g.also)
+            push!(groups, String(name))
+        end
+    end
+    return out, sort!(groups)
+end
+
+"""
+    restart_argv(info; overrides = String[], workdir = mktempdir(), clear = String[]) → Vector{String}
 
 The command line of a run continued from a checkpoint (`--restart FILE
 [overrides…]`; checkpoint design §3.1): `info` is its `checkpoint_info`.
@@ -425,17 +506,20 @@ a flag given again in `overrides` replaces its file); the recorded flow
 model, scheme and rain interpolation pinned as `rerun_argv` does; the mesh
 `--meshload` from `/mesh_ref` (`kind` parquet: its file; output: extracted
 from the parent output into `workdir`) unless `overrides` give one; then
-`overrides`, which replace the stored value of any flag they repeat.
+`overrides`, which replace the stored value of any flag they repeat — and,
+for the rain, point sources and boundaries, the whole stored group
+(`RESTART_FLAG_GROUPS`; `clear` names groups dropped without a
+replacement: `--restart-clear`).
 """
 function restart_argv(info::AbstractDict; overrides::Vector{String} = String[],
-                      workdir::AbstractString = mktempdir())
+                      workdir::AbstractString = mktempdir(), clear = String[])
     run = info["run"]
     eff = get(run, "argv_effective", "")
     argv = eff isa AbstractString && !isempty(eff) ? String.(JSON3.read(eff)) : String.(run["argv"])
     isempty(argv) &&
         throw(ArgumentError("--restart: the checkpoint's run was not started from the command line " *
                             "(no argv): continue it with run_flood_model(; restart = path, …) instead"))
-    over = Set(first.(_argv_items(overrides)))
+    over, _ = restart_replaced_flags(overrides; clear)
     remap = Dict{String,String}()
     extra = String[]
     for a in run["inputs"]

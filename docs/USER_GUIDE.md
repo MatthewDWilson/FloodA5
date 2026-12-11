@@ -634,6 +634,9 @@ off unless one of these flags is given.
 | `--checkpoint-at T1,T2,…` | off | Save the state at simulation times (`N`, `Ns`, `Nm`, `Nh` or `Nd` — e.g. `1h,6h,1d`): at the end of the first step with $`t \ge T_k`$, a file each. The step is not shortened to land on $`T_k`$, so the checkpoint's `t` is at or just after it. Times after `--sim-duration` are not reached (a warning). |
 | `--checkpoint-path P` | `<output>.ckpt.h5` | The `--checkpoint-every` file, and the stem of the `--checkpoint-at` files: `P` without `.ckpt.h5`. Required without `--output`. |
 | `--restart FILE [flags…]` | — | Continue the run the checkpoint `FILE` was taken from, from its state, exactly as it would have gone on (below). `--output` is required; `--sim-duration` is the end time. |
+| `--restart-mode MODE` | `continuation` | With `--restart`: `continuation` (the run, on) or `branch` (a scenario branch from the checkpoint's state: rain, sources, boundaries, friction, numerics or statistics options changed; below). |
+| `--restart-clear GROUPS` | — | With `--restart`: drop the stored `rain`, `sources` and/or `boundaries` group (comma-separated) without a replacement — a branch. |
+| `--restart-stats continue\|reset` | `continue` | With `--restart`: carry on the parent's statistics, or start them again with the state at `t0`. |
 
 - **Names.** `--checkpoint-every`: `P`, by default the output's name with
   `.ckpt.h5` (`--output run.h5` → `run.ckpt.h5`). `--checkpoint-at`:
@@ -737,8 +740,8 @@ julia --project=. --threads auto FloodModel.jl --restart run_t021600s.ckpt.h5 --
   cell order, Courant number, Δt cap, source order, rain, source, inflow,
   boundary condition, friction (or input file content) or statistics option
   is refused, all differences listed (one table of option classes,
-  `RESTART_OPTION_CLASSES` in `boundaryinputs/restart.jl`). Restarts that
-  change the scenario (branches) come in a later version.
+  `RESTART_OPTION_CLASSES` in `boundaryinputs/restart.jl`), with a pointer
+  to `--restart-mode branch` when a branch would allow them (below).
 - **Checks.** Before any work: the checkpoint's format version, that its
   write finished, the CRC32c of every dataset and its `state_id`
   (`FO.CheckpointError` otherwise); the output, end time, flow model, cell
@@ -753,6 +756,74 @@ julia --project=. --threads auto FloodModel.jl --restart run_t021600s.ckpt.h5 --
   (`--restart FILE …`) and the line that ran (`argv_effective`). `--rerun` of
   it restarts from the same checkpoint, which is an input referenced by its
   `state_id` (never embedded): it must still exist and hold that state.
+- **Statistics.** `--restart-stats reset` starts the output's `/statistics`
+  again with the state at `t0` (maxima, first flooding and duration over the
+  restarted part only) instead of continuing the parent's; the flow is not
+  affected.
+
+#### Scenario branches (`--restart-mode branch`)
+
+A branch runs a different scenario from a checkpoint's state: the event as
+it was up to `t0`, then — for example — more rain, an inflow that stops, a
+breach closed off, other roughness. Several branches from one checkpoint
+share the expensive part of the run.
+
+```bash
+# the event up to 6 h, with a checkpoint there
+julia --project=. --threads auto FloodModel.jl --meshload mesh.parquet --rainfall 10 \
+    --inflow-point 54.90,-2.93,eden.csv --sim-duration 86400 --output base.h5 --checkpoint-at 6h
+# branch A: the rain doubles from 6 h (the inflow carries on: another group)
+julia --project=. --threads auto FloodModel.jl --restart base_t021600s.ckpt.h5 \
+    --restart-mode branch --rainfall 20 --output rain20.h5
+# branch B: the same rain, the inflow follows another hydrograph from 6 h (on the event's clock)
+julia --project=. --threads auto FloodModel.jl --restart base_t021600s.ckpt.h5 \
+    --restart-mode branch --inflow-point 54.90,-2.93,eden_high.csv --output eden_high.h5
+# branch C: no inflow from 6 h, and closed boundaries
+julia --project=. --threads auto FloodModel.jl --restart base_t021600s.ckpt.h5 \
+    --restart-mode branch --restart-clear sources --closed-boundaries --output closed.h5
+```
+
+- **What may change.** The scenario — rain (uniform, series, grid), point
+  sources, rain points, inflows, `.bci`/`.bdy` files, the boundary-condition
+  file, closed boundaries, Manning's n and the friction raster —, the
+  numerics (Courant number, Δt cap, source order) and the statistics options
+  (`--flood-depth`, `--stats-interval`), besides what a continuation may
+  change. The flow model, scheme and its options, precision, cell order and
+  mesh may not (all differences are listed). Without `--restart-mode branch`
+  any of these changes is refused, so a continuation cannot become a branch
+  by accident; a branch that changes nothing is the continuation, bit for
+  bit.
+- **Groups.** The flags of the rain (`--rainfall`, `--rainfall-series`,
+  `--rainfall-grid`, with `--rainfall-units`, `--rainfall-interp`), the
+  point sources (`--injection-point`, `--rainpoint`, `--inflow-point`) and
+  the boundaries (`--bc-file`, `--inflow-bci`, `--closed-boundaries`, with
+  `--inflow-bdy`, `--bc-epsg`) are replaced as a group: giving one of them
+  drops every stored flag of its group, so the flags given are the group's
+  whole new set (give the inflows you keep again). `--restart-clear
+  rain,sources,boundaries` drops a group with nothing in its place (open
+  boundaries, no point sources, no rain). `--rainfall-interp`,
+  `--inflow-bdy` or `--bc-epsg` alone replace only themselves.
+- **Time.** The sources keep the event's clock: a hydrograph or rain series
+  is read at the event's time — at `t0` the branch takes the series' value
+  for `t0`, not its first row.
+- **What happens at `t0`.** The water, momentum and output position are the
+  checkpoint's. A boundary edge whose condition changes (open → closed, a
+  `.bci` or GeoJSON segment) starts with no momentum; the others keep
+  theirs. Changed statistics options start the statistics at `t0` (as
+  `--restart-stats reset`). A friction change is logged as a physics change
+  (a warning), a numerics change likewise — the branch's steps differ from
+  the parent's from `t0` even where the water does not.
+- **Mass balance.** The exact input across the branch is piecewise:
+  `vol_added(t) = vol_added(t0) + I(t) − I(t0)`, the parent's input up to
+  `t0` and the branch's sources since; `/summary` volumes are the event's
+  (conservation and mass balance hold to round-off). A checkpoint of a
+  branch carries this on, so it can be continued (or branched) in turn.
+- **The record.** `/run/restart` has `mode = branch`, the changed options
+  and input files with their class (`changes`; `physics` marks friction),
+  `changed_classes`, the groups replaced or cleared, the ghost edges whose
+  boundary changed, the input offset and how the statistics started
+  (DATA_FORMATS §2). The parent's frames up to `t0` followed by the
+  branch's are the branch's whole event (`FA.stitch_restart`).
 
 ### 4.7 Visualisation options
 
