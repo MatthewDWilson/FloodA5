@@ -33,7 +33,9 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
-Checkpoint/restart step 5: scenario branches from a checkpoint (results of existing runs unchanged).
+## [0.16.2] — 2026-12-11
+
+Checkpoint/restart step 5: scenario branches from a checkpoint, `--restart-mode branch` (PATCH; existing runs unchanged).
 
 ### Added
 - Scenario branches (design §3.1, §3.3, §3.6, §5 item 5; `docs/USER_GUIDE.md` §4.6a):

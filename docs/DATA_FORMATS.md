@@ -455,7 +455,7 @@ with h5py.File("sim.h5") as f:
 | 0.12.0 | `/mesh/manning_n`; `options` include `friction_sampling`, `friction_epsg`, `friction_face`. `--rerun` of a file without `friction_face` adds `--friction-face legacy` (and `--friction-sampling centroid` with `--friction`), the rules it ran with | — |
 | 0.13.0 | `/run` attr `crs_operations`; `options` include `crs_op` (`pinned` or `per-point`); the mesh metadata `crs_operations` among the `/mesh` attributes | §G3 |
 | 0.16.1 | `--restart`: `/run/restart`, `/run` attr `argv_effective`, the input attr `state_id`, `/initial` with `source = restart`, `/summary` attrs `restart_t0`, `n_steps_segment` | — |
-| Unreleased | Scenario branches (`--restart-mode branch`): `/run/restart` `mode = branch`, dataset `changes`, attrs `changed_classes`, `physics_changed`, `groups_replaced`, `groups_cleared`, `restart_stats`, `statistics_reason`, `vol_added_offset_m3`, `ghost_bc_changed`, `ghost_momentum_zeroed`; checkpoints: `/boundaries/ghost_bc`, `/mesh_ref` `prepared_mesh_id` written | — |
+| 0.16.2 | Scenario branches (`--restart-mode branch`): `/run/restart` `mode = branch`, dataset `changes`, attrs `changed_classes`, `physics_changed`, `groups_replaced`, `groups_cleared`, `restart_stats`, `statistics_reason`, `vol_added_offset_m3`, `ghost_bc_changed`, `ghost_momentum_zeroed`; checkpoints: `/boundaries/ghost_bc`, `/mesh_ref` `prepared_mesh_id` written | — |
 
 ---
 
