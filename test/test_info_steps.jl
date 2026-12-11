@@ -77,3 +77,12 @@ end
     @test_throws ArgumentError _quiet(() -> run_simulation!(s, m, 10.0, 2.0, nothing, :none;
                                                             info_steps = 0))
 end
+
+@testset "I4 — mass-balance table: powers of ten, not prefixes on m³" begin
+    @test _si_fmt(12.5, "m³") == "12.5 m³"
+    @test _si_fmt(4000.0, "m³") == "4.0 × 10³ m³"          # was "4.0 km³"
+    @test _si_fmt(287_980.0, "m³") == "287.98 × 10³ m³"
+    @test _si_fmt(2.5e7, "m³") == "25.0 × 10⁶ m³"
+    @test _si_fmt(3.0e9, "m³") == "3.0 × 10⁹ m³"
+    @test _si_fmt(-4000.0, "m³") == "-4.0 × 10³ m³"
+end

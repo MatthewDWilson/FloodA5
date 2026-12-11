@@ -232,6 +232,39 @@ The default changed from `sgs` to `standard` in 0.5.0 (see §10).
 | `--precision float32` | With `--backend gpu`, for `standard` and `swe` (not `sgs`): fluxes and momentum in single precision, volumes and mass totals in double, so mass is conserved as in Float64 and depths agree with it to about $`10^{-6}`$ m over short runs. About twice the Float64 rate on GPUs with slow double-precision arithmetic, from about $`10^{6}`$ cells (standard) and $`2.5 \cdot 10^{5}`$ cells (SWE) (`ARCHITECTURE.md` §6a). Output files stay Float64. |
 | `--backend ka-cpu` | The GPU code path on the CPU, for testing. |
 
+### 2.4 The prepared mesh (`X.prep.h5`)
+
+Before it runs, the model derives what it needs from the mesh alone: cell
+areas, the edge list and its geometry, the boundary edges, the gradient and
+momentum weights, the diamond face-gradient table. On a large mesh that
+takes minutes. The first run on a mesh (or mesh generation to a `.parquet`
+file, or `--meshload X.parquet --mesh-only`) writes it to `X.prep.h5`
+beside the mesh file; later runs on the same mesh read it in seconds.
+Results are the same either way, bit for bit.
+
+The file is used only if it matches the mesh file's bytes (its SHA-256),
+the code that prepares meshes, the Julia version and the cell order of the
+run (spatial, or the file's for SWE, `--scheme legacy` and
+`--cell-order file`; a file holds both once both have been used).
+Otherwise the run prepares the mesh again, says why in the log and writes
+the file anew — so after updating FloodA5 the first run on each mesh may
+take longer. It is a cache: delete it at will. The output's run record says
+what happened (`prep_status`: `hit`, `built`, `memory`, `off`;
+`DATA_FORMATS.md` §8).
+
+| Flag | Effect |
+|---|---|
+| `--prep auto` (default) | Use the file when it matches, else prepare and write it |
+| `--no-prep` (`--prep off`) | Prepare in memory; no file read or written |
+| `--prep-rebuild` (`--prep rebuild`) | Prepare and write the file whatever it holds |
+| `--prep-file FILE` | Use FILE instead of `X.prep.h5` beside the mesh (e.g. on a faster or writable disk) |
+
+To prepare a mesh ahead of its runs (e.g. on a cluster's login node):
+`julia --project=. FloodModel.jl --meshload X.parquet --mesh-only`. The
+file takes about as much disk as the mesh file or more (0.7–1 KB per cell
+per cell order). If it cannot be written (a read-only folder), the run warns
+and goes on without it.
+
 ---
 
 ## 3. Preparing Your Inputs
@@ -390,7 +423,8 @@ Exactly one of `--meshgen`, `--meshgen-cartesian`, `--meshgen-dggs` and
 | `--cartesian-lat-ref DEG` | Reference latitude for the `--dx` metres→degrees conversion of a lon/lat Cartesian grid (default: the AOI bounding box's mid-latitude). Cells are exactly square in metres only at this latitude. Only with `--meshgen-cartesian`. |
 | `--meshout FILE` | Save the mesh to `.parquet` (GeoParquet, recommended) or `.geojson` (`--meshgen-dggs`: `.parquet` only). With `--meshload`, a mesh that the run changes (DEM sampled, SGS tables built) is saved here — or, without `--meshout`, back into the loaded file. |
 | `--meshload FILE` | Load a saved GeoParquet mesh of any family — A5, Cartesian, DGGS, the planar families of `mesh/mesh_families.py`, or your own (`MESHES.md` §1). The mesh's metadata (family, DGGS level, …) is kept when it is re-saved and is written to the output (`/mesh` attributes). |
-| `--mesh-only` | Generate (or load), sample the DEM, build SGS tables if `--flow-model sgs`, save, and exit without simulating. |
+| `--mesh-only` | Generate (or load), sample the DEM, build SGS tables if `--flow-model sgs`, save, write the prepared mesh (§2.4) of a mesh saved as GeoParquet, and exit without simulating. |
+| `--prep auto\|off\|rebuild`, `--no-prep`, `--prep-rebuild`, `--prep-file FILE` | The prepared mesh `X.prep.h5` beside the mesh file (§2.4): used when it matches, else written (`auto`, default); not used (`off`); written again (`rebuild`); kept elsewhere (`--prep-file`). |
 
 Planar families are generated outside `FloodModel.jl`, with FloodA5's Python:
 
@@ -588,12 +622,80 @@ end, a timing report and the mass balance (initial volume with
 `--start-depth`, volume added, removed, in the domain, and the error in m³
 and as a percentage of the initial and added volume).
 
+### 4.6a Checkpoint options
+
+A checkpoint is the model state at the end of a step — everything the next
+step needs, so that the run can be continued from it bit for bit — in an
+HDF5 file of its own ([DATA_FORMATS.md](DATA_FORMATS.md) §2b). Checkpoints are
+off unless one of these flags is given.
+
+| Flag | Default | Description |
+|---|---|---|
+| `--checkpoint-every DUR` | off | Save the state every DUR of wall-clock time (`N`, `Ns`, `Nm` or `Nh` — e.g. `30m`), to one file that each write replaces, and once more after the last step (`kind = end`). The interval runs from the end of the previous write (from the start of the time stepping for the first). |
+| `--checkpoint-at T1,T2,…` | off | Save the state at simulation times (`N`, `Ns`, `Nm`, `Nh` or `Nd` — e.g. `1h,6h,1d`): at the end of the first step with $`t \ge T_k`$, a file each. The step is not shortened to land on $`T_k`$, so the checkpoint's `t` is at or just after it. Times after `--sim-duration` are not reached (a warning). |
+| `--checkpoint-path P` | `<output>.ckpt.h5` | The `--checkpoint-every` file, and the stem of the `--checkpoint-at` files: `P` without `.ckpt.h5`. Required without `--output`. |
+
+- **Names.** `--checkpoint-every`: `P`, by default the output's name with
+  `.ckpt.h5` (`--output run.h5` → `run.ckpt.h5`). `--checkpoint-at`:
+  `<stem>_t<T>s.ckpt.h5` with the *requested* time in seconds, zero-padded to
+  six digits (`--checkpoint-at 1h` → `run_t003600s.ckpt.h5`; a fraction is
+  kept: `run_t000090.5s.ckpt.h5`), so scripts can predict it; the actual
+  time is in the file (`FO.checkpoint_info(p)["t"]`). Both flags can be given
+  together.
+- **A checkpoint never changes the run.** The frames, statistics and mass
+  balance of a run with checkpoints are bit-identical to those without.
+- **The end-of-run checkpoint** is taken after the last step and before the
+  end-of-run frame and statistics. That last step was shortened to end at
+  `--sim-duration`, so a run extended from it differs from a run that was
+  longer from the start; a `--checkpoint-at` time before the end gives a
+  state on the uninterrupted run's own steps.
+- **Safe overwrite.** Each write goes to `P.partial` and then replaces `P`
+  in one rename, so a crash mid-write leaves the previous checkpoint intact.
+  On Windows the rename fails while another program has `P` open; the
+  previous checkpoint is then kept, the new one stays in `P.partial`, and a
+  warning is logged.
+- **Failures.** A configuration error is refused before any work: a
+  checkpoint path equal to the output or to an input file (the mesh, the DEM,
+  …), no `--output` and no `--checkpoint-path`, `--checkpoint-path` alone, a
+  malformed time, or a mesh
+  the checkpoint cannot point to — a checkpoint refers to the mesh rather
+  than copying it, so a mesh the run generates must be saved
+  (`--meshout FILE.parquet`) or embedded in the output (`--output` with the
+  default `--embed-mesh full`). A write that fails during the run (disk
+  full, a directory removed) is a warning, and the run carries on.
+- **The record.** The output's `/run` has the checkpoint options and the
+  run's `run_uuid` (also in every checkpoint); its `/summary` the number of
+  writes and failures and `checkpoints`, a JSON list of the files as they
+  were last written (path, kind, t, step, `state_id`, bytes, seconds taken).
+  `--rerun` drops the checkpoint flags: a rerun writes none unless they are
+  given again.
+
+Each write is logged with its kind, time, step, file, size and the seconds
+it took, e.g.
+
+```
+[ Info: Checkpoints: every 1800.0 s of wall-clock time and at the end → D:\runs\run.ckpt.h5 (overwritten)
+[ Info: Checkpoints: at t ≥ 3600.0, 21600.0 s → run_t003600s.ckpt.h5, run_t021600s.ckpt.h5 in D:\runs
+[ Info: Checkpoint (at, requested t = 3600.0 s): t = 3601.37 s, step 5120 → D:\runs\run_t003600s.ckpt.h5  (612.4 MiB in 1.21 s)
+[ Info: Checkpoint (interval, #1): t = 4012.9 s, step 5702 → D:\runs\run.ckpt.h5  (612.4 MiB in 1.18 s)
+…
+[ Info: Checkpoint (end of run, #14): t = 86400.0 s, step 120410 → D:\runs\run.ckpt.h5  (612.4 MiB in 1.2 s)
+[ Info:   (an end-of-run checkpoint: its last step may have been shortened to end at --sim-duration, so a run extended from it can differ from a longer run)
+[ Info: Checkpoints: 16 written
+```
+
+A checkpoint is read with `FO.read_checkpoint` (the state, in the
+simulation's cell order) and `FO.checkpoint_info` (its run record, mesh
+reference and accounting); DATA_FORMATS §2b. Sizes: 0.3–0.8 GB at 10 million
+cells, about a second to write on an NVMe disk.
+
 ### 4.7 Visualisation options
 
 | Flag | Default | Description |
 |---|---|---|
 | `--vis [MODE]` | off | Live visualisation. `makie` (the GLMakie window; also a bare `--vis`), `cesium` or `giro3d` (the web globe viewers, §6.2). |
 | `--vis-port PORT` | 8080 | HTTP port of the globe viewers' server. Ignored for `--vis makie`. |
+| `--open` | off | With `--vis cesium\|giro3d`: open the viewer in the default browser once the run is set up and the server listens. |
 | `--replay FILE.h5` | — | Replay a recorded run instead of simulating: in the GLMakie window (options `--fps N`, `--var depth\|saturation\|volume\|velocity\|ring`, `--from T`, `--paused`, `--png OUT.png`, `--mesh FILE.parquet` for format-1 files), or with `--vis cesium\|giro3d [--vis-port P]` in a globe viewer (also `--offset M`, `--autoplay`, `--open`). §6.1, §6.2. |
 
 ---
@@ -921,12 +1023,15 @@ the same controls and behaviour on two rendering engines —
 them: docs/GLOBE_VIEWERS.md. The server always offers both:
 `/viz/cesium/index.html` and `/viz/giro3d/index.html`; `--vis` picks the one
 `/` opens. Open the printed URL (default `http://localhost:8080`) in a
-browser with WebGL 2 (any current Chrome, Edge or Firefox).
+browser with WebGL 2 (any current Chrome, Edge or Firefox); `--open` opens it
+for you. A live run prints it once the run is set up, just before the time
+loop: nothing could be served while the mesh is loaded and the model set up
+(minutes on meshes of millions of cells).
 
 ```bash
 # live: the viewer follows the run; after the run it keeps serving until Ctrl-C
 julia --project=. --threads auto FloodModel.jl --meshload mesh.parquet \
-    --rainfall 30 --sim-duration 3600 --output run.h5 --vis cesium [--vis-port 8091]
+    --rainfall 30 --sim-duration 3600 --output run.h5 --vis cesium [--vis-port 8091] [--open]
 #   … --vis giro3d                                       (the Giro3D viewer)
 
 # replay an output file (format 2: the mesh is in the file)
@@ -1231,10 +1336,21 @@ basemap's heights at about 300 cells (Google tiles: the 30th percentile,
 since buildings and trees only raise them; terrain: the median) and reports
 the spread. The panel says where the current value came from.
 
-**Live frames.** The server keeps one frame per second of wall-clock time
-(`FLOODA5_VIS_INTERVAL`, seconds) within 1 GB (`FLOODA5_VIS_BUDGET_MB`): when
-the budget is reached it drops every second frame, so the whole run stays
-viewable at a coarser time step. The end state is always sent. The HDF5
+**Live frames.** A live run takes frames for the viewer only while a page is
+connected (the first frame always, and one at once when a page connects or
+reloads; frames from before are not made up). It takes at most one per second
+of wall-clock time (`FLOODA5_VIS_INTERVAL`, seconds), and fewer when a frame
+costs more: the time to copy the state (from the GPU) and send it is
+measured, and frames are spaced so that the viewer takes at most 5 % of the
+run's wall time (`FLOODA5_VIS_OVERHEAD`, a fraction); the log says when the
+spacing grows. Frames are kept within 1 GB (`FLOODA5_VIS_BUDGET_MB`), but at
+least 16 of them whatever their size (`FLOODA5_VIS_MIN_FRAMES`; a warning
+when they exceed the budget): when it is reached, the frame closest in time
+to its neighbours is dropped, so the whole run stays viewable at a coarser
+time step. On meshes of more than a million cells live frames carry depth
+and speed only (the hazard variables are derived from them; no flow
+particles, no wetted fraction): `FLOODA5_VIS_VARS=all` keeps all five,
+`hazard` keeps the two on any mesh. The end state is always sent. The HDF5
 output keeps every output interval; replay it for the full record. A page
 opened after the run ended, or reloaded, shows the complete run.
 `FLOODA5_VIS_LINGER=S` stops serving S seconds after the run instead of

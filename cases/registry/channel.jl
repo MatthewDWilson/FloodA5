@@ -18,7 +18,10 @@ const _CH_L, _CH_LAT0, _CH_LON0, _CH_R = 2000.0, 51.0, 0.0, 6_371_000.0   # R = 
 "Nominal cell size (m) of each A5 resolution over the channel domain: √(mean cell area), as the generator computes it."
 const _CH_CELL = Dict(17 => 44.40893177272335, 18 => 22.204465875421874,
                       19 => 11.102232940083269, 20 => 5.551116469880078)
-const _CH_RUN = ["--sim-duration", "10800", "--dt-max", "10", "--output-interval", "900", "--manning-n", "0.03"]
+# --info-steps 50: `outflow` is read from the log's mass-balance lines (FA.log_outflow),
+# every 50 steps before 0.10.1 made 1000 the default (log only; results unchanged)
+const _CH_RUN = ["--sim-duration", "10800", "--dt-max", "10", "--output-interval", "900", "--manning-n", "0.03",
+                 "--info-steps", "50"]
 "The generator's options that close the valley upstream of the inflow (the meshes' beds)."
 const _CH_WALL = ["--upstream-wall", "-0.475"]
 const _CH_SOLVER = Dict("swe" => ["--flow-model", "swe"], "li" => ["--flow-model", "standard"])

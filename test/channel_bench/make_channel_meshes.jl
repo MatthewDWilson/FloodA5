@@ -16,7 +16,7 @@
 # (Delaunay triangles of the voronoi generators) through
 # mesh/mesh_families.py, matched exactly; the discrete global grids h3,
 # igeo7, isea3h, healpix, rhealpix through mesh/dggs_families.py, at the level
-# nearest that area (cases/registry/mesh_families.jl uses the same options).
+# nearest that area (cases/registry/_mesh_common.jl uses the same options).
 #
 # Geometry (local metric frame at the domain centre; s along the channel, n
 # across it, both in metres):
@@ -109,7 +109,9 @@ manifest = open("$OUT/manifest.csv", "w")
 println(manifest, "case,mesh,res,cell_m,angle,offset_m,n_cells,inflow_lat,inflow_lon,mesh_file")
 jobs = open("$OUT/jobs.txt", "w")
 const LI = "--flow-model standard"                      # the default scheme (0.3.0)
-const RUN = "--sim-duration 10800 --dt-max 10 --output-interval 900 --manning-n $NMAN"
+# --info-steps 50: the outflow metric is read from the log's mass-balance lines
+# (FA.log_outflow), which were every 50 steps before 0.10.1 made 1000 the default
+const RUN = "--sim-duration 10800 --dt-max 10 --output-interval 900 --manning-n $NMAN --info-steps 50"
 for res in RES
     a5 = _q(() -> A5Grid.mesh_for_aoi(aoi, res))
     cell = sqrt(mean(A5Grid._polygon_area_m2(c.boundary) for c in a5.cells))

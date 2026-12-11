@@ -42,6 +42,10 @@ Layout (format_version 2)
 Chunks are one frame × up to 4096 cells (deflate 4, as format 1): a frame is a
 contiguous read, a cell's time series one small read per frame.
 
+Checkpoint files (format "FloodA5 checkpoint" 1: the state a run carries from
+step to step) are written and read here too: io/FloodA5Checkpoint.jl,
+`write_checkpoint`, `read_checkpoint`, `checkpoint_info` (DATA_FORMATS §2b).
+
 Format 1 (FloodA5 ≤ 0.3.x: one `/frames/NNNNNN` group per output time, no
 `/run`, no geometry) is still readable through the same functions.
 
@@ -165,9 +169,10 @@ function _write_run!(f, run::AbstractDict, inputs, embed_max_bytes)
         a["argv_value"] = String(inp.argv_value)
         a["original_path"] = abspath(inp.path)
         if isfile(inp.path)
-            sz = filesize(inp.path)
+            # (`input_records`: size and checksum worked out once, for checkpoints)
+            sz = hasproperty(inp, :size) ? inp.size : filesize(inp.path)
             a["size"] = sz
-            a["sha256"] = sha256_file(inp.path)
+            a["sha256"] = hasproperty(inp, :sha256) ? inp.sha256 : sha256_file(inp.path)
             emb = sz <= embed_max_bytes
             a["embedded"] = emb
             emb && sz > 0 && (gk["bytes"] = read(inp.path))
@@ -243,7 +248,9 @@ function _write_mesh!(f, c, mesh_source)
     a["original_path"] = mesh_source.original_path === nothing ? "" : abspath(mesh_source.original_path)
     p = mesh_source.path
     if p !== nothing && isfile(p)
-        a["sha256"] = sha256_file(p)
+        # (a checksum the run already computed for this file: its prepared mesh's, fast start-up stage C)
+        sha = haskey(mesh_source, :sha256) ? mesh_source.sha256 : nothing
+        a["sha256"] = sha === nothing ? sha256_file(p) : String(sha)
         a["size"] = filesize(p)
         mesh_source.embed === :full && (s["parquet"] = read(p))
         prj = splitext(p)[1] * ".prj"
@@ -567,14 +574,7 @@ function run_info(f::HDF5.File)
     d = Dict{String,Any}("format_version" => format_version(f))
     d["format_version"] >= 2 || return d
     for (k, v) in attrs_dict(f) ; d[k] = v; end
-    g = f["run"]
-    for (k, v) in attrs_dict(g); d[k] = v; end
-    d["argv"] = String.(JSON3.read(read(g["argv"])))
-    d["options"] = Dict{String,Any}(String(k) => v for (k, v) in JSON3.read(read(g["options"]); allow_inf = true))
-    for k in ("git_diff", "project", "manifest")
-        d[k] = haskey(g, k) ? read(g[k]) : ""
-    end
-    d["inputs"] = [attrs_dict(g["inputs"][k]) for k in sort(collect(keys(g["inputs"])))]
+    merge!(d, _run_dict(f["run"]))
     d["mesh_source"] = haskey(f["mesh"], "source") ? attrs_dict(f["mesh/source"]) : Dict{String,Any}()
     d["summary"] = haskey(f, "summary") ? attrs_dict(f["summary"]) : Dict{String,Any}()
     haskey(f, "statistics") && (d["statistics"] = attrs_dict(f["statistics"]))
@@ -715,14 +715,18 @@ extract_mesh(path::AbstractString, dir::AbstractString) = _reader(f -> extract_m
 
 # CLI flags (FloodModel.jl main) that rerun_argv must know about.
 const _BOOL_FLAGS = Set(["--closed-boundaries", "--dem-strict", "--limiter-stats", "--mesh-only",
-                         "--keep-nodata"])
+                         "--keep-nodata", "--no-prep", "--prep-rebuild", "--open"])
 # Mesh-generation and output flags: dropped (the rerun loads the embedded mesh).
+# The checkpoint flags too: a rerun writes no checkpoints (give them again to).
 const _DROP_FLAGS = Set(["--meshgen", "--meshres", "--meshgen-cartesian", "--dx",
                          "--meshgen-dggs", "--dggs",
                          "--cartesian-lat-ref", "--keep-nodata", "--meshout", "--meshload", "--dem",
                          "--dem-method", "--dem-samples", "--dem-seed", "--dem-strict",
                          "--sgs-bins", "--sgs-samples", "--sgs-connectivity", "--sgs-sampling", "--mesh-only", "--output",
-                         "--vis-port", "--embed-mesh"])
+                         "--vis-port", "--open", "--embed-mesh",
+                         "--checkpoint-every", "--checkpoint-at", "--checkpoint-path",
+                         # the prepared mesh (stage C): a rerun prepares its mesh afresh
+                         "--prep", "--no-prep", "--prep-rebuild", "--prep-file"])
 const _VIS_MODES = Set(["cesium", "giro3d", "makie"])
 # Flags whose value is FILE[:NAME] (0.11.2): the input file is FILE
 const _FILE_SPEC_FLAGS = Set(["--rainfall-series", "--rainfall-grid"])
@@ -852,5 +856,8 @@ function rerun_argv(h5path::AbstractString; output::AbstractString,
         return out
     end
 end
+
+# Checkpoint files (format "FloodA5 checkpoint"; DATA_FORMATS §2b)
+include(joinpath(@__DIR__, "FloodA5Checkpoint.jl"))
 
 end # module

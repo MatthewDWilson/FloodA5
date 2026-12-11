@@ -164,6 +164,23 @@ scaling (§6.2) → volume update (a per-cell gather) → open-boundary outflow
 visits only faces that can change in the step (wet, or next to a wet cell),
 which is bit-identical to visiting all of them.
 
+**Reduction to Bates et al. (2010).** On an orthogonal square grid the
+diamond stencil is the two-point one (its vertex coefficients are 0), and
+`--scheme legacy --q-centre-theta 1 --limiter positivity` is Bates et al.
+(2010) eq. 9 with the Froude cap and the 1 mm face-depth threshold:
+two-point driving head, component friction, the face's own stored
+discharge; positivity scaling acts only on a cell that would go negative,
+where eq. 9 says nothing. A stand-alone implementation of that equation
+(`test/bates2010_reference.jl`) and FloodA5 agree to 7e-15 m in depth and
+2e-14 m²/s in discharge over 500 steps of a wet 38 × 38 problem at a fixed
+$`\Delta t`$ (`test/test_reduction_bates.jl`). Without `--limiter positivity` the
+legacy per-face donor caps (at most $`V/(2N)`$ of a cell per face and step) stay
+in, and they bind once $`u \Delta t / \Delta x > 1/(2N)`$ (1/8 on squares): at Courant 0.7 a 1 m/s
+planar front then lags by 1–6 cells (`test/test_planar_front.jl`). Two
+differences remain outside these tests: `--cfl-mode legacy` takes the
+99th-percentile depth, not the maximum of Bates et al.'s eq. 12; and with
+$`\theta < 1`$ the friction term uses the centred discharge (§8.2).
+
 **Evidence for the standard-flow defaults** (full records in §15 and
 `LEGACY.md`):
 - *Directional consistency.* In a frozen-coefficient uniform-flow test on A5
@@ -180,6 +197,17 @@ which is bit-identical to visiting all of them.
   position on an earlier mesh with the 0.2.0 scheme.) On
   eleven mesh families every point spread is circular to > 0.98 (case
   `mesh_families_point_spread`, TEST_CASES §8).
+- *Planar front.* The wave of Hunter et al. (2005) over a flat plane (Bates
+  et al. 2010, Test 1: u = 1 m/s, n = 0.03), at 0°, 22.5° and 45° on
+  Cartesian, hex, A5, Delaunay-triangle and jittered-Voronoi meshes of
+  ~40 m, the analytic solution held on a frame three cells deep
+  (`test/planar_front_lib.jl`, `FA.front_metrics`): mean depth error
+  0.7–1.4 cm against depths to 1.6 m, the 1 cm contour 0.7–1.6 cells ahead
+  of the analytic front (the modelled tip spreads over a cell), its normal
+  within 1° of the direction of travel. The analytic solution neglects the
+  local acceleration, so it is a close approximation, not a limit, of the
+  local-inertial equations. The 0.1.0 scheme lags by 1–6 cells at Courant
+  0.7: its donor caps (above).
 - *$`\Delta t`$-consistency.* Without Q-centring and the per-step limits, Carlisle
   storage at 6 h agrees to 0.1% between Courant 0.7 and 0.35 (A5: 3.382 /
   3.382 / 3.386 Mm³ at 0.7 / 0.5 / 0.35), against +9.6% for the 0.2.x scheme
@@ -314,7 +342,10 @@ itself has no numerical dissipation; friction and the $`\eta`$ filter (§8.1)
 provide it.
 
 `--cfl-mode legacy` (the 0.1.0 rule, $`\sqrt{\text{smallest cell area}}`$ with the
-99th-percentile wet depth) remains selectable (`LEGACY.md §H5`).
+99th-percentile wet depth) remains selectable (`LEGACY.md §H5`). On triangles it
+is unstable at the default Courant number: $`\sqrt{A}`$ is 1.14 (equilateral) to 1.21 (right) times a triangle's
+hydraulic diameter, so round-off grows until a lake at rest moves by 0.7–0.9 m
+within 200 steps (it holds at Courant 0.3; `test/test_conservation_families.jl`).
 
 ---
 
@@ -438,6 +469,36 @@ Selected with `--gradient-correction on --face-flux-method diamond-wetdry`
 `legacy` (§7.1) remain options; `--gradient-correction off` gives the
 uncorrected 0.1.0 kernel, $`(\eta_i - \eta_j)/(L \cos\theta)`$.
 
+*Exactness on every mesh family* (`test/test_face_gradient_families.jl`, CI).
+This test sets a linear water surface on ~40 m meshes of 14 families: the 12
+families plus `tri-right` and `tri-equi`, over 1.5 km at the equator. It
+compares each face-normal derivative with the exact value at the face
+midpoint, on interior faces:
+- **Diamond:** exact to round-off on every family (relative error
+  4e-14 – 1e-10), with no fallback vertex inside the domain.
+- **§7.1's WLSQ form:** exact to 3e-9 – 1e-8. That is the consistency of the
+  solver's local frames (the haversine $`L_f`$ against the equirectangular
+  projections), $`O((\text{domain}/R)^2)`$, not a fault of the gradient.
+- **Two-point form:** exact only on orthogonal meshes. Otherwise its error is
+  $`-\nabla\eta \cdot \hat{\mathbf{V}}_f`$, up to $`\lvert \nabla\eta \rvert \sin\theta_f`$: 8–16% of the
+  gradient on the DGGS hexagon meshes and HEALPix, 41–46% on A5, jittered
+  Voronoi and triangles with centroid centres.
+
+On a quadratic surface at 80, 40 and 20 m, measured as the face-width-weighted
+rms on A5, jittered Voronoi and Delaunay triangles:
+- the diamond and WLSQ forms converge at first order;
+- the two-point form does not converge (order 0);
+- on the Cartesian grid all three are exact.
+
+On faces narrower than about 2% of $`L_f`$ the diamond's error on a curved surface
+grows as $`h^2/w_f`$, because it divides the vertex values' error by the face
+width. Jittered Voronoi meshes without relaxation have such faces, a few
+centimetres wide. They carry almost no flux, which is why the measure is
+weighted by width.
+
+The test harness is `test/face_gradient_lib.jl`; the statistics are
+`FA.gradient_errors` and `FA.observed_order`.
+
 The diamond operator is not symmetric: alone, it lets a few deep-water grid
 modes grow slowly (0.14% per step on A5 at Courant 0.7, §15.6). The $`\eta`$ filter
 (§8.1) removes that growth (§15.8).
@@ -495,6 +556,17 @@ the four-fold anisotropy with component friction grows with refinement
 falls to isotropy at first order (+0.047 / +0.024 / +0.012). Vector friction
 does nothing on A5 with the two-point gradient: both corrections are needed.
 
+*On every mesh family* (`test/test_frozen_isotropy_families.jl`, CI): the
+same test on the 14 meshes of §7.2 (~40 m, at the equator), bearings 0–75°.
+- **`--scheme recommended`** is isotropic on all of them: mean deflection
+  ≤ 0.001°, per-cell rms ≤ 0.009° and a conductance ratio of 1.0000.
+- **`--scheme v0.2`** (θ = 0.9 consistent Q-centring) leaves up to 1° on
+  Voronoi meshes and H3.
+- **`--scheme legacy`** is biased on every family, by 5.2° on regular
+  hexagons to 21–25° on triangles. On the four-direction meshes (Cartesian,
+  rotated Cartesian, rHEALPix) it gives exactly the theoretical 12.4° at these
+  bearings and a ratio of $`2^{1/4}`$.
+
 ---
 
 ## 8. Damping: η Filter, Q-centring and Momentum Damping
@@ -548,6 +620,12 @@ neighbouring faces on either side:
 ```math
 q^*_f = \theta q_f + (1 - \theta) \, (\hat{q}_a + \hat{q}_b)/2
 ```
+
+The friction term then uses $`\lvert q^*_f \rvert`$, where de Almeida et al. (2012, eq. 7)
+use the face's own $`\lvert q_f \rvert`$; with that one change, a stand-alone
+implementation of their scheme matches `--scheme legacy` ($`\theta = 0.9`$) on a
+square grid to 2e-15 m, and without it the two differ by 4e-5 m after 500
+steps (`test/test_reduction_bates.jl`).
 
 It is **off** under `--scheme recommended` ($`\theta = 1`$, since 0.3.0). It damps the
 discharge at a rate $`(1 - \theta)/\Delta t`$, so its effect grows as $`\Delta t`$ shrinks: results
@@ -1166,6 +1244,17 @@ run reports the balance
 
 (and, for SWE, any volume added by clamping a negative cell). A `max(0, …)`
 floor on cell volumes is a last-resort guard that should not bind.
+
+*Lake at rest and mass on every mesh family* (`test/conservation_lib.jl`,
+`test/test_conservation_families.jl`; the fourteen ~40 m meshes of §7.2, every
+boundary closed, Courant 0.7). A still surface over an uneven bed with a dry
+island stays at rest under `--scheme recommended`: after 200 steps the level
+has moved by at most 7e-15 m, no face carries more than 9e-11 m²/s and the
+island stays dry. In 500 steps of sloshing (the surface tilted by ±0.2 m, the
+shoreline moving over the island) the stored volume is unchanged to 7e-16
+relative and no cell goes negative, under every scheme. `--scheme v0.2` keeps
+the lake to 5e-15 m except on jittered Voronoi cells (4e-6 m, which the
+$`\eta`$ filter removes); `--scheme legacy` loses it on triangles (§5).
 
 ### 11.5 Bed roughness: Manning's n per cell and per face
 

@@ -113,14 +113,7 @@ computer in the browser (nothing is uploaded).
     return nothing
 end
 
-function _open_browser(url)
-    try
-        Sys.iswindows() ? run(`cmd /c start "" $url`; wait = false) :
-        Sys.isapple()   ? run(`open $url`; wait = false) : run(`xdg-open $url`; wait = false)
-    catch e
-        @warn "Could not open a browser" exception = e
-    end
-end
+_open_browser(url) = VisualisationServer.open_browser(url)
 
 """
     web_replay_main(args) → nothing

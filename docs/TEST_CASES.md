@@ -70,6 +70,7 @@ workstation with the commands shown in each section.
 | `carlisle_peak` | full | 3 | A5 res 18; Cartesian 20 m | standard, SWE, SGS | the 6 h before the River Eden's peak, river inflow only | 6 | several hours (two SWE runs) |
 | `carlisle_peak_fine` | full | 3 | Cartesian 5 m (GPU) | standard, SWE | the 5 m benchmark; compares every `carlisle_peak` run with it | 2 | ~5 h on a GPU |
 | `mesh_families_carlisle` | full | 8 | 11 families at ~22 m (with `carlisle_peak`'s A5 and Cartesian runs) | standard, SGS | the Eden peak on every family against the 5 m runs | 22 | ~11 h |
+| `ea_test4` | full | 9 | Cartesian 5 m; A5 res 20; hexagons, Voronoi, Delaunay triangles at 5 m | standard | EA benchmark Test 4: a flood spreading over a flat floodplain, against the 17 packages of Néelz & Pender (2013) | 5 | ~25 min |
 
 ### Expected failures
 
@@ -1283,6 +1284,77 @@ family compared with the 5 m runs at the three times; local-inertial smooth on
 every mesh and SGS on every mesh but rHEALPix (storage never falls on the
 rising limb, 40–55.5 h, and $`< 5`$% of the wet cells are local level extrema
 at 55.5 h).
+
+---
+
+## 9. Published Benchmarks
+
+### `ea_test4`: flood propagation over an extended floodplain
+
+Test 4 of the Environment Agency's benchmark of 2D hydraulic packages
+(Néelz and Pender 2013, *Benchmarking the latest generation of 2D hydraulic
+modelling packages*, report SC120002, §4.5 and Appendix A.4). It asks how fast a
+flood spreads over a flat floodplain after a defence fails, and what depths
+and velocities it carries.
+
+- **Domain:** a horizontal floodplain at 0 m, 1000 m west to east by 2000 m south to north,
+  with closed boundaries, dry at the start. Manning's n is 0.05 everywhere. The DEM comes from the
+  planar generator (`--domain-km 1 2 --slope-pct 0 --emb-height 0 --emb-width 0`,
+  5 m pixels).
+- **Inflow:** the report's trapezoid (Fig. A.8): 0 → 20 m³/s over the first hour,
+  20 m³/s until 4 h, 0 at 5 h, linearly interpolated; 288 000 m³ in all. It
+  enters along a 20 m line at the middle of the western side (y = 990–1010 m).
+  Here that line is four `--inflow-point`s at the first cell centre (x = 2.5 m,
+  y = 992.5–1007.5 m), Q/4 each.
+- **Run:** 5 h, standard flow with the default scheme. Statistics every 20 s
+  (`--stats-interval 20`, the report's output interval; `--flood-depth 0.01`)
+  and frames every 30 min.
+- **Meshes:** the report's 5 m Cartesian grid (80 000 cells); hexagons, centroidal Voronoi
+  and Delaunay triangles at the same mean cell area; A5 at res 20
+  (65 399 cells, $`\sqrt{\text{area}}`$ = 5.55 m, the nearest level).
+- **Output points:** points 1–5 at x = 50, 100, 200, 300 and 400 m on the centre line
+  y = 1000 m, and point 6 at (300, 1300) m (read off Fig. A.7, to about 5 m). A point's value
+  is the mean over the cells whose centres lie within 0.75 cell sizes of it
+  (`FA.point_cells`). On the Cartesian grid the points lie on cell edges, so that is two cells.
+
+The report's data files (`Test4BC.csv`, `Test4Output.csv`) belong to the EA
+data set, which was not used: its licence was not checked. Everything above
+comes from the report's text and figures, and the check bands come from the
+range of the 17 packages' curves in Figs 4.10 (water level) and 4.11
+(velocity), read off the figures and widened by the reading error (about
+0.01 m, 0.01 m/s and 5 min).
+
+Results from a 16-core workstation (`run ea_test4 -P 3 -T 5`, about 7 min a run; the expected
+values are recorded on the Ryzen 9 9950X3D, like the other cases).
+Arrival is the first time the depth reaches 1 cm.
+
+| Mesh | Level at 4 h, points 1 / 3 / 5 / 6 (m) | Arrival, points 1 / 3 / 5 / 6 (min) | Speed at 2 h, points 1 / 3 / 5 / 6 (m/s) |
+|---|---|---|---|
+| published range | 0.30–0.335 / 0.205–0.23 / 0.165–0.18 / 0.16–0.178 | ~8–10 / 25–32 / 50–63 / 55–66 | 0.28–0.52 / 0.12–0.16 / 0.08–0.105 / 0.085–0.11 |
+| cart | 0.328 / 0.229 / 0.181 / 0.176 | 5.3 / 25.3 / 57.1 / 61.9 | 0.393 / 0.145 / 0.096 / 0.093 |
+| hex | 0.331 / 0.230 / 0.181 / 0.176 | 5.3 / 25.3 / 57.4 / 61.4 | 0.400 / 0.147 / 0.096 / 0.093 |
+| voronoi | 0.329 / 0.229 / 0.181 / 0.176 | 5.5 / 25.5 / 57.3 / 61.8 | 0.392 / 0.145 / 0.096 / 0.093 |
+| tri_delaunay | 0.329 / 0.229 / 0.180 / 0.176 | 5.3 / 25.9 / 57.9 / 62.2 | 0.391 / 0.144 / 0.096 / 0.093 |
+| a5 (res 20) | 0.325 / 0.228 / 0.180 / 0.176 | 6.0 / 26.5 / 58.2 / 60.9 | 0.384 / 0.144 / 0.096 / 0.093 |
+
+- **Agreement across meshes:** the five meshes agree within 6 mm in level, 1.2 min in arrival
+  and 0.016 m/s in speed. At points 3, 5 and 6 they agree more closely than the published packages do among
+  themselves.
+- **Against the published range:** levels and speeds lie inside it, in the upper half for levels.
+- **Point 1:** arrival there is the exception. The published curves leave zero at about 8–10 min;
+  FloodA5 reaches 1 cm there 4 min earlier on every mesh, and 0.1 m at about
+  10 min (a 20 s run on the Cartesian grid). From 200 m on, the arrival
+  times are within the published range. The report notes that the packages differ most near the
+  source and puts that down to how each implements the inflow boundary
+  condition (§4.5.4), whose specification it calls ambiguous (§5.1.4). The
+  case records point 1's arrival but does not check it.
+- **Volume:** by 5 h the flood covers the whole domain (depth ≥ 1 cm). The volume added is
+  7e-5 below the hydrograph's integral, because the sources are integrated first-order in time
+  (`input_error_rel`); the mass balance itself is exact.
+
+Checks: mass; storage = 288 000 m³ (±0.5%); level at 4 h at points 1, 3, 5 and 6,
+arrival at points 3, 5 and 6, and speed at 2 h at points 1, 3, 5 and 6, all within the
+published range.
 
 ---
 
