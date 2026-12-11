@@ -39,6 +39,7 @@
 #                   2019 hazard degree) and per-cell statistics over a run;
 #                   pure, also included by the viewers' server
 #   hazard_run.jl   the same on a loaded Run
+#   restart.jl      a restarted run's frames joined to its parent's
 #
 # Conventions: cell vectors are in the output file's cell order; frame k is
 # the 1-based frame index; times in seconds; distances in metres.
@@ -72,5 +73,6 @@ export HazardParams, LAND_USES, LAND_USE_LABELS, PERSON_PRESETS, hazard_params, 
        chen_critical_velocity, hazard_degree, HAZARD_VARS, STAT_VARS, derive_hazard,
        run_statistics, StatsAccumulator, accumulate_frame!, accumulated_statistics
 include("hazard_run.jl")
+include("restart.jl")
 
 end # module
