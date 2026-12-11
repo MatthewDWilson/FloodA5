@@ -941,7 +941,7 @@ function _cfl_dt_local(state::FlowState, method::FlowMethod, courant::Float64)::
     ws = state.ws                             # SGS: face areas of the last step, once a step has run
     faces = is_sgs && length(ws.face_A) == state.edges.n_edges &&
             length(ws.cptr) == length(state.cell_ids) + 1
-    # 0.15.0: under --sgs-momentum advection limit (i) is (|ū| + √(g h))/ℓ
+    # Track M: under --sgs-momentum advection limit (i) is (|ū| + √(g h))/ℓ
     sm = is_sgs ? state.sgs_mom : nothing
     adv = sm !== nothing && sm.mode === :advection && faces
     for i in eachindex(state.cell_ids)

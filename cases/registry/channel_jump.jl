@@ -129,7 +129,7 @@ let
     for (j, who) in (("swe5", "SWE (5 m)"), ("sgs25_adv", "SGS advection (25 m)"))
         push!(checks, Check("$who: the chute depth within 10% of normal depth (0.30 m)", m -> _cj_chute_ok(m, j);
                             detail = _cj_detail(j)))
-        push!(checks, Check("$who: the toe within 25 m of the 1-D answer (407 m)", m -> _cj_toe_ok(m, j);
+        push!(checks, Check("$who: the toe within 25 m of the 1-D answer (405 m)", m -> _cj_toe_ok(m, j);
                             detail = _cj_detail(j)))
         push!(checks, Check("$who: the depth 50–150 m below the toe within 10 cm of the 1-D subcritical profile", m -> _cj_down_ok(m, j);
                             detail = _cj_detail(j)))
@@ -147,7 +147,7 @@ let
         (normal depth 0.30 m, Froude 3.9), a horizontal apron and a sill 0.20 m
         high. The 1-D answer (H3 down the chute and apron, H2 up from the sill,
         the toe where the sequent depth meets the subcritical profile) puts the
-        toe at 407 m (h₁ 0.32 m, h₂ 1.43 m). Runs: standard flow and SWE on the
+        toe at 404.5 m (h₁ 0.32 m, h₂ 1.43 m). Runs: standard flow and SWE on the
         5 m pixels; SGS on the exact 25 m blocks, without and with
         --sgs-momentum loss and advection. About 15 min.""",
         prep = prep, jobs = jobs, analyse = _cj_metrics, checks = checks,

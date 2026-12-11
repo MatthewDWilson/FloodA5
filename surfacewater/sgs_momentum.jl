@@ -1,6 +1,6 @@
 # surfacewater/sgs_momentum.jl
 # ----------------------------
-# Track M (0.15.0): momentum terms on SGS faces, `--sgs-momentum loss|advection`
+# Track M: momentum terms on SGS faces, `--sgs-momentum loss|advection`
 # (docs/HYDRAULICS.md §9.8; design: projectinstructions/
 # FloodA5_SGS_Momentum_Design_2026-12.md). The default `none` does not come
 # here: its kernel is `_face_flux_sgs!(…, ::SGSOpts{…, :none}, …)` in

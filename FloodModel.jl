@@ -332,7 +332,7 @@ end
 include(joinpath(@__DIR__, "mesh", "DiamondFlux.jl"))
 # SWEWork (R1 shallow-water reference solver), for FlowState.swe
 include(joinpath(@__DIR__, "surfacewater", "swe_types.jl"))
-# SGSMomWork (--sgs-momentum, 0.15.0), for FlowState.sgs_mom
+# SGSMomWork (--sgs-momentum, Track M), for FlowState.sgs_mom
 include(joinpath(@__DIR__, "surfacewater", "sgs_momentum_types.jl"))
 # WP5: compute backends (CPU threads, KernelAbstractions devices)
 include(joinpath(@__DIR__, "surfacewater", "precision.jl"))   # 0.6.0: --precision
@@ -716,7 +716,7 @@ mutable struct FlowState
     # faces take the boundary cell's n either way. Set via --friction-face;
     # see `_face_n_std` / `_face_n_mean` (surfacewater/kernels.jl).
     friction_face     :: Symbol
-    # ── SGS momentum (0.15.0, Track M) ────────────────────────────────────
+    # ── SGS momentum (Track M) ────────────────────────────────────
     # Face geometry and scratch of `--sgs-momentum loss|advection`
     # (surfacewater/sgs_momentum.jl, HYDRAULICS §9.8); `nothing` under the
     # default `none` and for the other flow models. No state of its own: the
@@ -727,7 +727,7 @@ end
 # 0.12.0: `friction_face` was appended as field 44. The 43-argument form
 # defaults it to :legacy (the face rules before 0.12.0; the same for uniform n).
 FlowState(args::Vararg{Any,43}) = FlowState(args..., :legacy)
-# 0.15.0: `sgs_mom` was appended as field 45; the 44-argument form has none.
+# Track M: `sgs_mom` was appended as field 45; the 44-argument form has none.
 FlowState(args::Vararg{Any,44}) = FlowState(args..., nothing)
 
 # ---------------------------------------------------------------------------
@@ -3275,7 +3275,7 @@ function step_sgs!(state::FlowState, dt::Float64; velocity::Bool = true)
             _face_flux_sgs_all!(SGSOpts(state), _sgs_arrays(state, ws), ne, dt)
         end
     else
-        # 0.15.0 (--sgs-momentum loss|advection): face velocities, cell
+        # Track M (--sgs-momentum loss|advection): face velocities, cell
         # velocities and inflows from the start-of-step discharges (passes
         # A0–A2), then Phase A with the momentum terms (surfacewater/sgs_momentum.jl).
         # An edge between two dry cells still returns at the both-dry exit
@@ -3318,7 +3318,7 @@ end
 include(joinpath(@__DIR__, "surfacewater", "reference_steps.jl"))
 include(joinpath(@__DIR__, "surfacewater", "limiter_stats.jl"))
 include(joinpath(@__DIR__, "surfacewater", "kernels.jl"))
-include(joinpath(@__DIR__, "surfacewater", "sgs_momentum.jl"))     # 0.15.0: --sgs-momentum
+include(joinpath(@__DIR__, "surfacewater", "sgs_momentum.jl"))     # Track M: --sgs-momentum
 include(joinpath(@__DIR__, "surfacewater", "eta_filter.jl"))
 include(joinpath(@__DIR__, "surfacewater", "momentum_damping.jl"))
 include(joinpath(@__DIR__, "surfacewater", "swe_reference.jl"))
@@ -4313,7 +4313,7 @@ function run_flood_model(;
     sgs_sampling     :: Symbol  = :bilinear, # 0.9.2: :pixels = tables from the DEM's pixels (mesh generation)
     sgs_path         :: Bool    = true,     # 0.7.0: flow-path geometry of partly wet cells
     sgs_critical     :: Bool    = true,     # 0.8.0: critical-flow limit on SGS faces
-    sgs_momentum     :: Symbol  = :none,    # 0.15.0: momentum terms on SGS faces (:none | :loss | :advection)
+    sgs_momentum     :: Symbol  = :none,    # Track M: momentum terms on SGS faces (:none | :loss | :advection)
     manning_n        :: Float64 = 0.03,
     friction_source             = nothing,
     friction_sampling :: Symbol  = :harmonic,  # 0.12.0: :harmonic (Wilson & Atkinson 2007, eq. 5) | :centroid
@@ -5336,7 +5336,7 @@ Flow model options:
                      or notch passes at most its weir discharge; the outflow
                      edges too). off: the local-inertial flux alone (0.7.x).
   --sgs-momentum none|loss|advection
-                     (SGS, CPU backend) momentum terms on the faces (0.15.0;
+                     (SGS, CPU backend) momentum terms on the faces (see
                      HYDRAULICS §9.8). none (default): local-inertial, as
                      before. advection: convective momentum carried upwind
                      between faces (momentum conserved where the flow
@@ -5344,7 +5344,7 @@ Flow model options:
                      head at an abrupt widening (Borda–Carnot), draws the
                      water surface down into a contraction, carries
                      supercritical flow and forms hydraulic jumps; the
-                     critical-flow limit gains the approach velocity head and
+                     critical-flow limit counts the velocity head and
                      the time step the flow speed. loss: local-inertial with
                      a Borda–Carnot head loss where a cell's flow section
                      widens.
@@ -6169,7 +6169,7 @@ function main(args=String[])
     sgs_path = sgs_onoff("--sgs-path", sgs_path_val)
     sgs_crit_val, args = _pop_flag(args, "--sgs-critical")
     sgs_critical = sgs_onoff("--sgs-critical", sgs_crit_val)
-    sgs_mom_val, args = _pop_flag(args, "--sgs-momentum")     # 0.15.0
+    sgs_mom_val, args = _pop_flag(args, "--sgs-momentum")     # Track M
     sgs_mom_val === nothing || sgs_mom_val in ("none", "loss", "advection") ||
         (println("ERROR: --sgs-momentum requires 'none', 'loss' or 'advection' (got '$sgs_mom_val')
 "); print_help(1))

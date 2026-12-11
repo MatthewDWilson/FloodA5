@@ -57,7 +57,10 @@ workstation with the commands shown in each section.
 | `planar_wall` | standard | 2d | A5 res 18; Cartesian 20 m | SGS, standard | a wall with no gap, wider or narrower than a cell, holds water below its crest | 8 | ~20 min |
 | `sgs_pool` | standard | 2e | Cartesian 5 m and 25 m | SGS, standard | water at rest on rough ground against the pixels' exact volume | 4 | ~15 min |
 | `oblique_channel` | standard | 2f | Cartesian 5 m and 25 m, channel at 0°, 26.6°, 45° | standard, SWE, SGS | a channel at an angle to the grid against the analytic normal depth | 12 | ~40 min |
-| `channel_constriction` | standard | 2g | Cartesian 5 m and 25 m | standard, SWE, SGS | the head lost at an abrupt contraction and expansion, against 1-D answers | 4 | ~20 min |
+| `channel_constriction` | standard | 2g | Cartesian 5 m and 25 m | standard, SWE, SGS (none, loss, advection) | the head lost at an abrupt contraction and expansion, against 1-D answers | 6 | ~30 min |
+| `channel_transition` | standard | 2h | Cartesian 5 m and 25 m | standard, SWE, SGS (none, loss, advection) | a gradual contraction and expansion: the drawdown into the throat and the head lost | 5 | ~40 min |
+| `channel_jump` | standard | 2i | Cartesian 5 m and 25 m | standard, SWE, SGS (none, loss, advection) | a stationary hydraulic jump below a chute (Bélanger) | 5 | ~30 min |
+| `dam_break_1d` | standard | 2j | Cartesian 5 m and 25 m | standard, SWE, SGS (none, loss, advection) | Stoker and Ritter dam breaks on a flat frictionless strip, against the exact answers | 10 | ~10 min |
 | `channel` | standard | 7 | A5 res 18, 19; Cartesian of equal cell area | standard, SWE | conveyance of a 20 m channel one or two cells wide, at 0° and 45° | 16 | ~15 min |
 | `channel_series` | full | 7 | A5 res 17–20; Cartesian of equal cell area | standard, SWE | the whole series: 4 resolutions × 7 orientations × 2 offsets | 224 | hours |
 | `mesh_families_point_spread` | standard | 8 | 12 families at ~22 m | standard | `point_spread` on every family | 12 | ~5 min |
@@ -584,9 +587,143 @@ and a model without the convective term does not have it. (On the 25 m block
 means the opening, 35 m wide, is not resolved: the level stands about 1.4 m
 above every answer.)
 
+*Momentum on SGS faces* (`--sgs-momentum`, HYDRAULICS §9.8; two more runs
+on the 25 m blocks):
+
+| run | local-inertial | lossless | Borda | abrupt |
+|---|---|---|---|---|
+| SGS 25 m, `loss` | +0.043 | | −0.075 | |
+| SGS 25 m, `advection` | +0.155 | | **+0.016** | |
+
+On the normal-depth scale the afflux is +0.03 m (5 m standard flow), +0.06
+(SGS `none`), +0.09 (`loss`), +0.18 (`advection`; Borda +0.16) and +0.40 m
+(5 m SWE; abrupt coefficients +0.45). `advection` loses the Borda–Carnot head
+at the expansion (the momentum balance over a sudden widening is that loss)
+but not the extra head of separated flow at sharp corners, which 25 m blocks
+do not resolve. Which of the two answers SGS should aim at here is an open
+decision (HYDRAULICS §9.8).
+
 Checks: 5 m standard flow and SGS within 5 cm of the local-inertial answer;
 5 m SWE between the Borda–Carnot head and the abrupt-transition
-coefficients ($`\pm 5`$ cm).
+coefficients ($`\pm 5`$ cm); SGS `loss` more than 1 cm above SGS `none`; SGS
+`advection` at least the lossless energy answer (−5 cm) and above `loss`.
+
+### 2h. A gradual contraction and expansion (`channel_transition`)
+
+*Question.* Where a channel narrows gradually the shallow-water equations
+lose almost no head, but the level draws down into the narrow reach by the
+change in velocity head. Local-inertial equations have neither the drawdown
+nor the loss.
+
+*Terrain* (`cases/scripts/channel_transition_dem.jl`): `channel_constriction`'s
+channel (65 m, slope 0.0005, $`n = 0.03`$, 300 m³/s, the sill holding normal
+depth 2.99 m), its walls stepping in one pixel each side at
+$`s = 1800`$, 1830 and 1860 m (to 35 m), a throat to 2000 m, and out again at
+2000, 2100 and 2200 m. 4 h. Runs: standard flow and SWE on the 5 m pixels;
+SGS on the exact 25 m blocks with `--sgs-momentum none`, `loss` and
+`advection`.
+
+*Answers*: 1-D from each run's own level at $`s = 2700`$ m — local-inertial,
+lossless energy, and energy with a Borda–Carnot loss at each widening step.
+Metrics: the mean level over $`s = 1300`$–1750 m (above) and 1900–1975 m (the
+throat), the drawdown (throat − above).
+
+*Results* (4 h; drawdown, and the level above less the Borda answer, m):
+
+| run | drawdown | 1-D energy drawdown | above − Borda |
+|---|---|---|---|
+| standard flow, 5 m | −0.074 | −0.474 | −0.138 |
+| SGS 25 m, `none` | −0.036 | −0.398 | −0.110 |
+| SGS 25 m, `loss` | −0.031 | −0.398 | −0.091 |
+| SGS 25 m, `advection` | **−0.406** | −0.455 | **−0.005** |
+| SWE, 5 m | **−0.385** | −0.344 | +0.107 |
+
+SGS with `advection` draws down into the throat as the energy answer does and
+loses the Borda head; `none` and `loss` have no drawdown. 5 m SWE loses 0.11 m
+more than Borda (separation at the one-pixel corners of each step).
+
+Checks: SWE and SGS `advection` drawdowns within 5 cm of the energy answer;
+SGS `advection` between the energy and the Borda levels ($`\pm 5`$ cm); SWE at
+least the Borda level (−5 cm); standard flow and SGS `none` / `loss` with no
+drawdown (< 0.10 m).
+
+### 2i. A hydraulic jump below a chute (`channel_jump`)
+
+*Question.* Does a model carry supercritical flow off a chute and put the
+jump where the momentum balance puts it? Standard flow caps the Froude
+number at 0.8 and SGS limits each face to critical flow, so without momentum
+the flow down a chute stays near critical depth.
+
+*Terrain* (`cases/scripts/channel_jump_dem.jl`): a channel 20 m wide,
+$`n = 0.015`$, 40 m³/s ($`q = 2`$ m²/s): a pool, a chute at 0.05 from $`s = 200`$
+to 400 m (normal depth 0.30 m, Froude 3.9), a horizontal apron to 1000 m, a
+sill 0.20 m high, then a steep outlet. 2 h. Runs as §2h.
+
+*Answer* (`cases/scripts/channel_jump_1d.jl`): the supercritical profile from
+the brink and the subcritical profile from the sill meet where their
+momentum functions are equal (Bélanger); toe at 404.5 m. Metrics at 2 h
+from each column's depth (its cells' level less their lowest bed): the chute
+depth over $`s = 300`$–390 m, the toe (where the depth first passes the mean
+of the two sequent depths), the depth 50–150 m below the toe less the 1-D
+subcritical profile. (An SGS block on the chute stores its level-pool volume,
+not the sheet's; the depth at its lowest pixel is what its faces carry.)
+
+*Results* (2 h):
+
+| run | chute depth (m) | toe (m) | below the toe − 1-D (m) |
+|---|---|---|---|
+| 1-D answer | 0.30 | 404.5 | |
+| standard flow, 5 m | 0.862 | (388.8) | (−0.058) |
+| SGS 25 m, `none` | 1.148 | no jump | |
+| SGS 25 m, `loss` | 1.150 | no jump | |
+| SGS 25 m, `advection` | **0.313** | **425.7** | −0.070 |
+| SWE, 5 m | 0.322 | 402.1 | +0.010 |
+
+Standard flow leaves the chute near critical depth (0.86 m; critical 0.74 m),
+so its rise at 389 m is not a jump. With `advection` SGS carries the
+supercritical flow off the chute at normal depth and jumps one block (21 m)
+lower than the answer; the depth below the jump is 1.06 of Bélanger's sequent
+depth for its own toe.
+
+Checks: SWE and SGS `advection`: the chute depth within 10% of normal depth,
+the toe within 25 m of the 1-D answer and the depth below it within 10 cm of
+the 1-D profile; standard flow and SGS `none` / `loss` are expected to fail
+the chute depth (xfail).
+
+### 2j. Dam breaks on a flat strip (`dam_break_1d`)
+
+*Question.* The momentum of the flow with nothing to hide it: a rarefaction,
+a moving bore and a wet/dry front on a frictionless bed, against exact
+answers (Stoker for a wet bed, Ritter for a dry one; SWASHES §4.1,
+`cases/scripts/dam_break_1d.jl`).
+
+*Terrain* (`cases/scripts/dam_break_dem.jl`): a flat strip 3000 m × 25 m on
+5 m pixels, closed, $`n = 0`$; the dam at $`x = 1000`$ m; 2 m above it and 0.5 m
+(Stoker) or nothing (Ritter) below, from a depth raster (`--start-depth`).
+120 s. Runs, per dam break: standard flow and SWE on the 5 m pixels; SGS on the
+exact 25 m blocks with each `--sgs-momentum`.
+
+*Results* (120 s; exact: plateau 1.103 m, bore 500 m, Ritter 0.1 m front
+706.5 m):
+
+| run | Stoker L1 (m) | plateau (m) | bore (m) | Ritter L1 (m) | 0.1 m front (m) |
+|---|---|---|---|---|---|
+| standard flow, 5 m | 0.081 | 1.212 | 440.9 | 0.136 | 331.7 |
+| SGS 25 m, `none` | 0.090 | 1.200 | 379.1 | 0.133 | 278.6 |
+| SGS 25 m, `loss` | 0.110 | 1.051 | 280.4 | 0.139 | 256.6 |
+| SGS 25 m, `advection` | **0.012** | **1.115** | **496.6** | **0.032** | 576.3 |
+| SWE, 5 m | 0.001 | 1.103 | 500.1 | 0.001 | 706.1 |
+
+With `advection` the Stoker answer is matched to within a cell; the Ritter
+front over the dry bed runs 18% short, because the momentum terms ramp in
+over the first 5 cm of face depth and the critical-flow limit holds the thin
+front (−13% with `--sgs-critical off`). Local-inertial runs (and `loss`) are
+slow, as de Almeida & Bates (2013) found.
+
+Checks: no volume change; SWE mean depth error < 0.02 m; SGS `advection`
+mean depth error < 0.05 m, plateau within 3%, bore within 25 m; the Ritter
+front within 10% is expected to fail (xfail), as is the Stoker bore for
+standard flow and SGS `none` / `loss`.
 
 ---
 

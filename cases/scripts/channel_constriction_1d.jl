@@ -53,9 +53,9 @@ The level from s_d (level η_d) upstream to s_up; `model` ∈ (:li, :energy, :ab
 :borda), `W(s)` the width, `zb(s)` the bed, `edges` the positions of the abrupt
 width changes (where :borda and :abrupt apply their transition rules).
 
-The energy models march the energy head H itself (0.15.0): between two
+The energy models march the energy head H itself (Track M): between two
 `edges` the width may also change gradually, and H then falls by friction
-alone, the level following from H with the local width. (Before 0.15.0 H
+alone, the level following from H with the local width. (Before Track M H
 was recomputed from the level with each sub-step's width, which is right
 only where the width is constant between `edges`: within a gradual change it
 gained or lost head.)

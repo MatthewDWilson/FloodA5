@@ -136,7 +136,7 @@ let
             Check("each run's inflow point is the generator's", m -> all(_ctm(m, j, "inflow_mismatch_deg") < 1e-8 for j in keys(m))),
             Check("mass conserved in every run (|error| < 1e-6 of the volume added)",
                   m -> all(_ctm(m, j, "mass_balance_rel") < 1e-6 for j in keys(m))),
-            # (0.16.0: 5 m SWE loses 0.11 m more than Borda — separation at the one-pixel
+            # (Track M: 5 m SWE loses 0.11 m more than Borda — separation at the one-pixel
             # corners of the steps, as at channel_constriction’s opening)
             Check("SWE (5 m): the level above the transition at least the Borda answer (−5 cm)",
                   m -> _ctm(m, "swe5", "err_borda_up") > -0.05; detail = _ct_detail("swe5")),

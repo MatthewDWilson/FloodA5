@@ -1,6 +1,6 @@
 # test/test_sgs_momentum.jl
 # -------------------------
-# SGS momentum terms, `--sgs-momentum loss|advection` (0.15.0, Track M;
+# SGS momentum terms, `--sgs-momentum loss|advection` (Track M;
 # surfacewater/sgs_momentum.jl, docs/HYDRAULICS.md §9.8).
 #
 #   M1  Perot cell velocities are exact for uniform flow on hexagonal,

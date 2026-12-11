@@ -33,6 +33,19 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+SGS momentum (Track M): momentum terms on SGS faces, opt-in (`--sgs-momentum`, default `none`: results unchanged, bit-identical).
+
+### Added
+- `--sgs-momentum none|loss|advection` (SGS, CPU backend; HYDRAULICS §9.8). `advection`: the convective momentum of the flow on every SGS face — the inflow momentum carried by the upstream faces of the cell behind the face (Perot cell vectors with the lever arm from the cell's wet centroid; after Stelling & Duinmeijer 2003), a momentum branch where the flow decelerates and an energy branch where it accelerates, the stored discharge kept as a velocity when the face's flow area changes ($`u\,\partial A/\partial t`$), and the critical-flow limit counting the velocity head. Ramped in over the first 5 cm of face depth. `loss`: a Borda–Carnot form loss where a face's flow area widens, as a friction-like implicit term, without convective acceleration (kept for comparison; it gains little). No new carried state (the terms read the stored discharge and last step's face areas, already in the checkpoint).
+- Cases `channel_transition` (a gradual contraction and expansion: the drawdown into the throat; TEST_CASES §2h), `channel_jump` (a hydraulic jump below a chute against Bélanger; §2i) and `dam_break_1d` (Stoker and Ritter dam breaks against the exact answers; §2j); `channel_constriction` gains the SGS `loss` and `advection` runs (§2g).
+- `test/test_sgs_momentum.jl` (in `ci/run_tests.sh`): `none` bit-identical, still water at rest, the inflow momentum and the Perot reconstruction on strips, the velocity form of the stored discharge, mass conservation, the dam-break and constriction answers on small domains; `test/test_checkpoint.jl` gains an SGS `advection` configuration.
+
+### Fixed
+- `cc_profile` (`cases/scripts/channel_constriction_1d.jl`): the energy answers march the energy head itself, so a width that changes gradually between abrupt steps neither gains nor loses head (before, the head was recomputed from the level with each sub-step's width). `channel_constriction`'s expected values still match (its width is constant between the steps).
+
+### Changed
+- `test/test_swe_reference.jl` takes the Stoker answer from the shared `cases/scripts/dam_break_1d.jl` (same arithmetic).
+
 ## [0.14.2] — 2026-12-10
 
 Checkpoint/restart step 1: the model state saved and restored in memory (PATCH, bit-identical; no file or flag yet).

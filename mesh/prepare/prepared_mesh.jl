@@ -590,7 +590,7 @@ function assemble_state(pm::PreparedMesh,
         state.swe = _swe_work(faces, state; order = swe_order, visc_ce = swe_viscosity,
                               open_inflow = swe_open_inflow)
     end
-    # 0.15.0: the SGS momentum terms (surfacewater/sgs_momentum.jl)
+    # Track M: the SGS momentum terms (surfacewater/sgs_momentum.jl)
     if sgs_momentum !== :none
         faces = (nx = cp(pm.swe_nx), ny = cp(pm.swe_ny), rxi = cp(pm.swe_rxi), ryi = cp(pm.swe_ryi),
                  rxj = cp(pm.swe_rxj), ryj = cp(pm.swe_ryj))

@@ -1,6 +1,6 @@
 # surfacewater/sgs_momentum_types.jl
 # ----------------------------------
-# Track M (0.15.0): the data of `--sgs-momentum loss|advection`, the
+# Track M: the data of `--sgs-momentum loss|advection`, the
 # momentum terms on SGS faces (surfacewater/sgs_momentum.jl; HYDRAULICS §9.8).
 # Included before FlowState so that FlowState.sgs_mom can be concretely typed.
 #

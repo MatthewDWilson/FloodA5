@@ -31,7 +31,7 @@ const _CC_SD = 2600.0
 const _CC_UP = (1500.0, 1950.0)
 const _CC_JOBS = ("li5" => ("m5", "standard", String[]), "swe5" => ("m5", "swe", String[]),
                   "sgs25" => ("m25_sgs_px", "sgs", String[]), "li25" => ("m25", "standard", String[]),
-                  # 0.15.0: the SGS momentum terms (HYDRAULICS §9.8)
+                  # Track M: the SGS momentum terms (HYDRAULICS §9.8)
                   "sgs25_loss" => ("m25_sgs_px", "sgs", ["--sgs-momentum", "loss"]),
                   "sgs25_adv" => ("m25_sgs_px", "sgs", ["--sgs-momentum", "advection"]))
 

@@ -230,7 +230,7 @@ signs the edge list holds), vector friction (Bool), positivity limiting (Bool),
 2-D conveyance (Bool; `SGS_CONVEYANCE[]`, see `_sgs_radius`), flow-path geometry
 (Bool; `SGS_PATH[]`, see `_sgs_path`), critical-flow limit (Bool;
 `SGS_CRITICAL[]`, see `_sgs_critical_q`; 0.8.0), momentum terms (Symbol,
-`:none | :loss | :advection`; `--sgs-momentum`, 0.15.0: the state's
+`:none | :loss | :advection`; `--sgs-momentum`, Track M: the state's
 `sgs_mom.mode`, surfacewater/sgs_momentum.jl). `_face_flux_sgs!` below is the
 `:none` kernel; the others are in sgs_momentum.jl.
 """
