@@ -298,7 +298,7 @@ end
     @test n_ok > 20
 end
 
-@testset "M6 — recorded, and --rerun bit for bit" begin
+@testset "M6 — recorded; --rerun and --restart bit for bit" begin
     _run(args) = with_logger(NullLogger()) do
         redirect_stdout(devnull) do
             main(copy(args))
@@ -320,4 +320,19 @@ end
     _run(["--rerun", o1, "--output", o2])
     @test FO.frame_times(o1) == FO.frame_times(o2)
     @test all(v -> isequal(FO.read_var(o1, v), FO.read_var(o2, v)), FO.frame_vars(o1))
+    # a checkpoint and --restart continue the advection run bit for bit (the terms
+    # carry no state of their own: flux_Q and face_A are in the checkpoint)
+    o3 = joinpath(DIR, "m6c.h5"); o4 = joinpath(DIR, "m6d.h5")
+    base = ["--meshload", joinpath(DIR, "m6.parquet"), "--flow-model", "sgs", "--sgs-momentum", "advection",
+            "--inflow-point", "0.00135,0.00135,$hyd", "--sim-duration", "600", "--output-interval", "120"]
+    _run([base; "--output"; o3; "--checkpoint-at"; "300"])
+    ck = joinpath(DIR, "m6c_t000300s.ckpt.h5")
+    t0 = FO.checkpoint_info(ck)["t"]
+    _run(["--restart", ck, "--output", o4])
+    after = FO.frame_times(o3) .> t0
+    @test count(after) > 0 && FO.frame_times(o4) == FO.frame_times(o3)[after]
+    @test all(v -> isequal(FO.read_var(o4, v), FO.read_var(o3, v)[:, after]), FO.frame_vars(o3))
+    # the formulation is a scheme option: a restart may not change it
+    @test_throws ArgumentError _run(["--restart", ck, "--output", joinpath(DIR, "m6e.h5"),
+                                     "--sgs-momentum", "none"])
 end

@@ -161,7 +161,7 @@ const RESTART_OPTION_CLASSES = Dict{Symbol,Vector{String}}(
     :scheme => ["flow_model", "scheme", "gradient_correction", "gradient_correction_alpha", "momentum_model",
                 "face_flux_method", "friction_model", "limiter", "cfl_mode", "q_centre_mode", "q_centre_theta",
                 "eta_filter", "momentum_damping", "momentum_damping_scale", "open_boundary", "boundary_limiter",
-                "sgs_conveyance", "sgs_path", "sgs_critical", "swe_order", "swe_viscosity", "cell_order",
+                "sgs_conveyance", "sgs_path", "sgs_critical", "sgs_momentum", "swe_order", "swe_viscosity", "cell_order",
                 "precision", "crs_op"],
     :mesh => ["mesh_source", "dem", "dem_method", "dem_samples", "halton_seed", "sgs_bins", "sgs_samples"],
     :numerics => ["courant", "dt_max", "source_order"],
