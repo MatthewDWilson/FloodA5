@@ -33,6 +33,57 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+## [0.16.1] — 2026-12-11
+
+Checkpoint/restart step 4: `--restart`, an exact continuation from a checkpoint (PATCH; results unchanged).
+
+### Added
+- Checkpoint/restart, step 4 (design §2.2, §3.1–3.6, §5 item 4; `docs/USER_GUIDE.md`
+  §4.6a): `--restart FILE [flags…]` continues the run a checkpoint was taken from,
+  bit for bit as it would have gone on (same backend and precision; Float64 CPU and
+  `ka-cpu` mix). The command line is the checkpoint run's (`FO.restart_argv`: its
+  `argv`, or `argv_effective` when it was itself a restart) without the
+  mesh-generation, output, checkpoint, prepared-mesh and start-depth flags, its
+  inputs at their recorded paths, the mesh from `/mesh_ref` (its GeoParquet file, or
+  extracted from the output that embeds it), and the flags given replacing their stored
+  values. `--output` is required and new (not the checkpoint or its run's output);
+  `--sim-duration` is the event's end time (after the checkpoint's t). The normal
+  set-up runs without the start depth; the checkpoint's state, output position and
+  raw statistics are restored (`_restore_state!`), and `vol_initial` is the event's.
+- Checks (refused before any work unless noted): the checkpoint (format version,
+  `complete`, CRC32c, `state_id`), the output and end time, the flow model, cell order
+  and precision, the mesh file's SHA-256 against `/mesh_ref`; after the set-up, the
+  mesh as the solver sees it (`geometry_id`, cell/edge/boundary-edge counts, cell
+  order, `perm_crc`) and every resolved option and input file (SHA-256) by class.
+  `RESTART_OPTION_CLASSES` (`boundaryinputs/restart.jl`) is the one table: `scheme`
+  (refused), `mesh` (by `geometry_id`), `numerics`, `scenario`, `statistics`,
+  `initial`, `free`; a continuation changes `free` only (end time, output, frame
+  interval, backend, log, checkpoints, mesh embedding, viewer) — the rest is refused
+  with every difference listed and "branches come in a later version". `--meshload`
+  given with `--restart` is accepted when its geometry matches. Different code warns.
+- The restarted output: frames after t0 only, on the uninterrupted run's schedule;
+  `/statistics` continued (from the state at t0 for a parent without output);
+  `/summary` `n_steps` and volumes of the whole event (mass balance included),
+  `n_frames` and wall times of this file, `restart_t0`, `n_steps_segment`; `/initial`
+  the state at t0 (`source = restart`, attr `t`); `/run/restart` (checkpoint,
+  `state_id`, the parent's `run_uuid`, t0, step0, `frame_count0`, mode, the segment's
+  start values, the overrides, the parent's run record; `FO.write_restart!`,
+  `FO.restart_info`, in `run_info` as `restart`); `/run` attr `argv_effective`. The
+  checkpoint is an input (`--restart`, never embedded, attr `state_id`): `--rerun` of a
+  restarted output restarts from it and refuses a checkpoint that holds another state.
+  Checkpoints written by a restarted run have `parent_state_id`.
+- `FA.restart_frames`, `FA.stitch_restart(parent, child, var)` (`analysis/restart.jl`):
+  the parent's frames up to t0 and the child's — the uninterrupted series.
+- `test/test_restart.jl` (CI; design C2, C5): the continuation equals the run after t0
+  (standard and SWE; frames, statistics, summary), `--rerun` of it, a restart of a
+  restart, damaged and edited checkpoints, the refusals, a code-version warning, a
+  checkpoint of a run without output; `test/analysis/test_restart.jl`.
+- `run_flood_model(; restart = path)` for Julia callers (the options are theirs to
+  give; the same checks).
+
+### Changed
+- CI: the job time limit is 150 minutes (was 90); the suite takes 60–85 minutes.
+
 ## [0.16.0] — 2026-12-11
 
 Vertex matching between neighbouring cells (MINOR, result-changing on meshes whose copies of a

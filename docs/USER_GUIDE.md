@@ -463,7 +463,7 @@ centres (a non-orthogonal mesh). Then add the DEM with `--meshload … --dem`
 | `--friction-sampling harmonic\|centroid` | `harmonic` | How a cell gets its n from the raster: `harmonic`, the area-weighted harmonic mean over the exact cell ∩ pixel areas; `centroid`, the raster interpolated at the cell centre (before 0.12.0). |
 | `--friction-epsg CODE` | the file's | EPSG code of the `--friction` raster's CRS, for a file that has none (an ESRI ASCII grid without a `.prj`). |
 | `--friction-face harmonic\|legacy` | `harmonic` | Manning's n of a face: the harmonic mean of the two cells', $`2/(1/n_i + 1/n_j)`$, in every flow model; `legacy`, the rules before 0.12.0 (the smaller of the two in standard flow, the mean in SGS and the SWE eddy viscosity). The same with uniform n. |
-| `--sim-duration S` | 3600 | Simulation duration in seconds. |
+| `--sim-duration S` | 3600 | Simulation duration in seconds. With `--restart` (§4.6a): the event's end time, after the checkpoint's time. |
 | `--dt-max S` | 60 | Upper bound of the adaptive time step (s). The step itself follows from the CFL rule; the test cases use `--dt-max 10` (Carlisle) and `--dt-max 2` (small planar domains). |
 | `--courant C` | 0.7 (`sgs`: 0.5) | Courant number of the adaptive time step, in (0, 1]. SGS defaults to 0.5: at 0.7 its water surface in deep, fast channel flow breaks into cell-scale oscillations (0.7.0). |
 | `--source-order pre\|post` | `pre` (`sgs`: `post`) | When rainfall and point sources enter a step: before the face fluxes are computed (`pre`) or after the step's flux update (`post`), so that a large inflow into a small cell does not lift the level its faces see by $`Q \cdot \Delta t / \text{area}`$ (`HYDRAULICS.md` §15.15). Volumes and mass balance are the same either way. `swe`: `pre` only. |
@@ -633,6 +633,7 @@ off unless one of these flags is given.
 | `--checkpoint-every DUR` | off | Save the state every DUR of wall-clock time (`N`, `Ns`, `Nm` or `Nh` — e.g. `30m`), to one file that each write replaces, and once more after the last step (`kind = end`). The interval runs from the end of the previous write (from the start of the time stepping for the first). |
 | `--checkpoint-at T1,T2,…` | off | Save the state at simulation times (`N`, `Ns`, `Nm`, `Nh` or `Nd` — e.g. `1h,6h,1d`): at the end of the first step with $`t \ge T_k`$, a file each. The step is not shortened to land on $`T_k`$, so the checkpoint's `t` is at or just after it. Times after `--sim-duration` are not reached (a warning). |
 | `--checkpoint-path P` | `<output>.ckpt.h5` | The `--checkpoint-every` file, and the stem of the `--checkpoint-at` files: `P` without `.ckpt.h5`. Required without `--output`. |
+| `--restart FILE [flags…]` | — | Continue the run the checkpoint `FILE` was taken from, from its state, exactly as it would have gone on (below). `--output` is required; `--sim-duration` is the end time. |
 
 - **Names.** `--checkpoint-every`: `P`, by default the output's name with
   `.ckpt.h5` (`--output run.h5` → `run.ckpt.h5`). `--checkpoint-at`:
@@ -687,6 +688,71 @@ A checkpoint is read with `FO.read_checkpoint` (the state, in the
 simulation's cell order) and `FO.checkpoint_info` (its run record, mesh
 reference and accounting); DATA_FORMATS §2b. Sizes: 0.3–0.8 GB at 10 million
 cells, about a second to write on an NVMe disk.
+
+#### Restarting from a checkpoint (`--restart`)
+
+```bash
+# a day of rain, with a checkpoint at 6 h …
+julia --project=. --threads auto FloodModel.jl --meshload mesh.parquet --rainfall-series rain.bdy \
+    --sim-duration 86400 --output run.h5 --checkpoint-at 6h
+# … continued from it (after a crash, or on another machine) to the end of the day
+julia --project=. --threads auto FloodModel.jl --restart run_t021600s.ckpt.h5 --output run_b.h5
+# … or further: the end time is the event's (a run extended past its first end)
+julia --project=. --threads auto FloodModel.jl --restart run_t021600s.ckpt.h5 --output run_c.h5 \
+    --sim-duration 172800 --backend ka-cpu
+```
+
+- **What runs.** The checkpoint records its run's command line and mesh.
+  `--restart FILE` runs that command line again — the mesh from the
+  checkpoint (`--meshload` of its GeoParquet file, or extracted from the
+  output that embeds it), its input files from where they were, without its
+  mesh-generation, output, checkpoint and start-depth flags — with the
+  flags given after `FILE` replacing their stored values, and with the
+  checkpoint's state as the initial state. The continuation is bit-identical
+  to the run that wrote the checkpoint, on the same backend and precision
+  (Float64 CPU threads and `ka_cpu` can be mixed).
+- **Times.** `--sim-duration` is the event's end time, not the length of the
+  continuation: by default the checkpoint run's own end; it must be after
+  the checkpoint's `t`. A continuation from a `--checkpoint-at` (or
+  interval) checkpoint is the uninterrupted run; one from an end-of-run
+  checkpoint continues a run whose last step was shortened, so it can differ
+  from a run that was longer from the start (§4.6a above).
+- **The output.** `--output` is required and must be a new file (not the
+  checkpoint's run's output, which is never appended to). It holds the
+  frames after the checkpoint's time `t0` only, on the uninterrupted run's
+  schedule: the parent output's frames up to `t0` followed by them are the
+  uninterrupted series (`FA.stitch_restart(parent, child, var)`,
+  `analysis/restart.jl`). `/statistics` continue the parent's (equal to the
+  uninterrupted run's; a checkpoint from a run without an output starts them
+  with the state at `t0`), `/summary` has the whole event's step count and
+  volumes (mass balance included) but this file's frame count and wall
+  times, `/initial` holds the state at `t0`, and `/run/restart` the
+  checkpoint, its `state_id`, `t0` and the parent run's record (DATA_FORMATS
+  §2). Checkpoints written by the continuation name the source as their
+  parent (`parent_state_id`), and can be restarted in turn.
+- **What may change.** A continuation is the same run: of the resolved
+  options, only the end time, output, frame interval, backend, log
+  (`--info-steps`, `--limiter-stats`), checkpoints, mesh embedding and the
+  viewer may change. Another flow model, scheme or scheme option, precision,
+  cell order, Courant number, Δt cap, source order, rain, source, inflow,
+  boundary condition, friction (or input file content) or statistics option
+  is refused, all differences listed (one table of option classes,
+  `RESTART_OPTION_CLASSES` in `boundaryinputs/restart.jl`). Restarts that
+  change the scenario (branches) come in a later version.
+- **Checks.** Before any work: the checkpoint's format version, that its
+  write finished, the CRC32c of every dataset and its `state_id`
+  (`FO.CheckpointError` otherwise); the output, end time, flow model, cell
+  order and precision; and the mesh file's SHA-256 against the checkpoint's.
+  After the set-up, the mesh as the solver sees it (`geometry_id`, counts of
+  cells, edges and boundary edges, cell order and permutation) and every
+  option and input file. `--meshload FILE` given with `--restart` replaces
+  the recorded mesh; it is accepted if its geometry is the checkpoint's
+  (other columns, such as friction, are then not compared). Different code
+  (version, commit, uncommitted changes) is a warning, as with `--rerun`.
+- **Reproducing.** The output records the command line as given
+  (`--restart FILE …`) and the line that ran (`argv_effective`). `--rerun` of
+  it restarts from the same checkpoint, which is an input referenced by its
+  `state_id` (never embedded): it must still exist and hold that state.
 
 ### 4.7 Visualisation options
 

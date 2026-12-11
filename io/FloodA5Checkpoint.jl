@@ -10,6 +10,7 @@
 #   write_checkpoint(path, snap; …) → (path, state_id, renamed, bytes)
 #   read_checkpoint(path)           → snap (the snapshot's own field names)
 #   checkpoint_info(path)           → Dict (attributes, /run, /mesh_ref, …)
+#   restart_argv(info; overrides)   → the command line of a run continued from it
 #
 # Every array is a dataset with its CRC32c (of its stored bytes) in an
 # attribute; an all-zero array is not written (attribute zero = 1, the
@@ -120,9 +121,9 @@ each file's `size` and `sha256` worked out now — so that a run writing many
 checkpoints hashes its input files once (`write_checkpoint(…; inputs)`).
 """
 input_records(inputs) =
-    [(role = i.role, flag = i.flag, argv_value = i.argv_value, path = i.path,
-      size = isfile(i.path) ? filesize(i.path) : -1,
-      sha256 = isfile(i.path) ? sha256_file(i.path) : "") for i in inputs]
+    [hasproperty(i, :sha256) && hasproperty(i, :size) ? i :       # (hashed already; other fields kept)
+     merge(i, (size = isfile(i.path) ? filesize(i.path) : -1,
+               sha256 = isfile(i.path) ? sha256_file(i.path) : "")) for i in inputs]
 
 """
     write_checkpoint(path, snap; kind = :interval, sequence = 1, t_requested = NaN,
@@ -402,4 +403,75 @@ function checkpoint_info(path::AbstractString)
         end
         return d
     end
+end
+
+# ── restart: the command line of a continued run ───────────────────────────
+
+# Flags of the checkpoint's command line a restart does not pass on (besides
+# _DROP_FLAGS: mesh generation, output, checkpoints, prepared mesh): the start
+# depth (the checkpoint's state replaces it) and a restart's own source.
+const _RESTART_DROP_FLAGS = union(_DROP_FLAGS, Set(["--start-depth", "--start-depth-epsg", "--restart"]))
+
+"""
+    restart_argv(info; overrides = String[], workdir = mktempdir()) → Vector{String}
+
+The command line of a run continued from a checkpoint (`--restart FILE
+[overrides…]`; checkpoint design §3.1): `info` is its `checkpoint_info`.
+The checkpoint run's command line (`argv_effective` when that run was itself
+a restart — the line that ran — else `argv`) without the mesh-generation,
+output, checkpoint, prepared-mesh and start-depth flags and the viewer;
+its input files by their recorded absolute paths (they must still exist —
+a flag given again in `overrides` replaces its file); the recorded flow
+model, scheme and rain interpolation pinned as `rerun_argv` does; the mesh
+`--meshload` from `/mesh_ref` (`kind` parquet: its file; output: extracted
+from the parent output into `workdir`) unless `overrides` give one; then
+`overrides`, which replace the stored value of any flag they repeat.
+"""
+function restart_argv(info::AbstractDict; overrides::Vector{String} = String[],
+                      workdir::AbstractString = mktempdir())
+    run = info["run"]
+    eff = get(run, "argv_effective", "")
+    argv = eff isa AbstractString && !isempty(eff) ? String.(JSON3.read(eff)) : String.(run["argv"])
+    isempty(argv) &&
+        throw(ArgumentError("--restart: the checkpoint's run was not started from the command line " *
+                            "(no argv): continue it with run_flood_model(; restart = path, …) instead"))
+    over = Set(first.(_argv_items(overrides)))
+    remap = Dict{String,String}()
+    extra = String[]
+    for a in run["inputs"]
+        a["flag"] in ("--start-depth", "--restart") && continue
+        p = String(a["original_path"])
+        a["flag"] in over || isfile(p) ||
+            throw(ArgumentError("--restart: the checkpoint run's $(a["role"]) $p no longer exists " *
+                                "(give $(a["flag"]) with the file's new place)"))
+        if isempty(a["argv_value"])      # used implicitly (the .bdy next to a .bci)
+            a["flag"] == "--inflow-bdy" && !("--inflow-bdy" in over) && append!(extra, ["--inflow-bdy", p])
+        else
+            remap[a["argv_value"]] = p
+        end
+    end
+    out = _argv_remapped(argv, remap, over, _RESTART_DROP_FLAGS)
+    _argv_pin_defaults!(out, run, Set(first.(_argv_items(argv))), over)
+    append!(out, extra)
+    if !("--meshload" in over)
+        mr = info["mesh_ref"]
+        kind = get(mr, "kind", "")
+        mesh = if kind == "parquet"
+            isfile(mr["path"]) ||
+                throw(ArgumentError("--restart: the checkpoint's mesh $(mr["path"]) no longer exists " *
+                                    "(give --meshload FILE: a mesh with the same geometry)"))
+            String(mr["path"])
+        elseif kind == "output"
+            isfile(mr["path"]) ||
+                throw(ArgumentError("--restart: the checkpoint's mesh is embedded in its run's output " *
+                                    "$(mr["path"]), which no longer exists (give --meshload FILE)"))
+            extract_mesh(mr["path"], joinpath(workdir, "mesh"))
+        else
+            throw(ArgumentError("--restart: the checkpoint names no mesh file (mesh_ref kind \"$kind\"): " *
+                                "give --meshload FILE"))
+        end
+        append!(out, ["--meshload", mesh])
+    end
+    append!(out, overrides)
+    return out
 end
