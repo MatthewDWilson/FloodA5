@@ -275,6 +275,29 @@ end
     @test FlowState(args...).sgs_mom === nothing
 end
 
+@testset "M7 — the face geometry follows either form of the flow-path option" begin
+    # Bool (this version) and Symbol (:cell / :face / :off): :cell = true, :off = false;
+    # :face takes the wetted fractions and centroids at the face's level, which for
+    # submerged cells are their own.
+    st = _sgs_state(:advection)
+    for i in eachindex(st.volume); st.volume[i] = _vol_at(st.sgs_tables[i], 3.0); end
+    _quiet(() -> step_sgs!(st, 0.1))
+    M = _sgs_arrays(st, st.ws)
+    E = st.edges; n_ok = 0
+    for e in 1:E.n_edges
+        ci, cj = E.cell_i[e], E.cell_j[e]
+        (ci == cj || ci > length(st.sgs_tables) || cj > length(st.sgs_tables) ||
+         isnan(E.sill[e]) || isnan(E.width[e]) || isnan(E.L[e])) && continue
+        ti = st.sgs_tables[ci]; tj = st.sgs_tables[cj]
+        g(pg) = _sgs_mom_geom(e, ti, tj, ci, cj, 3.0, Val(pg), Val(false), Val(true), M)
+        @test g(:cell) === g(true)
+        @test g(:off) === g(false)
+        @test all(isapprox.(g(:face), g(true); rtol = 1e-9))
+        n_ok += 1
+    end
+    @test n_ok > 20
+end
+
 @testset "M6 — recorded, and --rerun bit for bit" begin
     _run(args) = with_logger(NullLogger()) do
         redirect_stdout(devnull) do

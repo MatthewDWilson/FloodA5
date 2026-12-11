@@ -92,23 +92,34 @@ end
 # ── Shared geometry: the R–A kernel's flow area and lengths ─────────────────
 
 """
-    _sgs_mom_geom(e, ti, ci, cj, wse_flow, PG, GC, K2D, M) → (A, R, L, ct, a_p, Lstar)
+    _sgs_mom_geom(e, ti, tj, ci, cj, wse_flow, PG, GC, K2D, M) → (A, R, L, ct, a_p, Lstar)
 
 The flow area (after the flow-path factor `a_p`), hydraulic radius, the
 length and cosine the flux function takes, and `Lstar`, the length the
 pressure term acts over (L·max(ct, 0.1) for the two-point gradient; L for
-the corrected one) — exactly as `_face_flux_sgs!` computes them.
+the corrected one) — exactly as `_face_flux_sgs!` computes them. `PG`, the
+flow-path option, is a Bool (`true`: each cell's wetted fraction and
+centroid at its own level) or a Symbol (`:cell` the same, `:face` both at
+the face's flow level, `:off` none), so the terms follow either form of
+`SGSOpts`.
 """
-@inline function _sgs_mom_geom(e::Int, ti, ci::Int, cj::Int, wse_flow::Float64,
+@inline function _sgs_mom_geom(e::Int, ti, tj, ci::Int, cj::Int, wse_flow::Float64,
                                ::Val{PG}, ::Val{GC}, ::Val{K2D}, M) where {PG, GC, K2D}
     @inbounds begin
         A_edge, P_edge, K_edge = A5Grid.face_apk(ti, M.slot_i[e], wse_flow)
         R_edge = _sgs_radius(A_edge, P_edge, K_edge, K2D)
         L_e = M.L[e]; ct_e = M.cos_theta[e]
         a_p = 1.0
-        if PG
+        if PG === :face
+            cxi, cyi = wet_centroid(ti, wse_flow); cxj, cyj = wet_centroid(tj, wse_flow)
+            a_p, L_g = _sgs_path(M.e_dx[e], M.e_dy[e], M.nf_x[e], M.nf_y[e], L_e, ct_e, cxi, cyi, cxj, cyj,
+                                 wetted_area_from_wse(ti, wse_flow) / ti.cell_area,
+                                 wetted_area_from_wse(tj, wse_flow) / tj.cell_area)
+        elseif PG === true || PG === :cell
             a_p, L_g = _sgs_path(M.e_dx[e], M.e_dy[e], M.nf_x[e], M.nf_y[e], L_e, ct_e,
                                  M.wcx[ci], M.wcy[ci], M.wcx[cj], M.wcy[cj], M.wfrac[ci], M.wfrac[cj])
+        end
+        if PG === true || PG === :cell || PG === :face
             A_edge *= a_p
             L_e = L_g
             GC || (ct_e = 1.0)
@@ -138,7 +149,7 @@ end
         wse_ci_eff = M.volume[ci] > 0.0 ? M.wse[ci] : max(z_sill, ti.z_min)
         wse_cj_eff = M.volume[cj] > 0.0 ? M.wse[cj] : max(z_sill, tj.z_min)
         wse_flow = max(wse_ci_eff, wse_cj_eff)
-        A, _, L_e, _, _, Lstar = _sgs_mom_geom(e, ti, ci, cj, wse_flow, Val(PG), Val(GC), Val(K2D), M)
+        A, _, L_e, _, _, Lstar = _sgs_mom_geom(e, ti, tj, ci, cj, wse_flow, Val(PG), Val(GC), Val(K2D), M)
         (wse_flow - z_sill > HFLOW_THRESHOLD && A > 1e-6) || return nothing
         M.Astar[e] = A; M.Lstar[e] = Lstar
         # the face velocity: the stored Q over the area it was computed with
@@ -420,7 +431,7 @@ critical-flow limit's energy level. Reads the arrays of the passes A0–A2.
         end
         wse_flow = max(wse_ci_eff, wse_cj_eff)
         A_edge, R_edge, L_e, ct_e, a_p, Lstar =
-            _sgs_mom_geom(e, ti, ci, cj, wse_flow, Val(PG), Val(GC), Val(K2D), M)
+            _sgs_mom_geom(e, ti, tj, ci, cj, wse_flow, Val(PG), Val(GC), Val(K2D), M)
         M.face_A[e] = wse_flow - z_sill > HFLOW_THRESHOLD ? A_edge * M.L[e] / L_e : 0.0
         Q_prev_eff = QCC ?
             _q_centred_consistent(M.flux_Q_prev, e, M.edges, M.qvec_u, M.qvec_v, M.theta;
