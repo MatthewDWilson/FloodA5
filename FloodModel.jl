@@ -52,7 +52,7 @@ Bump PATCH for pure bug fixes with no behaviour/CLI change, MINOR for new
 features, flags, or intentional behaviour changes, and reserve 1.0.0 for
 the first release considered validated against real-world data.
 """
-const FLOODA5_VERSION = "0.15.1"
+const FLOODA5_VERSION = "0.15.2"
 
 # Guard against double-include when FloodModel.jl is included from a test
 # harness that has already loaded A5Grid or stubbed the vis modules.
@@ -1372,13 +1372,15 @@ function _mb_row(w::Int, label::String, val::Float64, unit::String)
     println(rpad(label, w) * "  " * lpad(_si_fmt(val, unit), 12))
 end
 
-"""Format a value with SI prefix for readability (k, M, G)."""
+"""Format a value for the mass-balance table: as is below 10³, else as
+`x × 10³` / `10⁶` / `10⁹` of the unit. (An SI prefix on a cubed unit would read
+as a cubic kilometre: "4.0 km³" for 4000 m³, as it printed before.)"""
 function _si_fmt(v::Float64, unit::String)::String
     v < 0      && return "-" * _si_fmt(-v, unit)
     v < 1e3    && return "$(round(v, digits=2)) $unit"
-    v < 1e6    && return "$(round(v/1e3, digits=2)) k$unit"
-    v < 1e9    && return "$(round(v/1e6, digits=2)) M$unit"
-    return              "$(round(v/1e9, digits=2)) G$unit"
+    v < 1e6    && return "$(round(v/1e3, digits=2)) × 10³ $unit"
+    v < 1e9    && return "$(round(v/1e6, digits=2)) × 10⁶ $unit"
+    return              "$(round(v/1e9, digits=2)) × 10⁹ $unit"
 end
 
 "A format-2 output file with no frames yet (just created by `_write_mesh_metadata!`)."

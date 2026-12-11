@@ -12,7 +12,7 @@ A5 pentagonal DGGS (plus a Cartesian backend). The core is a flat script,
 Physics plan of record: `projectinstructions/FloodA5_Review_and_ForwardPlan_2026-10.md`
 (work packages WP0–WP7). Branch per work package (CI runs on `main`, `wp*` and
 `maint-*` pushes); every merged PR bumps the version and is tagged
-(`VERSIONING.md`). Status (2026-12-11): 0.15.1 — the default engine is
+(`VERSIONING.md`). Status (2026-12-11): 0.15.2 — the default engine is
 `--flow-model standard` (SGS opt-in; `swe` a full option). Before: WP0–WP5, the SWE engine, the
 Δt-consistent 0.3.0 scheme, CPU/GPU backends, the channel series, output
 format 2 (0.4.0). The **consolidation** phase
@@ -137,6 +137,7 @@ is smooth or checkerboarded by round-off (known limitation, HYDRAULICS §9.7;
 0.14.4: checkpoint/restart step 3 — `--checkpoint-every DUR` (wall clock; one file overwritten + `kind = end`), `--checkpoint-at T1,…` (a file per time, `<stem>_t<T>s.ckpt.h5`), `--checkpoint-path`; `_CheckpointPlan`; USER_GUIDE §4.6a; off by default, bit-identical.
 0.15.0: fast start-up stage C — the prepared mesh in `X.prep.h5` beside a GeoParquet mesh (`io/FloodA5Prep.jl`, `mesh/prepare/prepared_file.jl`; key: mesh sha256, layout, Julia version, cell order, builder digest from a call-graph walk); `--prep auto|off|rebuild`, `--prep-file`; written by meshgen and `--mesh-only`; DATA_FORMATS §8; results unchanged.
 0.15.1: the live globe viewer on large meshes (LargeMesh §4) — the address printed once the server can answer (`listen!`, `--open`), frames only with a client and paced by their cost (`wants_frame`, `frame_cost!`, ≤ 5 %), depth and velocity only above 1M cells, partial device sync (`_device_sync_vis!`), a frame budget with a 16-frame floor; bit-identical.
+0.15.2 (Paper 1 Phase 2, tests only — no default result changes): mesh-family tests T1–T3 (`test/test_{face_gradient,frozen_isotropy,conservation}_families.jl`, meshes in `test/family_meshes_lib.jl`), reduction to Bates 2010 (`test/bates2010_reference.jl`; flags `--scheme legacy --q-centre-theta 1 --limiter positivity`), planar-front harness (`analysis/front.jl`, `test/planar_front_lib.jl`), graded Voronoi (`mesh_families.py voronoi --dx-fine`), `FA.quality_row`, gauges (`FA.point_cells`), case `ea_test4` (TEST_CASES §9; family meshes via `cases/registry/_mesh_common.jl`).
 Next and open findings: `projectinstructions/PROJECT_STATE.md`
 "Pending Work → Current plan". Physics results: `docs/HYDRAULICS.md` §15
 (§15.11 the 0.3.0 defaults, §15.12 channel series, §15.13–15.16 SGS). SGS meshes
