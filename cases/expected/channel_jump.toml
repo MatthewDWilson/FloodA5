@@ -1,0 +1,88 @@
+# Expected metrics for case "channel_jump" — written by `julia --project=. cases/run.jl baseline channel_jump`.
+# Tolerances are in cases/registry (Case.rtol / Case.atol).
+[li5]
+M_ratio = 1.4324188644061107
+chute_depth = 0.8616385613915128
+chute_depth_1d = 0.2996275557827262
+down_minus_1d = -0.05840464873921834
+h1_1d = 0.32432592245737923
+h2_1d = 1.432390230713055
+h_down = 1.346706221588453
+inflow_mismatch_deg = 2.4088819827738917e-10
+input_error_rel = -0.00010578132556996855
+mass_balance_rel = 1.265517801051993e-15
+sequent_ratio = 0.8939262507167415
+stored_m3 = 27048.64434468898
+toe = 388.77890465238124
+toe_1d = 404.5
+
+[meta]
+flooda5_version = "0.16.0"
+git_commit = "dfc728950209b5e10653e1e2ad04f2aa1a1bca12"
+git_dirty = false
+platform = "NT x86_64"
+recorded_utc = "2026-12-11T16:33:20Z"
+
+[sgs25]
+M_ratio = "NaN"
+chute_depth = 1.148487636282555
+chute_depth_1d = 0.2996275557827262
+down_minus_1d = "NaN"
+h1_1d = 0.32432592245737923
+h2_1d = 1.432390230713055
+h_down = "NaN"
+inflow_mismatch_deg = 2.4088819827738917e-10
+input_error_rel = -0.00014492753623188405
+mass_balance_rel = 2.3202068055085574e-15
+sequent_ratio = "NaN"
+stored_m3 = 27173.504564323008
+toe = "NaN"
+toe_1d = 404.5
+
+[sgs25_adv]
+M_ratio = 0.8752738917502235
+chute_depth = 0.312865724223333
+chute_depth_1d = 0.2996275557827262
+down_minus_1d = -0.06985628024104001
+h1_1d = 0.32432592245737923
+h2_1d = 1.432390230713055
+h_down = 1.3231735157475046
+inflow_mismatch_deg = 2.4088819827738917e-10
+input_error_rel = -0.0001031474200580556
+mass_balance_rel = 2.717692318857099e-13
+sequent_ratio = 1.0633195553009003
+stored_m3 = 18751.295975143596
+toe = 425.70865991438677
+toe_1d = 404.5
+
+[sgs25_loss]
+M_ratio = "NaN"
+chute_depth = 1.1498443672065881
+chute_depth_1d = 0.2996275557827262
+down_minus_1d = "NaN"
+h1_1d = 0.32432592245737923
+h2_1d = 1.432390230713055
+h_down = "NaN"
+inflow_mismatch_deg = 2.4088819827738917e-10
+input_error_rel = -0.00014492753623188405
+mass_balance_rel = 4.640413611017115e-15
+sequent_ratio = "NaN"
+stored_m3 = 27177.786413719463
+toe = "NaN"
+toe_1d = 404.5
+
+[swe5]
+M_ratio = 0.9736676424802392
+chute_depth = 0.3222059425179397
+chute_depth_1d = 0.2996275557827262
+down_minus_1d = 0.009582841341620806
+h1_1d = 0.32432592245737923
+h2_1d = 1.432390230713055
+h_down = 1.4095617642576717
+inflow_mismatch_deg = 2.4088819827738917e-10
+input_error_rel = -1.717557055151016e-5
+mass_balance_rel = 1.054504722471479e-15
+sequent_ratio = 0.967655222506069
+stored_m3 = 24151.604914527772
+toe = 402.0816674231118
+toe_1d = 404.5

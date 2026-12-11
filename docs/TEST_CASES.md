@@ -107,8 +107,9 @@ with a deliberate change were re-recorded, and the previous values kept:
 | `cases/expected/v0.7.1/` | 0.8.0 | DEM sampled at pixel centres; SGS critical-flow limit |
 | `cases/expected/v0.8.16/` | 0.9.0 | SGS sources added after the flux update (`--source-order post`) |
 | `cases/expected/v0.9.9/` | 0.10.0 | Every case: no fixed length scales in the solver (cells under 1 m²); the channel cases close the valley upstream of the inflow |
+| `cases/expected/v0.16.0/` | SGS momentum | `channel_constriction` only: two more runs (`--sgs-momentum loss`, `advection`) and a metric; the existing runs did not move |
 
-The values in force were all recorded at 0.10.0 on one machine (Ryzen 9
+The values in force were recorded at 0.10.0 or later on one machine (Ryzen 9
 9950X3D with an RTX 4090; Julia 1.12.6). Another machine's round-off can
 move a long run's metrics by more than the 1e-6 tolerances (about 1e-5
 relative on Carlisle, from 0.9.9 to 0.10.0's machine); check the physics
@@ -593,8 +594,8 @@ on the 25 m blocks):
 
 | run | local-inertial | lossless | Borda | abrupt |
 |---|---|---|---|---|
-| SGS 25 m, `loss` | +0.043 | | −0.075 | |
-| SGS 25 m, `advection` | +0.155 | | **+0.016** | |
+| SGS 25 m, `loss` | +0.043 | +0.024 | −0.075 | −0.365 |
+| SGS 25 m, `advection` | +0.155 | +0.123 | **+0.016** | −0.292 |
 
 On the normal-depth scale the afflux is +0.03 m (5 m standard flow), +0.06
 (SGS `none`), +0.09 (`loss`), +0.18 (`advection`; Borda +0.16) and +0.40 m

@@ -1,9 +1,10 @@
 # Expected metrics for case "channel_constriction" — written by `julia --project=. cases/run.jl baseline channel_constriction`.
 # Tolerances are in cases/registry (Case.rtol / Case.atol).
 [li25]
-err_abrupt = 1.0741642254106434
-err_borda = 1.3474380466244043
-err_energy = 1.4392181229494685
+afflux_up = 1.6593223726506945
+err_abrupt = 1.074164225410939
+err_borda = 1.34743804662469
+err_energy = 1.4392181229497427
 err_li = 1.4497323341437098
 inflow_mismatch_deg = 1.3989104476587813e-10
 input_error_rel = -7.168458781362007e-5
@@ -14,9 +15,10 @@ n_cells = 36.0
 stored_m3 = 732012.3015002285
 
 [li5]
-err_abrupt = -0.4400330029000045
-err_borda = -0.1290182971934425
-err_energy = -0.020012146683196685
+afflux_up = -0.003309820711142354
+err_abrupt = -0.44003300289978076
+err_borda = -0.12901829719322208
+err_energy = -0.020012146682999943
 err_li = 0.015833483363059044
 inflow_mismatch_deg = 1.3989104476587813e-10
 input_error_rel = -3.7898640157799534e-5
@@ -28,16 +30,17 @@ stored_m3 = 719166.0620470678
 swe5_minus_this_up = 0.5643636199905586
 
 [meta]
-flooda5_version = "0.9.9"
-git_commit = "8949d0393b26941465ba855989e5479bfc2a86fc"
+flooda5_version = "0.16.0"
+git_commit = "dfc728950209b5e10653e1e2ad04f2aa1a1bca12"
 git_dirty = false
 platform = "NT x86_64"
-recorded_utc = "2026-12-08T03:35:24Z"
+recorded_utc = "2026-12-11T16:33:22Z"
 
 [sgs25]
-err_abrupt = -0.3860213624803591
-err_borda = -0.09632105516976669
-err_energy = 0.0030721304269292204
+afflux_up = 0.13006930764903993
+err_abrupt = -0.3860213624801641
+err_borda = -0.09632105516950142
+err_energy = 0.0030721304271802787
 err_li = 0.021695084194491916
 inflow_mismatch_deg = 1.3989104476587813e-10
 input_error_rel = -6.968434378782926e-5
@@ -48,10 +51,41 @@ n_cells = 36.0
 stored_m3 = 751640.9331020195
 swe5_minus_this_up = 0.4309844916303689
 
+[sgs25_adv]
+afflux_up = 0.1583405738904082
+err_abrupt = -0.2915459729953586
+err_borda = 0.01574845600682077
+err_energy = 0.12319916560831443
+err_li = 0.1551853539932182
+inflow_mismatch_deg = 1.3989104476587813e-10
+input_error_rel = -6.908792030876291e-5
+level_sd_minus_normal = -0.03822111136251749
+level_up_mean = 42.2832053077996
+mass_balance_rel = 4.451072507531355e-16
+n_cells = 36.0
+stored_m3 = 712503.0882428464
+swe5_minus_this_up = 0.40271322538900733
+
+[sgs25_loss]
+afflux_up = 0.1510039557117554
+err_abrupt = -0.3650872882341264
+err_borda = -0.07538712532402236
+err_energy = 0.02400599269619836
+err_li = 0.04262886059987024
+inflow_mismatch_deg = 1.3989104476587813e-10
+input_error_rel = -6.968384527466666e-5
+level_sd_minus_normal = 0.13321304443717707
+level_up_mean = 42.27586868962095
+mass_balance_rel = 2.5593682171273267e-15
+n_cells = 36.0
+stored_m3 = 753710.7793641088
+swe5_minus_this_up = 0.4100498435676556
+
 [swe5]
-err_abrupt = -0.033081299916626276
-err_borda = 0.23819060785158938
-err_energy = 0.3290598166921508
+afflux_up = 0.5610537992794111
+err_abrupt = -0.03308129991630385
+err_borda = 0.23819060785191445
+err_energy = 0.3290598166925024
 err_li = 0.33877416523823806
 inflow_mismatch_deg = 1.3989104476587813e-10
 input_error_rel = -5.290471284184048e-6

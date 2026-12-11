@@ -1,0 +1,98 @@
+# Expected metrics for case "channel_transition" — written by `julia --project=. cases/run.jl baseline channel_transition`.
+# Tolerances are in cases/registry (Case.rtol / Case.atol).
+[li5]
+afflux_up = 0.16470550539137171
+drawdown = -0.07423751398658927
+drawdown_borda = -0.4405047050363088
+drawdown_energy = -0.47427459383080933
+drawdown_li = -0.07124370544821887
+err_borda_up = -0.1381823740579956
+err_energy_up = -0.1086979792022022
+err_li_up = 0.007856760383222972
+inflow_mismatch_deg = 1.3989104476587813e-10
+input_error_rel = -3.7898640150678304e-5
+level_sd_minus_normal = -0.08149875851241717
+mass_balance_rel = 8.456773985392575e-15
+n_cells_throat = 112.0
+n_cells_up = 1170.0
+stored_m3 = 713438.571568494
+throat = 0.09046799140478244
+
+[meta]
+flooda5_version = "0.16.0"
+git_commit = "dfc728950209b5e10653e1e2ad04f2aa1a1bca12"
+git_dirty = false
+platform = "NT x86_64"
+recorded_utc = "2026-12-11T16:33:21Z"
+
+[sgs25]
+afflux_up = 0.2592017543436768
+drawdown = -0.035770518602264934
+drawdown_borda = -0.37297977733710724
+drawdown_energy = -0.3975443035040797
+drawdown_li = -0.03826619200056999
+err_borda_up = -0.10995590992243977
+err_energy_up = -0.0815071017356386
+err_li_up = 0.004883045116252581
+inflow_mismatch_deg = 1.3989104476587813e-10
+input_error_rel = -6.968434378415738e-5
+level_sd_minus_normal = 0.14029862205118349
+mass_balance_rel = 7.566827776148842e-15
+n_cells_throat = 6.0
+n_cells_up = 36.0
+stored_m3 = 742849.6614256476
+throat = 0.22343123574141188
+
+[sgs25_adv]
+afflux_up = 0.308671705162215
+drawdown = -0.40639845064083696
+drawdown_borda = -0.4235858327690902
+drawdown_energy = -0.4547779864178382
+drawdown_li = -0.06301087058024975
+err_borda_up = -0.00468657433118105
+err_energy_up = 0.024658975045886322
+err_li_up = 0.13541804779591005
+inflow_mismatch_deg = 1.3989104476587813e-10
+input_error_rel = -6.90879203171081e-5
+level_sd_minus_normal = -0.04128188712131475
+mass_balance_rel = 5.897671072479096e-15
+n_cells_throat = 6.0
+n_cells_up = 36.0
+stored_m3 = 703694.0673507438
+throat = -0.09772674547862199
+
+[sgs25_loss]
+afflux_up = 0.27799277671635814
+drawdown = -0.03097963847884047
+drawdown_borda = -0.3729794083247515
+drawdown_energy = -0.3975438905585
+drawdown_li = -0.038266016451049795
+err_borda_up = -0.09116533561059824
+err_energy_up = -0.06271653522132897
+err_li_up = 0.023673449815409517
+inflow_mismatch_deg = 1.3989104476587813e-10
+input_error_rel = -6.968384528167662e-5
+level_sd_minus_normal = 0.14029991488582283
+mass_balance_rel = 2.4035805865195932e-14
+n_cells_throat = 6.0
+n_cells_up = 36.0
+stored_m3 = 744879.1076130177
+throat = 0.24701313823751767
+
+[swe5]
+afflux_up = 0.5459349252717498
+drawdown = -0.3854767771443609
+drawdown_borda = -0.3250280521417014
+drawdown_energy = -0.34437989977638567
+drawdown_li = -0.016022647418225955
+err_borda_up = 0.10737738903739083
+err_energy_up = 0.13458610954751177
+err_li_up = 0.20024889575915186
+inflow_mismatch_deg = 1.3989104476587813e-10
+input_error_rel = -5.2904712955335e-6
+level_sd_minus_normal = 0.32011045915223946
+mass_balance_rel = 7.455070802754106e-15
+n_cells_throat = 112.0
+n_cells_up = 1170.0
+stored_m3 = 771504.4990866401
+throat = 0.16045814812738893
