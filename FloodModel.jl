@@ -5402,9 +5402,9 @@ function run_flood_model(;
     end
 
     # --closed-boundaries: every ghost edge starts Closed (instead of the default
-    # ZeroGradient). Applied before the .bci and --bc-file entries (0.17.0), so
+    # ZeroGradient). Applied before the .bci and --bc-file entries (0.18.0), so
     # their FREE / open entries open sides of a closed domain, as in LISFLOOD-FP
-    # (closed by default, the .bci opens). Before 0.17.0 it was applied last and
+    # (closed by default, the .bci opens). Before 0.18.0 it was applied last and
     # closed those too (LEGACY.md §U3.5).
     if closed_boundaries
         for i in eachindex(flow_state.ghost_cell_bc)

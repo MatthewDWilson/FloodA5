@@ -397,7 +397,7 @@ default (open, or all closed with `--closed-boundaries`), those nodata sides
 closed, `.bci` edge entries (`N`/`E`/`S`/`W`), `.bci` FREE points, and last
 `--bc-file` features. So in a closed domain the `.bci` and `--bc-file`
 entries open the sides they name, as in LISFLOOD-FP (closed by default, the
-`.bci` opens). Before 0.17.0 `--closed-boundaries` came last and closed
+`.bci` opens). Before 0.18.0 `--closed-boundaries` came last and closed
 those too (LEGACY.md §U3.5).
 
 ---
