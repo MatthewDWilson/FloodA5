@@ -295,12 +295,12 @@ from the stage-1 loop body; bit-identical to it.
         R_edge = _sgs_radius(A_edge, P_edge, K_edge, K2D)
         L_e = M.L[e]; ct_e = M.cos_theta[e]
         a_p = 1.0
-        if PG === :face                        # flow path of partly wet cells, at the face's level (0.15.0)
+        if PG === :face                        # flow path of partly wet cells, at the face's level (0.17.0)
             cxi, cyi = wet_centroid(ti, wse_flow); cxj, cyj = wet_centroid(tj, wse_flow)
             a_p, L_g = _sgs_path(M.e_dx[e], M.e_dy[e], M.nf_x[e], M.nf_y[e], L_e, ct_e, cxi, cyi, cxj, cyj,
                                  wetted_area_from_wse(ti, wse_flow) / ti.cell_area,
                                  wetted_area_from_wse(tj, wse_flow) / tj.cell_area)
-        elseif PG === :cell                    # … at each cell's own level (0.7.0–0.14.x)
+        elseif PG === :cell                    # … at each cell's own level (0.7.0–0.16.x)
             a_p, L_g = _sgs_path(M.e_dx[e], M.e_dy[e], M.nf_x[e], M.nf_y[e], L_e, ct_e,
                                  M.wcx[ci], M.wcy[ci], M.wcx[cj], M.wcy[cj], M.wfrac[ci], M.wfrac[cj])
         end

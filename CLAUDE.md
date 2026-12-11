@@ -12,7 +12,7 @@ A5 pentagonal DGGS (plus a Cartesian backend). The core is a flat script,
 Physics plan of record: `projectinstructions/FloodA5_Review_and_ForwardPlan_2026-10.md`
 (work packages WP0–WP7). Branch per work package (CI runs on `main`, `wp*` and
 `maint-*` pushes); every merged PR bumps the version and is tagged
-(`VERSIONING.md`). Status (2026-12-11): 0.15.0 — the default engine is
+(`VERSIONING.md`). Status (2026-12-12): 0.17.0 — the default engine is
 `--flow-model standard` (SGS opt-in; `swe` a full option). Before: WP0–WP5, the SWE engine, the
 Δt-consistent 0.3.0 scheme, CPU/GPU backends, the channel series, output
 format 2 (0.4.0). The **consolidation** phase
@@ -116,7 +116,7 @@ Courant 0.5 for SGS), stale docstrings fixed (`EdgeList`: flux > 0 is j → i).
 HYDRAULICS §14), the channel cases close the valley upstream. Every case is
 re-recorded on the Ryzen 9 9950X3D (old values in `cases/expected/v0.9.9/`);
 another machine can differ ~1e-5 relative on long runs. (SGS on rHEALPix
-was smooth or checkerboarded by round-off until 0.15.0.)
+was smooth or checkerboarded by round-off until 0.17.0.)
 0.10.1: `--info-steps N` (progress lines every 1000 steps by default).
 0.10.2: faster start-up, bit-identical (IGEO7 Alzette init 198 → 28 s; `test/test_startup_equivalence.jl`, `test/state_digest.jl`).
 0.11.0: a raster's nodata pixels are dropped from Cartesian meshes (sides facing them start closed, `nodata_sides`); `--keep-nodata` keeps them (LEGACY §G2). Results move only on meshes from rasters with nodata (no case).
@@ -132,7 +132,15 @@ was smooth or checkerboarded by round-off until 0.15.0.)
 0.14.0: LISFLOOD-FP `.bci` edge entries (N/E/S/W ranges) on any mesh — boundary sides facing the direction, in range, on the outer edge (`apply_bci_edge_entries!`); FREE/CLOSED/QFIX/QVAR (q per unit width); results change for `.bci` files with edge entries.
 0.14.1: fast start-up stage B — `initialise_flow_model` = `prepare_mesh` (mesh-only `PreparedMesh`, plain arrays; `mesh/prepare/prepared_mesh.jl`) + `assemble_state` (options); frozen `surfacewater/reference_init.jl`, `test/test_prepare_mesh.jl`; bit-identical.
 0.14.2: checkpoint/restart step 1 — `_snapshot_state` / `_restore_state!` (all carried state, SGS `face_A` with the `_workspace!`/`_cell_csr!` traps, output schedule, raw statistics), `run_simulation!` `resume`/`checkpoint`/`clock`, `_device_sync_ckpt!`; `test/test_checkpoint.jl`; bit-identical, no file or flag yet.
-0.15.0 (Track S): SGS flow path at the face's flow level (`--sgs-path face|cell|off`; `cell` = the 0.7.0–0.14.x geometry, bit-identical) — a nearly empty pit no longer swings the global Δt; rHEALPix SGS smooth on every perturbed bed, back in the `mesh_families_carlisle` check (HYDRAULICS §15.17). Pinned CRS pipelines evaluated in pure Julia (`mesh/CRSEval.jl`, `--crs-eval julia|proj`): meshes build bit-identically on any CPU. `--dem-perturb E,SEED` for round-off ensembles (`test/diag_sgs_roundoff.jl`). SGS cases and Carlisle re-recorded (old values `cases/expected/v0.14.2/`).
+0.14.3: checkpoint/restart step 2 — the checkpoint file in FO (`io/FloodA5Checkpoint.jl`; `FO.write_checkpoint` / `read_checkpoint` / `checkpoint_info`; CRC32c per dataset, `state_id`, `complete`, atomic rename; `_geometry_id`, `_ckpt_mesh_ref`; DATA_FORMATS §2b); no flags yet.
+0.14.4: checkpoint/restart step 3 — `--checkpoint-every DUR` (wall clock; one file overwritten + `kind = end`), `--checkpoint-at T1,…` (a file per time, `<stem>_t<T>s.ckpt.h5`), `--checkpoint-path`; `_CheckpointPlan`; USER_GUIDE §4.6a; off by default, bit-identical.
+0.15.0: fast start-up stage C — the prepared mesh in `X.prep.h5` beside a GeoParquet mesh (`io/FloodA5Prep.jl`, `mesh/prepare/prepared_file.jl`; key: mesh sha256, layout, Julia version, cell order, builder digest from a call-graph walk); `--prep auto|off|rebuild`, `--prep-file`; written by meshgen and `--mesh-only`; DATA_FORMATS §8; results unchanged.
+0.15.1: the live globe viewer on large meshes (LargeMesh §4) — the address printed once the server can answer (`listen!`, `--open`), frames only with a client and paced by their cost (`wants_frame`, `frame_cost!`, ≤ 5 %), depth and velocity only above 1M cells, partial device sync (`_device_sync_vis!`), a frame budget with a 16-frame floor; bit-identical.
+0.15.2 (Paper 1 Phase 2, tests only — no default result changes): mesh-family tests T1–T3 (`test/test_{face_gradient,frozen_isotropy,conservation}_families.jl`, meshes in `test/family_meshes_lib.jl`), reduction to Bates 2010 (`test/bates2010_reference.jl`; flags `--scheme legacy --q-centre-theta 1 --limiter positivity`), planar-front harness (`analysis/front.jl`, `test/planar_front_lib.jl`), graded Voronoi (`mesh_families.py voronoi --dx-fine`), `FA.quality_row`, gauges (`FA.point_cells`), case `ea_test4` (TEST_CASES §9; family meshes via `cases/registry/_mesh_common.jl`).
+0.16.0 (⚠ Paper 1 F2): vertex matching — `A5Grid._shared_edge` no longer takes a polygon's closing repeat for a second vertex, and matches copies in neighbouring rounding bins within `_VERTEX_TOL` = 1e-12° (A5 copies differ by ≤ 1.1e-13°); the diamond table merges them the same way (`DiamondFlux._vertex_canon`). Results change only on meshes with such copies (some A5 meshes); `test/test_vertex_match.jl`.
+0.16.1: checkpoint/restart step 4 — `--restart CK` continues a run bit for bit (stored argv + overrides, mesh from `/mesh_ref`, identity and option-class checks in `boundaryinputs/restart.jl` `RESTART_OPTION_CLASSES`, `/run/restart`, frames t > t0, event-wide summary, `FA.stitch_restart`); branches later.
+0.16.2: checkpoint/restart step 5 — scenario branches (`--restart-mode branch`: numerics warned, scenario and statistics allowed, friction flagged; groups rain/sources/boundaries replaced as a whole, `--restart-clear`, `--restart-stats`); piecewise `vol_added`; changed boundaries zero their ghost momentum (`/boundaries/ghost_bc`); `prepared_mesh_id` in `/mesh_ref`.
+0.17.0 (Track S): SGS flow path at the face's flow level (`--sgs-path face|cell|off`; `cell` = the 0.7.0–0.16.x geometry, bit-identical) — a nearly empty pit no longer swings the global Δt; rHEALPix SGS smooth on every perturbed bed, back in the `mesh_families_carlisle` check (HYDRAULICS §15.17). Pinned CRS pipelines evaluated in pure Julia (`mesh/CRSEval.jl`, `--crs-eval julia|proj`): meshes build bit-identically on any CPU. `--dem-perturb E,SEED` for round-off ensembles (`test/diag_sgs_roundoff.jl`). SGS cases and Carlisle re-recorded (old values `cases/expected/v0.14.2/`).
 Next and open findings: `projectinstructions/PROJECT_STATE.md`
 "Pending Work → Current plan". Physics results: `docs/HYDRAULICS.md` §15
 (§15.11 the 0.3.0 defaults, §15.12 channel series, §15.13–15.17 SGS). SGS meshes
@@ -173,6 +181,31 @@ without `_orient_collinear!`-style signs.
   a running sum, workspace contents a later step reads, output/statistics
   position) goes into `_snapshot_state` / `_restore_state!` (and, on a device,
   `_device_sync_ckpt!`); `test/test_checkpoint.jl` checks the round trip.
+  `--restart` (`boundaryinputs/restart.jl`) is a normal set-up from the
+  checkpoint run's command line (`FO.restart_argv`) with the restored state:
+  a new resolved option goes into `RESTART_OPTION_CLASSES` (unclassified =
+  refused; `test/test_restart.jl` checks the table covers every option), a new
+  flag that only generates the mesh or writes output into `FO._DROP_FLAGS`, and
+  a new set-up step that would change the state at t = 0 must be skipped on a
+  restart (as `--start-depth` is). A restarted output's frames are t > t0 only;
+  its `/summary` volumes and steps are the event's. A new rain, point-source or
+  boundary flag goes into its group in `FO.RESTART_FLAG_GROUPS` (a branch
+  replaces a group as a whole); set-up that is not state but matters to a
+  branch (as the ghost edges' boundary conditions) is recorded in the
+  checkpoint outside `state_id`.
+- Prepared mesh (`X.prep.h5` beside `X.parquet`; `io/FloodA5Prep.jl`,
+  `mesh/prepare/prepared_file.jl`, DATA_FORMATS §8): runs read it when its
+  key matches — the mesh file's SHA-256, `PREP_LAYOUT`, Julia, the cell
+  order and the *builder digest*, the source of every code-base function
+  reached from `prepare_mesh` (and the record functions) through lowered
+  code. Code that produces prepared data but is reached otherwise (a method
+  added to a Base/package function, a function held in a global, Python)
+  escapes the digest: an edit to it leaves stale files valid. Keep builder
+  code in the code base's own functions called from `prepare_mesh`; if that
+  is impossible, bump `PREP_LAYOUT` with the change. A new `PreparedMesh`
+  field needs nothing else (stored by name; T1 in `test/test_prepare_mesh.jl`
+  round-trips it) if `_put!` can store its type. `--no-prep` is the
+  reference path; file behaviour is tested in `test/test_prepared_file.jl`.
 - Full simulations: `julia --project=. --threads auto FloodModel.jl --help`.
   Mesh *generation* (`--meshgen`) should use `--threads 1` (PyCall/GDAL hazard).
 - Large data lives in `test/carlisle`, `test/planar_embankment`, `test/square`

@@ -16,7 +16,11 @@ Layout (format_version 2)
       git_diff            the uncommitted patch (only if the working tree was dirty)
       project, manifest   Project.toml / Manifest.toml text of the active environment
       inputs/NN           one group per input file: attrs role, flag, argv_value,
-                          original_path, sha256, size, embedded; dataset `bytes`
+                          original_path, sha256, size, embedded (, state_id: a
+                          restart's checkpoint); dataset `bytes`
+      restart/            a run continued from a checkpoint (--restart): attrs
+                          checkpoint, state_id, t0, step0, frame_count0, mode, …;
+                          datasets overrides, parent_run (JSON) — `restart_info`
     /mesh                 static data, written once
       cell_ids, center_lons, center_lats, elevations, <static vars>   (as in format 1)
       cell_area           plan area (m²)
@@ -36,11 +40,16 @@ Layout (format_version 2)
                           flux_Q (n_edges) only for SGS R-A runs
     /initial              the initial state, when the run did not start dry
                           (--start-depth): volume, water_depth (n_cells) and attrs
-                          (source, raster, vol_initial_m3, …)
+                          (source, raster, vol_initial_m3, …); a restarted run's
+                          state at t0 (source = restart, t)
     /summary              attrs, written when the run ends: completed, n_steps, …
 
 Chunks are one frame × up to 4096 cells (deflate 4, as format 1): a frame is a
 contiguous read, a cell's time series one small read per frame.
+
+Checkpoint files (format "FloodA5 checkpoint" 1: the state a run carries from
+step to step) are written and read here too: io/FloodA5Checkpoint.jl,
+`write_checkpoint`, `read_checkpoint`, `checkpoint_info` (DATA_FORMATS §2b).
 
 Format 1 (FloodA5 ≤ 0.3.x: one `/frames/NNNNNN` group per output time, no
 `/run`, no geometry) is still readable through the same functions.
@@ -165,15 +174,18 @@ function _write_run!(f, run::AbstractDict, inputs, embed_max_bytes)
         a["argv_value"] = String(inp.argv_value)
         a["original_path"] = abspath(inp.path)
         if isfile(inp.path)
-            sz = filesize(inp.path)
+            # (`input_records`: size and checksum worked out once, for checkpoints)
+            sz = hasproperty(inp, :size) ? inp.size : filesize(inp.path)
             a["size"] = sz
-            a["sha256"] = sha256_file(inp.path)
-            emb = sz <= embed_max_bytes
+            a["sha256"] = hasproperty(inp, :sha256) ? inp.sha256 : sha256_file(inp.path)
+            # (a restart's checkpoint: referenced by its state_id, never embedded)
+            emb = sz <= embed_max_bytes && (!hasproperty(inp, :embed) || inp.embed)
             a["embedded"] = emb
             emb && sz > 0 && (gk["bytes"] = read(inp.path))
         else
             a["size"] = -1; a["sha256"] = ""; a["embedded"] = false
         end
+        hasproperty(inp, :state_id) && (a["state_id"] = String(inp.state_id))
     end
 end
 
@@ -243,7 +255,9 @@ function _write_mesh!(f, c, mesh_source)
     a["original_path"] = mesh_source.original_path === nothing ? "" : abspath(mesh_source.original_path)
     p = mesh_source.path
     if p !== nothing && isfile(p)
-        a["sha256"] = sha256_file(p)
+        # (a checksum the run already computed for this file: its prepared mesh's, fast start-up stage C)
+        sha = haskey(mesh_source, :sha256) ? mesh_source.sha256 : nothing
+        a["sha256"] = sha === nothing ? sha256_file(p) : String(sha)
         a["size"] = filesize(p)
         mesh_source.embed === :full && (s["parquet"] = read(p))
         prj = splitext(p)[1] * ".prj"
@@ -329,6 +343,53 @@ function write_initial!(path::AbstractString, vars, attrs::AbstractDict)
         end
     end
     return nothing
+end
+
+"""
+    write_restart!(path, attrs; overrides, parent_run, changes)
+
+Record that the run continues a checkpoint (`--restart`; DATA_FORMATS §2):
+`/run/restart` with `attrs` (checkpoint, state_id, t0, step0,
+frame_count0, mode, the segment's start values, …; `nothing` values
+skipped) and three JSON datasets, `overrides` (the flags given with
+`--restart`), `parent_run` (the checkpoint's run record, `run_record`:
+without the long texts) and `changes` (a branch's changed options and
+input files: `key`, `class`, `parent`, `child`, `physics`). Read with
+`restart_info`.
+"""
+function write_restart!(path::AbstractString, attrs::AbstractDict; overrides::AbstractVector = String[],
+                        parent_run::AbstractDict = Dict{String,Any}(), changes::AbstractVector = Any[])
+    h5open(path, "r+") do f
+        haskey(f["run"], "restart") && delete_object(f["run"], "restart")
+        g = create_group(f["run"], "restart")
+        for (k, v) in attrs
+            v === nothing && continue
+            attributes(g)[String(k)] = v isa Union{Symbol,AbstractString} ? String(v) : v isa Bool ? Int(v) : v
+        end
+        g["overrides"] = JSON3.write(String.(overrides))
+        g["parent_run"] = JSON3.write(_plain(parent_run); allow_inf = true)
+        g["changes"] = JSON3.write(changes; allow_inf = true)
+    end
+    return nothing
+end
+
+"""
+    restart_info(f) → Dict
+
+`/run/restart` of a run continued from a checkpoint (`write_restart!`): its
+attributes, `overrides` (Vector{String}), `parent_run` (Dict) and `changes`
+(a Vector of Dicts; empty for a continuation and before 0.16.2); an empty
+Dict for any other file. `run_info` includes it as `restart`.
+"""
+function restart_info(f::HDF5.File)
+    (haskey(f, "run") && haskey(f["run"], "restart")) || return Dict{String,Any}()
+    g = f["run/restart"]
+    d = attrs_dict(g)
+    d["overrides"] = String.(JSON3.read(read(g["overrides"])))
+    d["parent_run"] = _plain(copy(JSON3.read(read(g["parent_run"]); allow_inf = true)))
+    d["changes"] = haskey(g, "changes") ?
+        Any[_plain(copy(c)) for c in JSON3.read(read(g["changes"]); allow_inf = true)] : Any[]
+    return d
 end
 
 """
@@ -567,18 +628,12 @@ function run_info(f::HDF5.File)
     d = Dict{String,Any}("format_version" => format_version(f))
     d["format_version"] >= 2 || return d
     for (k, v) in attrs_dict(f) ; d[k] = v; end
-    g = f["run"]
-    for (k, v) in attrs_dict(g); d[k] = v; end
-    d["argv"] = String.(JSON3.read(read(g["argv"])))
-    d["options"] = Dict{String,Any}(String(k) => v for (k, v) in JSON3.read(read(g["options"]); allow_inf = true))
-    for k in ("git_diff", "project", "manifest")
-        d[k] = haskey(g, k) ? read(g[k]) : ""
-    end
-    d["inputs"] = [attrs_dict(g["inputs"][k]) for k in sort(collect(keys(g["inputs"])))]
+    merge!(d, _run_dict(f["run"]))
     d["mesh_source"] = haskey(f["mesh"], "source") ? attrs_dict(f["mesh/source"]) : Dict{String,Any}()
     d["summary"] = haskey(f, "summary") ? attrs_dict(f["summary"]) : Dict{String,Any}()
     haskey(f, "statistics") && (d["statistics"] = attrs_dict(f["statistics"]))
     haskey(f, "initial") && (d["initial"] = attrs_dict(f["initial"]))
+    haskey(f["run"], "restart") && (d["restart"] = restart_info(f))
     return d
 end
 
@@ -676,7 +731,7 @@ end
 for fn in (:format_version, :n_frames, :frame_times, :frame_at, :frame_vars, :has_var,
            :read_frame, :read_var, :read_series, :cell_table, :cell_area, :cell_polygons,
            :cell_neighbours, :run_info, :mesh_info, :run_record, :read_statistics,
-           :read_initial, :initial_info, :mesh_vars, :read_mesh_var, :manning_n)
+           :read_initial, :initial_info, :mesh_vars, :read_mesh_var, :manning_n, :restart_info)
     @eval $fn(path::AbstractString, args...) = _reader(f -> $fn(f, args...), path)
 end
 
@@ -715,14 +770,18 @@ extract_mesh(path::AbstractString, dir::AbstractString) = _reader(f -> extract_m
 
 # CLI flags (FloodModel.jl main) that rerun_argv must know about.
 const _BOOL_FLAGS = Set(["--closed-boundaries", "--dem-strict", "--limiter-stats", "--mesh-only",
-                         "--keep-nodata"])
+                         "--keep-nodata", "--no-prep", "--prep-rebuild", "--open"])
 # Mesh-generation and output flags: dropped (the rerun loads the embedded mesh).
+# The checkpoint flags too: a rerun writes no checkpoints (give them again to).
 const _DROP_FLAGS = Set(["--meshgen", "--meshres", "--meshgen-cartesian", "--dx",
                          "--meshgen-dggs", "--dggs",
                          "--cartesian-lat-ref", "--keep-nodata", "--meshout", "--meshload", "--dem",
                          "--dem-method", "--dem-samples", "--dem-seed", "--dem-strict",
                          "--sgs-bins", "--sgs-samples", "--sgs-connectivity", "--sgs-sampling", "--dem-perturb", "--mesh-only", "--output",
-                         "--vis-port", "--embed-mesh"])
+                         "--vis-port", "--open", "--embed-mesh",
+                         "--checkpoint-every", "--checkpoint-at", "--checkpoint-path",
+                         # the prepared mesh (stage C): a rerun prepares its mesh afresh
+                         "--prep", "--no-prep", "--prep-rebuild", "--prep-file"])
 const _VIS_MODES = Set(["cesium", "giro3d", "makie"])
 # Flags whose value is FILE[:NAME] (0.11.2): the input file is FILE
 const _FILE_SPEC_FLAGS = Set(["--rainfall-series", "--rainfall-grid"])
@@ -767,6 +826,43 @@ function _argv_items(argv::Vector{String})
     return items
 end
 
+# The stored command line without the flags in `drop` (and --vis) or given
+# again in `over`, its input files' argument values replaced through `remap`
+function _argv_remapped(argv::Vector{String}, remap::AbstractDict, over, drop)
+    out = String[]
+    for (flag, vals) in _argv_items(argv)
+        (flag in drop || flag == "--vis" || flag in over) && continue
+        if flag == "--inflow-point" && !isempty(vals)
+            parts = split(vals[1], ","; limit = 4)
+            length(parts) >= 3 && (parts[3] = get(remap, strip(parts[3]), parts[3]))
+            vals = [join(parts, ",")]
+        elseif flag in _FILE_SPEC_FLAGS && !isempty(vals)
+            p, name = split_file_spec(vals[1])
+            p = get(remap, p, p)
+            vals = [name === nothing ? p : string(p, ":", name)]
+        elseif !isempty(vals)
+            vals = [get(remap, vals[1], vals[1])]
+        end
+        push!(out, flag); append!(out, vals)
+    end
+    return out
+end
+
+# Defaults change between versions (0.5.0: --flow-model sgs → standard):
+# pin the recorded flow model and scheme when the command line left them
+# to the default, so that the rerun is the recorded run; the same for
+# the rain's interpolation in time (0.11.2, resolved from the file's unit).
+function _argv_pin_defaults!(out::Vector{String}, info::AbstractDict, given, over)
+    opts = get(info, "options", Dict{String,Any}())
+    for (flag, val) in (("--flow-model", get(info, "flow_model", get(opts, "flow_model", nothing))),
+                        ("--scheme", get(opts, "scheme", nothing)),
+                        ("--rainfall-interp", get(opts, "rainfall_interp", nothing)))
+        (val === nothing || isempty(string(val)) || flag in given || flag in over) && continue
+        append!(out, [flag, string(val)])
+    end
+    return out
+end
+
 """
     rerun_argv(h5path; output, workdir, overrides = String[]) → Vector{String}
 
@@ -809,34 +905,10 @@ function rerun_argv(h5path::AbstractString; output::AbstractString,
             end
         end
         over = Set(first.(_argv_items(overrides)))
-        out = String[]
-        for (flag, vals) in _argv_items(argv)
-            (flag in _DROP_FLAGS || flag == "--vis" || flag in over) && continue
-            if flag == "--inflow-point" && !isempty(vals)
-                parts = split(vals[1], ","; limit = 4)
-                length(parts) >= 3 && (parts[3] = get(remap, strip(parts[3]), parts[3]))
-                vals = [join(parts, ",")]
-            elseif flag in _FILE_SPEC_FLAGS && !isempty(vals)
-                p, name = split_file_spec(vals[1])
-                p = get(remap, p, p)
-                vals = [name === nothing ? p : string(p, ":", name)]
-            elseif !isempty(vals)
-                vals = [get(remap, vals[1], vals[1])]
-            end
-            push!(out, flag); append!(out, vals)
-        end
-        # Defaults change between versions (0.5.0: --flow-model sgs → standard):
-        # pin the recorded flow model and scheme when the command line left them
-        # to the default, so that the rerun is the recorded run; the same for
-        # the rain's interpolation in time (0.11.2, resolved from the file's unit).
+        out = _argv_remapped(argv, remap, over, _DROP_FLAGS)
         given = Set(first.(_argv_items(argv)))
         opts = get(info, "options", Dict{String,Any}())
-        for (flag, val) in (("--flow-model", get(info, "flow_model", get(opts, "flow_model", nothing))),
-                            ("--scheme", get(opts, "scheme", nothing)),
-                            ("--rainfall-interp", get(opts, "rainfall_interp", nothing)))
-            (val === nothing || isempty(string(val)) || flag in given || flag in over) && continue
-            append!(out, [flag, string(val)])
-        end
+        _argv_pin_defaults!(out, info, given, over)
         # 0.12.0 changed the friction defaults (harmonic sampling, harmonic face
         # n): a file from before records neither — pin the rules it ran with.
         if !haskey(opts, "friction_face")
@@ -852,5 +924,8 @@ function rerun_argv(h5path::AbstractString; output::AbstractString,
         return out
     end
 end
+
+# Checkpoint files (format "FloodA5 checkpoint"; DATA_FORMATS §2b)
+include(joinpath(@__DIR__, "FloodA5Checkpoint.jl"))
 
 end # module

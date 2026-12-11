@@ -4,7 +4,7 @@
 # §9.7). Each job builds the
 # SGS mesh exactly as `mesh_families_carlisle` does, with uniform noise of
 # amplitude ε (seeded) on the 5 m Carlisle DEM as it is sampled (the mesh
-# generator's `--dem-perturb ε,seed`, 0.15.0), runs the case's job (to 55.5 h)
+# generator's `--dem-perturb ε,seed`, 0.17.0), runs the case's job (to 55.5 h)
 # and measures the checkerboard as the case's checks do.
 #
 #   FLOODA5_NO_VIS=1 julia --project=. test/diag_sgs_roundoff.jl run [--dir DIR] [-P N] [-T N] [--jobs SPEC] [--raw-dir D]

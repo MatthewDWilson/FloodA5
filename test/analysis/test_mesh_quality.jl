@@ -50,6 +50,11 @@ end
         @test collect(keys(q.vertex_valence)) == [4]
         @test q.centre_offset_max < 1e-6
         @test q.area_cv < 1e-3
+        @test isapprox(q.ell_shape_median, 1.0; atol = 1e-6)          # ℓ = Δx on a square
+        @test q.valence_mean == 4 && q.valence_min == 4 && q.valence_max == 4
+        r = FA.quality_row(q; name = "cart")
+        @test r.name == "cart" && r.m4 > 1 - 1e-9 && r.ell_median == q.ell_median
+        @test !any(v -> v isa AbstractDict || v isa AbstractArray, values(r))
     end
     @testset "regular hexagons" begin
         q = FA.mesh_quality(_hex_patch())
@@ -62,6 +67,10 @@ end
         @test collect(keys(q.vertex_valence)) == [3]
         @test q.centre_offset_max < 1e-6
         @test q.area_cv < 1e-6
+        # ℓ = √3 s for a regular hexagon of side s; ℓ/√A = 2/√(2√3) ≈ 1.0746
+        @test isapprox(q.ell_median, sqrt(3) * 30; rtol = 1e-6)
+        @test isapprox(q.ell_shape_median, 2 / sqrt(2 * sqrt(3)); rtol = 1e-6)
+        @test q.valence_mean == 6
     end
     @testset "regular hexagons at 55° N (centroid precision)" begin
         # absolute coordinates of ~1e-4° cells: the centroid must not cancel
@@ -76,5 +85,6 @@ end
         # and crosses the face at its midpoint
         @test all(isapprox.(q.faces.nonorth_deg, 30.0; atol = 1e-6))
         @test q.skew_max < 1e-6
+        @test isapprox(q.ell_shape_median, sqrt(sind(60)); rtol = 1e-6)   # ℓ = s sin 60°, √A = s √(sin 60°)
     end
 end

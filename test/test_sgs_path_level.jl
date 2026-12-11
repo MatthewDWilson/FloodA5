@@ -1,9 +1,9 @@
 # test/test_sgs_path_level.jl
 # ---------------------------
-# The SGS flow-path geometry at the face's flow level (0.15.0, Track S5;
+# The SGS flow-path geometry at the face's flow level (0.17.0, Track S5;
 # `--sgs-path face`, `SGS_PATH_LEVEL`; HYDRAULICS §9.2, §15.17).
 #
-# Until 0.14.x a face's path factors (wetted fraction, wetted-area centroid)
+# Until 0.16.x a face's path factors (wetted fraction, wetted-area centroid)
 # were each cell's at its own level: the level of a nearly empty cell — a
 # sub-grid pit that fills and empties every few steps — moved the geometry,
 # the flow area the time step is taken from and so the step of the whole

@@ -62,6 +62,8 @@ const MAX_OFFSET = 120;
  * memory they take, and the bed off by default (it is shown on request).
  */
 const LARGE_MESH_CELLS = 3_000_000;
+/** …and above this one it may not open on a smaller machine (no level of detail yet): said before loading. */
+const HUGE_MESH_CELLS = 8_000_000;
 
 /** The browser's frame cache, MB (?cachemb=N overrides): whole frames, 4 bytes a cell each. */
 const FRAME_CACHE_MB = 512;
@@ -329,6 +331,13 @@ export function startViewer(engine) {
   const largeMesh = () => !!app.mesh && app.mesh.nCells > LARGE_MESH_CELLS;
 
   async function loadMesh() {
+    const nInfo = +(app.info?.n_cells || 0);
+    if (nInfo > LARGE_MESH_CELLS) {                      // say so before the long download and build
+      log(`Loading a large mesh: ${nInfo.toLocaleString()} cells; the page is busy for a while` +
+          (nInfo > HUGE_MESH_CELLS ? ' and needs about 6 GB of memory at 10M cells (a smaller machine may not open it: ' +
+                                     'level of detail is not built yet)' : '') +
+          '.', 'warn');
+    }
     const r = await fetchRetry('/api/mesh');
     if (r.status === 204) { log('Waiting for the mesh…'); return false; }
     if (!r.ok) throw new Error(`/api/mesh: HTTP ${r.status}`);
@@ -599,6 +608,16 @@ export function startViewer(engine) {
     if (v.kind === 'static') return renderStatic(i, t0);
     const gen = ++app.slotGen;                               // (a pair being loaded for playback is dropped)
     const { depth, cv } = await frameData(f, v);
+    if (app.frames.at(i)?.id !== f.id) {
+      // live frames are dropped (memory budget) and the list renumbered while
+      // one loads ("reindex"): find it again, or show the newest instead
+      const j = app.frames.indexOfId(f.id);
+      if (j < 0) {
+        if (app.live && app.frames.length && app.render.next === null) app.render.next = app.frames.length - 1;
+        return;
+      }
+      i = j;
+    }
     if (!depth) { log(`Frame ${f.id} has no water depth`, 'warn'); return; }
     if (VARS[app.varName] !== v) return;                     // the variable changed meanwhile
     writeSlot(i, f, depth, cv, gen);

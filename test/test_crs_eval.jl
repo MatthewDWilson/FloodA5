@@ -1,6 +1,6 @@
 # test/test_crs_eval.jl
 # ---------------------
-# Pinned coordinate operations evaluated in Julia (0.15.0, Track S6;
+# Pinned coordinate operations evaluated in Julia (0.17.0, Track S6;
 # mesh/CRSEval.jl): a mesh builds the same on every CPU.
 #
 #   E1  the pipelines of the CRSs in use — British National Grid (Carlisle,
@@ -113,7 +113,7 @@ end
     x, y = AG.from_wgs84!(copy(lons), copy(lats), "EPSG:27700")
     h = bytes2hex(sha256(reinterpret(UInt8, vcat(x, y))))
     println("  E5 BNG digest: $h")
-    # The same on the Ryzen 9 9950X3D and the Xeon E-2278G (0.15.0), where PROJ's
+    # The same on the Ryzen 9 9950X3D and the Xeon E-2278G (0.17.0), where PROJ's
     # results differ in the last bits: Julia's own math library, no platform libm.
     # (FLOODA5_CRS_EVAL_DIGEST=skip on a CPU without FMA, where muladd rounds once more.)
     want = get(ENV, "FLOODA5_CRS_EVAL_DIGEST", "5b5c4df2f569c1ed86b78f2986aae794acdb1a57b9d449b89fd72c602f619c4c")

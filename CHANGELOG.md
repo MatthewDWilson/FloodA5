@@ -33,7 +33,7 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
-## [0.15.0] — 2026-12-11
+## [0.17.0] — 2026-12-12
 
 SGS stability (Track S): the flow-path geometry at the face's flow level ends the round-off checkerboard on rHEALPix; coordinate operations evaluated in Julia, so a mesh is the same on every machine (MINOR; ⚠ SGS results change).
 
@@ -43,7 +43,7 @@ SGS stability (Track S): the flow-path geometry at the face's flow level ends th
   and wetted-area centroid of both cells of a face are taken at the face's flow
   level (the higher water level, which also sets the flow area), not at each
   cell's own level. Under the old geometry (`--sgs-path cell`, also `on`;
-  0.7.0–0.14.x) a nearly empty sub-grid pit whose level swings from step to
+  0.7.0–0.16.x) a nearly empty sub-grid pit whose level swings from step to
   step swung its faces' path factor and length, and so the face rate that sets
   the global time step: on the rHEALPix Carlisle mesh one such cell set Δt in
   60% of the steps over 8–10 h, Δt oscillated with its 3-step cycle (0.26–1.18 s),
@@ -88,6 +88,11 @@ SGS stability (Track S): the flow-path geometry at the face's flow level ends th
   level water gives the same faces in both modes; option parsing).
   `test/test_wp4_stage2.jl` and `test/test_friction.jl` compare against the
   frozen reference steps under `--sgs-path cell`, the geometry they froze.
+- Restart (0.16.1): `crs_eval` is a `:scheme` option and `dem_perturb` a
+  `:mesh` one (`RESTART_OPTION_CLASSES`); a checkpoint written before 0.17.0
+  compares as `sgs_path = cell` (its `true`) and `crs_eval = proj`, so it
+  continues under `--sgs-path cell --crs-eval proj` and is refused under the
+  new defaults (`test/test_restart.jl`).
 
 ### Re-recorded
 - ⚠ Expected values of every case with SGS runs (`oblique_channel`,
@@ -104,6 +109,388 @@ SGS stability (Track S): the flow-path geometry at the face's flow level ends th
 - Courant 0.7 for SGS (55.5 h): A5 res 18 stays smooth with either path
   geometry (storage 0.7% below Courant 0.5's), rHEALPix checkerboards with
   either (0.46 of the wet cells local extrema). 0.5 stays the SGS default.
+## [0.16.2] — 2026-12-11
+
+Checkpoint/restart step 5: scenario branches from a checkpoint, `--restart-mode branch` (PATCH; existing runs unchanged).
+
+### Added
+- Scenario branches (design §3.1, §3.3, §3.6, §5 item 5; `docs/USER_GUIDE.md` §4.6a):
+  `--restart FILE --restart-mode branch [flags…]` runs another scenario from a
+  checkpoint's state. `RESTART_MODE_CLASSES[:branch]` allows the `numerics` (Courant
+  number, Δt cap, source order: a warning), `scenario` (rain, point sources, inflows,
+  `.bci`/`.bdy`, `--bc-file`, closed boundaries, friction — friction flagged as a
+  physics change, a warning) and `statistics` classes besides `free`; the `scheme`
+  class and the mesh are refused as before. The default mode stays `continuation`:
+  any non-free change is refused, the message now naming `--restart-mode branch`.
+  A branch that changes nothing is the continuation, bit for bit.
+- The group rule (`FO.RESTART_FLAG_GROUPS`, `FO.restart_replaced_flags`;
+  `FO.restart_argv(…; clear)`): a rain flag (`--rainfall`, `--rainfall-series`,
+  `--rainfall-grid`) replaces the stored rain with its modifiers, a point-source flag
+  (`--injection-point`, `--rainpoint`, `--inflow-point`) all stored point sources, a
+  boundary flag (`--bc-file`, `--inflow-bci`, `--closed-boundaries`) the stored
+  boundaries with `--inflow-bdy`, `--bc-epsg`. `--restart-clear rain,sources,boundaries`
+  drops a group without a replacement.
+- Piecewise mass balance: `vol_added(t) = vol_added(t0) + I(t) − I(t0)`
+  (`_restart_input_offset`; `run_simulation!(…; vol_added_offset)`, also in the
+  checkpoints a branch writes, so that a branch can be continued or branched again).
+  Sources keep the event's clock. A continuation's offset is exactly 0.
+- A ghost edge whose boundary condition differs from the checkpoint's starts with no
+  momentum. Checkpoints record the ghost edges' boundary conditions
+  (`/boundaries/ghost_bc`, outside `state_id`; `FO.checkpoint_ghost_bc`); from a
+  checkpoint without them (0.16.0–0.16.1), every ghost edge is reset when a boundary
+  option or file changed (a warning).
+- Statistics: changed statistics options (`--flood-depth`, `--stats-interval`) start
+  the restarted output's statistics with the state at t0; `--restart-stats reset` does
+  so in any restart.
+- The record: `/run/restart` `mode = branch`, dataset `changes` (key, class, parent,
+  child, physics per changed option or input file), attrs `changed_classes`,
+  `physics_changed`, `groups_replaced`, `groups_cleared`, `restart_stats`,
+  `statistics_reason`, `vol_added_offset_m3`, `ghost_bc_changed`,
+  `ghost_momentum_zeroed` (DATA_FORMATS §2). `--rerun` of a branch reproduces it.
+- Checkpoints' `/mesh_ref` has `prepared_mesh_id` (the SHA-256 of the prepared mesh's
+  key) when the run used a prepared mesh; a restart whose prepared mesh differs warns.
+- Tests: `test/test_restart.jl` B1–B6 (design §4 C6).
+
+## [0.16.1] — 2026-12-11
+
+Checkpoint/restart step 4: `--restart`, an exact continuation from a checkpoint (PATCH; results unchanged).
+
+### Added
+- Checkpoint/restart, step 4 (design §2.2, §3.1–3.6, §5 item 4; `docs/USER_GUIDE.md`
+  §4.6a): `--restart FILE [flags…]` continues the run a checkpoint was taken from,
+  bit for bit as it would have gone on (same backend and precision; Float64 CPU and
+  `ka-cpu` mix). The command line is the checkpoint run's (`FO.restart_argv`: its
+  `argv`, or `argv_effective` when it was itself a restart) without the
+  mesh-generation, output, checkpoint, prepared-mesh and start-depth flags, its
+  inputs at their recorded paths, the mesh from `/mesh_ref` (its GeoParquet file, or
+  extracted from the output that embeds it), and the flags given replacing their stored
+  values. `--output` is required and new (not the checkpoint or its run's output);
+  `--sim-duration` is the event's end time (after the checkpoint's t). The normal
+  set-up runs without the start depth; the checkpoint's state, output position and
+  raw statistics are restored (`_restore_state!`), and `vol_initial` is the event's.
+- Checks (refused before any work unless noted): the checkpoint (format version,
+  `complete`, CRC32c, `state_id`), the output and end time, the flow model, cell order
+  and precision, the mesh file's SHA-256 against `/mesh_ref`; after the set-up, the
+  mesh as the solver sees it (`geometry_id`, cell/edge/boundary-edge counts, cell
+  order, `perm_crc`) and every resolved option and input file (SHA-256) by class.
+  `RESTART_OPTION_CLASSES` (`boundaryinputs/restart.jl`) is the one table: `scheme`
+  (refused), `mesh` (by `geometry_id`), `numerics`, `scenario`, `statistics`,
+  `initial`, `free`; a continuation changes `free` only (end time, output, frame
+  interval, backend, log, checkpoints, mesh embedding, viewer) — the rest is refused
+  with every difference listed and "branches come in a later version". `--meshload`
+  given with `--restart` is accepted when its geometry matches. Different code warns.
+- The restarted output: frames after t0 only, on the uninterrupted run's schedule;
+  `/statistics` continued (from the state at t0 for a parent without output);
+  `/summary` `n_steps` and volumes of the whole event (mass balance included),
+  `n_frames` and wall times of this file, `restart_t0`, `n_steps_segment`; `/initial`
+  the state at t0 (`source = restart`, attr `t`); `/run/restart` (checkpoint,
+  `state_id`, the parent's `run_uuid`, t0, step0, `frame_count0`, mode, the segment's
+  start values, the overrides, the parent's run record; `FO.write_restart!`,
+  `FO.restart_info`, in `run_info` as `restart`); `/run` attr `argv_effective`. The
+  checkpoint is an input (`--restart`, never embedded, attr `state_id`): `--rerun` of a
+  restarted output restarts from it and refuses a checkpoint that holds another state.
+  Checkpoints written by a restarted run have `parent_state_id`.
+- `FA.restart_frames`, `FA.stitch_restart(parent, child, var)` (`analysis/restart.jl`):
+  the parent's frames up to t0 and the child's — the uninterrupted series.
+- `test/test_restart.jl` (CI; design C2, C5): the continuation equals the run after t0
+  (standard and SWE; frames, statistics, summary), `--rerun` of it, a restart of a
+  restart, damaged and edited checkpoints, the refusals, a code-version warning, a
+  checkpoint of a run without output; `test/analysis/test_restart.jl`.
+- `run_flood_model(; restart = path)` for Julia callers (the options are theirs to
+  give; the same checks).
+
+### Changed
+- CI: the job time limit is 150 minutes (was 90); the suite takes 60–85 minutes.
+
+## [0.16.0] — 2026-12-11
+
+Vertex matching between neighbouring cells (MINOR, result-changing on meshes whose copies of a
+vertex straddle a rounding half-point: some A5 meshes; every registered case and every DGGS,
+planar and Cartesian mesh checked is bit-identical).
+
+### Fixed
+- ⚠ **A face between two neighbours could be a wall, or get the wrong width** (Paper 1 F2).
+  - A5 polygons are computed per cell, so two cells' copies of a vertex differ by round-off
+    (up to 1.1e-13° measured). Faces were found by matching vertices rounded to 1e-9°; copies
+    on either side of a rounding half-point got different keys, and the face was found with
+    one vertex.
+  - When that vertex came first in the polygon, its closing repeat matched again: a face of
+    zero length, a **wall between two neighbours** (width 0). Otherwise no face was found and
+    the width fell back to √(cell area).
+  - The diamond stencil split the vertex into two records with too few cells each (distance
+    average fallback; 50% error on a linear field at that face).
+  - Now a repeat of a matched vertex is not a second vertex, and when fewer than two
+    vertices match by key, copies within `A5Grid._VERTEX_TOL` = 1e-12° match
+    (`A5Grid._shared_edge`). The diamond's vertex table merges such copies the same way
+    (`DiamondFlux._vertex_canon`). A face with two vertices matched by key is found as
+    before.
+  - Found by Paper 1's T1 on an 18 462-cell A5 mesh (res 19): two faces, one wall (8.76 m
+    side) and one at 11.15 m instead of 9.37 m. About one affected vertex per 2·10⁴ A5
+    cells; DGGS and planar generators snap copies to one, so their meshes are unaffected.
+  - The model state built from 54 meshes is bit-identical except on that A5 mesh: A5,
+    Cartesian, rotated Cartesian, hexagons, Voronoi (graded, stepped, jittered), triangles,
+    H3, IGEO7, ISEA3H, HEALPix and rHEALPix at 10 and 22 m, the Carlisle A5, Cartesian and
+    mesh-family meshes, and the channel-series meshes.
+  - `test/test_vertex_match.jl` (CI): `_shared_edge` with copies across a half-point (also
+    with the closing-repeat case), and a mesh with one copy moved across a half-point giving
+    the same faces and diamond table as without.
+  - The prepared-mesh file's builder digest covers this code: files written by 0.15.x are
+    rebuilt on first use. MESHES §1 rule 1.
+
+## [0.15.2] — 2026-12-11
+
+Paper 1 Phase 2: tests, analysis and a benchmark case (PATCH: default results unchanged; every
+registered case is bit-identical to its recorded values).
+
+### Added
+- **Face-gradient exactness on every mesh family** (Paper 1 T1):
+  - `FA.gradient_errors` (errors of a face-normal gradient against exact values, by
+    non-orthogonality angle) and `FA.observed_order` (`analysis/face_gradients.jl`).
+  - `test/face_gradient_lib.jl`: the solver's two-point, WLSQ-skew and diamond face
+    gradients on any mesh for a manufactured field.
+  - `test/test_face_gradient_families.jl` (CI) checks a linear field on 14 families at the
+    equator. The diamond is exact to round-off; WLSQ-skew is exact to the local frames'
+    consistency (~1e-8); two-point is exact only on orthogonal meshes and is bounded by
+    |∇η| sin θ_f elsewhere. HYDRAULICS §7.2.
+- **Frozen-coefficient isotropy on every mesh family** (Paper 1 T2):
+  `test/test_frozen_isotropy_families.jl` (CI) runs the test of `test/frozen_isotropy_lib.jl`
+  on the same 14 meshes. `--scheme recommended` is isotropic on all of them (deflection
+  ≤ 0.001°, conductance ratio 1.0000); `--scheme legacy` is biased by 5–25°. The meshes
+  are shared through `test/family_meshes_lib.jl`. HYDRAULICS §7.4.
+- **Lake at rest and closed-domain mass on every mesh family** (Paper 1 T3):
+  - `test/conservation_lib.jl`: `lake_at_rest` (a still surface over an uneven bed with a
+    dry island) and `closed_sloshing` (a tilted surface in a closed domain), with the
+    solver's own step and Δt; `conservation_rows` gives one row per mesh × scheme.
+  - `test/test_conservation_families.jl` (CI) runs them on the 14 meshes. Every scheme
+    keeps the volume to round-off (≤ 7e-16 relative) and no cell goes negative. Under
+    `--scheme recommended` the lake stays at rest (≤ 7e-15 m, ≤ 9e-11 m²/s) and the
+    island stays dry.
+  - `--cfl-mode legacy` (√area, used by `--scheme legacy`) is unstable on triangles at the
+    default Courant 0.7: round-off grows until the lake moves by 0.7–0.9 m. It holds at 0.3.
+    HYDRAULICS §5, §11.4.
+- **Reduction to Bates et al. (2010)** (Paper 1 T11):
+  - `test/bates2010_reference.jl`: a stand-alone implementation of Bates et al. (2010)
+    eq. 9 on a rectangular grid (θ < 1: de Almeida et al. 2012), with no FloodA5 code.
+  - `test/test_reduction_bates.jl` (CI; the comparison in `test/reduction_bates_lib.jl`): on
+    orthogonal Cartesian meshes the diamond
+    stencil is the two-point one. `--scheme legacy --q-centre-theta 1 --limiter positivity`
+    matches the reference to 7e-15 m over 500 steps (so does `--limiter legacy` there,
+    whose donor caps do not bind in that problem; they do on a fast front, N2).
+  - With θ = 0.9, FloodA5's friction term uses the centred discharge where de Almeida
+    et al. use the face's own: a 4e-5 m difference, round-off once the reference does
+    the same. HYDRAULICS §1, §8.2.
+- **Planar-front harness** (Paper 1 N2):
+  - `FA.planar_front_depth`, `FA.planar_front_position` and `FA.front_metrics`
+    (`analysis/front.jl`): the analytic wave of Hunter et al. (2005) (Bates et al. 2010,
+    Test 1), depth errors and the 1 cm front's position, straightness and angle.
+  - `test/planar_front_lib.jl`: the front at any angle on any mesh, with the analytic
+    solution held on a frame of cells along the domain edge. No solver change.
+  - `test/test_planar_front.jl` (CI): recommended on five families at 0°–45° (mean
+    error ≤ 1.4 cm, front within 1.6 cells, angle ≤ 1°). Legacy lags by 1–6 cells at
+    Courant 0.7 because its donor caps bind. HYDRAULICS §1.
+- **Graded and mixed-resolution Voronoi meshes** (Paper 1 N3):
+  - `mesh/mesh_families.py voronoi --dx-fine F [--refine-bbox …] [--grade-width W]`:
+    a smooth gradation (generator density 1/dx², density-weighted Lloyd) or an abrupt
+    change (two lattices meeting along a line). No hanging nodes; the options are kept
+    in the mesh metadata. MESHES "Mixed resolution".
+  - `test/family_meshes_lib.jl` gains four of them (r = 2 and 4, graded and abrupt), so
+    T1, T2 and T3 run on them too, and all pass.
+  - `test/planar_slope_lib.jl`: a CI-sized planar slope on any mesh.
+  - `test/test_mesh_families_n3.jl` (CI) checks the generator, the planar slope (plume
+    direction ≤ 0.8° across the patch) and the planar front across a 4:1 change
+    (angle ≤ 1.9°).
+- **Mesh quality for a table** (Paper 1 Table 2): `FA.mesh_quality` adds the valence's
+  mean and range, ℓ = 4A/P (smallest, median, largest), the shape factor ℓ/√A and the
+  95th-percentile skew. `FA.quality_row` gives one flat row per mesh. MESHES §3.
+- **EA benchmark Test 4** (Paper 1 N8): the case `ea_test4` (full tier, TEST_CASES §9).
+  - Néelz & Pender (2013, EA report SC120002): a flood spreading over a flat
+    1 × 2 km floodplain from a 20 m³/s trapezoidal inflow. Run on the report's 5 m grid
+    and on A5 res 20, hexagons, Voronoi and Delaunay triangles at that cell size.
+  - Everything is taken from the report (the EA data files were not used: licence
+    unchecked). It is checked against the range of the 17 published packages, read off
+    the report's figures.
+  - Levels at 4 h and speeds at 2 h are inside that range on every mesh, and the meshes
+    agree within 6 mm. The flood reaches point 1 (50 m from the inflow) ~4 min earlier
+    than the published curves; from 200 m on it arrives within their range.
+  - `FA.point_cells`, `point_value`, `point_series`: values at a gauge (the cells
+    within 0.75 cell sizes of it).
+  - The mesh-family preparation `_mf_mesh` moved to `cases/registry/_mesh_common.jl`
+    and takes a cell size.
+
+### Fixed
+- **The channel cases run with `--info-steps 50`** (`channel`, `channel_series`,
+  `mesh_families_channel`).
+  - Their `outflow` metric is read from the log's mass-balance lines (`FA.log_outflow`).
+  - Since 0.10.1 the default is a line every 1000 steps, so the 900 s window often held no
+    line (NaN) or different samples.
+  - Found by checking 0.12.0's standard tier on the 9950X3D against the 0.10.0 values:
+    every other metric of every case matched exactly.
+  - Flow results are unchanged and the recorded values still hold.
+- **The run summary's mass-balance table no longer prints "km³" for thousands of m³.**
+  It printed 4000 m³ as "4.0 km³", which reads as cubic kilometres. Volumes of
+  10³ m³ and more now read "4.0 × 10³ m³". Log text only (`test/test_info_steps.jl` I4).
+
+## [0.15.1] — 2026-12-11
+
+The live globe viewer on large meshes (PATCH; results unchanged).
+
+The live globe viewer on large meshes (`--vis giro3d|cesium` during a run;
+`projectinstructions/FloodA5_LargeMesh_Viewers_2026-12.md` §4, branch
+`wpv-live-large`). Results unchanged (bit-identical: the viewer only reads
+the state). Without the model (`test/vis_live_large.jl`, 50 ms steps): at
+10.6M cells a frame's sync and push 0.38 → 0.14 s and frames paced to
+2.6–3.3 s, the page's first frame 78 → 27 s after it is opened (it no
+longer waits on a server that cannot answer), `/api/info` 2.7 → 0.7 step
+lengths; at 4.68M the viewer's share of the loop 19 → 8 % with a page
+connected and 21 → 3 % without one. Numbers in GLOBE_VIEWERS.md
+"Measurements".
+
+### Added
+- `--open`: with `--vis cesium|giro3d`, open the viewer in the default
+  browser once the server listens (as `web_replay.jl --open`; dropped by
+  `--rerun`). `VisualisationServer.open_browser`.
+- `test/vis_live_large.jl N`: the live viewer on a synthetic N-cell mesh
+  without the model (a set-up that never yields, then busy steps that push
+  frames; `--legacy` for the path before; `--smoke` runs `smoke.mjs --mem`
+  against it). Numbers in GLOBE_VIEWERS.md "Measurements".
+- `test/test_vis_live_pacing.jl` (CI): no frames without a viewer, the
+  interval follows a (fake) cost, the budget's floor, the live variables,
+  `listen!`, and `/api/info` latency on a busy loop (below 2 step lengths).
+
+### Changed
+- Live: the server is made at start (its port checked) but listens, and its
+  address is printed, only once the run is set up, just before the time
+  loop (`start(; listen = false)`, `listen!`): during set-up nothing could
+  be served, so a page opened early waited minutes on large meshes. The
+  handlers' code is compiled before it listens (`_warm_up`).
+- Live frames only while a viewer is connected (a WebSocket client; the
+  first frame always, one at once when a viewer connects), and paced by
+  their cost: the run reports each frame's sync and push time
+  (`frame_cost!`) and frames come at least cost / 5 % apart
+  (`FLOODA5_VIS_OVERHEAD`), never more often than `FLOODA5_VIS_INTERVAL`;
+  the log says when the spacing grows, `/api/info` gives `frame_interval`.
+- On a device a live frame copies only what the viewer reads: the depth and
+  the discharges the speeds come from (`_device_sync_vis!`: half the arrays
+  of a full sync), through reused host buffers in Float32 runs; other
+  readers of the host state sync fully as before.
+- On meshes above 1M cells live frames carry depth and speed only (the
+  hazard inputs; `FLOODA5_VIS_VARS=all|hazard` decides), and the wetted
+  fraction is computed only when sent.
+- The live frame budget keeps at least 16 frames (`FLOODA5_VIS_MIN_FRAMES`;
+  warned once when they exceed `FLOODA5_VIS_BUDGET_MB`) and, when over it,
+  drops the interior frame closest in time to its neighbours (was: every
+  second frame).
+- The time loop yields four times between steps (`pump!`; was once): a
+  request now waits about one step instead of about four.
+- Viewer: a frame dropped from a live run while it loads is skipped quietly
+  (it gave "Render failed: … reading 'id'"); above 3M cells the page says
+  it is loading a large mesh before the download (above 8M: the memory it
+  needs, and that level of detail is not built yet).
+
+## [0.15.0] — 2026-12-11
+
+Fast start-up stage C: the prepared mesh kept in a file beside the mesh, `X.prep.h5` (MINOR: a new file, written by default next to GeoParquet meshes; results unchanged).
+
+### Added
+- Fast start-up, stage C: the **prepared mesh** kept in a file beside the
+  mesh (`X.parquet` → `X.prep.h5`; `io/FloodA5Prep.jl`,
+  `mesh/prepare/prepared_file.jl`; DATA_FORMATS.md §8, USER_GUIDE.md §2.4).
+  What `prepare_mesh` computes — cell areas, the edge and ghost-edge
+  geometry, connectivity, WLSQ and momentum weights, the CFL length, the
+  diamond table and the SWE face geometry — is written by the first run on a
+  mesh and read by later runs instead of being computed again; the options'
+  part (`assemble_state`) runs as before. Results unchanged, bit for bit (with
+  or without the file, cold or warm). **New files are written next to mesh
+  files by default** (git-ignored: `*.prep.h5`): by a run on a mesh saved as
+  GeoParquet, by mesh generation to a `.parquet` file and by
+  `--meshload X --mesh-only` (which builds or refreshes it and exits). The
+  file is used only when its key matches: the SHA-256 of the mesh file's
+  bytes (shared with the output's `/mesh/source`), `PREP_LAYOUT`, the Julia
+  version, the cell order (`spatial` or `file`, a group each, written when
+  first needed) and a **builder digest** — the SHA-256 of the source of
+  `prepare_mesh` and of every function of the code base it reaches, followed
+  through the lowered code (closures, keyword bodies, constructors,
+  `Module.f`), with the constants they read; any edit to that code makes
+  older files misses. A run also checks that the file's cells are the mesh's.
+  A miss is logged with its reason and the file rewritten atomically
+  (`.tmp-<pid>` and a rename; the other cell order carried over); if it
+  cannot be written or renamed (read-only folder; Windows, another process
+  reading it), the run warns and goes on in memory. Flags `--prep auto`
+  (default) `| off | rebuild`, `--no-prep`, `--prep-rebuild`,
+  `--prep-file FILE`; `run_flood_model(; prep, prep_file)`. `--rerun` drops
+  them (a rerun prepares its extracted mesh afresh). The run record gets
+  `prep_status` (`hit`, `built`, `memory`, `off`), `prep_path`,
+  `prep_variant`, `prep_reason`, `prep_seconds`, `prep_mesh_sha256`,
+  `prep_builder_digest`, `prep_layout` (`/run` attributes). The run still
+  loads the `A5Mesh` (stage E removes that). Flow initialisation, `-t 4`
+  (`--meshload X --rainfall 10 --sim-duration 1`): Carlisle res-20
+  (472,681 cells) 14.1 s without the file, 22.6 s cold (building and
+  writing it, 4.8 s), 4.1 s warm (3.5 s of it reading the file, checksum and
+  digest included); IGEO7 Alzette (893,375 cells) 36.0 / 46.2 / 6.7 s. Files:
+  388 MiB and 873 MiB for one cell order (about 0.9–1 KB per cell, beside
+  68 MB and 98 MB mesh files). Tests: `test/test_prepare_mesh.jl`
+  T1 now also assembles every state from the prepared mesh written and read
+  back (equal to the frozen reference bit for bit; the adjacency and diamond
+  vertex Dicts by contents — `state_digests_unordered`, as a rebuilt Dict
+  need not iterate in the same order, which nothing reads); new
+  `test/test_prepared_file.jl` (CI): no file, cold and warm runs identical
+  (standard, SWE, SGS, a mesh generated in the run, `--rerun`), mesh
+  generation and `--mesh-only` writing it, invalidation (changed mesh file,
+  digest, checksum, layout, a truncated or foreign file, an unwritable
+  location, a file held open, two processes rebuilding it at once) and the
+  digest following code edits.
+
+## [0.14.4] — 2026-12-11
+
+Checkpoint/restart step 3: the flags that write checkpoints, `--checkpoint-every` and `--checkpoint-at` (PATCH; off by default, results unchanged).
+
+### Added
+- Checkpoint/restart, step 3 (design §2.3, §2.4, §3.1, §5 item 3; `docs/USER_GUIDE.md`
+  §4.6a): the flags that write checkpoints, off by default. `--checkpoint-every DUR`
+  (wall clock, `N[s|m|h]`, counted from the end of the previous write): one file,
+  replaced at each write (`kind = interval`, `sequence` 1, 2, …), and once more after
+  the last step, before the end-of-run frame (`kind = end`). `--checkpoint-at T1,T2,…`
+  (simulation times, `N[s|m|h|d]`): at the end of the first step with t ≥ Tₖ — the step
+  is not shortened — a file each, `<stem>_t<Tₖ in s, zero-padded to 6 digits>s.ckpt.h5`.
+  `--checkpoint-path P`: the `every` file and the `at` stem (default `<output>.ckpt.h5`;
+  required without `--output`). Refused before any work: a checkpoint path equal to the
+  output or an input file, no output and no path, `--checkpoint-path` alone, a malformed
+  time, and a mesh generated by the run that is neither saved (`--meshout FILE.parquet`)
+  nor embedded in the output. A write that fails is a warning and the run carries on. Each write is
+  logged (kind, t, step, path, size, seconds). The output records the options and a
+  `run_uuid` in `/run` (shared with its checkpoints) and the files written in
+  `/summary` (`checkpoints`, `checkpoint_writes`, `checkpoint_failures`); `--rerun`
+  drops the checkpoint flags (`FO._DROP_FLAGS`). Results are unchanged: a run with
+  checkpoints is bit-identical to one without. `run_flood_model` keywords
+  `checkpoint_every`, `checkpoint_at`, `checkpoint_path`, `checkpoint_clock`;
+  `_CheckpointPlan` (the `run_simulation!` callback; `_checkpoint_start!` before the
+  first step). `test/test_checkpoint_cli.jl` (design C3).
+
+## [0.14.3] — 2026-12-11
+
+Checkpoint/restart step 2: the checkpoint file format (PATCH; no flags yet, results unchanged).
+
+### Added
+- Checkpoint/restart, step 2 (`projectinstructions/FloodA5_Checkpoint_Design_2026-12.md`
+  §2, §5 item 2; no flag yet, results unchanged): the checkpoint file, format
+  "FloodA5 checkpoint" 1 (`io/FloodA5Checkpoint.jl`, part of `FO`; `docs/DATA_FORMATS.md`
+  §2b). `FO.write_checkpoint(path, snap; kind, sequence, run, inputs, mesh_ref, …)`
+  writes a `_snapshot_state` snapshot in simulation cell order — the solver's arrays
+  in its precision (Float32 when exact), volume and clamping in Float64, the raw
+  statistics, NaN/−Inf as they are — with a CRC32c per dataset, all-zero arrays
+  left out (`zero = 1`), a `state_id` (SHA-256 over the datasets' CRCs, t, step and
+  the carried sums) and `complete = 1` set last; it writes `PATH.partial` and renames
+  it over `PATH` (a failed rename keeps the previous checkpoint and warns).
+  `FO.read_checkpoint(path)` returns the snapshot for `_restore_state!` and refuses
+  (`FO.CheckpointError`) incomplete files, another format version, a damaged dataset
+  or a `state_id` that does not match; `FO.checkpoint_info(path)` gives the rest. The
+  mesh is referenced (`/mesh_ref`): `_ckpt_mesh_ref` and `_geometry_id` (CRC32c over
+  the cells, edges, ghost edges and SGS tables in simulation order) — recorded now,
+  checked by `--restart` later. `test/test_checkpoint_file.jl`: through the file, a
+  restart equals the uninterrupted run bit for bit (standard, SGS, SWE Float32), the
+  atomic overwrite and the refusals, Float32 dataset types. `FO._write_run!` takes
+  inputs with their size and sha256 already worked out (`FO.input_records`).
+  New dependency: the CRC32c standard library.
 
 ## [0.14.2] — 2026-12-10
 

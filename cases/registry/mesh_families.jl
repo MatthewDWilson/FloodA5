@@ -18,48 +18,8 @@
 # those of test/channel_bench/make_channel_meshes.jl --families (keep the two
 # in step).
 
-const _MF_L = 22.2                       # target √(mean cell area), m
 const _MF_ALL = ["cart", "rotcart", "hex", "voronoi", "voronoi_jit", "tri_delaunay",
                  "a5", "h3", "igeo7", "isea3h", "healpix", "rhealpix"]
-"mesh/mesh_families.py arguments of the planar families at cell size L (m)."
-const _MF_PLANAR = Dict(
-    "hex"         => L -> ["hex", "--dx", string(round(L / sqrt(3sqrt(3) / 2); digits = 6))],   # area L²
-    "rotcart"     => L -> ["rotcart", "--dx", string(L), "--angle", "30"],
-    "voronoi"     => L -> ["voronoi", "--dx", string(L), "--jitter", "0.3", "--lloyd", "5", "--seed", "1"],
-    "voronoi_jit" => L -> ["voronoi", "--dx", string(L), "--jitter", "0.3", "--lloyd", "0", "--seed", "1"],
-    # Delaunay triangles of the `voronoi` generators at spacing L√2 (area L²; N10)
-    "tri_delaunay" => L -> ["tri-delaunay", "--dx", string(L), "--jitter", "0.3", "--lloyd", "5", "--seed", "1"])
-
-"""
-    _mf_mesh(fam, aoi; dem = nothing, flow = "standard", clip = false, tag = fam) -> (preps, mesh)
-
-Preparation steps that write family `fam`'s mesh over `aoi` to
-`{case}/<tag>.parquet` (elevation from `dem` if given; SGS tables with
-`flow = "sgs"`), and that path. Cartesian: `--meshgen-cartesian … --dx`; A5
-and the DGGS: `--meshgen-dggs … --dggs FAM --dx`; the planar families:
-mesh_families.py (`--clip`: cells meeting the AOI polygon), then
-`--meshload … --dem` if there is a DEM (from `{case}/<raw_tag>_raw.parquet`,
-which meshes of one family with different `tag`s share).
-"""
-function _mf_mesh(fam, aoi; dem = nothing, flow = "standard", clip = false, tag = fam, raw_tag = fam)
-    out = "{case}/$tag.parquet"
-    demargs = dem === nothing ? String[] : ["--dem", dem]
-    tail = vcat(demargs, ["--meshout", out, "--flow-model", flow, "--mesh-only"])
-    if fam == "cart"
-        return [Prep(tag, :floodmodel, vcat(["--meshgen-cartesian", aoi, "--dx", string(_MF_L)], tail);
-                     outputs = [out])], out
-    elseif haskey(_MF_PLANAR, fam)
-        raw = dem === nothing ? out : "{case}/$(raw_tag)_raw.parquet"
-        steps = [Prep("$(raw_tag)_raw", :python,
-                      vcat(["{repo}/mesh/mesh_families.py"], _MF_PLANAR[fam](_MF_L), ["--aoi", aoi],
-                           clip ? ["--clip"] : String[], ["--out", raw]); outputs = [raw])]
-        dem === nothing ||
-            push!(steps, Prep(tag, :floodmodel, vcat(["--meshload", raw], tail); outputs = [out]))
-        return steps, out
-    end
-    return [Prep(tag, :floodmodel, vcat(["--meshgen-dggs", aoi, "--dggs", fam, "--dx", string(_MF_L)], tail);
-                 outputs = [out])], out
-end
 
 "Size, cell count and largest valence of each run's mesh (added to every family case's metrics)."
 function _mf_mesh_metrics!(out, ctx)
@@ -225,7 +185,7 @@ const _MF_CARL_FAMS = ["cart", "rotcart", "hex", "voronoi", "voronoi_jit", "tri_
 const _MF_CARL_PEAK = ("a5_li", "a5_sgs", "cart_li")     # from carlisle_peak
 const _MF_CARL_RISE = 40 * 3600.0                          # rising limb from here to the peak
 const _MF_CARL_EXTREMA = 0.05    # checkerboard: fraction of wet cells that are local level extrema
-const _MF_CARL_SGS_ROUNDOFF = ()   # SGS runs left out of the smoothness check (rHEALPix in 0.10.0–0.14.x; HYDRAULICS §15.17)
+const _MF_CARL_SGS_ROUNDOFF = ()   # SGS runs left out of the smoothness check (rHEALPix in 0.10.0–0.16.x; HYDRAULICS §15.17)
 
 """
 Metrics of `mesh_families_carlisle`: every run (and `carlisle_peak`'s
@@ -351,10 +311,10 @@ let
                   # An expected failure until the sources moved after the flux
                   # update (--source-order post, HYDRAULICS §15.15): 0.36–0.42
                   # on Cartesian, rotated Cartesian and rHEALPix before.
-                  # rHEALPix was left out in 0.10.0–0.14.x: round-off in the
+                  # rHEALPix was left out in 0.10.0–0.16.x: round-off in the
                   # bed decided whether its SGS run stayed smooth or
                   # checkerboarded, through the flow-path geometry taken at
-                  # each cell's own level; since 0.15.0 (--sgs-path face,
+                  # each cell's own level; since 0.17.0 (--sgs-path face,
                   # HYDRAULICS §15.17) it is checked like every other mesh.
                   Check("SGS smooth on every mesh: storage never falls on the rising limb (40–55.5 h), " *
                         "< $(_MF_CARL_EXTREMA) of the wet cells local level extrema at 55.5 h",

@@ -16,6 +16,11 @@ A5 and Cartesian:
               generators as cell centres, which makes every face exactly
               orthogonal to its centre-to-centre line; --centre centroid uses
               the polygon centroids instead (a non-orthogonal mesh)
+              --dx-fine F (N3): spacing F in --refine-bbox (default the western
+              half) and --dx elsewhere; --grade-width W > 0 grades between them
+              over W metres (generator density 1/dx², density-weighted
+              Lloyd), W = 0 (default) meets two lattices along the region's
+              edge (--dx / F an integer)
     tri-right    each square of a Cartesian grid (side dx√2) split by one
                  diagonal: --diagonal uniform (default) or alternate
     tri-equi     equilateral triangles (the dual of hex)
@@ -170,6 +175,107 @@ def voronoi_cells(w, h, dx, jitter, lloyd, seed, centre):
         c = (g[0], g[1]) if centre == "generator" else (p.centroid.x, p.centroid.y)
         cells.append((c, ring))
     return cells
+
+
+# ── Mixed-resolution Voronoi (Paper 1 N3): a fine region, a coarse rest, and
+#    either a smooth gradation between them or none. ─────────────────────────
+
+def _dx_field(x, y, region, dx, dx_fine, grade_width):
+    """Target spacing at (x, y): dx_fine inside `region` (x0, y0, x1, y1), dx
+    beyond `grade_width` from it, a smoothstep in between (none when 0)."""
+    x0, y0, x1, y1 = region
+    d = np.hypot(np.maximum(np.maximum(x0 - x, x - x1), 0.0),
+                 np.maximum(np.maximum(y0 - y, y - y1), 0.0))
+    if grade_width <= 0:
+        return np.where(d > 0, dx, dx_fine)
+    t = np.clip(d / grade_width, 0.0, 1.0)
+    return dx_fine + (dx - dx_fine) * t * t * (3 - 2 * t)
+
+
+def _voronoi_polys(pts, box):
+    import shapely
+    vor = shapely.voronoi_polygons(shapely.multipoints(pts), extend_to=box)
+    polys = [shapely.intersection(p, box) for p in shapely.get_parts(vor)]
+    order = shapely.STRtree(polys).query(shapely.points(pts), predicate="within")
+    cell_of = dict(zip(order[0], order[1]))
+    return [polys[cell_of[k]] for k in range(len(pts))]
+
+
+def _density_centroid(poly, dxf):
+    """Centroid of `poly` weighted by the density 1/dx² (fan triangles about
+    the centroid, each subdivided into four, density at the sub-centroids)."""
+    ring = np.asarray(poly.exterior.coords)[:-1]
+    c = np.array([poly.centroid.x, poly.centroid.y])
+    sw = 0.0; s = np.zeros(2)
+    for a, b in zip(ring, np.roll(ring, -1, axis=0)):
+        ab, bc, ca = (a + b) / 2, (b + c) / 2, (c + a) / 2
+        for p, q, r in ((a, ab, ca), (ab, b, bc), (ca, bc, c), (ab, bc, ca)):
+            area = 0.5 * abs((q[0] - p[0]) * (r[1] - p[1]) - (r[0] - p[0]) * (q[1] - p[1]))
+            g = (p + q + r) / 3
+            wgt = area / dxf(g[0], g[1]) ** 2
+            sw += wgt; s += wgt * g
+    return s / sw if sw > 0 else c
+
+
+def mixed_voronoi_cells(w, h, dx, dx_fine, region, grade_width, jitter, lloyd, seed, centre):
+    """Voronoi cells of spacing `dx_fine` in `region` and `dx` elsewhere.
+
+    grade_width = 0 (abrupt): two square lattices, spacing sx = w/round(w/dx)
+    and sx/r (r = dx/dx_fine, an integer), the region snapped to the coarse
+    lattice's lines; fine generators inside it and coarse ones outside meet
+    along its edge. grade_width > 0 (graded): a jittered lattice at the fine
+    spacing over the whole box, each point kept with probability
+    (dx_fine/dx(p))², so the generator density is 1/dx(p)². Both: jitter as a
+    fraction of the local spacing, then `lloyd` steps of density-weighted
+    (1/dx²) Lloyd relaxation."""
+    import shapely
+    rng = np.random.default_rng(seed)
+    box = shapely.box(-w / 2, -h / 2, w / 2, h / 2)
+    nx, ny = max(2, int(round(w / dx))), max(2, int(round(h / dx)))
+    sx, sy = w / nx, h / ny
+    if grade_width <= 0:
+        r = dx / dx_fine
+        if abs(r - round(r)) > 1e-9 or round(r) < 2:
+            raise ValueError("--grade-width 0 needs --dx / --dx-fine an integer ≥ 2")
+        r = int(round(r))
+        snap = lambda v, s, o: o + round((v - o) / s) * s
+        region = (snap(region[0], sx, -w / 2), snap(region[1], sy, -h / 2),
+                  snap(region[2], sx, -w / 2), snap(region[3], sy, -h / 2))
+        if region[2] <= region[0] or region[3] <= region[1]:
+            raise ValueError("--refine-bbox is smaller than a coarse cell")
+        xs = (np.arange(nx) + 0.5) * sx - w / 2; ys = (np.arange(ny) + 0.5) * sy - h / 2
+        coarse = np.array([(x, y) for y in ys for x in xs])
+        inside = lambda p: ((p[:, 0] > region[0]) & (p[:, 0] < region[2]) &
+                            (p[:, 1] > region[1]) & (p[:, 1] < region[3]))
+        coarse = coarse[~inside(coarse)]
+        fx = np.arange(region[0] + sx / r / 2, region[2], sx / r)
+        fy = np.arange(region[1] + sy / r / 2, region[3], sy / r)
+        fine = np.array([(x, y) for y in fy for x in fx])
+        coarse += rng.uniform(-jitter * sx, jitter * sx, coarse.shape)
+        fine += rng.uniform(-jitter * sx / r, jitter * sx / r, fine.shape)
+        pts = np.vstack([coarse, fine])
+    else:
+        mx, my = max(2, int(round(w / dx_fine))), max(2, int(round(h / dx_fine)))
+        fx, fy = w / mx, h / my
+        xs = (np.arange(mx) + 0.5) * fx - w / 2; ys = (np.arange(my) + 0.5) * fy - h / 2
+        pts = np.array([(x, y) for y in ys for x in xs])
+        pts += rng.uniform(-jitter * fx, jitter * fx, pts.shape)
+        keep = rng.uniform(0, 1, len(pts)) < (dx_fine / _dx_field(pts[:, 0], pts[:, 1], region, dx,
+                                                                   dx_fine, grade_width)) ** 2
+        pts = pts[keep]
+    pts[:, 0] = np.clip(pts[:, 0], -w / 2 * 0.999, w / 2 * 0.999)
+    pts[:, 1] = np.clip(pts[:, 1], -h / 2 * 0.999, h / 2 * 0.999)
+    dxf = lambda x, y: _dx_field(np.asarray(x), np.asarray(y), region, dx, dx_fine, grade_width)
+    polys = _voronoi_polys(pts, box)
+    for _ in range(lloyd):
+        pts = np.array([_density_centroid(p, dxf) for p in polys])
+        polys = _voronoi_polys(pts, box)
+    cells = []
+    for g, p in zip(pts, polys):
+        ring = list(p.exterior.coords)[:-1]
+        c = (g[0], g[1]) if centre == "generator" else (p.centroid.x, p.centroid.y)
+        cells.append((c, ring))
+    return cells, {"region_m": [round(v, 3) for v in region]}
 
 
 # ── Triangles (N10). --dx is the nominal size: mean cell area ≈ dx², as for the
@@ -376,6 +482,13 @@ def main(argv=None):
                          "circumcentre (strictly acute triangles only)")
     ap.add_argument("--diagonal", choices=["uniform", "alternate"], default="uniform",
                     help="tri-right: every square split the same way, or alternating")
+    ap.add_argument("--dx-fine", type=float, default=None,
+                    help="voronoi: cells of this spacing in --refine-bbox, --dx elsewhere (N3)")
+    ap.add_argument("--refine-bbox", default=None,
+                    help="LON0,LAT0,LON1,LAT1 of the fine region (default: the western half)")
+    ap.add_argument("--grade-width", type=float, default=0.0,
+                    help="metres over which the spacing grades from --dx-fine to --dx; "
+                         "0 (default): an abrupt change, --dx/--dx-fine an integer")
     ap.add_argument("--clip", action="store_true",
                     help="keep the cells intersecting the --aoi polygon (default: cover its bounding box)")
     ap.add_argument("--crs-op", choices=["pinned", "per-point"], default="pinned",
@@ -396,6 +509,8 @@ def main(argv=None):
                 raise ValueError("give --aoi FILE or --bbox LON0,LAT0,LON1,LAT1")
             if args.clip and not args.aoi:
                 raise ValueError("--clip needs --aoi FILE")
+            if args.dx_fine is not None and args.family != "voronoi":
+                raise ValueError("--dx-fine is for voronoi only")
             lon0, lat0, lon1, lat1 = _bbox_from_args(args)
             plane = LocalPlane(0.5 * (lon0 + lon1), 0.5 * (lat0 + lat1))
             (x0, x1), (y0, y1) = plane.to_xy([lon0, lon1], [lat0, lat1])
@@ -411,7 +526,21 @@ def main(argv=None):
                 centre = args.centre or "generator"
                 if centre == "circumcentre":
                     raise ValueError("voronoi: --centre generator or centroid")
-                cells = voronoi_cells(w, h, args.dx, args.jitter, args.lloyd, args.seed, centre)
+                if args.dx_fine is None:
+                    cells = voronoi_cells(w, h, args.dx, args.jitter, args.lloyd, args.seed, centre)
+                else:
+                    if not 0 < args.dx_fine < args.dx:
+                        raise ValueError("--dx-fine must be positive and below --dx")
+                    if args.refine_bbox:
+                        r0, r1, r2, r3 = (float(v) for v in args.refine_bbox.split(","))
+                        (rx0, rx1), (ry0, ry1) = plane.to_xy([r0, r2], [r1, r3])
+                        region = (min(rx0, rx1), min(ry0, ry1), max(rx0, rx1), max(ry0, ry1))
+                    else:
+                        region = (-w / 2 - 1.0, -h / 2 - 1.0, 0.0, h / 2 + 1.0)
+                    cells, extra = mixed_voronoi_cells(w, h, args.dx, args.dx_fine, region, args.grade_width,
+                                                       args.jitter, args.lloyd, args.seed, centre)
+                    md.update(dx_fine_m=args.dx_fine, grade_width_m=args.grade_width,
+                              refine_bbox=args.refine_bbox or "west half", **extra)
                 md.update(jitter=args.jitter, lloyd=args.lloyd, seed=args.seed, centre=centre)
             else:                                            # triangles (N10)
                 centre = args.centre or "centroid"

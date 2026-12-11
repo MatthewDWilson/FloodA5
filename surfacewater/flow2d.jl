@@ -699,10 +699,10 @@ const SGS_PATH = Ref(true)
 The levels at which `_sgs_path` takes the two cells' wetted fractions and
 wetted-area centroids (`--sgs-path`):
 
-- `:face` (default since 0.15.0): both at the face's flow level, the higher
+- `:face` (default since 0.17.0): both at the face's flow level, the higher
   of the two cells' levels — the level the face's flow area is taken at. The
   geometry of a face then moves with the water that flows through it only.
-- `:cell` (0.7.0–0.14.x, `--sgs-path cell` or `on`): each cell at its own
+- `:cell` (0.7.0–0.16.x, `--sgs-path cell` or `on`): each cell at its own
   level. A nearly empty cell (a sub-grid pit holding a few m³) then changes
   the geometry of its faces at every step as it fills and empties; its faces'
   flow areas (×5 at the 0.2 L floor of the path length) set the time step of

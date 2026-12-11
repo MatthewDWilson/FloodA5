@@ -49,7 +49,7 @@ document keeps a line pointing to it.
   - H15.14 DEM registration and the SGS critical-flow limit (0.8.0)
   - H15.15 The SGS checkerboard: sources and the adaptive time step (0.9.0)
   - H15.16 What separates SGS from the 5 m runs: geometry, the grid, the equations (0.9.2)
-  - H15.17 The SGS round-off checkerboard on rHEALPix: the flow path at the face's level; deterministic meshes (0.15.0)
+  - H15.17 The SGS round-off checkerboard on rHEALPix: the flow path at the face's level; deterministic meshes (0.17.0)
 - **M — material from METHODS.md**
   - M1 The A5 pentagonal grid as the model's basis (≤ 0.7.0; presentation superseded from 0.7.1)
   - M2 A5 mesh generation as first described (≤ 0.8.x documentation)
@@ -64,7 +64,7 @@ document keeps a line pointing to it.
   - G1 Plan of the mesh-family work (0.7.1–0.9.3)
   - G2 A raster's nodata pixels as inert cells (0.2.0–0.10.x default; `--keep-nodata` since 0.11.0)
   - G3 Coordinate operations chosen per point (to 0.12.x; `--crs-op per-point` since 0.13.0)
-  - G4 Pinned coordinate operations evaluated by PROJ (0.13.0–0.14.x; `--crs-eval proj` since 0.15.0)
+  - G4 Pinned coordinate operations evaluated by PROJ (0.13.0–0.16.x; `--crs-eval proj` since 0.17.0)
 - **Q — material from A5_QUIRKS.md**
   - Q1 The dual-sublattice bug and its first fix (2026-03; pya5 0.x)
   - Q2 Parent–child relationship and multi-resolution (AMR) plans ("Phase 3"; never implemented)
@@ -1938,11 +1938,11 @@ variants) before Carlisle.
 
 ---
 
-### H15.17 The SGS round-off checkerboard on rHEALPix: the flow path at the face's level; deterministic meshes (0.15.0)
+### H15.17 The SGS round-off checkerboard on rHEALPix: the flow path at the face's level; deterministic meshes (0.17.0)
 
-Recorded in 0.15.0 (Track S of `projectinstructions/FloodA5_SGS_Stability_Momentum_Plan_2026-12.md`). The geometry is described in HYDRAULICS.md §9.2, the summary in §9.7; the coordinate evaluator in MESHES.md §2 "Coordinate transformations".
+Recorded in 0.17.0 (Track S of `projectinstructions/FloodA5_SGS_Stability_Momentum_Plan_2026-12.md`). The geometry is described in HYDRAULICS.md §9.2, the summary in §9.7; the coordinate evaluator in MESHES.md §2 "Coordinate transformations".
 
-*Symptom (0.10.0–0.14.x).* On the rHEALPix Carlisle mesh at ~22 m (level 12,
+*Symptom (0.10.0–0.16.x).* On the rHEALPix Carlisle mesh at ~22 m (level 12,
 48,871 cells of 300 m²) SGS was smooth or checkerboarded depending on
 round-off in the bed. The mesh built on a Ryzen 9 9950X3D differs from the
 one built on a Xeon E-2278G by ≤ 2e-12 m in 1,336 cell elevations and
@@ -1950,7 +1950,7 @@ checkerboarded from 9–10 h (0.32 of the wet cells local level extrema at
 55.5 h, storage falling 22–41% on the rising limb); the Xeon's stayed smooth.
 Of 12 meshes with seeded noise of ±1e-8, 1e-6 or 1e-4 m on the DEM, 5
 checkerboarded, at every amplitude. The text of the limitation as it stood
-in HYDRAULICS.md §9.7 (0.10.0–0.14.x):
+in HYDRAULICS.md §9.7 (0.10.0–0.16.x):
 
 > **except rHEALPix, where it is marginal (known limitation, 0.10.0).** There, round-off
 > in the bed decides whether the run stays smooth (extrema 0.004) or
@@ -1996,7 +1996,7 @@ and five with ±1e-8 to 1e-4 m — Courant 0.5, 12 h; checkerboard = extrema
 
 | variant | checkerboarded | storage at 12 h (m³) |
 |---|---|---|
-| each cell's own level (0.14.x) | 7/7 | 1.73–1.89e6 (noise) |
+| each cell's own level (0.16.x) | 7/7 | 1.73–1.89e6 (noise) |
 | … with the face rates from the current state | 7/7 (onset 7–8 h) | — |
 | path factor only ($`L_g`$ = centre distance) | 0/7 | 1.6691e6 |
 | path length only ($`a = 1`$) | 2/7 | 1.6642e6 |
@@ -2062,7 +2062,7 @@ face-level geometry does not lift SGS's Courant limit; 0.5 stays the default.
 with the same pinned pipeline string (0.13.0), `proj_trans_generic` through
 the C library's libm gave 7 x and 8 y values in 200,000 points up to 7 ulps
 (8e-10 m) apart on the two CPUs, which the DEM sampling turned into the
-2e-12 m elevation differences. Since 0.15.0 the pinned pipelines are
+2e-12 m elevation differences. Since 0.17.0 the pinned pipelines are
 evaluated in Julia (`mesh/CRSEval.jl`): tmerc (Poder/Engsager, the 6th-order
 Krüger series PROJ uses), cart, helmert (position vector and coordinate
 frame), molobadekas, unitconvert, axisswap, push/pop — what BNG, LUREF, UTM
@@ -2630,9 +2630,9 @@ makes these transformations.
 
 ---
 
-### G4 Pinned coordinate operations evaluated by PROJ (0.13.0–0.14.x; `--crs-eval proj` since 0.15.0)
+### G4 Pinned coordinate operations evaluated by PROJ (0.13.0–0.16.x; `--crs-eval proj` since 0.17.0)
 
-From 0.13.0 to 0.14.x the one operation per CRS (§G3, MESHES §2 "Coordinate
+From 0.13.0 to 0.16.x the one operation per CRS (§G3, MESHES §2 "Coordinate
 transformations") was run by PROJ (`proj_trans_generic` on the pipeline
 string), and MESHES said: "lon/lat → CRS uses that operation's inverse as PROJ
 writes it, so where PROJ would have chosen the same operation the results are
@@ -2643,9 +2643,9 @@ in 200,000 points up to 7 ulps (8e-10 m) apart on an Intel Xeon E-2278G and an
 AMD Ryzen 9 9950X3D, and the rHEALPix Carlisle SGS mesh built on the two
 machines differed by ≤ 2e-12 m in 1,336 of 48,871 cell elevations and in every
 SGS table column (every geometry column identical). Each machine reproduced its
-own mesh exactly. Since 0.15.0 FloodA5 evaluates the pipelines itself
+own mesh exactly. Since 0.17.0 FloodA5 evaluates the pipelines itself
 (`mesh/CRSEval.jl`); `--crs-eval proj` (or `FLOODA5_CRS_EVAL=proj`) restores
-PROJ's evaluation, and with it the 0.13.0–0.14.x meshes of the machine they are
+PROJ's evaluation, and with it the 0.13.0–0.16.x meshes of the machine they are
 built on.
 
 ## Q. Material from A5_QUIRKS.md

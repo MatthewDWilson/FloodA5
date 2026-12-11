@@ -29,8 +29,8 @@ ENV["FLOODMODEL_INCLUDE_ONLY"] = "1"
 include(joinpath(@__DIR__, "..", "FloodModel.jl"))
 ENV["FLOODMODEL_INCLUDE_ONLY"] = ""
 
-# the frozen reference steps have the SGS flow-path geometry of 0.7.0–0.14.x
-# (each cell at its own level): compare the live step in that mode (0.15.0)
+# the frozen reference steps have the SGS flow-path geometry of 0.7.0–0.16.x
+# (each cell at its own level): compare the live step in that mode (0.17.0)
 SGS_PATH_LEVEL[] = :cell
 
 using Test, HDF5, Logging, ArchGDAL, JSON3

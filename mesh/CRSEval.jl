@@ -20,7 +20,7 @@
 # The result agrees with PROJ to ~1e-9 m (test/test_crs_eval.jl), and is the
 # same on every machine. A pipeline with any other step or parameter is left
 # to PROJ (a warning, once per pipeline). `--crs-eval proj` (or
-# FLOODA5_CRS_EVAL=proj) uses PROJ for everything, as before 0.15.0; the
+# FLOODA5_CRS_EVAL=proj) uses PROJ for everything, as before 0.17.0; the
 # evaluator used is recorded with each operation (`evaluator` in
 # `crs_operations`).
 
@@ -30,7 +30,7 @@ const _CRS_EVAL_MODE = Ref{String}("")            # "" = from ENV["FLOODA5_CRS_E
     crs_eval_mode() → "julia" | "proj"
 
 Who evaluates the pinned coordinate operations (`CRSOp`): `"julia"` (the
-default since 0.15.0; `PipelineEval`, the same bits on every CPU) or
+default since 0.17.0; `PipelineEval`, the same bits on every CPU) or
 `"proj"` (PROJ's `proj_trans_generic`, platform maths). Set with
 `set_crs_eval_mode!` (`--crs-eval`) or FLOODA5_CRS_EVAL.
 """

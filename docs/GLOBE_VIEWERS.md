@@ -128,6 +128,58 @@ node visualisation/viewer-common/tools/smoke.mjs --mem --settle 5 --timeout 600 
 # a local file: web_replay.jl without a file, then smoke.mjs … --file RUN.h5
 ```
 
+### Live on large meshes
+
+The live viewer without the model (`test/vis_live_large.jl N`): a synthetic
+square grid, a set-up that never yields (the mesh, then 30 s of work), then
+time steps of 50 ms of work that push live frames with a stand-in for a
+Float32 device run's sync and the cell speeds; `/api/info` probed every
+second from another process; the browser is `smoke.mjs --mem` (Giro3D,
+OpenStreetMap), opened as soon as the address is printed. Before = the live
+path of 0.14.2 (`--legacy` with its `VisualisationServer.jl`), after = this
+one; same machine as above, `-t 4`, 2026-12-10.
+
+| | 4.68M before | 4.68M after | 10.6M before | 10.6M after |
+|---|---|---|---|---|
+| Address printed (s from start) | 0.8 | 38.1 | 0.9 | 44.0 |
+| … first answer after it | 44.8 s (the whole set-up) | 4.2 s | 52.9 s | 4.0 s |
+| Page start → first frame (`readyMs`) | 59.4 s | 17.1 s | 77.6 s | 26.6 s |
+| Start → first frame | 60.2 s | 55.2 s | 78.5 s | 70.6 s |
+| Frame sync + push (median) | 0.16 s | 0.067 s | 0.38 s | 0.14 s |
+| Frames | 1 s apart, 5 variables | 1.2–1.4 s, 2 variables | 1 s, 5 variables | 2.6–3.3 s, 2 variables |
+| Frames kept (MB) | 10 (893) | 11 (393) | 5 (1011) | 13 (1051; 16 kept, warned) |
+| `/api/info` in the loop, median (max) | 0.13 (1.2) s = 2.7 steps | 0.032 (3.9) s = 0.65 steps | 0.13 (1.1) s | 0.038 (3.7) s |
+| Browser private (peak) | 3.3 (4.3) GB | 3.2 (4.3) GB | 6.4 (7.9) GB | 6.2 (8.3) GB |
+| Julia max RSS | 3.2 GB | 2.1 GB | 5.1 GB | 4.5 GB |
+
+The maxima of the `/api/info` latency are the page's load (the mesh sent,
+the server's code compiled on first use). Steady state at 4.68M, 60 s with a
+WebSocket client that fetches each frame's depth and speed (as the page
+does; `--client ws --setup 5 --duration 60`), and with no viewer
+(`--client none --duration 30`); share of the loop's wall time in the second
+half of the loop beyond the steps' own work:
+
+| 4.68M | Frames | Sync + push | Loop beyond the steps | `/api/info` |
+|---|---|---|---|---|
+| Client, before | 45 in 60 s | 16 % of wall time | 19 % | 2.7 steps |
+| Client, after | 31 in 60 s | 3.9 % | 7.9 % | 0.64 steps |
+| No viewer, before | 18 in 30 s | 17 % | 21 % | 2.7 steps |
+| No viewer, after | 1 (the first) | 0 | 3 % | 0.44 steps |
+
+The pacing covers the sync and push (5 % by default); sending the frames to
+the page (2 × 19 MB a frame at 4.68M, written by the main task's thread)
+costs about as much again and is not counted. The browser's memory and
+mesh time are those of a replay (above): level of detail (stage 2 of
+`projectinstructions/FloodA5_LargeMesh_Viewers_2026-12.md`) is what lowers
+them.
+
+```bash
+git show v0.14.2:visualisation/VisualisationServer.jl > visualisation/VisualisationServer_base.jl  # before (not committed)
+FLOODA5_NO_VIS=1 julia --project=. -t 4 test/vis_live_large.jl 4680000 --setup 30 --smoke "--timeout 600 --settle 10" \
+     [--legacy --server visualisation/VisualisationServer_base.jl]
+FLOODA5_NO_VIS=1 julia --project=. -t 4 test/vis_live_large.jl 4680000 --setup 5 --duration 60 --client ws   # or none
+```
+
 ### Flow particles
 
 Flow particles (2026-12-09, headless Edge, `smoke.mjs`; Carlisle A5

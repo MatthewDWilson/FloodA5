@@ -41,11 +41,14 @@ misread (and, with pya5 1.x, refused as an `a5-v0` mesh).
 Geometric rules:
 
 1. A vertex shared by several cells is **bitwise identical** in each of them.
-   FloodA5 finds faces by matching vertices after rounding; copies that differ
-   by round-off can straddle a rounding boundary and drop the face. Generators
-   snap vertices to one canonical copy (`mesh_families.write_mesh`,
-   `dggs_families.VertexSnapper`); the raster-aligned Cartesian generator
-   transforms each pixel corner once and shares it between the cells.
+   FloodA5 finds faces by matching vertices rounded to 1e-9°, and copies in
+   neighbouring rounding bins within 1e-12° (~0.1 µm) of each other
+   (`A5Grid._shared_edge`, `_VERTEX_TOL`); copies further apart are different
+   vertices. Generators snap vertices to one canonical copy
+   (`mesh_families.write_mesh`, `dggs_families.VertexSnapper`); the
+   raster-aligned Cartesian generator transforms each pixel corner once and
+   shares it between the cells. A5 meshes are not snapped: their copies
+   differ by round-off (≤ 1.1e-13° measured), which the tolerance covers.
 2. Two neighbouring cells share exactly one side (two vertices). No hanging
    nodes (T-junctions): a cell side split by a neighbour's vertex is not a face.
 3. Rings are simple polygons. Orientation is free (FloodA5 orients faces
@@ -258,6 +261,24 @@ circumcentres (`--centre circumcentre`), which are refused unless every
 triangle is strictly acute: a right or obtuse triangle's circumcentre lies on
 or outside it.
 
+**Mixed resolution** (`voronoi --dx-fine F`): cells of spacing F inside
+`--refine-bbox LON0,LAT0,LON1,LAT1` (default: the western half of the box)
+and `--dx` elsewhere, with no hanging nodes (every face is shared whole).
+- `--grade-width W` > 0: the spacing grades from F to `--dx` over W metres
+  outside the region (a smoothstep). The generators are a jittered lattice at
+  spacing F thinned to the density $`1/dx^2`$; `--lloyd N` then relaxes them
+  with that density as the weight, which keeps the gradation.
+- `--grade-width 0` (the default): an abrupt change. Two square lattices,
+  `--dx` and F (`--dx`/F must be an integer), the region snapped to the coarse
+  lattice's lines, meet along the region's edge; `--jitter` is a fraction of the
+  local spacing, and `--lloyd` uses the same density weight.
+
+The spacings, grade width and region (in the local plane, metres) are kept
+in the mesh's metadata. On these meshes the face gradients, isotropy, lake
+at rest and mass behave as on uniform meshes, and a plume or planar front
+crosses a 4:1 change without turning by more than 2°
+(`test/test_mesh_families_n3.jl`).
+
 Example:
 
 ```bash
@@ -315,7 +336,7 @@ off there. **Meshes built from rasters in such a CRS before 0.13.0 should be
 rebuilt.** `--crs-op per-point` (or `FLOODA5_CRS_OP=per-point`) restores the
 per-point choice (`LEGACY.md §G3`).
 
-**Evaluated in Julia** (0.15.0; `mesh/CRSEval.jl`, `--crs-eval julia`, the
+**Evaluated in Julia** (0.17.0; `mesh/CRSEval.jl`, `--crs-eval julia`, the
 default). The chosen operation is a PROJ pipeline — for British National Grid
 `inv tmerc` (Airy), `cart`, a 7-parameter `helmert`, `inv cart` (WGS 84), with
 `push`/`pop` and `unitconvert`. FloodA5 evaluates those steps itself, as PROJ
@@ -330,10 +351,10 @@ every CPU**: Julia's maths functions are written in Julia, whereas PROJ uses the
 platform's C library. With PROJ, the same pipeline gave coordinates up to
 7 ulps (8e-10 m) apart on an Intel Xeon and an AMD Ryzen 9, and through the
 DEM's slopes cell elevations up to 2e-12 m apart — enough to decide whether an
-SGS run on rHEALPix checkerboarded before 0.15.0 (HYDRAULICS §15.17). A
+SGS run on rHEALPix checkerboarded before 0.17.0 (HYDRAULICS §15.17). A
 pipeline with any other step (an oblique Mercator, a grid shift, `+approx`)
 is left to PROJ, with a warning. `--crs-eval proj` (or
-`FLOODA5_CRS_EVAL=proj`) uses PROJ for every pipeline, as before 0.15.0
+`FLOODA5_CRS_EVAL=proj`) uses PROJ for every pipeline, as before 0.17.0
 (`LEGACY.md §G4`). The geometry of the planar families imported by
 `mesh/mesh_families.py` from a projected file is still transformed by pyproj
 (PROJ).
@@ -374,6 +395,11 @@ that line crosses the face, from its midpoint, / face length; centre offset =
 declared centre to polygon centroid / $`\sqrt{\text{area}}`$; vertex valence = cells
 meeting at a vertex, over vertices whose cells are all interior; $`m_k = \lvert \sum w \, e^{ik\varphi} \rvert / \sum w`$ over
 face-normal azimuths $`\varphi`$ ($`m_4 = 1`$: four face directions; $`m_6 = 1`$: six).
+It also gives the valence's mean and range, each cell's $`\ell = 4A/P`$ (the time
+step's length, HYDRAULICS §5; smallest, median, largest) and the shape factor
+$`\ell/\sqrt{A}`$ (1 square, 1.075 regular hexagon, 0.877 equilateral triangle),
+and the 95th-percentile skew (a Voronoi face a few centimetres wide makes the
+maximum large); `FA.quality_row` flattens one mesh into a table row.
 
 | Mesh | Mean area (m²) | Area CV | Non-orth. median / max (°) | Skew median / max | Centre offset max | m2 / m4 / m6 | Vertex valence |
 |---|---|---|---|---|---|---|---|
@@ -506,4 +532,4 @@ the runtime end up in the process. 0.0.6 (pinned in `setup.jl` and
 | 0.9.2 | Pixel blocks for exact SGS tables (`block_dem.jl`, `--sgs-sampling pixels`), rotated DEMs (`rotate_dem.jl`), `drop_nodata_cells.jl` | — |
 | 0.11.0 | Raster-aligned Cartesian: nodata pixels dropped, the sides that faced them closed (`nodata_sides`); `--keep-nodata` for the former mesh | §G2 |
 | 0.13.0 | One coordinate operation per CRS ↔ WGS 84 (was: PROJ's choice per point, which put a seam in meshes of rasters whose CRS's datum shifts cover part of their extent); `crs_operations` in the mesh; `--crs-op per-point` for the former | §G3 |
-| 0.15.0 | The pinned operations evaluated in Julia (`--crs-eval julia`): a mesh builds the same on every CPU (was: PROJ, whose results differ in the last bits between CPUs); `--dem-perturb` | §G4 |
+| 0.17.0 | The pinned operations evaluated in Julia (`--crs-eval julia`): a mesh builds the same on every CPU (was: PROJ, whose results differ in the last bits between CPUs); `--dem-perturb` | §G4 |

@@ -232,6 +232,39 @@ The default changed from `sgs` to `standard` in 0.5.0 (see §10).
 | `--precision float32` | With `--backend gpu`, for `standard` and `swe` (not `sgs`): fluxes and momentum in single precision, volumes and mass totals in double, so mass is conserved as in Float64 and depths agree with it to about $`10^{-6}`$ m over short runs. About twice the Float64 rate on GPUs with slow double-precision arithmetic, from about $`10^{6}`$ cells (standard) and $`2.5 \cdot 10^{5}`$ cells (SWE) (`ARCHITECTURE.md` §6a). Output files stay Float64. |
 | `--backend ka-cpu` | The GPU code path on the CPU, for testing. |
 
+### 2.4 The prepared mesh (`X.prep.h5`)
+
+Before it runs, the model derives what it needs from the mesh alone: cell
+areas, the edge list and its geometry, the boundary edges, the gradient and
+momentum weights, the diamond face-gradient table. On a large mesh that
+takes minutes. The first run on a mesh (or mesh generation to a `.parquet`
+file, or `--meshload X.parquet --mesh-only`) writes it to `X.prep.h5`
+beside the mesh file; later runs on the same mesh read it in seconds.
+Results are the same either way, bit for bit.
+
+The file is used only if it matches the mesh file's bytes (its SHA-256),
+the code that prepares meshes, the Julia version and the cell order of the
+run (spatial, or the file's for SWE, `--scheme legacy` and
+`--cell-order file`; a file holds both once both have been used).
+Otherwise the run prepares the mesh again, says why in the log and writes
+the file anew — so after updating FloodA5 the first run on each mesh may
+take longer. It is a cache: delete it at will. The output's run record says
+what happened (`prep_status`: `hit`, `built`, `memory`, `off`;
+`DATA_FORMATS.md` §8).
+
+| Flag | Effect |
+|---|---|
+| `--prep auto` (default) | Use the file when it matches, else prepare and write it |
+| `--no-prep` (`--prep off`) | Prepare in memory; no file read or written |
+| `--prep-rebuild` (`--prep rebuild`) | Prepare and write the file whatever it holds |
+| `--prep-file FILE` | Use FILE instead of `X.prep.h5` beside the mesh (e.g. on a faster or writable disk) |
+
+To prepare a mesh ahead of its runs (e.g. on a cluster's login node):
+`julia --project=. FloodModel.jl --meshload X.parquet --mesh-only`. The
+file takes about as much disk as the mesh file or more (0.7–1 KB per cell
+per cell order). If it cannot be written (a read-only folder), the run warns
+and goes on without it.
+
 ---
 
 ## 3. Preparing Your Inputs
@@ -386,12 +419,13 @@ Exactly one of `--meshgen`, `--meshgen-cartesian`, `--meshgen-dggs` and
 | `--meshgen-cartesian FILE` | Cartesian (4-connected, square-cell) mesh, pure Julia (`mesh/CartesianGrid.jl`). Given a GeoJSON AOI: a lon/lat grid over the AOI's **bounding box** (not its polygon), cell size `--dx`. Given a raster (`.tif`, `.tiff`, `.asc`): one cell per pixel, aligned cell-for-cell with the raster in its own (projected) CRS, with the raster as bed elevation; `--dx` is ignored and no `--dem` is needed. The raster's nodata pixels are left out and the sides that faced them are closed walls (a `--bc-file` feature, a `.bci` FREE point near them or a `.bci` edge entry opens them; `MESHES.md` §2). Rotated rasters are refused. |
 | `--keep-nodata` | With `--meshgen-cartesian` on a raster: keep the nodata pixels as cells with a NaN elevation, which are inert (their faces walls) — the mesh before 0.11.0. |
 | `--crs-op MODE` | How coordinates are transformed between a raster's CRS (and `--bc-epsg`) and WGS 84, for mesh generation and every raster a run reads: `pinned` (default) — one operation per CRS, PROJ's best for the mesh's (or the raster's) extent, logged with its accuracy and area of use, a warning when the extent reaches beyond that area, recorded in the mesh and the output; `per-point` — PROJ's choice per point, the behaviour before 0.13.0 (`MESHES.md` §2 "Coordinate transformations"; `LEGACY.md §G3`). Also `FLOODA5_CRS_OP`. |
-| `--crs-eval julia\|proj` | Who evaluates a pinned operation: `julia` (default) — FloodA5's own evaluator of the operation's PROJ pipeline (`mesh/CRSEval.jl`; Transverse Mercator, geocentric conversions, Helmert and Molodensky–Badekas shifts, unit conversions, axis swaps), within $`10^{-8}`$ m of PROJ and the same to the bit on every machine; an operation it cannot evaluate (grid shifts, other projections) goes to PROJ with a warning. `proj` — PROJ itself, whose results move by a few units in the last place between CPUs (0.13.0–0.14.x; `LEGACY.md §G4`). The evaluator is recorded with each operation in the mesh and the output. Also `FLOODA5_CRS_EVAL`. |
+| `--crs-eval julia\|proj` | Who evaluates a pinned operation: `julia` (default) — FloodA5's own evaluator of the operation's PROJ pipeline (`mesh/CRSEval.jl`; Transverse Mercator, geocentric conversions, Helmert and Molodensky–Badekas shifts, unit conversions, axis swaps), within $`10^{-8}`$ m of PROJ and the same to the bit on every machine; an operation it cannot evaluate (grid shifts, other projections) goes to PROJ with a warning. `proj` — PROJ itself, whose results move by a few units in the last place between CPUs (0.13.0–0.16.x; `LEGACY.md §G4`). The evaluator is recorded with each operation in the mesh and the output. Also `FLOODA5_CRS_EVAL`. |
 | `--dx METRES` | Cell size: required with `--meshgen-cartesian` on an AOI; with `--meshgen-dggs`, the target cell size (see `--dggs`). |
 | `--cartesian-lat-ref DEG` | Reference latitude for the `--dx` metres→degrees conversion of a lon/lat Cartesian grid (default: the AOI bounding box's mid-latitude). Cells are exactly square in metres only at this latitude. Only with `--meshgen-cartesian`. |
 | `--meshout FILE` | Save the mesh to `.parquet` (GeoParquet, recommended) or `.geojson` (`--meshgen-dggs`: `.parquet` only). With `--meshload`, a mesh that the run changes (DEM sampled, SGS tables built) is saved here — or, without `--meshout`, back into the loaded file. |
 | `--meshload FILE` | Load a saved GeoParquet mesh of any family — A5, Cartesian, DGGS, the planar families of `mesh/mesh_families.py`, or your own (`MESHES.md` §1). The mesh's metadata (family, DGGS level, …) is kept when it is re-saved and is written to the output (`/mesh` attributes). |
-| `--mesh-only` | Generate (or load), sample the DEM, build SGS tables if `--flow-model sgs`, save, and exit without simulating. |
+| `--mesh-only` | Generate (or load), sample the DEM, build SGS tables if `--flow-model sgs`, save, write the prepared mesh (§2.4) of a mesh saved as GeoParquet, and exit without simulating. |
+| `--prep auto\|off\|rebuild`, `--no-prep`, `--prep-rebuild`, `--prep-file FILE` | The prepared mesh `X.prep.h5` beside the mesh file (§2.4): used when it matches, else written (`auto`, default); not used (`off`); written again (`rebuild`); kept elsewhere (`--prep-file`). |
 
 Planar families are generated outside `FloodModel.jl`, with FloodA5's Python:
 
@@ -431,7 +465,7 @@ centres (a non-orthogonal mesh). Then add the DEM with `--meshload … --dem`
 | `--friction-sampling harmonic\|centroid` | `harmonic` | How a cell gets its n from the raster: `harmonic`, the area-weighted harmonic mean over the exact cell ∩ pixel areas; `centroid`, the raster interpolated at the cell centre (before 0.12.0). |
 | `--friction-epsg CODE` | the file's | EPSG code of the `--friction` raster's CRS, for a file that has none (an ESRI ASCII grid without a `.prj`). |
 | `--friction-face harmonic\|legacy` | `harmonic` | Manning's n of a face: the harmonic mean of the two cells', $`2/(1/n_i + 1/n_j)`$, in every flow model; `legacy`, the rules before 0.12.0 (the smaller of the two in standard flow, the mean in SGS and the SWE eddy viscosity). The same with uniform n. |
-| `--sim-duration S` | 3600 | Simulation duration in seconds. |
+| `--sim-duration S` | 3600 | Simulation duration in seconds. With `--restart` (§4.6a): the event's end time, after the checkpoint's time. |
 | `--dt-max S` | 60 | Upper bound of the adaptive time step (s). The step itself follows from the CFL rule; the test cases use `--dt-max 10` (Carlisle) and `--dt-max 2` (small planar domains). |
 | `--courant C` | 0.7 (`sgs`: 0.5) | Courant number of the adaptive time step, in (0, 1]. SGS defaults to 0.5: at 0.7 its water surface in deep, fast channel flow breaks into cell-scale oscillations (0.7.0). |
 | `--source-order pre\|post` | `pre` (`sgs`: `post`) | When rainfall and point sources enter a step: before the face fluxes are computed (`pre`) or after the step's flux update (`post`), so that a large inflow into a small cell does not lift the level its faces see by $`Q \cdot \Delta t / \text{area}`$ (`HYDRAULICS.md` §15.15). Volumes and mass balance are the same either way. `swe`: `pre` only. |
@@ -449,7 +483,7 @@ at run time.
 | `--sgs-connectivity on\|off` | `on` | A point of a face conveys only from the level at which it is connected, below the water, to the main basins of both cells: a barrier inside a cell closes the faces behind it up to its crest (or the sill of a gap through it). `off`: every face point conveys from its own elevation. |
 | `--sgs-sampling bilinear\|pixels` | `bilinear` | `bilinear`: the tables sample a bilinear surface through the DEM's pixel centres. `pixels`: for a Cartesian mesh whose cells are whole blocks of the DEM's pixels (a raster-aligned mesh from a block-mean raster, `cases/scripts/block_dem.jl`), the tables are the pixels themselves — a cell stores exactly what its pixels store at each level, and a face's bed is, per pixel pair across it, the higher of the two. The mesh keeps its block-mean elevation. Any other mesh is refused (`HYDRAULICS.md` §15.16). |
 | `--sgs-conveyance 2d\|lumped` | `2d` | How a face turns its DEM profile into conveyance. `2d`: $`K = \sum h^{5/3}`$ over the profile — each strip of the face carries its own Manning flow. `lumped`: one hydraulic radius $`A/P`$ for the whole face (kept for comparison). |
-| `--sgs-path face\|cell\|off` | `face` | The slope across a face is taken over the distance between the wetted areas of the two cells, and the face's flow area projected on that direction, so a channel crossing cells obliquely keeps its own length and width. `face`: both cells' wetted areas are taken at the face's flow level (the higher of the two water levels). `cell` (also `on`): each cell's at its own level — the geometry of 0.7.0–0.14.x, which lets a nearly empty cell's fluctuating level drive the time step and checkerboard some meshes (`HYDRAULICS.md` §15.17). `off`: centre-to-centre distance and the face's full cut. |
+| `--sgs-path face\|cell\|off` | `face` | The slope across a face is taken over the distance between the wetted areas of the two cells, and the face's flow area projected on that direction, so a channel crossing cells obliquely keeps its own length and width. `face`: both cells' wetted areas are taken at the face's flow level (the higher of the two water levels). `cell` (also `on`): each cell's at its own level — the geometry of 0.7.0–0.16.x, which lets a nearly empty cell's fluctuating level drive the time step and checkerboard some meshes (`HYDRAULICS.md` §15.17). `off`: centre-to-centre distance and the face's full cut. |
 | `--sgs-critical on\|off` | `on` | No face passes more than critical flow: each strip of the face at its own critical depth below the upstream cell's level (a weir or notch passes at most its weir discharge; outflow boundaries too). `off`: the local-inertial flux alone. |
 
 **SWE options.**
@@ -589,12 +623,217 @@ end, a timing report and the mass balance (initial volume with
 `--start-depth`, volume added, removed, in the domain, and the error in m³
 and as a percentage of the initial and added volume).
 
+### 4.6a Checkpoint options
+
+A checkpoint is the model state at the end of a step — everything the next
+step needs, so that the run can be continued from it bit for bit — in an
+HDF5 file of its own ([DATA_FORMATS.md](DATA_FORMATS.md) §2b). Checkpoints are
+off unless one of these flags is given.
+
+| Flag | Default | Description |
+|---|---|---|
+| `--checkpoint-every DUR` | off | Save the state every DUR of wall-clock time (`N`, `Ns`, `Nm` or `Nh` — e.g. `30m`), to one file that each write replaces, and once more after the last step (`kind = end`). The interval runs from the end of the previous write (from the start of the time stepping for the first). |
+| `--checkpoint-at T1,T2,…` | off | Save the state at simulation times (`N`, `Ns`, `Nm`, `Nh` or `Nd` — e.g. `1h,6h,1d`): at the end of the first step with $`t \ge T_k`$, a file each. The step is not shortened to land on $`T_k`$, so the checkpoint's `t` is at or just after it. Times after `--sim-duration` are not reached (a warning). |
+| `--checkpoint-path P` | `<output>.ckpt.h5` | The `--checkpoint-every` file, and the stem of the `--checkpoint-at` files: `P` without `.ckpt.h5`. Required without `--output`. |
+| `--restart FILE [flags…]` | — | Continue the run the checkpoint `FILE` was taken from, from its state, exactly as it would have gone on (below). `--output` is required; `--sim-duration` is the end time. |
+| `--restart-mode MODE` | `continuation` | With `--restart`: `continuation` (the run, on) or `branch` (a scenario branch from the checkpoint's state: rain, sources, boundaries, friction, numerics or statistics options changed; below). |
+| `--restart-clear GROUPS` | — | With `--restart`: drop the stored `rain`, `sources` and/or `boundaries` group (comma-separated) without a replacement — a branch. |
+| `--restart-stats continue\|reset` | `continue` | With `--restart`: carry on the parent's statistics, or start them again with the state at `t0`. |
+
+- **Names.** `--checkpoint-every`: `P`, by default the output's name with
+  `.ckpt.h5` (`--output run.h5` → `run.ckpt.h5`). `--checkpoint-at`:
+  `<stem>_t<T>s.ckpt.h5` with the *requested* time in seconds, zero-padded to
+  six digits (`--checkpoint-at 1h` → `run_t003600s.ckpt.h5`; a fraction is
+  kept: `run_t000090.5s.ckpt.h5`), so scripts can predict it; the actual
+  time is in the file (`FO.checkpoint_info(p)["t"]`). Both flags can be given
+  together.
+- **A checkpoint never changes the run.** The frames, statistics and mass
+  balance of a run with checkpoints are bit-identical to those without.
+- **The end-of-run checkpoint** is taken after the last step and before the
+  end-of-run frame and statistics. That last step was shortened to end at
+  `--sim-duration`, so a run extended from it differs from a run that was
+  longer from the start; a `--checkpoint-at` time before the end gives a
+  state on the uninterrupted run's own steps.
+- **Safe overwrite.** Each write goes to `P.partial` and then replaces `P`
+  in one rename, so a crash mid-write leaves the previous checkpoint intact.
+  On Windows the rename fails while another program has `P` open; the
+  previous checkpoint is then kept, the new one stays in `P.partial`, and a
+  warning is logged.
+- **Failures.** A configuration error is refused before any work: a
+  checkpoint path equal to the output or to an input file (the mesh, the DEM,
+  …), no `--output` and no `--checkpoint-path`, `--checkpoint-path` alone, a
+  malformed time, or a mesh
+  the checkpoint cannot point to — a checkpoint refers to the mesh rather
+  than copying it, so a mesh the run generates must be saved
+  (`--meshout FILE.parquet`) or embedded in the output (`--output` with the
+  default `--embed-mesh full`). A write that fails during the run (disk
+  full, a directory removed) is a warning, and the run carries on.
+- **The record.** The output's `/run` has the checkpoint options and the
+  run's `run_uuid` (also in every checkpoint); its `/summary` the number of
+  writes and failures and `checkpoints`, a JSON list of the files as they
+  were last written (path, kind, t, step, `state_id`, bytes, seconds taken).
+  `--rerun` drops the checkpoint flags: a rerun writes none unless they are
+  given again.
+
+Each write is logged with its kind, time, step, file, size and the seconds
+it took, e.g.
+
+```
+[ Info: Checkpoints: every 1800.0 s of wall-clock time and at the end → D:\runs\run.ckpt.h5 (overwritten)
+[ Info: Checkpoints: at t ≥ 3600.0, 21600.0 s → run_t003600s.ckpt.h5, run_t021600s.ckpt.h5 in D:\runs
+[ Info: Checkpoint (at, requested t = 3600.0 s): t = 3601.37 s, step 5120 → D:\runs\run_t003600s.ckpt.h5  (612.4 MiB in 1.21 s)
+[ Info: Checkpoint (interval, #1): t = 4012.9 s, step 5702 → D:\runs\run.ckpt.h5  (612.4 MiB in 1.18 s)
+…
+[ Info: Checkpoint (end of run, #14): t = 86400.0 s, step 120410 → D:\runs\run.ckpt.h5  (612.4 MiB in 1.2 s)
+[ Info:   (an end-of-run checkpoint: its last step may have been shortened to end at --sim-duration, so a run extended from it can differ from a longer run)
+[ Info: Checkpoints: 16 written
+```
+
+A checkpoint is read with `FO.read_checkpoint` (the state, in the
+simulation's cell order) and `FO.checkpoint_info` (its run record, mesh
+reference and accounting); DATA_FORMATS §2b. Sizes: 0.3–0.8 GB at 10 million
+cells, about a second to write on an NVMe disk.
+
+#### Restarting from a checkpoint (`--restart`)
+
+```bash
+# a day of rain, with a checkpoint at 6 h …
+julia --project=. --threads auto FloodModel.jl --meshload mesh.parquet --rainfall-series rain.bdy \
+    --sim-duration 86400 --output run.h5 --checkpoint-at 6h
+# … continued from it (after a crash, or on another machine) to the end of the day
+julia --project=. --threads auto FloodModel.jl --restart run_t021600s.ckpt.h5 --output run_b.h5
+# … or further: the end time is the event's (a run extended past its first end)
+julia --project=. --threads auto FloodModel.jl --restart run_t021600s.ckpt.h5 --output run_c.h5 \
+    --sim-duration 172800 --backend ka-cpu
+```
+
+- **What runs.** The checkpoint records its run's command line and mesh.
+  `--restart FILE` runs that command line again — the mesh from the
+  checkpoint (`--meshload` of its GeoParquet file, or extracted from the
+  output that embeds it), its input files from where they were, without its
+  mesh-generation, output, checkpoint and start-depth flags — with the
+  flags given after `FILE` replacing their stored values, and with the
+  checkpoint's state as the initial state. The continuation is bit-identical
+  to the run that wrote the checkpoint, on the same backend and precision
+  (Float64 CPU threads and `ka_cpu` can be mixed).
+- **Times.** `--sim-duration` is the event's end time, not the length of the
+  continuation: by default the checkpoint run's own end; it must be after
+  the checkpoint's `t`. A continuation from a `--checkpoint-at` (or
+  interval) checkpoint is the uninterrupted run; one from an end-of-run
+  checkpoint continues a run whose last step was shortened, so it can differ
+  from a run that was longer from the start (§4.6a above).
+- **The output.** `--output` is required and must be a new file (not the
+  checkpoint's run's output, which is never appended to). It holds the
+  frames after the checkpoint's time `t0` only, on the uninterrupted run's
+  schedule: the parent output's frames up to `t0` followed by them are the
+  uninterrupted series (`FA.stitch_restart(parent, child, var)`,
+  `analysis/restart.jl`). `/statistics` continue the parent's (equal to the
+  uninterrupted run's; a checkpoint from a run without an output starts them
+  with the state at `t0`), `/summary` has the whole event's step count and
+  volumes (mass balance included) but this file's frame count and wall
+  times, `/initial` holds the state at `t0`, and `/run/restart` the
+  checkpoint, its `state_id`, `t0` and the parent run's record (DATA_FORMATS
+  §2). Checkpoints written by the continuation name the source as their
+  parent (`parent_state_id`), and can be restarted in turn.
+- **What may change.** A continuation is the same run: of the resolved
+  options, only the end time, output, frame interval, backend, log
+  (`--info-steps`, `--limiter-stats`), checkpoints, mesh embedding and the
+  viewer may change. Another flow model, scheme or scheme option, precision,
+  cell order, Courant number, Δt cap, source order, rain, source, inflow,
+  boundary condition, friction (or input file content) or statistics option
+  is refused, all differences listed (one table of option classes,
+  `RESTART_OPTION_CLASSES` in `boundaryinputs/restart.jl`), with a pointer
+  to `--restart-mode branch` when a branch would allow them (below).
+- **Checks.** Before any work: the checkpoint's format version, that its
+  write finished, the CRC32c of every dataset and its `state_id`
+  (`FO.CheckpointError` otherwise); the output, end time, flow model, cell
+  order and precision; and the mesh file's SHA-256 against the checkpoint's.
+  After the set-up, the mesh as the solver sees it (`geometry_id`, counts of
+  cells, edges and boundary edges, cell order and permutation) and every
+  option and input file. `--meshload FILE` given with `--restart` replaces
+  the recorded mesh; it is accepted if its geometry is the checkpoint's
+  (other columns, such as friction, are then not compared). Different code
+  (version, commit, uncommitted changes) is a warning, as with `--rerun`.
+- **Reproducing.** The output records the command line as given
+  (`--restart FILE …`) and the line that ran (`argv_effective`). `--rerun` of
+  it restarts from the same checkpoint, which is an input referenced by its
+  `state_id` (never embedded): it must still exist and hold that state.
+- **Statistics.** `--restart-stats reset` starts the output's `/statistics`
+  again with the state at `t0` (maxima, first flooding and duration over the
+  restarted part only) instead of continuing the parent's; the flow is not
+  affected.
+
+#### Scenario branches (`--restart-mode branch`)
+
+A branch runs a different scenario from a checkpoint's state: the event as
+it was up to `t0`, then — for example — more rain, an inflow that stops, a
+breach closed off, other roughness. Several branches from one checkpoint
+share the expensive part of the run.
+
+```bash
+# the event up to 6 h, with a checkpoint there
+julia --project=. --threads auto FloodModel.jl --meshload mesh.parquet --rainfall 10 \
+    --inflow-point 54.90,-2.93,eden.csv --sim-duration 86400 --output base.h5 --checkpoint-at 6h
+# branch A: the rain doubles from 6 h (the inflow carries on: another group)
+julia --project=. --threads auto FloodModel.jl --restart base_t021600s.ckpt.h5 \
+    --restart-mode branch --rainfall 20 --output rain20.h5
+# branch B: the same rain, the inflow follows another hydrograph from 6 h (on the event's clock)
+julia --project=. --threads auto FloodModel.jl --restart base_t021600s.ckpt.h5 \
+    --restart-mode branch --inflow-point 54.90,-2.93,eden_high.csv --output eden_high.h5
+# branch C: no inflow from 6 h, and closed boundaries
+julia --project=. --threads auto FloodModel.jl --restart base_t021600s.ckpt.h5 \
+    --restart-mode branch --restart-clear sources --closed-boundaries --output closed.h5
+```
+
+- **What may change.** The scenario — rain (uniform, series, grid), point
+  sources, rain points, inflows, `.bci`/`.bdy` files, the boundary-condition
+  file, closed boundaries, Manning's n and the friction raster —, the
+  numerics (Courant number, Δt cap, source order) and the statistics options
+  (`--flood-depth`, `--stats-interval`), besides what a continuation may
+  change. The flow model, scheme and its options, precision, cell order and
+  mesh may not (all differences are listed). Without `--restart-mode branch`
+  any of these changes is refused, so a continuation cannot become a branch
+  by accident; a branch that changes nothing is the continuation, bit for
+  bit.
+- **Groups.** The flags of the rain (`--rainfall`, `--rainfall-series`,
+  `--rainfall-grid`, with `--rainfall-units`, `--rainfall-interp`), the
+  point sources (`--injection-point`, `--rainpoint`, `--inflow-point`) and
+  the boundaries (`--bc-file`, `--inflow-bci`, `--closed-boundaries`, with
+  `--inflow-bdy`, `--bc-epsg`) are replaced as a group: giving one of them
+  drops every stored flag of its group, so the flags given are the group's
+  whole new set (give the inflows you keep again). `--restart-clear
+  rain,sources,boundaries` drops a group with nothing in its place (open
+  boundaries, no point sources, no rain). `--rainfall-interp`,
+  `--inflow-bdy` or `--bc-epsg` alone replace only themselves.
+- **Time.** The sources keep the event's clock: a hydrograph or rain series
+  is read at the event's time — at `t0` the branch takes the series' value
+  for `t0`, not its first row.
+- **What happens at `t0`.** The water, momentum and output position are the
+  checkpoint's. A boundary edge whose condition changes (open → closed, a
+  `.bci` or GeoJSON segment) starts with no momentum; the others keep
+  theirs. Changed statistics options start the statistics at `t0` (as
+  `--restart-stats reset`). A friction change is logged as a physics change
+  (a warning), a numerics change likewise — the branch's steps differ from
+  the parent's from `t0` even where the water does not.
+- **Mass balance.** The exact input across the branch is piecewise:
+  `vol_added(t) = vol_added(t0) + I(t) − I(t0)`, the parent's input up to
+  `t0` and the branch's sources since; `/summary` volumes are the event's
+  (conservation and mass balance hold to round-off). A checkpoint of a
+  branch carries this on, so it can be continued (or branched) in turn.
+- **The record.** `/run/restart` has `mode = branch`, the changed options
+  and input files with their class (`changes`; `physics` marks friction),
+  `changed_classes`, the groups replaced or cleared, the ghost edges whose
+  boundary changed, the input offset and how the statistics started
+  (DATA_FORMATS §2). The parent's frames up to `t0` followed by the
+  branch's are the branch's whole event (`FA.stitch_restart`).
+
 ### 4.7 Visualisation options
 
 | Flag | Default | Description |
 |---|---|---|
 | `--vis [MODE]` | off | Live visualisation. `makie` (the GLMakie window; also a bare `--vis`), `cesium` or `giro3d` (the web globe viewers, §6.2). |
 | `--vis-port PORT` | 8080 | HTTP port of the globe viewers' server. Ignored for `--vis makie`. |
+| `--open` | off | With `--vis cesium\|giro3d`: open the viewer in the default browser once the run is set up and the server listens. |
 | `--replay FILE.h5` | — | Replay a recorded run instead of simulating: in the GLMakie window (options `--fps N`, `--var depth\|saturation\|volume\|velocity\|ring`, `--from T`, `--paused`, `--png OUT.png`, `--mesh FILE.parquet` for format-1 files), or with `--vis cesium\|giro3d [--vis-port P]` in a globe viewer (also `--offset M`, `--autoplay`, `--open`). §6.1, §6.2. |
 
 ---
@@ -922,12 +1161,15 @@ the same controls and behaviour on two rendering engines —
 them: docs/GLOBE_VIEWERS.md. The server always offers both:
 `/viz/cesium/index.html` and `/viz/giro3d/index.html`; `--vis` picks the one
 `/` opens. Open the printed URL (default `http://localhost:8080`) in a
-browser with WebGL 2 (any current Chrome, Edge or Firefox).
+browser with WebGL 2 (any current Chrome, Edge or Firefox); `--open` opens it
+for you. A live run prints it once the run is set up, just before the time
+loop: nothing could be served while the mesh is loaded and the model set up
+(minutes on meshes of millions of cells).
 
 ```bash
 # live: the viewer follows the run; after the run it keeps serving until Ctrl-C
 julia --project=. --threads auto FloodModel.jl --meshload mesh.parquet \
-    --rainfall 30 --sim-duration 3600 --output run.h5 --vis cesium [--vis-port 8091]
+    --rainfall 30 --sim-duration 3600 --output run.h5 --vis cesium [--vis-port 8091] [--open]
 #   … --vis giro3d                                       (the Giro3D viewer)
 
 # replay an output file (format 2: the mesh is in the file)
@@ -1232,10 +1474,21 @@ basemap's heights at about 300 cells (Google tiles: the 30th percentile,
 since buildings and trees only raise them; terrain: the median) and reports
 the spread. The panel says where the current value came from.
 
-**Live frames.** The server keeps one frame per second of wall-clock time
-(`FLOODA5_VIS_INTERVAL`, seconds) within 1 GB (`FLOODA5_VIS_BUDGET_MB`): when
-the budget is reached it drops every second frame, so the whole run stays
-viewable at a coarser time step. The end state is always sent. The HDF5
+**Live frames.** A live run takes frames for the viewer only while a page is
+connected (the first frame always, and one at once when a page connects or
+reloads; frames from before are not made up). It takes at most one per second
+of wall-clock time (`FLOODA5_VIS_INTERVAL`, seconds), and fewer when a frame
+costs more: the time to copy the state (from the GPU) and send it is
+measured, and frames are spaced so that the viewer takes at most 5 % of the
+run's wall time (`FLOODA5_VIS_OVERHEAD`, a fraction); the log says when the
+spacing grows. Frames are kept within 1 GB (`FLOODA5_VIS_BUDGET_MB`), but at
+least 16 of them whatever their size (`FLOODA5_VIS_MIN_FRAMES`; a warning
+when they exceed the budget): when it is reached, the frame closest in time
+to its neighbours is dropped, so the whole run stays viewable at a coarser
+time step. On meshes of more than a million cells live frames carry depth
+and speed only (the hazard variables are derived from them; no flow
+particles, no wetted fraction): `FLOODA5_VIS_VARS=all` keeps all five,
+`hazard` keeps the two on any mesh. The end state is always sent. The HDF5
 output keeps every output interval; replay it for the full record. A page
 opened after the run ended, or reloaded, shows the complete run.
 `FLOODA5_VIS_LINGER=S` stops serving S seconds after the run instead of
@@ -1660,4 +1913,4 @@ What changed for users, by version (details: `CHANGELOG.md`).
 | 0.11.0 | `--meshgen-cartesian raster.tif` leaves out the raster's nodata pixels and closes the sides that faced them (`--keep-nodata`: the former mesh). | §2.1, §3.5, §4.1; `LEGACY.md §G2` |
 | 0.12.0 | A friction raster gives each cell the area-weighted harmonic mean of its pixels (was: the value at the cell centre; `--friction-sampling centroid`), each face the harmonic mean of its two cells (was: per model; `--friction-face legacy`); saved in a generated mesh; the n used in the output (`/mesh/manning_n`). | §3.3, §4.3; `LEGACY.md §U3.3` |
 | 0.13.0 | One coordinate operation per CRS ↔ WGS 84 (`--crs-op pinned`; was per point: meshes of rasters whose CRS's datum shifts cover only part of them had a seam and a ~150 m shift — rebuild them). | §4.1; `LEGACY.md §G3` |
-| 0.15.0 | The pinned operations are evaluated in Julia (`--crs-eval julia`; was PROJ: meshes moved by round-off between machines); SGS flow paths at the face's flow level (`--sgs-path face`; was each cell's level, `cell`); `--dem-perturb`. | §4.1, §4.2, §4.3; `LEGACY.md §G4`, `§H15.17` |
+| 0.17.0 | The pinned operations are evaluated in Julia (`--crs-eval julia`; was PROJ: meshes moved by round-off between machines); SGS flow paths at the face's flow level (`--sgs-path face`; was each cell's level, `cell`); `--dem-perturb`. | §4.1, §4.2, §4.3; `LEGACY.md §G4`, `§H15.17` |
