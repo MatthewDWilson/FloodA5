@@ -1072,6 +1072,18 @@ against 0.47–0.52 m), and stores what the 5 m standard-flow run stores
 (1.00–1.01). The SGS bar (no further from the benchmark than standard flow
 on the same mesh) is still not met in storage and rms.
 
+*Where it costs head it should not.* Where a straight channel runs across
+the cells rather than along their faces, `advection` loses head that the
+analytic answer does not have: on the A5 res-18 strip of `sgs_strip` in bank
+(TEST_CASES §2c) the channel stands about 0.14 m higher than without it
+(storage +23%), and in `oblique_channel` (§2f, 25 m blocks) the mean level
+rises by 0.16 m at 26.565° and 0.22 m at 45° (0° and the Cartesian strip:
+within 1–5 cm). The inflow momentum reaches each face at an angle to its
+normal, and the energy branch charges the difference, as 5 m SWE pays at
+the staircase banks of an oblique channel. In the other regression
+cases the rms level change is at most 2 cm (`planar_wall`,
+`planar_embankment`), and still water stays still to 1 mm (`sgs_pool`).
+
 *Cost* (Carlisle, A5 ~22 m, 55.5 h, 8 threads on a Ryzen 9 9950X3D):
 `none` 170 727 steps in 155 s (0.91 ms a step); `advection` 194 198 steps in
 402 s (2.07 ms a step: three extra passes over faces and cells, and a time
