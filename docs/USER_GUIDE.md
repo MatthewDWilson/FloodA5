@@ -587,6 +587,73 @@ end, a timing report and the mass balance (initial volume with
 `--start-depth`, volume added, removed, in the domain, and the error in m³
 and as a percentage of the initial and added volume).
 
+### 4.6a Checkpoint options
+
+A checkpoint is the model state at the end of a step — everything the next
+step needs, so that the run can be continued from it bit for bit — in an
+HDF5 file of its own ([DATA_FORMATS.md](DATA_FORMATS.md) §2b). Checkpoints are
+off unless one of these flags is given.
+
+| Flag | Default | Description |
+|---|---|---|
+| `--checkpoint-every DUR` | off | Save the state every DUR of wall-clock time (`N`, `Ns`, `Nm` or `Nh` — e.g. `30m`), to one file that each write replaces, and once more after the last step (`kind = end`). The interval runs from the end of the previous write (from the start of the time stepping for the first). |
+| `--checkpoint-at T1,T2,…` | off | Save the state at simulation times (`N`, `Ns`, `Nm`, `Nh` or `Nd` — e.g. `1h,6h,1d`): at the end of the first step with $`t \ge T_k`$, a file each. The step is not shortened to land on $`T_k`$, so the checkpoint's `t` is at or just after it. Times after `--sim-duration` are not reached (a warning). |
+| `--checkpoint-path P` | `<output>.ckpt.h5` | The `--checkpoint-every` file, and the stem of the `--checkpoint-at` files: `P` without `.ckpt.h5`. Required without `--output`. |
+
+- **Names.** `--checkpoint-every`: `P`, by default the output's name with
+  `.ckpt.h5` (`--output run.h5` → `run.ckpt.h5`). `--checkpoint-at`:
+  `<stem>_t<T>s.ckpt.h5` with the *requested* time in seconds, zero-padded to
+  six digits (`--checkpoint-at 1h` → `run_t003600s.ckpt.h5`; a fraction is
+  kept: `run_t000090.5s.ckpt.h5`), so scripts can predict it; the actual
+  time is in the file (`FO.checkpoint_info(p)["t"]`). Both flags can be given
+  together.
+- **A checkpoint never changes the run.** The frames, statistics and mass
+  balance of a run with checkpoints are bit-identical to those without.
+- **The end-of-run checkpoint** is taken after the last step and before the
+  end-of-run frame and statistics. That last step was shortened to end at
+  `--sim-duration`, so a run extended from it differs from a run that was
+  longer from the start; a `--checkpoint-at` time before the end gives a
+  state on the uninterrupted run's own steps.
+- **Safe overwrite.** Each write goes to `P.partial` and then replaces `P`
+  in one rename, so a crash mid-write leaves the previous checkpoint intact.
+  On Windows the rename fails while another program has `P` open; the
+  previous checkpoint is then kept, the new one stays in `P.partial`, and a
+  warning is logged.
+- **Failures.** A configuration error is refused before any work: a
+  checkpoint path equal to the output or to an input file (the mesh, the DEM,
+  …), no `--output` and no `--checkpoint-path`, `--checkpoint-path` alone, a
+  malformed time, or a mesh
+  the checkpoint cannot point to — a checkpoint refers to the mesh rather
+  than copying it, so a mesh the run generates must be saved
+  (`--meshout FILE.parquet`) or embedded in the output (`--output` with the
+  default `--embed-mesh full`). A write that fails during the run (disk
+  full, a directory removed) is a warning, and the run carries on.
+- **The record.** The output's `/run` has the checkpoint options and the
+  run's `run_uuid` (also in every checkpoint); its `/summary` the number of
+  writes and failures and `checkpoints`, a JSON list of the files as they
+  were last written (path, kind, t, step, `state_id`, bytes, seconds taken).
+  `--rerun` drops the checkpoint flags: a rerun writes none unless they are
+  given again.
+
+Each write is logged with its kind, time, step, file, size and the seconds
+it took, e.g.
+
+```
+[ Info: Checkpoints: every 1800.0 s of wall-clock time and at the end → D:\runs\run.ckpt.h5 (overwritten)
+[ Info: Checkpoints: at t ≥ 3600.0, 21600.0 s → run_t003600s.ckpt.h5, run_t021600s.ckpt.h5 in D:\runs
+[ Info: Checkpoint (at, requested t = 3600.0 s): t = 3601.37 s, step 5120 → D:\runs\run_t003600s.ckpt.h5  (612.4 MiB in 1.21 s)
+[ Info: Checkpoint (interval, #1): t = 4012.9 s, step 5702 → D:\runs\run.ckpt.h5  (612.4 MiB in 1.18 s)
+…
+[ Info: Checkpoint (end of run, #14): t = 86400.0 s, step 120410 → D:\runs\run.ckpt.h5  (612.4 MiB in 1.2 s)
+[ Info:   (an end-of-run checkpoint: its last step may have been shortened to end at --sim-duration, so a run extended from it can differ from a longer run)
+[ Info: Checkpoints: 16 written
+```
+
+A checkpoint is read with `FO.read_checkpoint` (the state, in the
+simulation's cell order) and `FO.checkpoint_info` (its run record, mesh
+reference and accounting); DATA_FORMATS §2b. Sizes: 0.3–0.8 GB at 10 million
+cells, about a second to write on an NVMe disk.
+
 ### 4.7 Visualisation options
 
 | Flag | Default | Description |

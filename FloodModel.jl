@@ -52,7 +52,7 @@ Bump PATCH for pure bug fixes with no behaviour/CLI change, MINOR for new
 features, flags, or intentional behaviour changes, and reserve 1.0.0 for
 the first release considered validated against real-world data.
 """
-const FLOODA5_VERSION = "0.14.3"
+const FLOODA5_VERSION = "0.14.4"
 
 # Guard against double-include when FloodModel.jl is included from a test
 # harness that has already loaded A5Grid or stubbed the vis modules.
@@ -3664,6 +3664,280 @@ function _ckpt_mesh_ref(state::FlowState, mesh::A5Mesh; mesh_path = nothing, cel
     return r
 end
 
+# --- checkpoint triggers: --checkpoint-every, --checkpoint-at, --checkpoint-path
+# (checkpoint design §2.3, §2.4, §3.1; docs/USER_GUIDE.md §4.6a)
+
+const _CKPT_UNITS = Dict('s' => 1.0, 'm' => 60.0, 'h' => 3600.0, 'd' => 86400.0)
+
+"""
+    _ckpt_duration(x; units = "smh", what = "--checkpoint-every") → Float64
+
+A time in seconds from a number (seconds) or a string `N[s|m|h|d]` (`90`,
+`90s`, `30m`, `1.5h`, `2d`; the units allowed are `units`). Must be finite
+and > 0; otherwise an `ArgumentError` naming `what`.
+"""
+function _ckpt_duration(x::Real; units::AbstractString = "smh", what::AbstractString = "--checkpoint-every")
+    v = Float64(x)
+    (isfinite(v) && v > 0) || throw(ArgumentError("$what: $x is not a time > 0"))
+    return v
+end
+function _ckpt_duration(x::AbstractString; units::AbstractString = "smh", what::AbstractString = "--checkpoint-every")
+    s = strip(x)
+    isempty(s) && throw(ArgumentError("$what: an empty time"))
+    f = 1.0
+    if isletter(last(s))
+        u = last(s)
+        u in units || throw(ArgumentError("$what: \"$x\": the unit must be one of " *
+                                          join(collect(units), ", ") * " (seconds, minutes, hours" *
+                                          (occursin('d', units) ? ", days)" : ")")))
+        f = _CKPT_UNITS[u]
+        s = strip(s[1:prevind(s, lastindex(s))])
+    end
+    v = tryparse(Float64, s)
+    v === nothing && throw(ArgumentError("$what: \"$x\" is not a time (N, Ns, Nm, Nh" *
+                                         (occursin('d', units) ? ", Nd)" : ")")))
+    return _ckpt_duration(v * f; what)
+end
+
+"""
+    _ckpt_times(x) → Vector{Float64}
+
+`--checkpoint-at`'s simulation times, in seconds, ascending and without
+repeats: a string `T1,T2,…` (each `N[s|m|h|d]`) or numbers (seconds).
+"""
+_ckpt_times(::Nothing) = Float64[]
+_ckpt_times(x::Real) = _ckpt_times([x])
+_ckpt_times(x::AbstractString) =
+    _ckpt_times([_ckpt_duration(p; units = "smhd", what = "--checkpoint-at")
+                 for p in split(x, ',') if !isempty(strip(p))])
+_ckpt_times(x::AbstractVector) =
+    sort!(unique!(Float64[x_ isa AbstractString ? _ckpt_duration(x_; units = "smhd", what = "--checkpoint-at") :
+                          _ckpt_duration(x_; what = "--checkpoint-at") for x_ in x]))
+
+"""
+    _ckpt_time_tag(T) → String
+
+The requested time in a `--checkpoint-at` file name, in seconds: whole
+seconds zero-padded to 6 digits (`3600` → `"003600"`; more digits when
+needed), a fraction kept to the microsecond (`90.5` → `"000090.5"`).
+"""
+function _ckpt_time_tag(T::Real)
+    Tr = round(Float64(T); digits = 6)
+    ip = floor(Int, Tr)
+    fd = round(Int, (Tr - ip) * 1_000_000)
+    fd == 1_000_000 && (ip += 1; fd = 0)
+    tag = lpad(string(ip), 6, '0')
+    return fd == 0 ? tag : tag * "." * rstrip(lpad(string(fd), 6, '0'), '0')
+end
+
+"The stem of a checkpoint path: without `.ckpt.h5`, or else without `.h5`."
+function _ckpt_stem(p::AbstractString)
+    lp = lowercase(p)
+    endswith(lp, ".ckpt.h5") && return String(p[1:end-8])
+    endswith(lp, ".h5") && return String(p[1:end-3])
+    return String(p)
+end
+
+"""
+    _ckpt_paths(; every, at, checkpoint_path, output_path) → (every_path, at_paths)
+
+Where the checkpoints go (design §2.4). `--checkpoint-every`: one file,
+`--checkpoint-path P` (default `<output stem>.ckpt.h5`). `--checkpoint-at`:
+a file per requested time `<stem>_t<time>s.ckpt.h5` (`_ckpt_time_tag`), the
+stem `P` without `.ckpt.h5` (default the output's stem). Refuses
+(`ArgumentError`) a path equal to the output or to one of `inputs` (the
+run's input files), two writes to one file, and no `--output` without
+`--checkpoint-path`.
+"""
+function _ckpt_paths(; every, at::AbstractVector{Float64}, checkpoint_path, output_path,
+                     inputs = String[])
+    (every === nothing && isempty(at)) && return ("", String[])
+    if checkpoint_path === nothing
+        output_path === nothing &&
+            throw(ArgumentError("--checkpoint-every / --checkpoint-at without --output need --checkpoint-path"))
+        stem = splitext(output_path)[1]
+        every_path = stem * ".ckpt.h5"
+    else
+        isempty(strip(checkpoint_path)) && throw(ArgumentError("--checkpoint-path: an empty path"))
+        stem = _ckpt_stem(checkpoint_path)
+        every_path = String(checkpoint_path)
+    end
+    every_path = every === nothing ? "" : abspath(every_path)
+    at_paths = [abspath(stem * "_t" * _ckpt_time_tag(T) * "s.ckpt.h5") for T in at]
+    key(p) = Sys.iswindows() ? lowercase(normpath(p)) : normpath(p)
+    mine = filter(!isempty, [every_path; at_paths])
+    if output_path !== nothing
+        o = key(abspath(output_path))
+        any(p -> key(p) == o, mine) &&
+            throw(ArgumentError("a checkpoint would overwrite the output $output_path: " *
+                                "give --checkpoint-path another file"))
+    end
+    for q in inputs
+        k = key(abspath(q))
+        any(p -> key(p) == k, mine) &&
+            throw(ArgumentError("a checkpoint would overwrite the input file $q: give --checkpoint-path another file"))
+    end
+    length(unique(key.(mine))) == length(mine) ||
+        throw(ArgumentError("two checkpoints would be written to one file: " * join(mine, ", ")))
+    return (every_path, at_paths)
+end
+
+"""
+    _new_run_uuid() → String
+
+A random (version 4) UUID for a run's checkpoints, from SHA-256 of the
+clock, the process and the host — not from the global RNG, which the run
+must not move.
+"""
+function _new_run_uuid()
+    h = FO.SHA.sha256(string(time_ns(), " ", getpid(), " ", gethostname(), " ",
+                             objectid(Ref(0)), " ", Base.Libc.rand()))
+    u = foldl((a, b) -> (a << 8) | UInt128(b), h[1:16]; init = UInt128(0))
+    u = (u & 0xffffffffffff0fff3fffffffffffffff) | 0x00000000000040008000000000000000
+    return string(Base.UUID(u))
+end
+
+"""
+    _CheckpointPlan
+
+The `checkpoint` callback of `run_simulation!` for `--checkpoint-every`
+and `--checkpoint-at` (a struct, not a closure — CLAUDE.md gotcha 5). At
+the end of each step it writes
+
+- `every` (wall-clock seconds; `Inf`: off): one file `every_path`,
+  overwritten (`kind = interval`, `sequence` 1, 2, …) once `every` has
+  passed since the end of the previous write to it (the start of the time
+  loop for the first, `_checkpoint_start!`); and after the last step
+  (`final`) once more, `kind = end` — before the end-of-run frame;
+- `at` (simulation times, ascending): at the end of the first step with
+  t ≥ Tₖ, a file each (`at_paths[k]`, `kind = at`, `t_requested = Tₖ`).
+
+It never changes the state or Δt (the step is not shortened to land on Tₖ).
+A write that fails logs a warning and the run carries on. `files` keeps
+each file's latest write (for the output's `/summary`).
+"""
+mutable struct _CheckpointPlan{C}
+    every       :: Float64
+    every_path  :: String
+    at          :: Vector{Float64}
+    at_paths    :: Vector{String}
+    next_at     :: Int
+    last_wall   :: Float64
+    sequence    :: Int
+    n_writes    :: Int
+    n_failed    :: Int
+    files       :: Vector{Dict{String,Any}}
+    clock       :: C
+    # what every file records (worked out once, at start-up)
+    run             :: Dict{String,Any}
+    inputs          :: Vector{NamedTuple}
+    mesh_ref        :: Dict{String,Any}
+    output_path     :: String
+    run_uuid        :: String
+    parent_state_id :: String
+    # the sources, for /accounting vol_added and /sources (information only)
+    sources       :: Vector{AbstractSource}
+    rainfall_rate :: Float64
+    rainfall      :: Union{AbstractRainfall,Nothing}
+    cell_area     :: Vector{Float64}
+end
+
+function _CheckpointPlan(; every = nothing, every_path::AbstractString = "", at = Float64[],
+                         at_paths = String[], clock = time, run = Dict{String,Any}(), inputs = NamedTuple[],
+                         mesh_ref = Dict{String,Any}(), output_path = "", run_uuid = _new_run_uuid(),
+                         parent_state_id = "", sources = AbstractSource[], rainfall_rate = 0.0,
+                         rainfall = nothing, cell_area = Float64[])
+    length(at) == length(at_paths) || throw(ArgumentError("checkpoint plan: $(length(at)) times, $(length(at_paths)) paths"))
+    return _CheckpointPlan(every === nothing ? Inf : Float64(every), String(every_path),
+                           Vector{Float64}(at), Vector{String}(at_paths), 1, NaN, 0, 0, 0,
+                           Dict{String,Any}[], clock, Dict{String,Any}(run), Vector{NamedTuple}(inputs),
+                           Dict{String,Any}(mesh_ref), String(something(output_path, "")), String(run_uuid),
+                           String(parent_state_id), Vector{AbstractSource}(sources), Float64(rainfall_rate),
+                           rainfall, Vector{Float64}(cell_area))
+end
+
+_checkpoint_start!(cb, t, wall) = nothing
+function _checkpoint_start!(p::_CheckpointPlan, t::Real, wall::Real)
+    p.last_wall = Float64(wall)
+    # (a continued run: the times it starts at or after are behind it)
+    while p.next_at <= length(p.at) && t > 0 && p.at[p.next_at] <= t
+        @info "Checkpoint at t = $(p.at[p.next_at]) s: the run starts at t = $t s, not written"
+        p.next_at += 1
+    end
+    return nothing
+end
+
+function (p::_CheckpointPlan)(info::NamedTuple, take)
+    due_every = isfinite(p.every) && (info.final || info.wall - p.last_wall >= p.every)
+    due_at = p.next_at <= length(p.at) && info.t >= p.at[p.next_at]
+    (due_every || due_at) || return nothing
+    snap = take()
+    while p.next_at <= length(p.at) && info.t >= p.at[p.next_at]
+        _ckpt_write!(p, snap, :at, p.at_paths[p.next_at], 1, p.at[p.next_at])
+        p.next_at += 1
+    end
+    if due_every
+        p.sequence += 1
+        _ckpt_write!(p, snap, info.final ? :end : :interval, p.every_path, p.sequence, NaN)
+        p.last_wall = Float64(p.clock())            # the interval runs from the end of the write
+    end
+    return nothing
+end
+
+# /sources (information only): per source label, the volume it has given by t
+function _ckpt_sources(p::_CheckpointPlan, t::Float64)
+    d = Dict{String,Any}()
+    vrain = p.rainfall_rate > 0 ? p.rainfall_rate * t * sum(a for a in p.cell_area if a > 0.0; init = 0.0) : 0.0
+    p.rainfall === nothing || (vrain += rain_cumulative_volume(p.rainfall, p.cell_area, t))
+    (p.rainfall_rate > 0 || p.rainfall !== nothing) && (d["rainfall"] = vrain)
+    for src in p.sources
+        k = String(source_label(src))
+        length(d) >= 200 && !haskey(d, k) && (k = "other sources")
+        d[k] = get(d, k, 0.0) + cumulative_volume(src, t)
+    end
+    return d
+end
+
+function _ckpt_write!(p::_CheckpointPlan, snap::NamedTuple, kind::Symbol, path::String, sequence::Int,
+                      t_requested::Float64)
+    w0 = time()
+    try
+        acc = Dict{String,Any}("vol_added" => total_cumulative_input(p.sources, p.rainfall_rate, p.cell_area,
+                                                                    snap.t; rainfall = p.rainfall))
+        r = FO.write_checkpoint(path, snap; kind, sequence, t_requested, run = p.run, inputs = p.inputs,
+                                mesh_ref = p.mesh_ref, output_path = p.output_path, accounting = acc,
+                                sources = _ckpt_sources(p, snap.t), flooda5_version = FLOODA5_VERSION,
+                                run_uuid = p.run_uuid, parent_state_id = p.parent_state_id)
+        wall = time() - w0
+        p.n_writes += 1
+        rec = Dict{String,Any}("path" => path, "written_to" => r.path, "kind" => String(kind),
+                               "sequence" => sequence, "t" => snap.t, "step" => snap.step,
+                               "state_id" => r.state_id, "bytes" => r.bytes, "wall_s" => wall)
+        kind === :at && (rec["t_requested"] = t_requested)
+        k = findfirst(f -> f["path"] == path, p.files)
+        k === nothing ? push!(p.files, rec) : (p.files[k] = rec)
+        what = kind === :at ? "at, requested t = $(t_requested) s" :
+               kind === :end ? "end of run, #$sequence" : "interval, #$sequence"
+        mb = round(r.bytes / 2^20; digits = 2)
+        @info "Checkpoint ($what): t = $(snap.t) s, step $(snap.step) → $(r.path)  ($mb MiB in " *
+              "$(round(wall; digits = 2)) s)"
+        kind === :end &&
+            @info "  (an end-of-run checkpoint: its last step may have been shortened to end at " *
+                  "--sim-duration, so a run extended from it can differ from a longer run)"
+    catch e
+        e isa InterruptException && rethrow()
+        p.n_failed += 1
+        @warn "Checkpoint ($kind) at t = $(snap.t) s could not be written to $path; the run carries on" exception =
+            (e, catch_backtrace())
+    end
+    return nothing
+end
+
+"The output's `/summary` entries of a run that wrote checkpoints."
+_ckpt_summary(p::_CheckpointPlan) =
+    Dict{String,Any}("checkpoint_writes" => p.n_writes, "checkpoint_failures" => p.n_failed,
+                     "checkpoint_run_uuid" => p.run_uuid, "checkpoints" => JSON3.write(p.files))
+
 """
     run_simulation!(state, mesh, sim_duration, dt_max, vis, vis_mode, output,
                     method, rainfall_rate, all_sources, default_bc_type)
@@ -3706,7 +3980,10 @@ Checkpoint/restart (projectinstructions/FloodA5_Checkpoint_Design_2026-12.md)
                      last step with `final = true` — before the end-of-run
                      frame and statistics, which exist only because the run
                      stopped. It must not change the state: checkpoints never
-                     change Δt.
+                     change Δt. Before the first step `_checkpoint_start!(
+                     checkpoint, t, clock())` is called (a no-op unless a
+                     method is defined: `_CheckpointPlan` starts its
+                     wall-clock interval there).
   clock            — the wall clock `info.wall` reads (tests inject one).
 
 Backward compatibility
@@ -3807,6 +4084,8 @@ function run_simulation!(state            :: FlowState,
     # smallest cell (hydraulic length ℓ = 4A/P) below 1 m, so small cells keep a
     # CFL step (0.10.0, F1; 0.1 s on every mesh with ℓ ≥ 1 m, as before).
     dt_floor = 0.1 * min(1.0, minimum((l for l in state.cell_length if isfinite(l) && l > 0); init = 1.0))
+    # the time loop starts: a checkpoint plan starts its wall-clock interval here
+    checkpoint === nothing || _checkpoint_start!(checkpoint, t, clock())
     while t < sim_duration
         # ── Pause polling ───────────────────────────────────────────────────
         if vis_mode === :makie && vis !== nothing
@@ -4332,6 +4611,13 @@ The engine and its time step default as on the command line (`docs/USER_GUIDE.md
 else 0.7; the numerical options left at `nothing` take the `scheme`'s values
 (`scheme_options`). (Until 0.9.7 the keywords defaulted to `:sgs` and Courant
 0.7.)
+
+Checkpoints (`docs/USER_GUIDE.md` §4.6a): `checkpoint_every` (wall-clock
+seconds or `"30m"`; one file, overwritten, and a last write at the end),
+`checkpoint_at` (simulation times, seconds or `"1h,2h"`; a file each),
+`checkpoint_path` (the `every` file and the `at` files' stem; default from
+`output_path`, which it must differ from); `checkpoint_clock` replaces the
+wall clock (tests). Configuration errors are refused before any work.
 """
 # --rerun (0.13.0): the recorded run's coordinate operations (`crs_operations`
 # in its run record), registered by run_flood_model after its reset
@@ -4416,6 +4702,11 @@ function run_flood_model(;
     stats_interval    :: Union{Float64,Nothing} = nothing,   # 0.8.13: nothing = at the output frames
     flood_depth       :: Float64 = 0.1,
     info_steps        :: Int = 1000,          # steps between the progress lines (--info-steps)
+    # ── Checkpoints (USER_GUIDE §4.6a; checkpoint design §3.1) ──────────
+    checkpoint_every  = nothing,     # wall-clock interval: seconds, or "N[s|m|h]"; nothing = off
+    checkpoint_at     = Float64[],   # simulation times: seconds, or "T1,T2,…" (each N[s|m|h|d])
+    checkpoint_path   :: Union{String,Nothing} = nothing,  # the file (every) / stem (at); default from output_path
+    checkpoint_clock  = time,        # the wall clock of checkpoint_every (tests inject one)
     # ── Run record in the output (0.4.0) ─────────────────────────────────
     run_argv          :: Vector{String} = String[],  # the command line, for --rerun
     embed_mesh        :: Symbol = :full,              # :full | :geometry
@@ -4429,6 +4720,30 @@ function run_flood_model(;
         throw(ArgumentError("friction_sampling must be :harmonic or :centroid (got :$friction_sampling)"))
     friction_face in (:harmonic, :legacy) ||
         throw(ArgumentError("friction_face must be :harmonic or :legacy (got :$friction_face)"))
+    # Checkpoints: the configuration is refused here, before any work
+    ckpt_every = checkpoint_every === nothing ? nothing : _ckpt_duration(checkpoint_every)
+    ckpt_at    = _ckpt_times(checkpoint_at)
+    ckpt_on    = ckpt_every !== nothing || !isempty(ckpt_at)
+    checkpoint_path === nothing || ckpt_on ||
+        throw(ArgumentError("--checkpoint-path needs --checkpoint-every or --checkpoint-at"))
+    ckpt_inputs = String[p for p in Any[mesh_source[2], _mesh_save_path(mesh_source),
+                                        hasproperty(dem_source, :path) ? dem_source.path : nothing,
+                                        friction_source, start_depth_source, rainfall_series, rainfall_grid,
+                                        bc_file_path, inflow_bci_path, inflow_bdy_path,
+                                        (string(s[3]) for s in inflow_specs)...] if p isa AbstractString]
+    ckpt_every_path, ckpt_at_paths = _ckpt_paths(; every = ckpt_every, at = ckpt_at, checkpoint_path, output_path,
+                                                 inputs = ckpt_inputs)
+    if ckpt_on
+        # a checkpoint points to the mesh: a saved GeoParquet file or the output that embeds it
+        ms_save = mesh_source[1] === :load ? nothing : _mesh_save_path(mesh_source)
+        mesh_source[1] === :load || (ms_save isa AbstractString && endswith(lowercase(ms_save), ".parquet")) ||
+            (output_path !== nothing && embed_mesh === :full) ||
+            throw(ArgumentError("checkpoints refer to the mesh, which this run generates and does not save: " *
+                                "save the mesh with --meshout FILE.parquet (or write an --output with the mesh embedded)"))
+        for p in filter(!isempty, [ckpt_every_path; ckpt_at_paths])
+            mkpath(dirname(p))
+        end
+    end
     so = scheme_options(scheme, flow_method)
     gradient_correction = something(gradient_correction, so.gradient_correction)
     momentum_model      = something(momentum_model,      so.momentum_model)
@@ -5017,7 +5332,7 @@ function run_flood_model(;
         flood_depth = flood_depth,
     )
     # (the web viewer shows the same record: its Run tab, /api/run)
-    if sim_output.enabled || vis !== nothing
+    if sim_output.enabled || vis !== nothing || ckpt_on
         # 0.4.0: everything needed to reproduce the run goes into the file
         options = Dict{String,Any}(
             "flow_model" => flow_method, "scheme" => scheme,
@@ -5054,6 +5369,9 @@ function run_flood_model(;
             "start_depth" => start_depth_source, "start_depth_epsg" => start_depth_epsg,
             "stats_interval" => stats_interval, "flood_depth" => flood_depth,
             "info_steps" => info_steps,
+            # checkpoints (USER_GUIDE §4.6a; --rerun drops their flags)
+            "checkpoint_every_s" => ckpt_every, "checkpoint_at_s" => ckpt_at,
+            "checkpoint_path" => checkpoint_path,
             "mesh_source" => string.(collect(mesh_source)),
             "dem" => dem_source === nothing ? nothing : dem_source.path,
             "dem_method" => dem_method, "dem_samples" => dem_samples,
@@ -5070,6 +5388,8 @@ function run_flood_model(;
             "cell_order" => string(cell_order), "flow_model" => string(flow_method),
             "crs_operations" => crs_ops_json(),
             "started_utc" => FO._nowutc()))
+        # a run that writes checkpoints: their run_uuid, in the output too
+        ckpt_on && (run["run_uuid"] = _new_run_uuid())
         run_inputs = _run_inputs(friction_source, inflow_specs, inflow_bci_path,
                                  inflow_bdy_path, bc_file_path; rainfall_series, rainfall_grid,
                                  start_depth = start_depth_source)
@@ -5109,6 +5429,36 @@ function run_flood_model(;
     SGS_PATH[] = sgs_path
     SGS_CRITICAL[] = sgs_critical
     limiter_stats && _lstats_reset!(flow_state.edges.n_edges)
+
+    # Checkpoints (--checkpoint-every / --checkpoint-at): what every file
+    # records is worked out once — the mesh's identity, the input files' checksums
+    ckpt_plan = nothing
+    if ckpt_on
+        ckpt_mesh_path = (mesh_source[1] === :load && !mesh_modified) ? mesh_source[2] :
+                         _mesh_save_path(mesh_source)
+        mref = _ckpt_mesh_ref(flow_state, mesh; mesh_path = ckpt_mesh_path,
+                              cell_order = isempty(cell_perm) ? :file : :spatial, cell_perm,
+                              output_path = embed_mesh === :full ? output_path : nothing)
+        mref["kind"] == "unsaved" &&
+            throw(ArgumentError("checkpoints refer to the mesh, which this run changed and does not save: " *
+                                "save the mesh with --meshout FILE.parquet (or write an --output with the mesh embedded)"))
+        ckpt_plan = _CheckpointPlan(; every = ckpt_every, every_path = ckpt_every_path, at = ckpt_at,
+                                    at_paths = ckpt_at_paths, clock = checkpoint_clock, run,
+                                    inputs = FO.input_records(run_inputs), mesh_ref = mref,
+                                    output_path = output_path === nothing ? "" : abspath(output_path),
+                                    run_uuid = run["run_uuid"], sources = all_sources, rainfall_rate,
+                                    rainfall = rain_obj, cell_area = flow_state.cell_area)
+        ckpt_every === nothing ||
+            @info "Checkpoints: every $(ckpt_every) s of wall-clock time and at the end → $ckpt_every_path " *
+                  "(overwritten)"
+        isempty(ckpt_at) ||
+            @info "Checkpoints: at t ≥ $(join(ckpt_at, ", ")) s → $(join(basename.(ckpt_at_paths), ", ")) " *
+                  "in $(dirname(ckpt_at_paths[1]))"
+        late = filter(>(sim_duration), ckpt_at)
+        isempty(late) ||
+            @warn "Checkpoints at t = $(join(late, ", ")) s are after the end of the run ($(sim_duration) s): " *
+                  "not written"
+    end
     tl.source_setup = time() - t0_src
     @info "Starting simulation: duration=$(sim_duration)s  dt_max=$(dt_max)s  courant=$(courant)  " *
           "rainfall=$(round(rainfall_rate*3600*1000, digits=2)) mm/hr  " *
@@ -5136,9 +5486,14 @@ function run_flood_model(;
                       backend       = compute,
                       info_steps    = info_steps,
                       vol_initial   = vol_initial,
-                      initial_frame = start !== nothing)
+                      initial_frame = start !== nothing,
+                      checkpoint    = ckpt_plan,
+                      clock         = checkpoint_clock)
     tl.simulation = time() - t0
-    sim_output.enabled && FO.write_summary!(sim_output.path, Dict{String,Any}(
+    ckpt_plan === nothing ||
+        @info "Checkpoints: $(ckpt_plan.n_writes) written" *
+              (ckpt_plan.n_failed > 0 ? ", $(ckpt_plan.n_failed) failed (see the warnings above)" : "")
+    sim_output.enabled && FO.write_summary!(sim_output.path, merge(Dict{String,Any}(
         "completed" => true, "n_frames" => sim_output.frame_count, "n_steps" => tl.n_steps,
         "wall_simulation_s" => tl.simulation, "wall_since_start_s" => time() - t_total,
         "wall_first5_steps_s" => tl.first_steps,     # set-up and compilation of the step (0.6.0)
@@ -5148,7 +5503,8 @@ function run_flood_model(;
         # conservation alone: what the run started with and the stepping added vs
         # what is stored and left
         "vol_applied_m3" => tl.vol_applied,
-        "conservation_error_m3" => tl.vol_initial + tl.vol_applied - tl.vol_domain - tl.vol_removed))
+        "conservation_error_m3" => tl.vol_initial + tl.vol_applied - tl.vol_domain - tl.vol_removed),
+        ckpt_plan === nothing ? Dict{String,Any}() : _ckpt_summary(ckpt_plan)))
 
     # 10. Notify visualiser that the simulation is done, then keep alive for replay
     if vis !== nothing && _web_vis(vis_mode)
@@ -5785,6 +6141,30 @@ Output options:
                      With --vis cesium|giro3d [--vis-port P]: in the web
                      globe viewer instead (visualisation/web_replay.jl;
                      also --offset M, --autoplay, --open).
+
+Checkpoint options (off by default; docs/USER_GUIDE.md §4.6a):
+  --checkpoint-every DUR
+                     Save the model state every DUR of wall-clock time
+                     (N, Ns, Nm or Nh; e.g. 30m), counted from the end of
+                     the previous write, to one file that each write
+                     replaces; and once more at the end of the run.
+  --checkpoint-at T1,T2,…
+                     Save the state at simulation times (N, Ns, Nm, Nh or
+                     Nd; e.g. 1h,6h,1d): at the end of the first step with
+                     t ≥ Tk (the step is not shortened), a file each,
+                     <stem>_t<Tk in s, 6 digits>s.ckpt.h5 (e.g.
+                     run_t003600s.ckpt.h5).
+  --checkpoint-path P
+                     The --checkpoint-every file, and the --checkpoint-at
+                     files' stem (P without .ckpt.h5). Default: the
+                     output's name, <output>.ckpt.h5. Required without
+                     --output; must differ from it and from the input
+                     files. Checkpoints point to the mesh: a mesh
+                     generated by the run must be saved (--meshout
+                     FILE.parquet) or embedded in the output.
+                     A checkpoint never changes the run; a failed write is
+                     a warning and the run carries on. --rerun drops these
+                     flags.
 
 Examples:
   # A 20 m Cartesian mesh with elevations from a DEM (generated once, reused)
@@ -6509,6 +6889,11 @@ function main(args=String[])
     info_steps = something(tryparse(Int, something(info_val, info_alt, "1000")), 0)
     info_steps >= 1 ||
         (println("ERROR: --info-steps must be a whole number of steps ≥ 1\n"); print_help(1))
+    # --checkpoint-every DUR / --checkpoint-at T1,T2,… / --checkpoint-path P
+    # (USER_GUIDE §4.6a): parsed and checked by run_flood_model, before any work
+    ckpt_every_val, args = _pop_flag(args, "--checkpoint-every")
+    ckpt_at_val,    args = _pop_flag(args, "--checkpoint-at")
+    ckpt_path_val,  args = _pop_flag(args, "--checkpoint-path")
 
     # --injection-point lat,lon,rate  (repeatable)
     # Format: --injection-point -43.386,172.648,0.5  (lat, lon, m³/s)
@@ -6731,6 +7116,9 @@ function main(args=String[])
         stats_interval   = stats_interval,
         flood_depth      = flood_depth,
         info_steps       = info_steps,
+        checkpoint_every = ckpt_every_val,
+        checkpoint_at    = ckpt_at_val,
+        checkpoint_path  = ckpt_path_val,
         run_argv         = run_argv,
         embed_mesh       = embed_mesh,
     )
