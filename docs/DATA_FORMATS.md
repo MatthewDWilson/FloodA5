@@ -447,7 +447,7 @@ with h5py.File("sim.h5") as f:
 | 0.11.1 | `/initial` (`--start-depth`); `/summary` attr `vol_initial_m3`, counted in the two errors | — |
 | 0.12.0 | `/mesh/manning_n`; `options` include `friction_sampling`, `friction_epsg`, `friction_face`. `--rerun` of a file without `friction_face` adds `--friction-face legacy` (and `--friction-sampling centroid` with `--friction`), the rules it ran with | — |
 | 0.13.0 | `/run` attr `crs_operations`; `options` include `crs_op` (`pinned` or `per-point`); the mesh metadata `crs_operations` among the `/mesh` attributes | §G3 |
-| Unreleased | `--restart`: `/run/restart`, `/run` attr `argv_effective`, the input attr `state_id`, `/initial` with `source = restart`, `/summary` attrs `restart_t0`, `n_steps_segment` | — |
+| 0.16.1 | `--restart`: `/run/restart`, `/run` attr `argv_effective`, the input attr `state_id`, `/initial` with `source = restart`, `/summary` attrs `restart_t0`, `n_steps_segment` | — |
 
 ---
 

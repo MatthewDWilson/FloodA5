@@ -33,7 +33,9 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
-Checkpoint/restart step 4: `--restart`, an exact continuation (results of other runs unchanged).
+## [0.16.1] — 2026-12-11
+
+Checkpoint/restart step 4: `--restart`, an exact continuation from a checkpoint (PATCH; results unchanged).
 
 ### Added
 - Checkpoint/restart, step 4 (design §2.2, §3.1–3.6, §5 item 4; `docs/USER_GUIDE.md`
@@ -78,6 +80,9 @@ Checkpoint/restart step 4: `--restart`, an exact continuation (results of other 
   checkpoint of a run without output; `test/analysis/test_restart.jl`.
 - `run_flood_model(; restart = path)` for Julia callers (the options are theirs to
   give; the same checks).
+
+### Changed
+- CI: the job time limit is 150 minutes (was 90); the suite takes 60–85 minutes.
 
 ## [0.15.1] — 2026-12-11
 
