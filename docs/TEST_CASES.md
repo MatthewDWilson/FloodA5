@@ -67,7 +67,7 @@ workstation with the commands shown in each section.
 | `mesh_families_planar_slope` | standard | 8 | 12 families at ~22 m | standard | `planar_slope` on every family | 12 | ~10 min |
 | `mesh_families_channel` | standard | 8 | 12 families at ~22 m | standard, SWE | `channel` at 0–45° on every family: orientation dependence | 96 | ~45 min |
 | `carlisle` | full | 3 | A5 res 18; Cartesian 20 m (raster-aligned) | standard, SWE, SGS | the first 6 h of the 2005 event, with a 10 mm/h test rain | 7 | ~1 h |
-| `carlisle_peak` | full | 3 | A5 res 18; Cartesian 20 m | standard, SWE, SGS | the 6 h before the River Eden's peak, river inflow only | 6 | several hours (two SWE runs) |
+| `carlisle_peak` | full | 3 | A5 res 18; Cartesian 20 m | standard, SWE, SGS | the 6 h before the River Eden's peak, river inflow only | 8 | several hours (two SWE runs) |
 | `carlisle_peak_fine` | full | 3 | Cartesian 5 m (GPU) | standard, SWE | the 5 m benchmark; compares every `carlisle_peak` run with it | 2 | ~5 h on a GPU |
 | `mesh_families_carlisle` | full | 8 | 11 families at ~22 m (with `carlisle_peak`'s A5 and Cartesian runs) | standard, SGS | the Eden peak on every family against the 5 m runs | 22 | ~11 h |
 | `ea_test4` | full | 9 | Cartesian 5 m; A5 res 20; hexagons, Voronoi, Delaunay triangles at 5 m | standard | EA benchmark Test 4: a flood spreading over a flat floodplain, against the 17 packages of Néelz & Pender (2013) | 5 | ~25 min |
@@ -772,7 +772,7 @@ open boundaries, and output every 15 or 30 min.
 | Case | Window | Meshes | Runs |
 |---|---|---|---|
 | `carlisle` | 0–6 h, with a 10 mm/h test rain | A5 res 18; Cartesian 20 m | standard and SWE on each; SGS on A5; standard without rain on each |
-| `carlisle_peak` | 0–55.5 h, compared at 49.5, 52.5, 55.5 h; river inflow only | the same meshes | standard and SWE on each; SGS on A5, with and without the critical-flow limit |
+| `carlisle_peak` | 0–55.5 h, compared at 49.5, 52.5, 55.5 h; river inflow only | the same meshes | standard and SWE on each; SGS on A5, with and without the critical-flow limit, and with `--sgs-momentum loss` and `advection` |
 | `carlisle_peak_fine` | as `carlisle_peak` | Cartesian 5 m (582 012 cells, GPU) | standard (Float64) and SWE (Float32): **the benchmark** |
 | `mesh_families_carlisle` (§8) | as `carlisle_peak` | 11 more families at ~22 m | standard and SGS on each |
 
@@ -816,6 +816,8 @@ At 55.5 h (0.9.0; the same to the digits shown since 0.8.0; HYDRAULICS §15.14):
 | local-inertial, Cartesian | 0.95 | −0.22 (0.29) m | 0.85 | 1.12 | +0.20 (0.32) m | 0.85 |
 | SGS, A5, no critical-flow limit | 0.71 | −0.49 (0.53) m | 0.77 | 0.84 | −0.14 (0.23) m | 0.81 |
 | **SGS, A5** | **0.74** | **−0.47 (0.52) m** | **0.81** | **0.87** | **−0.12 (0.16) m** | **0.85** |
+| SGS, A5, `--sgs-momentum loss` | 1.64 | +1.15 (1.27) m | 0.79 | 1.94 | +1.51 (1.58) m | 0.76 |
+| **SGS, A5, `--sgs-momentum advection`** | **0.85** | **−0.27 (0.29) m** | **0.85** | **1.01** | **+0.11 (0.27) m** | **0.87** |
 
 The ~22 m SWE runs store 12–26% more than 5 m SWE, so they are not
 references. SGS reproduces the fine local-inertial solution best (level and
@@ -837,6 +839,17 @@ is an expected failure only in storage at 55.5 h, by 0.01 ($`\lvert 0.872 - 1 \r
 against $`\lvert 1.118 - 1 \rvert`$; the 5 m run's Petteril overtops into the city, a
 threshold that moves with the grid's alignment, HYDRAULICS §15.16).
 
+With `--sgs-momentum advection` (HYDRAULICS §9.8; the momentum rows were
+run on the A5 mesh and tables of the SGS row) SGS stores 0.84–0.85 of 5 m SWE
+through the window, its rms level difference falls from 0.47–0.52 m to
+0.28–0.31 m, and its CSI is as good as standard flow's or better after
+49.5 h; against the 5 m standard-flow run it stores 1.00–1.01. It is closer
+to the benchmark than SGS without momentum at all three times (checked), but
+the SGS bar is still an expected failure, in storage and rms (the cell-mean
+run's 0.94–0.97 and 0.25–0.27 m come partly from compensating errors).
+`loss` raises the levels by more than a metre: on the A5 floodplain the
+Borda term acts wherever the flow spreads between cells.
+
 ### `carlisle_peak`: the 6 h before the Eden's peak, river inflow only
 
 It simulates the event from $`t = 0`$ to the Eden's peak (1 273 m³/s at 55.5 h;
@@ -844,7 +857,8 @@ the model has no start-time option) and compares the solvers on each mesh
 at 49.5, 52.5 and 55.5 h. It has no rain and outputs every 1800 s. Its runs
 are standard flow and SWE on each mesh, SGS on A5, and SGS without the
 critical-flow limit (`a5_sgs_nocrit`, `--sgs-critical off`: the 0.7.x
-hydraulics on the same tables). The two SWE runs over 55.5 h take several
+hydraulics on the same tables), and SGS with `--sgs-momentum loss` and
+`advection` (`a5_sgs_loss`, `a5_sgs_adv`). The two SWE runs over 55.5 h take several
 hours on CPU, at 6 threads each.
 
 Results in the window (0.9.0; the same to the digits shown since 0.8.0;

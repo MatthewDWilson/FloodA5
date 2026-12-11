@@ -1035,7 +1035,9 @@ $`\rho`$, and 0 otherwise. The section velocities are the faces' flow areas
 projected on the cell's flow direction. It recovers only a fifth of the
 head that `advection` loses at `channel_constriction`, cannot draw the
 surface down into a narrowing, and slows dam breaks (Stoker bore −220 m).
-It is kept for comparison; `advection` is the formulation.
+At Carlisle it raises the levels by more than a metre: on an irregular
+floodplain the term acts wherever the flow spreads from one cell to the
+next. It is kept for comparison only; `advection` is the formulation.
 
 **Evidence** (25 m SGS on pixel tables; the cases in TEST_CASES §2g–§2j):
 
@@ -1047,6 +1049,7 @@ It is kept for comparison; `advection` is the formulation.
 | `dam_break_1d` Stoker, plateau / bore at 120 s | 1.103 m / 500 m | 1.200 / 379 | 1.051 / 280 | **1.115 / 497** | 1.103 / 500 |
 | `dam_break_1d` Ritter, 0.1 m front at 120 s | 706 m | 279 | 257 | **576** | 706 |
 | `channel_jump`, toe (1-D 404.5 m) / chute depth (1-D 0.300 m) | | no jump / 1.15 | no jump / 1.15 | **425.7 / 0.313** | 402.1 / 0.322 |
+| `carlisle_peak_fine`, A5 ~22 m: storage ÷ 5 m SWE / rms level difference at 55.5 h | 1 / 0 | 0.74 / 0.52 m | 1.64 / 1.27 m | **0.85 / 0.29 m** | |
 
 The afflux at `channel_constriction` is read from each run's own level
 below the opening (`err_borda` + 0.160). Which head SGS should lose there
@@ -1061,6 +1064,18 @@ it. At `channel_jump` a 25 m block on the 0.05 chute holds 38 m³ where the
 sheet holds 150 m³, although its faces carry the normal depth 0.31 m. The
 depth to compare there is the level less the block's lowest bed. This is a
 property of the geometry, not of the momentum terms.
+
+At Carlisle (TEST_CASES §3, `carlisle_peak_fine`) `advection` is closer to
+the 5 m SWE benchmark than SGS without momentum at 49.5, 52.5 and 55.5 h
+(storage 0.84–0.85 against 0.73–0.74; rms level difference 0.28–0.31 m
+against 0.47–0.52 m), and stores what the 5 m standard-flow run stores
+(1.00–1.01). The SGS bar (no further from the benchmark than standard flow
+on the same mesh) is still not met in storage and rms.
+
+*Cost* (Carlisle, A5 ~22 m, 55.5 h, 8 threads on a Ryzen 9 9950X3D):
+`none` 170 727 steps in 155 s (0.91 ms a step); `advection` 194 198 steps in
+402 s (2.07 ms a step: three extra passes over faces and cells, and a time
+step shortened by the flow speed); `loss` 272 523 steps in 671 s.
 
 ---
 

@@ -481,6 +481,22 @@ let
                                 "level and extent at every time): the 5 m run's Petteril overtops into the city and " *
                                 "the defended compartments, a threshold that moves with the grid's alignment — on a " *
                                 "5 m grid turned 26.565° standard flow stores 6.6% less (HYDRAULICS §15.16; Nguyen et " *
-                                "al. 2025, doi:10.1029/2024WR038919)")],
+                                "al. 2025, doi:10.1029/2024WR038919)"),
+                  # Track M (HYDRAULICS §9.8): the momentum terms on the same SGS tables
+                  Check("SGS with --sgs-momentum advection is closer to the 5 m SWE benchmark than SGS without it, " *
+                        "at 49.5, 52.5 and 55.5 h: storage and rms water-level difference",
+                        m -> all(abs(m["vs5:a5_sgs_adv"]["swe5_storage_ratio_$w"] - 1) <
+                                 abs(m["vs5:a5_sgs"]["swe5_storage_ratio_$w"] - 1) &&
+                                 m["vs5:a5_sgs_adv"]["swe5_level_rms_$w"] < m["vs5:a5_sgs"]["swe5_level_rms_$w"]
+                                 for w in ("w0", "wmid", "w1"));
+                        detail = m -> "advection: " * _carl_bar_detail(m, "vs5:a5_sgs_adv", "vs5:a5_li") *
+                                      " | none: " * _carl_bar_detail(m, "vs5:a5_sgs", "vs5:a5_li")),
+                  Check("SGS with --sgs-momentum advection meets the SGS bar against the 5 m SWE benchmark " *
+                        "(no further than local-inertial on the same mesh: storage, rms, CSI at the three times)",
+                        m -> _carl_bar(m, "vs5:a5_sgs_adv", "vs5:a5_li");
+                        detail = m -> _carl_bar_detail(m, "vs5:a5_sgs_adv", "vs5:a5_li"),
+                        xfail = "storage 0.84–0.85 of 5 m SWE (the cell-mean run 0.94–0.97, by compensating " *
+                                "errors) and rms 0.28–0.31 m (0.25–0.27 m); CSI as good or better after 49.5 h. " *
+                                "Without momentum SGS stores 0.73–0.74 at rms 0.47–0.52 m (HYDRAULICS §9.8)")],
     ))
 end
