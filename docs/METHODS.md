@@ -367,7 +367,7 @@ Open boundaries only remove water; a ghost level above the cell's never
 draws water into the domain. SWE uses the equivalent conditions (a
 reflecting wall; a transmissive outflow that is a wall for inward flow;
 outflow at least at critical speed). `--closed-boundaries` closes every
-boundary; a GeoJSON file (`--bc-file`, DATA_FORMATS §4) assigns a type to
+boundary except the sides a `.bci` or `--bc-file` entry opens; a GeoJSON file (`--bc-file`, DATA_FORMATS §4) assigns a type to
 the boundary cells within 1.5 cell diameters of each of its features, e.g. to
 close a levee while leaving a river outlet open.
 

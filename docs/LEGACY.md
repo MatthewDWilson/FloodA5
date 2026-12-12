@@ -72,6 +72,7 @@ document keeps a line pointing to it.
 - **U — material from USER_GUIDE.md**
   - U2 Thread count for mesh generation: the full note (written for 0.2.x; still the advice in 0.9.3)
   - U3.3 The friction raster as described up to 0.11.x (superseded in 0.12.0)
+  - U3.5 The order of the boundary inputs up to 0.17.x: `--closed-boundaries` last (superseded in 0.18.0)
   - U4.3a Directional-bias correction options, as first documented (0.2.x–0.3.0; superseded by the `--scheme` defaults in 0.3.0)
   - U5 Worked examples written for the defaults before 0.5.0 (0.1.x–0.4.x)
   - U8 Performance notes written before 0.7.0 (0.1.x–0.6.x)
@@ -2810,6 +2811,20 @@ formulation is in `LEGACY.md` §H11.5.
 
 > (§5.9) The friction raster should contain Manning's n values. Cells outside the raster extent, or where it is
 > NaN, use the global `--manning-n` value.
+
+### U3.5 The order of the boundary inputs up to 0.17.x: `--closed-boundaries` last (superseded in 0.18.0)
+
+Formerly USER_GUIDE.md §3.5, the `--closed-boundaries` row of §4.5, DATA_FORMATS.md §4 and `--help`. Up to
+0.17.x `--closed-boundaries` was applied after every other boundary input, so it also closed the sides that
+`.bci` FREE entries (points and, from 0.14.0, `N`/`E`/`S`/`W` ranges) and `--bc-file` features had opened.
+Results change in 0.18.0 only for runs that combine `--closed-boundaries` with `--inflow-bci` FREE entries or
+`--bc-file` open features.
+
+> (§3.5) in order, the types are: the default (open), those sides closed, `.bci` edge entries
+> (`N`/`E`/`S`/`W`), `.bci` FREE points, `--bc-file` features, and last `--closed-boundaries` (all closed).
+
+> | `--closed-boundaries` | off | Treat all domain-edge cells as closed walls (no outflow). Overrides
+> `--bc-file`. Useful for mass-balance benchmarking. |
 
 ### U4.3a Directional-bias correction options, as first documented (0.2.x–0.3.0; superseded by the `--scheme` defaults in 0.3.0)
 
