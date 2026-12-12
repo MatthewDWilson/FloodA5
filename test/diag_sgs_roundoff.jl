@@ -1,20 +1,29 @@
 # test/diag_sgs_roundoff.jl — SGS on rHEALPix (~22 m, Carlisle) is smooth or
 # checkerboarded depending on round-off in the bed (0.10.0 finding; write-up in
 # projectinstructions/FloodA5_SGS_rHEALPix_Roundoff_2026-12.md; HYDRAULICS
-# §9.7). Each job perturbs the
-# 5 m Carlisle DEM by uniform noise of amplitude ε (seeded), rebuilds the SGS
-# mesh from it exactly as `mesh_families_carlisle` does, runs the case's job
-# (to 55.5 h) and measures the checkerboard as the case's checks do.
+# §9.7). Each job builds the
+# SGS mesh exactly as `mesh_families_carlisle` does, with uniform noise of
+# amplitude ε (seeded) on the 5 m Carlisle DEM as it is sampled (the mesh
+# generator's `--dem-perturb ε,seed`, 0.17.0), runs the case's job (to 55.5 h)
+# and measures the checkerboard as the case's checks do.
 #
-#   FLOODA5_NO_VIS=1 julia --project=. test/diag_sgs_roundoff.jl run [--dir DIR] [-P N] [-T N] [--jobs SPEC]
+#   FLOODA5_NO_VIS=1 julia --project=. test/diag_sgs_roundoff.jl run [--dir DIR] [-P N] [-T N] [--jobs SPEC] [--raw-dir D]
+#                                                                [--run-args "FLAGS"] [--tag T] [--duration S]
 #   FLOODA5_NO_VIS=1 julia --project=. test/diag_sgs_roundoff.jl analyse [--dir DIR] [EXTRA.h5 …]
 #
-# SPEC: comma-separated family:ε:seed, families rhealpix and hex (hex needs the
-# case's hex_raw.parquet: `cases/run.jl prep mesh_families_carlisle` first);
+# SPEC: comma-separated family:ε:seed, any `mesh_families_carlisle` family: cart
+# and the DGGS families are generated; the planar ones (hex, rotcart, voronoi, …)
+# start from the case's <fam>_raw.parquet in D (default the case's directory:
+# `cases/run.jl prep mesh_families_carlisle` first);
 # ε = 0 is the unperturbed DEM (the case itself, on this machine). Default:
 # rhealpix 0; 1e-10 × seeds 1–6; 1e-3 × seeds 1–2; hex 1e-10 × seeds 1–2.
 # DIR defaults to $FLOODA5_CASES_DIR/sgs_roundoff (or test/case_runs/…).
 # A job whose output exists and completed is skipped (resume by re-running).
+# --run-args adds flags to every run (e.g. "--sgs-path smooth" or
+# "--courant 0.4"); --tag T names the runs <job>_T.h5 (the meshes are shared
+# between tags); --duration S ends the runs at S seconds (default 199800,
+# 55.5 h; the checkerboard is established by 12 h, 43200; `analyse` then
+# measures the last frame).
 # `analyse` writes DIR/sgs_roundoff.csv: per run the storage drop on the rising
 # limb (40–55.5 h, relative), the fraction of wet cells that are local level
 # extrema and the rms level residual at 55.5 h (FA.noise_metrics), the storage
@@ -23,8 +32,7 @@
 include(joinpath(@__DIR__, "..", "cases", "FloodA5Cases.jl"))
 const FC = FloodA5Cases
 const FA = FC.FA
-import ArchGDAL as AG
-using Printf, Random
+using Printf
 
 opt(args, flag, d) = (i = findfirst(==(flag), args); i === nothing ? d : args[i+1])
 
@@ -37,51 +45,39 @@ const DEFAULT_JOBS = "rhealpix:0:0," * join(("rhealpix:1e-10:$s" for s in 1:6), 
 
 jobname(fam, ε, seed) = ε == 0 ? "$(fam)_sgs_e0" : "$(fam)_sgs_e$(@sprintf("%.0e", ε))_s$seed"
 
-"The DEM plus uniform noise in [−ε, ε] on every valid pixel (Float64 GeoTIFF, georeferencing kept)."
-function perturbed_dem(dst, ε, seed)
-    AG.read(DEM) do ds
-        band = AG.getband(ds, 1)
-        nd = AG.getnodatavalue(band)
-        A = AG.read(band)
-        rng = Xoshiro(seed)
-        for i in eachindex(A)
-            (isfinite(A[i]) && (nd === nothing || A[i] != nd)) || continue
-            A[i] += ε * (2 * rand(rng) - 1)
-        end
-        AG.copy(ds; filename = dst, driver = AG.getdriver("GTiff")) do out
-            AG.write!(out, A, 1)
-        end
-    end
-    return dst
-end
-
 julia(args...; threads) = `$(Base.julia_cmd()) --project=$(FC.REPO) --threads $threads $(joinpath(FC.REPO, "FloodModel.jl")) $args`
 
-function prep_cmd(fam, dem, mesh)
-    fam == "rhealpix" &&
-        return julia("--meshgen-dggs", AOI, "--dggs", "rhealpix", "--dx", "22.2", "--dem", dem,
-                     "--meshout", mesh, "--flow-model", "sgs", "--mesh-only"; threads = 1)
-    fam == "hex" || error("family $fam: rhealpix or hex")
-    raw = joinpath(FC.case_root(), "mesh_families_carlisle", "hex_raw.parquet")
-    isfile(raw) || error("$raw missing: run `cases/run.jl prep mesh_families_carlisle` first")
-    return julia("--meshload", raw, "--dem", dem, "--meshout", mesh, "--flow-model", "sgs", "--mesh-only"; threads = 1)
+const DGGS = ("h3", "igeo7", "isea3h", "healpix", "rhealpix")
+const RAW_DIR = Ref(joinpath(FC.case_root(), "mesh_families_carlisle"))
+
+"Mesh-generation command of family `fam` (as `mesh_families_carlisle` builds its SGS mesh) with DEM `dem`."
+function prep_cmd(fam, ε, seed, mesh)
+    tail = ("--dem", DEM, (ε == 0 ? () : ("--dem-perturb", "$ε,$seed"))..., "--meshout", mesh, "--flow-model", "sgs", "--mesh-only")
+    fam in DGGS && return julia("--meshgen-dggs", AOI, "--dggs", fam, "--dx", "22.2", tail...; threads = 1)
+    fam == "cart" && return julia("--meshgen-cartesian", AOI, "--dx", "22.2", tail...; threads = 1)
+    # planar families (hex, rotcart, voronoi, …) start from the case's raw mesh
+    raw = joinpath(RAW_DIR[], fam * "_raw.parquet")
+    isfile(raw) || error("$raw missing: run `cases/run.jl prep mesh_families_carlisle` first (or pass --raw-dir)")
+    return julia("--meshload", raw, tail...; threads = 1)
 end
 
+const RUN_ARGS = String[]; const TAG = Ref(""); const DURATION = Ref("199800")
+
 run_cmd(mesh, out; threads) = julia("--meshload", mesh, "--flow-model", "sgs", "--inflow-bci", BCI,
-                                    "--sim-duration", "199800", "--dt-max", "10", "--output-interval", "1800",
-                                    "--output", out; threads)
+                                    "--sim-duration", DURATION[], "--dt-max", "10", "--output-interval", "1800",
+                                    RUN_ARGS..., "--output", out; threads)
 
 completed(h5) = isfile(h5) && get(get(FA.FO.run_info(h5), "summary", Dict()), "completed", false) == true
 
 function do_job(dir, fam, ε, seed, T)
-    name = jobname(fam, ε, seed)
+    mname = jobname(fam, ε, seed)
+    name = isempty(TAG[]) ? mname : mname * "_" * TAG[]
     h5, log = joinpath(dir, name * ".h5"), joinpath(dir, name * ".log")
     completed(h5) && (println("  $name: done before"); return)
-    dem = ε == 0 ? DEM : perturbed_dem(joinpath(dir, name * "_dem.tif"), ε, seed)
-    mesh = joinpath(dir, name * ".parquet")
+    mesh = joinpath(dir, mname * ".parquet")
     t0 = time()
     withenv("FLOODA5_NO_VIS" => "1") do
-        isfile(mesh) || run(pipeline(prep_cmd(fam, dem, mesh); stdout = joinpath(dir, name * "_prep.log"), stderr = joinpath(dir, name * "_prep.log")))
+        isfile(mesh) || run(pipeline(prep_cmd(fam, ε, seed, mesh); stdout = joinpath(dir, mname * "_prep.log"), stderr = joinpath(dir, mname * "_prep.log")))
         run(pipeline(run_cmd(mesh, h5; threads = T); stdout = log, stderr = log))
     end
     @printf("  %s: done (%.0f s)\n", name, time() - t0)
@@ -89,12 +85,13 @@ end
 
 function metrics(h5)
     r = FA.load_run(h5)
-    ks = [k for k in 1:FA.nframes(r) if r.t[k] >= 40 * 3600 - 1]
+    t_end = r.t[end]                       # (a shorter run: the whole run, and its last frame)
+    ks = t_end < 55.5 * 3600 - 1 ? collect(1:FA.nframes(r)) : [k for k in 1:FA.nframes(r) if r.t[k] >= 40 * 3600 - 1]
     S = [FA.stored_volume(r, k) for k in ks]
     drop = sum(max(0.0, S[i-1] - S[i]) for i in 2:length(S)) / S[end]
     Sall = [FA.stored_volume(r, k) for k in 1:FA.nframes(r)]
     i = findfirst(i -> Sall[i] < Sall[i-1], 2:length(Sall))
-    nm = FA.noise_metrics(r, FA.frame_at(r, 55.5 * 3600; tol = 1.0))
+    nm = FA.noise_metrics(r, FA.frame_at(r, min(55.5 * 3600, t_end); tol = 1.0))
     return (; drop, extrema = nm.extrema, r_rms_mm = nm.r_rms, storage = S[end],
             first_fall_h = i === nothing ? NaN : r.t[i+1] / 3600)
 end
@@ -103,6 +100,9 @@ function main(args)
     cmd = isempty(args) ? "" : args[1]
     dir = opt(args, "--dir", joinpath(FC.case_root(), "sgs_roundoff"))
     mkpath(dir)
+    RAW_DIR[] = opt(args, "--raw-dir", RAW_DIR[])
+    append!(RUN_ARGS, split(opt(args, "--run-args", "")))
+    TAG[] = opt(args, "--tag", ""); DURATION[] = opt(args, "--duration", DURATION[])
     if cmd == "run"
         P, T = parse(Int, opt(args, "-P", "4")), parse(Int, opt(args, "-T", "4"))
         jobs = [(s[1], parse(Float64, s[2]), parse(Int, s[3])) for s in split.(split(opt(args, "--jobs", DEFAULT_JOBS), ","), ":")]

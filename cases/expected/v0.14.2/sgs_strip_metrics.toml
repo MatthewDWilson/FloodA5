@@ -1,0 +1,329 @@
+# Expected metrics for case "sgs_strip" — written by `julia --project=. cases/run.jl baseline sgs_strip`.
+# Tolerances are in cases/registry (Case.rtol / Case.atol).
+[a5r18_sgs_q20]
+dSdt_rel_end = 1.5055093604153766e-5
+delta_channel = 0.34034481249129017
+delta_floodplain = 0.3400177575326058
+delta_slope_per_km = 0.006651414111938242
+delta_spread = 0.043789366702306154
+input_error_rel = -3.886750298552215e-5
+mass_balance_rel = 1.0008021915803807e-14
+n_wet_reach = 193.0
+store_above_mean_per_m = 37.33528157223639
+store_per_m = 37.34847847672853
+stored_m3 = 141715.2377255097
+t_arrive_x1000 = 2415.1379994554613
+t_arrive_x2000 = 4520.021764831273
+t_end = 28800.0
+
+[a5r18_sgs_q3]
+dSdt_rel_end = 7.564276787117819e-6
+delta_channel = -0.2771811833333416
+delta_floodplain = -0.2763667905585159
+delta_slope_per_km = -0.0020340595273553347
+delta_spread = 0.010569710336699956
+input_error_rel = -6.24178006769531e-5
+mass_balance_rel = 5.106253888985467e-15
+n_wet_reach = 79.0
+store_above_mean_per_m = 0.0
+store_per_m = 3.5000570101207673
+stored_m3 = 13465.611286793435
+t_arrive_x1000 = 1511.8148328125635
+t_arrive_x2000 = 2713.7722503042514
+t_end = 28800.0
+
+[a5r18_std_q20]
+dSdt_rel_end = 9.979841387776457e-6
+delta_channel = 0.38951615408413326
+delta_floodplain = 0.38984114558120647
+delta_slope_per_km = 0.00830059767240309
+delta_spread = 0.04238075599949376
+input_error_rel = -0.00015247227471023634
+mass_balance_rel = 3.0027477144690405e-14
+n_wet_reach = 193.0
+store_above_mean_per_m = 42.051541276215
+store_per_m = 42.05154127621498
+stored_m3 = 161598.43377843493
+t_arrive_x1000 = 2434.3628453535866
+t_arrive_x2000 = 4548.383270246027
+t_end = 28800.0
+
+[a5r18_std_q3]
+dSdt_rel_end = 8.543745664124766e-5
+delta_channel = 0.09458707243687134
+delta_floodplain = 0.09676353186989661
+delta_slope_per_km = 0.0031693693462050516
+delta_spread = 0.048546354154707316
+input_error_rel = -0.00017542208904555007
+mass_balance_rel = 9.362523534491858e-16
+n_wet_reach = 193.0
+store_above_mean_per_m = 14.093043796929054
+store_per_m = 14.093043796929054
+stored_m3 = 54191.8628601659
+t_arrive_x1000 = 4569.607065237154
+t_arrive_x2000 = 9372.995351494637
+t_end = 28800.0
+
+[analytic]
+delta_2d_q20 = 0.3723315654371514
+delta_2d_q3 = -0.26689421504201183
+delta_a5w_q20 = 0.289705332311179
+delta_a5w_q3 = -0.2668955145674211
+delta_cells20_q20 = 0.4086514202455084
+delta_cells20_q3 = 0.04516170536993661
+delta_lumped20_q20 = 0.40865142024551915
+delta_lumped20_q3 = -0.2538805009377577
+depth_channel_2d_q20 = 1.3723315654371513
+depth_channel_2d_q3 = 0.7331057849579882
+store_2d_q20 = 27.339893926224764
+store_2d_q3 = 3.56769325533028
+store_a5w_q20 = 32.56691089607681
+store_a5w_q3 = 3.567695019956352
+store_cells20_q20 = 29.519085214730502
+store_cells20_q3 = 7.709702322196197
+store_lumped20_q20 = 29.51908521472589
+store_lumped20_q3 = 3.635877370076774
+t_arrive_2d_q20_x1000 = 1624.276112051512
+t_arrive_2d_q20_x2000 = 2991.2708083627504
+t_arrive_2d_q3_x1000 = 1452.0676137004027
+t_arrive_2d_q3_x2000 = 2641.2986988104963
+t_arrive_a5w_q20_x1000 = 1877.4597465287206
+t_arrive_a5w_q20_x2000 = 3505.8052913325614
+t_arrive_a5w_q3_x1000 = 1452.068183527572
+t_arrive_a5w_q3_x2000 = 2641.299856846356
+t_arrive_cells20_q20_x1000 = 1729.8306900885086
+t_arrive_cells20_q20_x2000 = 3205.784950825034
+t_arrive_cells20_q3_x1000 = 2789.5913748758553
+t_arrive_cells20_q3_x2000 = 5359.4921489412545
+t_arrive_lumped20_q20_x1000 = 1729.8306900882853
+t_arrive_lumped20_q20_x2000 = 3205.78495082458
+t_arrive_lumped20_q3_x1000 = 1474.0854007539583
+t_arrive_lumped20_q3_x2000 = 2686.0445241128828
+width_a5 = 95.15639225664886
+
+[cart20_sgs_q20]
+dSdt_rel_end = 0.00014757458478467355
+delta_channel = 0.36186947758884513
+delta_floodplain = 0.36186948171767097
+delta_slope_per_km = -2.410463699413375e-6
+delta_spread = 3.2987786173777067e-6
+input_error_rel = -7.462122535185987e-5
+mass_balance_rel = 6.740337393794994e-14
+n_wet_reach = 150.0
+store_above_mean_per_m = 26.720471245912698
+store_per_m = 26.709204702688197
+stored_m3 = 101521.36716063852
+t_arrive_x1000 = 1817.3205508386852
+t_arrive_x2000 = 3332.4259686363557
+t_end = 28800.0
+
+[cart20_sgs_q3]
+dSdt_rel_end = 7.766300762278462e-5
+delta_channel = -0.2792046982095113
+delta_floodplain = "NaN"
+delta_slope_per_km = -2.7216414067996804e-5
+delta_spread = 3.398481355176841e-5
+input_error_rel = -0.0001115911611796994
+mass_balance_rel = 5.651198876263133e-14
+n_wet_reach = 50.0
+store_above_mean_per_m = 0.0
+store_per_m = 3.4988553778675557
+stored_m3 = 13373.085297684729
+t_arrive_x1000 = 1518.4202832089884
+t_arrive_x2000 = 2723.043690466632
+t_end = 28800.0
+
+[cart20_sgslumped_q20]
+dSdt_rel_end = 0.00013928694628788447
+delta_channel = 0.3986045573456531
+delta_floodplain = 0.3986045583143066
+delta_slope_per_km = -1.21301605572062e-6
+delta_spread = 1.7082266214885067e-6
+input_error_rel = -7.50838601481774e-5
+mass_balance_rel = 1.9567412760076744e-13
+n_wet_reach = 150.0
+store_above_mean_per_m = 28.924576755082224
+store_per_m = 28.913310211857727
+stored_m3 = 109821.41441166852
+t_arrive_x1000 = 2123.2622407216504
+t_arrive_x2000 = 3633.0144136054155
+t_end = 28800.0
+
+[cart20_sgslumped_q3]
+dSdt_rel_end = 7.197377749195107e-5
+delta_channel = -0.27053827871962144
+delta_floodplain = "NaN"
+delta_slope_per_km = -2.692480132497561e-5
+delta_spread = 3.3555059650858254e-5
+input_error_rel = -0.0001114900707201188
+mass_balance_rel = 5.634176623275825e-14
+n_wet_reach = 50.0
+store_above_mean_per_m = 0.0
+store_per_m = 3.5453581345309977
+stored_m3 = 13548.134623279442
+t_arrive_x1000 = 1519.450723159047
+t_arrive_x2000 = 2731.740898117783
+t_end = 28800.0
+
+[cart20_std_q20]
+dSdt_rel_end = 0.00016340796394319907
+delta_channel = 0.4084735346808151
+delta_floodplain = 0.40847353560319954
+delta_slope_per_km = -1.268932045610406e-6
+delta_spread = 1.802909018522314e-6
+input_error_rel = -0.00013584856484167017
+mass_balance_rel = 4.708311842162458e-14
+n_wet_reach = 150.0
+store_above_mean_per_m = 29.516715621741085
+store_per_m = 29.51671562174108
+stored_m3 = 113276.16976206769
+t_arrive_x1000 = 1828.503908379431
+t_arrive_x2000 = 3343.004012892435
+t_end = 28800.0
+
+[cart20_std_q3]
+dSdt_rel_end = 0.000122816467442894
+delta_channel = 0.044866020935463526
+delta_floodplain = 0.04485327977002258
+delta_slope_per_km = -1.4473904826561987e-5
+delta_spread = 6.777066984930968e-5
+input_error_rel = -0.0001735081339450022
+mass_balance_rel = 4.093968363035928e-14
+n_wet_reach = 150.0
+store_above_mean_per_m = 7.699746698262836
+store_per_m = 7.699746698262836
+stored_m3 = 29568.631462635243
+t_arrive_x1000 = 2432.1153473248014
+t_arrive_x2000 = 4548.389747016364
+t_end = 28800.0
+
+[cart20_swe_q20]
+dSdt_rel_end = 1.0596514496704683e-14
+delta_channel = 0.4084739000069272
+delta_floodplain = 0.40847390015454854
+delta_slope_per_km = -5.230503391431237e-8
+delta_spread = 8.740049217692558e-8
+input_error_rel = -3.737131568660404e-5
+mass_balance_rel = 3.747896477022849e-14
+n_wet_reach = 150.0
+store_above_mean_per_m = 29.516737510325733
+store_per_m = 29.516737510325733
+stored_m3 = 113696.38875115466
+t_arrive_x1000 = 1811.7809518505956
+t_arrive_x2000 = 3312.218861842357
+t_end = 28800.0
+
+[cart20_swe_q3]
+dSdt_rel_end = -0.0004631076311695976
+delta_channel = 0.044862341758379325
+delta_floodplain = 0.04486234168180443
+delta_slope_per_km = -4.065155756367527e-9
+delta_spread = 1.6076855402502588e-8
+input_error_rel = -6.806473770605711e-5
+mass_balance_rel = 4.1701308926079536e-14
+n_wet_reach = 150.0
+store_above_mean_per_m = 7.700035591303136
+store_per_m = 7.700035591303132
+stored_m3 = 29784.70392831016
+t_arrive_x1000 = 2415.469833444388
+t_arrive_x2000 = 4516.092382498515
+t_end = 28800.0
+
+[fine_std_q20]
+dSdt_rel_end = 2.3952217237504966e-5
+delta_channel = 0.37307903039112184
+delta_floodplain = 0.3730790488390894
+delta_slope_per_km = -1.9039729362334528e-6
+delta_spread = 2.8138650307596436e-6
+input_error_rel = -3.3681459569063447e-5
+mass_balance_rel = 4.159304514873691e-14
+n_wet_reach = 9600.0
+store_above_mean_per_m = 27.38445228946156
+store_per_m = 27.38445228946156
+stored_m3 = 104850.63086825804
+t_arrive_x1000 = 2111.9933666018756
+t_arrive_x2000 = 3613.048554774596
+t_end = 14400.0
+
+[fine_std_q3]
+dSdt_rel_end = 1.3118820400035394e-5
+delta_channel = -0.26259373870795344
+delta_floodplain = "NaN"
+delta_slope_per_km = -2.400977711071201e-5
+delta_spread = 3.1388013585598173e-5
+input_error_rel = -4.982591660670032e-5
+mass_balance_rel = 7.224715055962507e-15
+n_wet_reach = 800.0
+store_above_mean_per_m = 3.565573147606069
+store_per_m = 3.5655731476060692
+stored_m3 = 13722.345500921198
+t_arrive_x1000 = 1512.5086102328107
+t_arrive_x2000 = 2713.7589103312966
+t_end = 14400.0
+
+[fine_swe_q20]
+dSdt_rel_end = 1.9899457735663365e-5
+delta_channel = 0.37307959696724535
+delta_floodplain = 0.3730796044728732
+delta_slope_per_km = -4.6277450021694856e-7
+delta_spread = 1.0570888147043433e-6
+input_error_rel = -1.5548797302213926e-5
+mass_balance_rel = 2.5492049288484597e-14
+n_wet_reach = 9600.0
+store_above_mean_per_m = 27.384485682201927
+store_per_m = 27.384485682201923
+stored_m3 = 105245.33543330307
+t_arrive_x1000 = 2110.33404221617
+t_arrive_x2000 = 3610.535496759549
+t_end = 14400.0
+
+[fine_swe_q3]
+dSdt_rel_end = 5.485185995904347e-7
+delta_channel = -0.26382290858700513
+delta_floodplain = "NaN"
+delta_slope_per_km = -7.861776278374872e-6
+delta_spread = 1.0785658686174315e-5
+input_error_rel = -1.868910019478076e-5
+mass_balance_rel = 9.116618455904545e-15
+n_wet_reach = 800.0
+store_above_mean_per_m = 3.5594272979249095
+store_per_m = 3.559427297924909
+stored_m3 = 13666.687640171698
+t_arrive_x1000 = 1510.314167986732
+t_arrive_x2000 = 2710.5504077789633
+t_end = 14400.0
+
+[meta]
+flooda5_version = "0.9.9"
+git_commit = "8949d0393b26941465ba855989e5479bfc2a86fc"
+git_dirty = false
+platform = "NT x86_64"
+recorded_utc = "2026-12-08T03:35:47Z"
+
+[tables_a5r18]
+edge_A_ratio_channel_1m = 0.9999869274127078
+edge_A_ratio_channel_inbank = 0.9999239763872002
+edge_A_ratio_channel_overbank = 0.9999724958632159
+edge_A_ratio_floodplain_1m = 0.999999995851748
+edge_A_ratio_floodplain_overbank = 0.9999999819259744
+edge_K_ratio_channel_1m = 1.000447504421747
+edge_K_ratio_channel_inbank = 0.9997077650171633
+edge_K_ratio_channel_overbank = 1.0001036589112222
+edge_K_ratio_floodplain_overbank = 1.0000850093135554
+volume_err_max = 0.029720042702435008
+volume_err_median_max = 3.381063440431961e-5
+
+[tables_cart20]
+edge_A_ratio_channel_1m = 1.0000914450842846
+edge_A_ratio_channel_inbank = 1.0044468131343338
+edge_A_ratio_channel_overbank = 1.0001758559312774
+edge_A_ratio_floodplain_1m = 0.9999999945068367
+edge_A_ratio_floodplain_overbank = 0.9999999862671288
+edge_K_ratio_channel_1m = 1.0008893162781634
+edge_K_ratio_channel_inbank = 1.005797183683181
+edge_K_ratio_channel_overbank = 1.0011143805524299
+edge_K_ratio_floodplain_overbank = 1.000041121867409
+uniform_Q_max = 417.69908444978796
+uniform_delta_at_Q_max = 3.0
+volume_err_max = 0.003389246926790182
+volume_err_median_max = 3.4910419197228272e-6

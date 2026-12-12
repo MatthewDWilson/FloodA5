@@ -1,6 +1,6 @@
 # surfacewater/sgs_momentum.jl
 # ----------------------------
-# Track M: momentum terms on SGS faces, `--sgs-momentum loss|advection`
+# Track M: momentum terms on SGS faces, `--sgs-momentum advection`
 # (docs/HYDRAULICS.md §9.8; design: projectinstructions/
 # FloodA5_SGS_Momentum_Design_2026-12.md). The default `none` does not come
 # here: its kernel is `_face_flux_sgs!(…, ::SGSOpts{…, :none}, …)` in
@@ -14,14 +14,13 @@
 #   A1 cells  `_sgs_mom_perot_k!`   the cell velocity ū (Perot, volume weighted)
 #   A2 cells  `_sgs_mom_inflow_k!`  what flows into each cell: Φ = Σ|Q|, the
 #                                   momentum M = Σ|Q|·v and kinetic energy
-#                                   Σ|Q|·|v|²/2 at its inflow faces (advection);
-#                                   the loss coefficient ξ (loss)
+#                                   Σ|Q|·|v|²/2 at its inflow faces
 # then Phase A with the face terms (`_face_flux_sgs!` for MOM ≠ :none, below).
 # Everything is a function of the start-of-step discharges and volumes: there
 # is no state of its own (checkpoints need nothing more).
 
 "The values of `--sgs-momentum`."
-const SGS_MOMENTUM_MODES = (:none, :loss, :advection)
+const SGS_MOMENTUM_MODES = (:none, :advection)
 
 "Face flow depth (m) over which the momentum terms ramp in (ω = clamp(h/0.05, 0, 1))."
 const SGS_ADV_DEPTH = 0.05
@@ -32,13 +31,14 @@ const SGS_VEL_DEPTH = 0.01
 "Width of the blend between the momentum and the energy form, in |u|/w − 1."
 const SGS_ADV_BAND = 0.1
 
-"Formulation A's loss coefficients: k_e (expansion, Borda–Carnot = 1) and k_c (contraction)."
-const SGS_LOSS_KE = Ref(1.0)
-const SGS_LOSS_KC = Ref(0.0)
-
 function _check_sgs_momentum(mode::Symbol)
+    # `loss` (a form-loss-only variant) was in unreleased builds of Track M only
+    mode === :loss &&
+        throw(ArgumentError("--sgs-momentum loss was removed before release (HYDRAULICS §9.8); " *
+                            "use none or advection (a run, checkpoint or output that names it " *
+                            "came from an unreleased build)"))
     mode in SGS_MOMENTUM_MODES ||
-        throw(ArgumentError("sgs_momentum must be :none, :loss or :advection (got :$mode)"))
+        throw(ArgumentError("sgs_momentum must be :none or :advection (got :$mode)"))
     return nothing
 end
 
@@ -75,7 +75,7 @@ function _sgs_mom_work(faces, state::FlowState, mode::Symbol)::SGSMomWork
     z(k) = zeros(k)
     return SGSMomWork(mode, faces.nx, faces.ny, faces.rxi, faces.ryi, faces.rxj, faces.ryj, alpha,
                       gptr, gface, z(ne), z(ne), z(ne),
-                      z(n), z(n), z(n), z(n), z(n), z(n), z(n))
+                      z(n), z(n), z(n), z(n), z(n), z(n))
 end
 
 "The arrays the momentum passes and kernel read, merged into the SGS kernel's (`_sgs_arrays`)."
@@ -85,8 +85,8 @@ function _sgs_mom_arrays(state::FlowState, ws::StepWorkspace, sm::SGSMomWork)
                  (mnx = sm.nx, mny = sm.ny, rxi = sm.rxi, ryi = sm.ryi, rxj = sm.rxj, ryj = sm.ryj,
                   alpha_i = sm.alpha_i, gptr = sm.gptr, gface = sm.gface, ghosts = state.ghost_edges,
                   Astar = sm.Astar, Lstar = sm.Lstar, ustar = sm.ustar, ubx = sm.ubx, uby = sm.uby,
-                  Phi = sm.Phi, Mx = sm.Mx, My = sm.My, Ein = sm.Ein, xi = sm.xi,
-                  cptr = cptr, cedge = cedge, kc = SGS_LOSS_KC[], ke = SGS_LOSS_KE[]))
+                  Phi = sm.Phi, Mx = sm.Mx, My = sm.My, Ein = sm.Ein,
+                  cptr = cptr, cedge = cedge))
 end
 
 # ── Shared geometry: the R–A kernel's flow area and lengths ─────────────────
@@ -97,11 +97,8 @@ end
 The flow area (after the flow-path factor `a_p`), hydraulic radius, the
 length and cosine the flux function takes, and `Lstar`, the length the
 pressure term acts over (L·max(ct, 0.1) for the two-point gradient; L for
-the corrected one) — exactly as `_face_flux_sgs!` computes them. `PG`, the
-flow-path option, is a Bool (`true`: each cell's wetted fraction and
-centroid at its own level) or a Symbol (`:cell` the same, `:face` both at
-the face's flow level, `:off` none), so the terms follow either form of
-`SGSOpts`.
+the corrected one) — exactly as `_face_flux_sgs!` computes them (`PG`, the
+flow-path option: `:face`, `:cell` or `:off`).
 """
 @inline function _sgs_mom_geom(e::Int, ti, tj, ci::Int, cj::Int, wse_flow::Float64,
                                ::Val{PG}, ::Val{GC}, ::Val{K2D}, M) where {PG, GC, K2D}
@@ -115,11 +112,11 @@ the face's flow level, `:off` none), so the terms follow either form of
             a_p, L_g = _sgs_path(M.e_dx[e], M.e_dy[e], M.nf_x[e], M.nf_y[e], L_e, ct_e, cxi, cyi, cxj, cyj,
                                  wetted_area_from_wse(ti, wse_flow) / ti.cell_area,
                                  wetted_area_from_wse(tj, wse_flow) / tj.cell_area)
-        elseif PG === true || PG === :cell
+        elseif PG === :cell
             a_p, L_g = _sgs_path(M.e_dx[e], M.e_dy[e], M.nf_x[e], M.nf_y[e], L_e, ct_e,
                                  M.wcx[ci], M.wcy[ci], M.wcx[cj], M.wcy[cj], M.wfrac[ci], M.wfrac[cj])
         end
-        if PG === true || PG === :cell || PG === :face
+        if PG !== :off
             A_edge *= a_p
             L_e = L_g
             GC || (ct_e = 1.0)
@@ -153,8 +150,8 @@ end
         (wse_flow - z_sill > HFLOW_THRESHOLD && A > 1e-6) || return nothing
         M.Astar[e] = A; M.Lstar[e] = Lstar
         # the face velocity: the stored Q over the area it was computed with
-        # (advection: the last step's, as `_sgs_mom_rescale`), else over A
-        A_u = MOM === :advection ? M.face_A[e] * L_e / M.L[e] : A
+        # (the last step's, as `_sgs_mom_rescale`)
+        A_u = M.face_A[e] * L_e / M.L[e]
         M.ustar[e] = _sgs_mom_vel(-M.flux_Q[e], A_u, M.width[e])
     end
     return nothing
@@ -221,25 +218,15 @@ end
 """
     _sgs_mom_inflow_k!(i, a, Val(mode))
 
-Over the faces through which water enters cell i (from cell b):
-- advection: Φ = Σ|Q|, M = Σ|Q|·v, Ein = Σ|Q|·|v|²/2, with v the velocity
-  at the face — its own normal velocity u_k and the tangential part of the
-  upstream cell's vector, v = ū_b + (u_k − ū_b·n̂)n̂ (= u in uniform flow);
-- loss: Φ, and ξ from the cell's inflow and outflow section velocities
-  (faces' flow areas projected on the cell's flow direction ū/|ū|):
-  ρ = v_in/v_out, ξ = k_e(ρ−1)² (ρ > 1, Borda–Carnot for k_e = 1) or
-  k_c(1−ρ²) (ρ < 1).
+Over the faces through which water enters cell i (from cell b): Φ = Σ|Q|,
+M = Σ|Q|·v, Ein = Σ|Q|·|v|²/2, with v the velocity at the face — its own
+normal velocity u_k and the tangential part of the upstream cell's vector,
+v = ū_b + (u_k − ū_b·n̂)n̂ (= u in uniform flow).
 Open boundary sides are outflow only; sources are not counted.
 """
 @inline function _sgs_mom_inflow_k!(i::Int, a, ::Val{MOM}) where {MOM}
     @inbounds begin
         Phi = 0.0; Mx = 0.0; My = 0.0; Ein = 0.0
-        Pout = 0.0; Sin = 0.0; Sout = 0.0
-        ex = 0.0; ey = 0.0
-        if MOM === :loss
-            s = sqrt(a.ubx[i]^2 + a.uby[i]^2)
-            s > 0.0 && (ex = a.ubx[i] / s; ey = a.uby[i] / s)
-        end
         for k in a.cptr[i]:a.cptr[i + 1] - 1
             e = a.cedge[k]; Q = a.flux_Q[e]
             if a.ci[e] == i
@@ -250,30 +237,15 @@ Open boundary sides are outflow only; sources are not counted.
             if qo < 0.0
                 q = -qo
                 Phi += q
-                if MOM === :advection
-                    nx = a.mnx[e]; ny = a.mny[e]
-                    bx = a.ubx[b]; by = a.uby[b]
-                    dn = a.ustar[e] - (bx * nx + by * ny)
-                    vx = bx + dn * nx; vy = by + dn * ny
-                    Mx += q * vx; My += q * vy
-                    Ein += q * 0.5 * (vx * vx + vy * vy)
-                else
-                    Sin += a.Astar[e] * abs(a.mnx[e] * ex + a.mny[e] * ey)
-                end
-            elseif qo > 0.0 && MOM === :loss
-                Pout += qo
-                Sout += a.Astar[e] * abs(a.mnx[e] * ex + a.mny[e] * ey)
+                nx = a.mnx[e]; ny = a.mny[e]
+                bx = a.ubx[b]; by = a.uby[b]
+                dn = a.ustar[e] - (bx * nx + by * ny)
+                vx = bx + dn * nx; vy = by + dn * ny
+                Mx += q * vx; My += q * vy
+                Ein += q * 0.5 * (vx * vx + vy * vy)
             end
         end
         a.Phi[i] = Phi; a.Mx[i] = Mx; a.My[i] = My; a.Ein[i] = Ein
-        if MOM === :loss
-            xi = 0.0
-            if Phi > 0.0 && Pout > 0.0 && Sin > 0.0 && Sout > 0.0
-                rho = (Phi / Sin) / (Pout / Sout)
-                xi = rho > 1.0 ? a.ke * (rho - 1.0)^2 : a.kc * (1.0 - rho * rho)
-            end
-            a.xi[i] = xi
-        end
     end
     return nothing
 end
@@ -337,14 +309,12 @@ The momentum terms of face e for the R–A update (stored convention: Q > 0
 from j to i). With s = sign(Qn), c the upstream cell, u = |u_f| (A0),
 ω = clamp(h_flow/0.05, 0, 1):
 
-advection — w = max(0, (M_c·d̂)/Φ_c), d̂ = −s·n̂ the flow direction: the
+w = max(0, (M_c·d̂)/Φ_c), d̂ = −s·n̂ the flow direction: the
 inflow velocity of the upstream cell along the face. Momentum form
 (expansion, uniform flow; Stelling & Duinmeijer 2003 in the face-velocity
 upwind form): V_u du/dt = Φ_c (w − u), implicit in u, V_u = α_i V_i + α_j V_j.
 Energy form (contraction, u > w): du/dt = −(u·u_f − w²)/(2 L*). Blended by
 β = clamp((u/w − 1)/0.1, 0, 1).
-
-loss — a head loss ξ_c·u²/2g over L*, semi-implicit.
 """
 @inline function _sgs_mom_terms(e::Int, ci::Int, cj::Int, Qn::Float64, A::Float64, Lstar::Float64,
                                 h_flow::Float64, dt::Float64, ::Val{MOM}, M) where {MOM}
@@ -353,24 +323,20 @@ loss — a head loss ξ_c·u²/2g over L*, semi-implicit.
         om = min(h_flow / SGS_ADV_DEPTH, 1.0)
         c = Qn > 0.0 ? cj : ci                 # Q > 0 runs from j to i
         uf = abs(M.ustar[e])
-        if MOM === :advection
-            s = Qn > 0.0 ? 1.0 : -1.0
-            Phi = M.Phi[c]
-            w = 0.0
-            if Phi > 0.0
-                w = -s * (M.Mx[c] * M.mnx[e] + M.My[c] * M.mny[e]) / Phi
-                w = w > 0.0 ? w : 0.0
-            end
-            beta = w > 0.0 ? clamp((uf / w - 1.0) / SGS_ADV_BAND, 0.0, 1.0) : 1.0
-            ai = M.alpha_i[e]
-            Vu = ai * M.volume[ci] + (1.0 - ai) * M.volume[cj]
-            rm = Vu > 0.0 ? Phi / Vu : 0.0
-            num = dt * om * s * A * ((1.0 - beta) * rm * w + beta * w * w / (2.0 * Lstar))
-            den = dt * om * ((1.0 - beta) * rm + beta * uf / (2.0 * Lstar))
-            return num, den
-        else
-            return 0.0, dt * om * M.xi[c] * uf / (2.0 * Lstar)
+        s = Qn > 0.0 ? 1.0 : -1.0
+        Phi = M.Phi[c]
+        w = 0.0
+        if Phi > 0.0
+            w = -s * (M.Mx[c] * M.mnx[e] + M.My[c] * M.mny[e]) / Phi
+            w = w > 0.0 ? w : 0.0
         end
+        beta = w > 0.0 ? clamp((uf / w - 1.0) / SGS_ADV_BAND, 0.0, 1.0) : 1.0
+        ai = M.alpha_i[e]
+        Vu = ai * M.volume[ci] + (1.0 - ai) * M.volume[cj]
+        rm = Vu > 0.0 ? Phi / Vu : 0.0
+        num = dt * om * s * A * ((1.0 - beta) * rm * w + beta * w * w / (2.0 * Lstar))
+        den = dt * om * ((1.0 - beta) * rm + beta * uf / (2.0 * Lstar))
+        return num, den
     end
 end
 
@@ -395,15 +361,15 @@ face does not carry the discharge up with it.
 end
 
 """
-    _face_flux_sgs!(e, ::SGSOpts{…, MOM}, M, dt)   (MOM = :loss | :advection)
+    _face_flux_sgs!(e, ::SGSOpts{…, :advection}, M, dt)
 
 Phase A of `step_sgs!` with the momentum terms (`_sgs_mom_terms`): the
-`:none` kernel (kernels.jl) with the terms added to the R–A update, and
-under `advection` the upstream cell's inflow velocity head added to the
-critical-flow limit's energy level. Reads the arrays of the passes A0–A2.
+`:none` kernel (kernels.jl) with the terms added to the R–A update, the
+stored discharge carried as a velocity (`_sgs_mom_rescale`), and the
+velocity head added to the critical-flow limit's energy level. Reads the arrays of the passes A0–A2.
 """
-@inline function _face_flux_sgs!(e::Int, ::SGSOpts{GC, QCC, VF, POS, K2D, PG, CR, MOM}, M,
-                                 dt::Float64) where {GC, QCC, VF, POS, K2D, PG, CR, MOM}
+@inline function _face_flux_sgs!(e::Int, ::SGSOpts{GC, QCC, VF, POS, K2D, PG, CR, :advection}, M,
+                                 dt::Float64) where {GC, QCC, VF, POS, K2D, PG, CR}
     @inbounds begin
         ci = M.ci[e]; cj = M.cj[e]
         fA_old = M.face_A[e]                   # the last step's flow area (×L/L_e; this face's own slot)
@@ -440,11 +406,10 @@ critical-flow limit's energy level. Reads the arrays of the passes A0–A2.
         Q_t = VF ? 0.5 * ((M.qvec_v[ci] + M.qvec_v[cj]) * M.nf_x[e] -
                           (M.qvec_u[ci] + M.qvec_u[cj]) * M.nf_y[e]) * M.width[e] : 0.0
         h_flow = wse_flow - z_sill
-        if MOM === :advection                  # the velocity form: Q_prev → A·u_prev
-            Q_prev_eff = _sgs_mom_rescale(Q_prev_eff, A_edge, fA_old * L_e / M.L[e], M.width[e], h_flow)
-        end
+        # the velocity form: Q_prev → A·u_prev
+        Q_prev_eff = _sgs_mom_rescale(Q_prev_eff, A_edge, fA_old * L_e / M.L[e], M.width[e], h_flow)
         num_add, den_add = _sgs_mom_terms(e, ci, cj, M.flux_Q_prev[e], A_edge, Lstar, h_flow, dt,
-                                          Val(MOM), M)
+                                          Val(:advection), M)
         Q_new = if GC
             gx_f = 0.5 * (M.grad_wse[1, ci] + M.grad_wse[1, cj])
             gy_f = 0.5 * (M.grad_wse[2, ci] + M.grad_wse[2, cj])
@@ -462,14 +427,12 @@ critical-flow limit's energy level. Reads the arrays of the passes A0–A2.
         if CR && Q_new != 0.0                  # critical-flow limit (0.8.0)
             up = Q_new > 0.0 ? cj : ci
             E_up = Q_new > 0.0 ? wse_cj_eff : wse_ci_eff
-            # advection: the velocity head — of the water entering the upstream cell
-            # (the approach) or of the face's own flow, the larger (where the flow
+            # the velocity head — of the water entering the upstream cell (the
+            # approach) or of the face's own flow, the larger (where the flow
             # speeds up, a supercritical face keeps its energy)
-            if MOM === :advection
-                kin = M.Phi[up] > 0.0 ? M.Ein[up] / M.Phi[up] : 0.0
-                kf = 0.5 * M.ustar[e]^2
-                E_up += (kf > kin ? kf : kin) / _G
-            end
+            kin = M.Phi[up] > 0.0 ? M.Ein[up] / M.Phi[up] : 0.0
+            kf = 0.5 * M.ustar[e]^2
+            E_up += (kf > kin ? kf : kin) / _G
             Q_c = _sgs_critical_q(A5Grid.face_crit(ti, M.slot_i[e], E_up)) * a_p
             if abs(Q_new) > Q_c
                 Q_new = copysign(Q_c, Q_new); crit = true

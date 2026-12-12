@@ -14,7 +14,7 @@
 # depth raster (`--start-depth`). 120 s: nothing reaches an end of the strip.
 #
 # Runs, per dam break: standard flow and SWE on the 5 m pixels; SGS on the
-# exact 25 m blocks without and with each momentum formulation. Metrics at 30,
+# exact 25 m blocks without and with `--sgs-momentum advection`. Metrics at 30,
 # 60, 90 and 120 s from section depths (each column's volume over the strip's
 # width and the column's length): the mean absolute depth error against the
 # exact answer (`L1_t`); Stoker: the plateau depth (over the exact plateau
@@ -27,7 +27,6 @@ include(joinpath(@__DIR__, "..", "scripts", "dam_break_1d.jl"))
 const _DB_TIMES = (30.0, 60.0, 90.0, 120.0)
 const _DB_MODELS = ("li5" => ("m5", "standard", String[]), "swe5" => ("m5", "swe", String[]),
                     "sgs25" => ("m25_sgs_px", "sgs", String[]),
-                    "sgs25_loss" => ("m25_sgs_px", "sgs", ["--sgs-momentum", "loss"]),
                     "sgs25_adv" => ("m25_sgs_px", "sgs", ["--sgs-momentum", "advection"]))
 
 "Section depths along the strip: (x of column centres, depth, Δx)."
@@ -136,7 +135,7 @@ let
                       "5 cm of face depth and the critical-flow limit holds the thin front (−13% with " *
                       "--sgs-critical off; 25 m SWE −2%)"),
     ]
-    for (j, who) in (("li5", "standard flow (5 m)"), ("sgs25", "SGS none (25 m)"), ("sgs25_loss", "SGS loss (25 m)"))
+    for (j, who) in (("li5", "standard flow (5 m)"), ("sgs25", "SGS none (25 m)"))
         push!(checks, Check("$who: the Stoker bore within 25 m", m -> _db_bore_ok(m, j);
                             detail = _db_detail(j), xfail = _DB_LI_XFAIL))
     end
@@ -150,7 +149,7 @@ let
         exact answers (SWASHES §4.1): Stoker's plateau 1.1035 m behind a bore
         at 4.166 m/s, Ritter's front at 2√(g h) = 8.86 m/s. Runs, per dam
         break: standard flow and SWE on the 5 m pixels; SGS on the exact 25 m
-        blocks, without and with --sgs-momentum loss and advection. About
+        blocks, without and with --sgs-momentum advection. About
         2 min.""",
         prep = prep, jobs = jobs, analyse = _db_metrics, checks = checks,
         rtol = Dict("*" => 1e-6), atol = Dict("*" => 1e-9),

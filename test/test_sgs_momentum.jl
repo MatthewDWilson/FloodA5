@@ -1,18 +1,17 @@
 # test/test_sgs_momentum.jl
 # -------------------------
-# SGS momentum terms, `--sgs-momentum loss|advection` (Track M;
+# SGS momentum terms, `--sgs-momentum advection` (Track M;
 # surfacewater/sgs_momentum.jl, docs/HYDRAULICS.md §9.8).
 #
 #   M1  Perot cell velocities are exact for uniform flow on hexagonal,
 #       Voronoi, triangle and rotated-square meshes (interior cells)
 #   M2  in uniform flow the advection terms vanish (the momentum and energy
-#       forms both balance) and the loss coefficient is 0, on the same meshes
+#       forms both balance), on the same meshes
 #   M3  the implicit update is bounded: without pressure and friction the
 #       face velocity stays between 0 and max(|u|, w) with its sign, the
 #       momentum form a convex combination of u and the inflow velocity,
 #       however small the momentum volume
-#   M4  a lake at rest on rough ground stays at rest (as `none` does), with
-#       both formulations; a point source conserves mass; the time step
+#   M4  a lake at rest on rough ground stays at rest (as `none` does); a point source conserves mass; the time step
 #       carries the flow speed under advection
 #   M5  `none` is the kernel of 0.14 (no work arrays, MOM = :none); the
 #       options are checked (SGS only, CPU only, known values)
@@ -124,7 +123,7 @@ end
     @test a2.uby[1] > 2 * q / (2 * L * h)
 end
 
-@testset "M2 — no advection and no loss in uniform flow ($fam)" for (fam, _) in FAMILIES
+@testset "M2 — no advection terms in uniform flow ($fam)" for (fam, _) in FAMILIES
     st, sm, a = _uniform(MESHFILES[fam], :advection)
     n = length(st.cell_ids); E = st.edges
     foreach(i -> _sgs_mom_perot_k!(i, a), 1:n)
@@ -144,9 +143,6 @@ end
     end
     @test nchk > 20
     @test worst < 1e-10
-    # loss: ρ = 1 on every closed polygon
-    foreach(i -> _sgs_mom_inflow_k!(i, a, Val(:loss)), 1:n)
-    @test maximum(i -> sm.xi[i], findall(in1)) < 1e-20
 end
 
 @testset "M3 — bounded implicit update" begin
@@ -161,7 +157,7 @@ end
         # cell 2 upstream for Q > 0 (j → i), cell 1 for Q < 0; the face normal is +x
         c = Qn > 0 ? 2 : 1
         M = (ustar = [-Qn / A], Phi = [Phi, Phi], Mx = [-s * w * Phi, -s * w * Phi], My = [0.0, 0.0],
-             mnx = [1.0], mny = [0.0], alpha_i = [0.5], volume = [V, V], xi = [0.0, 0.0])
+             mnx = [1.0], mny = [0.0], alpha_i = [0.5], volume = [V, V])
         num, den = _sgs_mom_terms(1, 1, 2, Qn, A, L, 1.0, dt, Val(:advection), M)
         u1 = (Qn + num) / (1.0 + den) / A
         ok = sign(u1) * s >= 0 && abs(u1) <= max(un, w) * (1 + 1e-12)
@@ -171,7 +167,7 @@ end
     @test nviol == 0
     # V → 0, momentum form: the face takes the inflow velocity
     M = (ustar = [0.5], Phi = [2.0, 2.0], Mx = [2.0 * 1.5, 0.0], My = [0.0, 0.0], mnx = [1.0], mny = [0.0],
-         alpha_i = [0.5], volume = [1e-14, 1e-14], xi = [0.0, 0.0])
+         alpha_i = [0.5], volume = [1e-14, 1e-14])
     num, den = _sgs_mom_terms(1, 1, 2, -0.5, 1.0, 10.0, 1.0, 1.0, Val(:advection), M)
     @test (-0.5 + num) / (1 + den) ≈ -1.5 rtol = 1e-9
     # the terms ramp in over the first 5 cm of face depth, and vanish without flow
@@ -179,10 +175,6 @@ end
     @test _sgs_mom_terms(1, 1, 2, 0.0, 1.0, 10.0, 1.0, 1.0, Val(:advection), M) == (0.0, 0.0)
     n1, d1 = _sgs_mom_terms(1, 1, 2, -0.5, 1.0, 10.0, 0.025, 1.0, Val(:advection), M)
     @test n1 ≈ num / 2 && d1 ≈ den / 2
-    # loss: a pure brake
-    Ml = merge(M, (xi = [0.3, 0.3],))
-    nl, dl = _sgs_mom_terms(1, 1, 2, -0.5, 1.0, 10.0, 1.0, 1.0, Val(:loss), Ml)
-    @test nl == 0.0 && dl ≈ 0.3 * 0.5 / 20.0
     # the velocity form (u ∂A/∂t): the stored Q is A_old·u, the update starts from A·u
     @test _sgs_mom_rescale(6.0, 9.0, 3.0, 2.0, 1.0) ≈ 18.0            # u = 2 m/s kept
     @test _sgs_mom_rescale(6.0, 3.0, 3.0, 2.0, 1.0) == 6.0             # steady: unchanged
@@ -222,20 +214,20 @@ end
 @testset "M4 — rest, mass, time step" begin
     for level in (3.0, 0.45)                                   # submerged; a pond on rough ground
         res = Dict{Symbol,Tuple{Float64,Float64}}()
-        for mode in (:none, :loss, :advection)
+        for mode in (:none, :advection)
             st = _sgs_state(mode)
             for i in eachindex(st.volume); st.volume[i] = _vol_at(st.sgs_tables[i], level); end
             v0 = copy(st.volume)
             _quiet() do; for _ in 1:300; step_sgs!(st, 0.5); end; end
             res[mode] = (maximum(abs, st.edges.flux_Q), maximum(abs, st.volume .- v0))
         end
-        for mode in (:loss, :advection)
+        for mode in (:advection,)
             @test res[mode][1] <= 10 * res[:none][1] + 1e-12   # as still as local-inertial
             @test res[mode][2] <= 10 * res[:none][2] + 1e-9
         end
         @test res[:none][1] < 1e-6
     end
-    for mode in (:loss, :advection)
+    for mode in (:advection,)
         st = _sgs_state(mode); n = length(st.cell_ids)
         src = div(n, 2); added = 0.0
         dts = Float64[]
@@ -260,14 +252,17 @@ end
 @testset "M5 — none untouched; option checks" begin
     st = _sgs_state(:none)
     @test st.sgs_mom === nothing
-    @test SGSOpts(st) isa SGSOpts{false, false, true, true, true, true, true, :none}
-    @test SGSOpts(_sgs_state(:advection)) isa SGSOpts{false, false, true, true, true, true, true, :advection}
-    @test _sgs_state(:loss).sgs_mom.mode === :loss
+    @test SGSOpts(st) isa SGSOpts{false, false, true, true, true, :face, true, :none}
+    @test SGSOpts(_sgs_state(:advection)) isa SGSOpts{false, false, true, true, true, :face, true, :advection}
+    # `loss` (unreleased builds only) is refused with its reason
+    err = try _sgs_state(:loss); nothing catch e; e end
+    @test err isa ArgumentError && occursin("removed before release", err.msg)
     @test_throws ArgumentError _quiet(() -> initialise_flow_model(SGSMESH, SGSFlow(); sgs_momentum = :bogus))
     @test_throws ArgumentError _quiet(() -> initialise_flow_model(SGSMESH, StandardFlow(); sgs_momentum = :advection))
     @test_throws ArgumentError _check_sgs_momentum_run(:advection, :standard, :cpu, 1.0)
     @test_throws ArgumentError _check_sgs_momentum_run(:advection, :sgs, :gpu, 1.0)
-    @test_throws ArgumentError _check_sgs_momentum_run(:loss, :sgs, :ka_cpu, 1.0)
+    @test_throws ArgumentError _check_sgs_momentum_run(:advection, :sgs, :ka_cpu, 1.0)
+    @test_throws ArgumentError _check_sgs_momentum_run(:loss, :sgs, :cpu, 1.0)
     @test _check_sgs_momentum_run(:none, :sgs, :gpu, 1.0) === nothing
     @test _check_sgs_momentum_run(:advection, :sgs, :cpu, 1.0) === nothing
     # 44 positional fields still construct (0.14 call sites); field 45 is nothing
@@ -275,10 +270,9 @@ end
     @test FlowState(args...).sgs_mom === nothing
 end
 
-@testset "M7 — the face geometry follows either form of the flow-path option" begin
-    # Bool (this version) and Symbol (:cell / :face / :off): :cell = true, :off = false;
+@testset "M7 — the face geometry follows the flow-path option" begin
     # :face takes the wetted fractions and centroids at the face's level, which for
-    # submerged cells are their own.
+    # submerged cells are their own (:cell); :off has no path factor.
     st = _sgs_state(:advection)
     for i in eachindex(st.volume); st.volume[i] = _vol_at(st.sgs_tables[i], 3.0); end
     _quiet(() -> step_sgs!(st, 0.1))
@@ -290,9 +284,8 @@ end
          isnan(E.sill[e]) || isnan(E.width[e]) || isnan(E.L[e])) && continue
         ti = st.sgs_tables[ci]; tj = st.sgs_tables[cj]
         g(pg) = _sgs_mom_geom(e, ti, tj, ci, cj, 3.0, Val(pg), Val(false), Val(true), M)
-        @test g(:cell) === g(true)
-        @test g(:off) === g(false)
-        @test all(isapprox.(g(:face), g(true); rtol = 1e-9))
+        @test all(isapprox.(g(:face), g(:cell); rtol = 1e-9))
+        @test g(:off)[5] == 1.0 && g(:off)[1] >= g(:cell)[1] * (1 - 1e-12)
         n_ok += 1
     end
     @test n_ok > 20
@@ -335,4 +328,7 @@ end
     # the formulation is a scheme option: a restart may not change it
     @test_throws ArgumentError _run(["--restart", ck, "--output", joinpath(DIR, "m6e.h5"),
                                      "--sgs-momentum", "none"])
+    # `loss` (unreleased builds only): a command line, --rerun or --restart naming it is refused
+    err = try _run([replace(base, "advection" => "loss"); "--output"; joinpath(DIR, "m6f.h5")]); nothing catch e; e end
+    @test err isa ArgumentError && occursin("removed before release", err.msg)
 end

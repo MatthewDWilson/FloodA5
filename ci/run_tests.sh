@@ -20,6 +20,7 @@ TESTS=(
   test/test_dem_registration.jl
   test/test_raster_cells.jl
   test/test_crs_ops.jl
+  test/test_crs_eval.jl
   test/test_sgs_general.jl
   test/test_sgs_pixels.jl
   test/test_sgs_momentum.jl
@@ -46,6 +47,7 @@ TESTS=(
   test/test_sgs_unit.jl
   test/test_sgs_edge_ra_tables.jl
   test/test_sgs_connectivity.jl
+  test/test_sgs_path_level.jl
   test/test_inflow_point.jl
   test/test_bci_edges.jl
   test/test_rainfall_dynamic.jl

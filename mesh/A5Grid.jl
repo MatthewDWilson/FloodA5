@@ -95,6 +95,7 @@ export cell_integrals, cell_averages, raster_integral, pixel_coverage
 export cell_harmonic_means, friction_cells
 export to_wgs84!, from_wgs84!, crs_op_mode, set_crs_op_mode!, pin_crs_op!, crs_ops, crs_ops_json
 export reset_crs_ops!, register_crs_ops!, record_crs_ops!, CRSOp
+export crs_eval_mode, set_crs_eval_mode!, crs_evaluator, parse_pipeline, eval_pipeline!
 
 using PyCall
 using JSON3
@@ -480,6 +481,7 @@ function _crs_gis(wkt::String)
 end
 
 # One coordinate operation per CRS ↔ WGS 84 (0.13.0): to_wgs84!, from_wgs84!
+include("CRSEval.jl")   # pinned pipelines evaluated in Julia (0.17.0)
 include("CRSOps.jl")
 
 """
@@ -561,7 +563,36 @@ check_dem_coverage(mesh::A5Mesh, dem_path::String) =
 # ---------------------------------------------------------------------------
 
 """
-    _load_dem_raster(dem_path) → NamedTuple
+    DEM_PERTURB[] = (ε, seed)
+
+Mesh generation (`--dem-perturb ε,seed`, 0.17.0): the DEM read for sampling
+(`_load_dem_raster(path; perturb = true)`: cell elevations, SGS tables) gets
+uniform noise in [−ε, ε] m on every valid pixel, from a SplitMix64 stream
+seeded with `seed` in the raster's column-major order — the same noise at
+every read, on every machine and Julia version. ε = 0: none.
+For round-off sensitivity ensembles (test/diag_sgs_roundoff.jl).
+"""
+const DEM_PERTURB = Ref{Tuple{Float64,Int}}((0.0, 0))
+
+function _perturb_band!(band::AbstractMatrix{Float64}, nodata::Float64, ε::Float64, seed::Int)
+    st = reinterpret(UInt64, seed)
+    @inbounds for i in eachindex(band)
+        v = band[i]
+        (isfinite(v) && !(v == nodata)) || continue
+        # SplitMix64 (Steele et al. 2014): a uniform in [0, 1) from the top 53 bits
+        st += 0x9e3779b97f4a7c15
+        z = st
+        z = (z ⊻ (z >> 30)) * 0xbf58476d1ce4e5b9
+        z = (z ⊻ (z >> 27)) * 0x94d049bb133111eb
+        z = z ⊻ (z >> 31)
+        u = Float64(z >> 11) * 0x1.0p-53
+        band[i] = v + ε * (2 * u - 1)
+    end
+    return band
+end
+
+"""
+    _load_dem_raster(dem_path; perturb = false) → NamedTuple
 
 Open a GeoTIFF with ArchGDAL and read all metadata plus the full band-1
 data array into a Julia Matrix{Float64}.  Loading the entire raster once
@@ -576,7 +607,7 @@ Returns:
   nodata_val — nodata sentinel as Float64, or NaN if none defined
   proj      — WKT projection string (may be empty)
 """
-function _load_dem_raster(dem_path::String)
+function _load_dem_raster(dem_path::String; perturb::Bool = false)
     ArchGDAL.read(dem_path) do ds
         gt      = ArchGDAL.getgeotransform(ds)
         nx      = Int(ArchGDAL.width(ds))
@@ -586,6 +617,8 @@ function _load_dem_raster(dem_path::String)
         proj    = ArchGDAL.getproj(ds)
         # Read full band into a (nx × ny) matrix — ArchGDAL returns (nx, ny)
         band = Float64.(ArchGDAL.read(ds, 1))
+        ε, seed = DEM_PERTURB[]
+        perturb && ε > 0 && _perturb_band!(band, nodata_val, ε, seed)
         (band=band, gt=gt, nx=nx, ny=ny, nodata_val=nodata_val, proj=proj)
     end
 end
@@ -755,7 +788,7 @@ function sample_dem_centroid!(mesh::A5Mesh, dem_source::DEMSource;
     @info "DEM sampling (centroid): $(basename(dem_path)) → $n cells..."
     t0 = time()
 
-    raster = _load_dem_raster(dem_path)
+    raster = _load_dem_raster(dem_path; perturb = true)   # (--dem-perturb)
     pin_crs_op!(raster.proj, mesh)
 
     # Reproject all cell centres in one batch
@@ -860,7 +893,7 @@ function sample_dem_mean!(mesh::A5Mesh, dem_source::DEMSource;
           "$(basename(dem_path)) → $n cells..."
     t0 = time()
 
-    raster = _load_dem_raster(dem_path)
+    raster = _load_dem_raster(dem_path; perturb = true)   # (--dem-perturb)
     pin_crs_op!(raster.proj, mesh)
 
     # Pre-generate Halton sequences once (reused for every cell via bbox scaling)
@@ -3216,7 +3249,7 @@ function build_sgs_tables!(mesh::A5Mesh, dem_source::DEMSource;
           "working grid ≈ $n_samples points/cell, connectivity $(connectivity ? "on" : "off")..."
     t0 = time()
 
-    raster = _load_dem_raster(dem_path)
+    raster = _load_dem_raster(dem_path; perturb = true)   # (--dem-perturb)
     pin_crs_op!(raster.proj, mesh)
     lat_ref = sum(c.center_lat for c in mesh.cells) / n
 

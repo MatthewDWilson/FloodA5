@@ -689,9 +689,28 @@ const SGS_DEFAULT_SOURCE_ORDER = :post
     SGS_PATH[]
 
 Whether the SGS kernel applies the flow-path geometry of `_sgs_path`
-(`--sgs-path on|off`, default on).
+(`--sgs-path face|cell` versus `off`); `SGS_PATH_LEVEL[]` says at which levels.
 """
 const SGS_PATH = Ref(true)
+
+"""
+    SGS_PATH_LEVEL[]
+
+The levels at which `_sgs_path` takes the two cells' wetted fractions and
+wetted-area centroids (`--sgs-path`):
+
+- `:face` (default since 0.17.0): both at the face's flow level, the higher
+  of the two cells' levels — the level the face's flow area is taken at. The
+  geometry of a face then moves with the water that flows through it only.
+- `:cell` (0.7.0–0.16.x, `--sgs-path cell` or `on`): each cell at its own
+  level. A nearly empty cell (a sub-grid pit holding a few m³) then changes
+  the geometry of its faces at every step as it fills and empties; its faces'
+  flow areas (×5 at the 0.2 L floor of the path length) set the time step of
+  the whole domain, which then swings with the pit's own two-to-three-step
+  cycle and drove a checkerboard on rHEALPix at Carlisle, decided by
+  round-off (HYDRAULICS §9.7, §15.17).
+"""
+const SGS_PATH_LEVEL = Ref(:face)
 
 """
     SGS_CRITICAL[]

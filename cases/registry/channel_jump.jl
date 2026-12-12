@@ -13,7 +13,7 @@
 # high, then a steep outlet. 2 h (steady after about 1 h).
 #
 # Runs: standard flow and SWE on the 5 m pixels; SGS on the exact 25 m blocks
-# (`--sgs-sampling pixels`) without and with each momentum formulation.
+# (`--sgs-sampling pixels`) without and with `--sgs-momentum advection`.
 # Metrics at 2 h, from each column's depth (cells' level less their lowest
 # bed — for an SGS block on the chute, the depth at its downstream end, which
 # is what its faces carry; a sloping block's level-pool volume is not the
@@ -28,7 +28,6 @@ include(joinpath(@__DIR__, "..", "scripts", "channel_jump_1d.jl"))
 const _CJ_T = 7200.0
 const _CJ_JOBS = ("li5" => ("m5", "standard", String[]), "swe5" => ("m5", "swe", String[]),
                   "sgs25" => ("m25_sgs_px", "sgs", String[]),
-                  "sgs25_loss" => ("m25_sgs_px", "sgs", ["--sgs-momentum", "loss"]),
                   "sgs25_adv" => ("m25_sgs_px", "sgs", ["--sgs-momentum", "advection"]))
 
 "The generator's inflow point (lat, lon): s = 20 m on the axis (15 m north of the origin)."
@@ -134,7 +133,7 @@ let
         push!(checks, Check("$who: the depth 50–150 m below the toe within 10 cm of the 1-D subcritical profile", m -> _cj_down_ok(m, j);
                             detail = _cj_detail(j)))
     end
-    for (j, who) in (("li5", "standard flow (5 m)"), ("sgs25", "SGS none (25 m)"), ("sgs25_loss", "SGS loss (25 m)"))
+    for (j, who) in (("li5", "standard flow (5 m)"), ("sgs25", "SGS none (25 m)"))
         push!(checks, Check("$who: the chute depth within 10% of normal depth (0.30 m)", m -> _cj_chute_ok(m, j);
                             detail = _cj_detail(j), xfail = _CJ_LI_XFAIL))
     end
@@ -149,7 +148,7 @@ let
         the toe where the sequent depth meets the subcritical profile) puts the
         toe at 404.5 m (h₁ 0.32 m, h₂ 1.43 m). Runs: standard flow and SWE on the
         5 m pixels; SGS on the exact 25 m blocks, without and with
-        --sgs-momentum loss and advection. About 15 min.""",
+        --sgs-momentum advection. About 15 min.""",
         prep = prep, jobs = jobs, analyse = _cj_metrics, checks = checks,
         rtol = Dict("*" => 1e-6), atol = Dict("*" => 1e-9),
     ))

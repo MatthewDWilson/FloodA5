@@ -36,8 +36,9 @@ fully resolves the bias on its own.
 SGS momentum (Track M): momentum terms on SGS faces, opt-in (`--sgs-momentum`, default `none`: results unchanged, bit-identical).
 
 ### Added
-- `--sgs-momentum none|loss|advection` (SGS, CPU backend; HYDRAULICS §9.8). `advection`: the convective momentum of the flow on every SGS face — the inflow momentum carried by the upstream faces of the cell behind the face (Perot cell vectors with the lever arm from the cell's wet centroid; after Stelling & Duinmeijer 2003), a momentum branch where the flow decelerates and an energy branch where it accelerates, the stored discharge kept as a velocity when the face's flow area changes ($`u\,\partial A/\partial t`$), and the critical-flow limit counting the velocity head. Ramped in over the first 5 cm of face depth. `loss`: a Borda–Carnot form loss where a face's flow area widens, as a friction-like implicit term, without convective acceleration (kept for comparison; it gains little). No new carried state (the terms read the stored discharge and last step's face areas, already in the checkpoint): a checkpoint and `--restart` continue an `advection` run bit for bit. For `--restart` it is a scheme option (`RESTART_OPTION_CLASSES`): a restart may not change it.
-- Cases `channel_transition` (a gradual contraction and expansion: the drawdown into the throat; TEST_CASES §2h), `channel_jump` (a hydraulic jump below a chute against Bélanger; §2i) and `dam_break_1d` (Stoker and Ritter dam breaks against the exact answers; §2j); `channel_constriction` gains the SGS `loss` and `advection` runs (§2g) and is re-recorded (its other runs did not move; the 0.9.9 values in `cases/expected/v0.16.0/`); `carlisle_peak` gains the same two runs, and `carlisle_peak_fine` compares them with the 5 m runs (two new checks). Expected values of the new cases recorded on the Ryzen 9 9950X3D.
+- `--sgs-momentum none|advection` (SGS, CPU backend; HYDRAULICS §9.8). `advection`: the convective momentum of the flow on every SGS face — the inflow momentum carried by the upstream faces of the cell behind the face (Perot cell vectors with the lever arm from the cell's wet centroid; after Stelling & Duinmeijer 2003), a momentum branch where the flow decelerates and an energy branch where it accelerates, the stored discharge kept as a velocity when the face's flow area changes ($`u\,\partial A/\partial t`$), and the critical-flow limit counting the velocity head. Ramped in over the first 5 cm of face depth. At `channel_constriction` the afflux is +0.176 m against Borda's +0.160 (the case's pass mark: Borda ±5 cm). No new carried state (the terms read the stored discharge and last step's face areas, already in the checkpoint): a checkpoint and `--restart` continue an `advection` run bit for bit. For `--restart` it is a scheme option (`RESTART_OPTION_CLASSES`): a restart may not change it. A form-loss-only variant (`loss`) was tried during development and dropped before release (about a fifth of the Borda head, slower dam breaks, Carlisle levels ~1.2 m high); a run, checkpoint or output naming it is refused with a message.
+  **Known limitation (open follow-up):** `advection` loses head where a channel crosses the cells obliquely — `sgs_strip` (A5 res 18, in bank) +0.14 m, `oblique_channel` (25 m blocks) +0.16 m at 26.565° and +0.22 m at 45° above the runs without it; it therefore stays opt-in.
+- Cases `channel_transition` (a gradual contraction and expansion: the drawdown into the throat; TEST_CASES §2h), `channel_jump` (a hydraulic jump below a chute against Bélanger; §2i) and `dam_break_1d` (Stoker and Ritter dam breaks against the exact answers; §2j); `channel_constriction` gains the SGS `advection` run (§2g; its check: the afflux within 5 cm of Borda's) and is re-recorded (its other runs did not move; the 0.9.9 values in `cases/expected/v0.16.0/`); `carlisle_peak` gains the same run, and `carlisle_peak_fine` compares it with the 5 m runs (two new checks). Expected values of the new cases recorded on the Ryzen 9 9950X3D.
 - `test/test_sgs_momentum.jl` (in `ci/run_tests.sh`): `none` bit-identical, still water at rest, the inflow momentum and the Perot reconstruction on strips, the velocity form of the stored discharge, mass conservation, the dam-break and constriction answers on small domains; `test/test_checkpoint.jl` gains an SGS `advection` configuration.
 
 ### Fixed
@@ -46,6 +47,82 @@ SGS momentum (Track M): momentum terms on SGS faces, opt-in (`--sgs-momentum`, d
 ### Changed
 - `test/test_swe_reference.jl` takes the Stoker answer from the shared `cases/scripts/dam_break_1d.jl` (same arithmetic).
 
+## [0.17.0] — 2026-12-12
+
+SGS stability (Track S): the flow-path geometry at the face's flow level ends the round-off checkerboard on rHEALPix; coordinate operations evaluated in Julia, so a mesh is the same on every machine (MINOR; ⚠ SGS results change).
+
+### Changed
+- ⚠ SGS flow-path geometry at the face's flow level (`--sgs-path face`, the new
+  default; HYDRAULICS §9.2, §15.17, `LEGACY.md §H15.17`). The wetted fraction
+  and wetted-area centroid of both cells of a face are taken at the face's flow
+  level (the higher water level, which also sets the flow area), not at each
+  cell's own level. Under the old geometry (`--sgs-path cell`, also `on`;
+  0.7.0–0.16.x) a nearly empty sub-grid pit whose level swings from step to
+  step swung its faces' path factor and length, and so the face rate that sets
+  the global time step: on the rHEALPix Carlisle mesh one such cell set Δt in
+  60% of the steps over 8–10 h, Δt oscillated with its 3-step cycle (0.26–1.18 s),
+  and that modulation pumped the weakly damped grid modes into a lasting
+  checkerboard on 5 of 12 meshes with seeded noise of 1e-8–1e-4 m on the DEM
+  and on the mesh as built on one of two CPUs. At the face's level Δt is
+  steady there (s.d. 0.006 s against 0.167 s) and all eight rHEALPix beds
+  tried, seven of which checkerboarded, are smooth to 55.5 h (extrema
+  0.0045–0.0056, storage 6.39963–6.39971e6 m³, 0.05% below the old geometry's
+  smooth runs); so are seeded ensembles (±1e-6 m, two seeds each) on Cartesian,
+  rotated Cartesian, H3 and rHEALPix. `--sgs-path cell` (or `on`) is the old
+  geometry bit for bit; `off` is unchanged. Standard flow and SWE are bit-identical.
+- ⚠ Pinned coordinate operations (0.13.0) are evaluated in pure Julia from
+  their PROJ pipeline (`mesh/CRSEval.jl`, `--crs-eval julia`, the default; also
+  `FLOODA5_CRS_EVAL`): Transverse Mercator (Poder/Engsager, as PROJ's `tmerc`),
+  geocentric conversions, Helmert (position vector and coordinate frame) and
+  Molodensky–Badekas shifts, unit conversions, axis swaps, push/pop. Within
+  4e-9 m of PROJ for British National Grid, LUREF, UTM and NZTM, and the same
+  bits on every machine (PROJ goes through the platform's libm and differed
+  by up to 7 units in the last place between a Xeon E-2278G and a Ryzen 9
+  9950X3D: 1,336 of 48,871 cell elevations of the rHEALPix Carlisle mesh, by
+  ≤ 2e-12 m). A pipeline it cannot evaluate (grid shifts, other projections)
+  goes to PROJ with a warning; `--crs-eval proj` is the former behaviour
+  (`LEGACY.md §G4`). Meshes and runs record the evaluator with each operation
+  (`crs_operations[].evaluator`). Meshes built from projected rasters move by
+  ~1e-9 m in their cell geometry and by round-off in their elevations and SGS
+  tables; rebuild them to match. The rHEALPix Carlisle SGS mesh now builds
+  the same on the Xeon and the 9950X3D in every column (per-column hashes).
+
+### Added
+- `--dem-perturb E,SEED`: a deterministic uniform perturbation of ±E m on
+  every valid DEM pixel as it is read (SplitMix64 from the seed), for
+  round-off and sensitivity studies; recorded in the mesh's metadata
+  (`dem_perturb`) and the output's options. `test/diag_sgs_roundoff.jl` uses
+  it (was: a perturbed copy of the DEM) and takes `--run-args`, `--tag`,
+  `--duration`.
+- Track S diagnostics (`test/diag_sgs_roundoff.jl` on any mesh family, the SGS
+  step spectrum at a run's state).
+- Tests: `test/test_crs_eval.jl` (Julia against PROJ, fallback, the evaluator
+  recorded, a fixed digest of BNG coordinates), `test/test_sgs_path_level.jl`
+  (in `face` mode a face's geometry does not move with the lower cell's level;
+  level water gives the same faces in both modes; option parsing).
+  `test/test_wp4_stage2.jl` and `test/test_friction.jl` compare against the
+  frozen reference steps under `--sgs-path cell`, the geometry they froze.
+- Restart (0.16.1): `crs_eval` is a `:scheme` option and `dem_perturb` a
+  `:mesh` one (`RESTART_OPTION_CLASSES`); a checkpoint written before 0.17.0
+  compares as `sgs_path = cell` (its `true`) and `crs_eval = proj`, so it
+  continues under `--sgs-path cell --crs-eval proj` and is refused under the
+  new defaults (`test/test_restart.jl`).
+
+### Re-recorded
+- ⚠ Expected values of every case with SGS runs (`oblique_channel`,
+  `planar_embankment`, `planar_wall`, `sgs_pool`, `sgs_strip`, `carlisle`,
+  `carlisle_peak`, `mesh_families_carlisle`) and of the Carlisle cases, whose
+  meshes are sampled from the BNG DEM (local-inertial and SWE move by ≤ 5e-5
+  relative); old values in `cases/expected/v0.14.2/`. Every physical check
+  passes; SGS levels and storage move by ≤ 0.05% at the runs' ends (A5
+  Carlisle at the peak: 6.2461e6 against 6.2496e6 m³). `mesh_families_carlisle`
+  checks rHEALPix SGS for smoothness again (`_MF_CARL_SGS_ROUNDOFF` is empty).
+  The other cases are unchanged (checked with `--fresh`).
+
+### Explored
+- Courant 0.7 for SGS (55.5 h): A5 res 18 stays smooth with either path
+  geometry (storage 0.7% below Courant 0.5's), rHEALPix checkerboards with
+  either (0.46 of the wet cells local extrema). 0.5 stays the SGS default.
 ## [0.16.2] — 2026-12-11
 
 Checkpoint/restart step 5: scenario branches from a checkpoint, `--restart-mode branch` (PATCH; existing runs unchanged).

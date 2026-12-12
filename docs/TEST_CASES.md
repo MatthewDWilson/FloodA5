@@ -57,10 +57,10 @@ workstation with the commands shown in each section.
 | `planar_wall` | standard | 2d | A5 res 18; Cartesian 20 m | SGS, standard | a wall with no gap, wider or narrower than a cell, holds water below its crest | 8 | ~20 min |
 | `sgs_pool` | standard | 2e | Cartesian 5 m and 25 m | SGS, standard | water at rest on rough ground against the pixels' exact volume | 4 | ~15 min |
 | `oblique_channel` | standard | 2f | Cartesian 5 m and 25 m, channel at 0°, 26.6°, 45° | standard, SWE, SGS | a channel at an angle to the grid against the analytic normal depth | 12 | ~40 min |
-| `channel_constriction` | standard | 2g | Cartesian 5 m and 25 m | standard, SWE, SGS (none, loss, advection) | the head lost at an abrupt contraction and expansion, against 1-D answers | 6 | ~30 min |
-| `channel_transition` | standard | 2h | Cartesian 5 m and 25 m | standard, SWE, SGS (none, loss, advection) | a gradual contraction and expansion: the drawdown into the throat and the head lost | 5 | ~40 min |
-| `channel_jump` | standard | 2i | Cartesian 5 m and 25 m | standard, SWE, SGS (none, loss, advection) | a stationary hydraulic jump below a chute (Bélanger) | 5 | ~30 min |
-| `dam_break_1d` | standard | 2j | Cartesian 5 m and 25 m | standard, SWE, SGS (none, loss, advection) | Stoker and Ritter dam breaks on a flat frictionless strip, against the exact answers | 10 | ~10 min |
+| `channel_constriction` | standard | 2g | Cartesian 5 m and 25 m | standard, SWE, SGS (none, advection) | the head lost at an abrupt contraction and expansion, against 1-D answers | 5 | ~30 min |
+| `channel_transition` | standard | 2h | Cartesian 5 m and 25 m | standard, SWE, SGS (none, advection) | a gradual contraction and expansion: the drawdown into the throat and the head lost | 4 | ~40 min |
+| `channel_jump` | standard | 2i | Cartesian 5 m and 25 m | standard, SWE, SGS (none, advection) | a stationary hydraulic jump below a chute (Bélanger) | 4 | ~30 min |
+| `dam_break_1d` | standard | 2j | Cartesian 5 m and 25 m | standard, SWE, SGS (none, advection) | Stoker and Ritter dam breaks on a flat frictionless strip, against the exact answers | 8 | ~10 min |
 | `channel` | standard | 7 | A5 res 18, 19; Cartesian of equal cell area | standard, SWE | conveyance of a 20 m channel one or two cells wide, at 0° and 45° | 16 | ~15 min |
 | `channel_series` | full | 7 | A5 res 17–20; Cartesian of equal cell area | standard, SWE | the whole series: 4 resolutions × 7 orientations × 2 offsets | 224 | hours |
 | `mesh_families_point_spread` | standard | 8 | 12 families at ~22 m | standard | `point_spread` on every family | 12 | ~5 min |
@@ -107,7 +107,7 @@ with a deliberate change were re-recorded, and the previous values kept:
 | `cases/expected/v0.7.1/` | 0.8.0 | DEM sampled at pixel centres; SGS critical-flow limit |
 | `cases/expected/v0.8.16/` | 0.9.0 | SGS sources added after the flux update (`--source-order post`) |
 | `cases/expected/v0.9.9/` | 0.10.0 | Every case: no fixed length scales in the solver (cells under 1 m²); the channel cases close the valley upstream of the inflow |
-| `cases/expected/v0.16.0/` | SGS momentum | `channel_constriction` only: two more runs (`--sgs-momentum loss`, `advection`) and a metric; the existing runs did not move |
+| `cases/expected/v0.16.0/` | SGS momentum | `channel_constriction` only: one more run (`--sgs-momentum advection`) and a metric; the existing runs did not move |
 
 The values in force were recorded at 0.10.0 or later on one machine (Ryzen 9
 9950X3D with an RTX 4090; Julia 1.12.6). Another machine's round-off can
@@ -589,26 +589,26 @@ and a model without the convective term does not have it. (On the 25 m block
 means the opening, 35 m wide, is not resolved: the level stands about 1.4 m
 above every answer.)
 
-*Momentum on SGS faces* (`--sgs-momentum`, HYDRAULICS §9.8; two more runs
-on the 25 m blocks):
+*Momentum on SGS faces* (`--sgs-momentum advection`, HYDRAULICS §9.8; one
+more run on the 25 m blocks):
 
 | run | local-inertial | lossless | Borda | abrupt |
 |---|---|---|---|---|
-| SGS 25 m, `loss` | +0.043 | +0.024 | −0.075 | −0.365 |
 | SGS 25 m, `advection` | +0.155 | +0.123 | **+0.016** | −0.292 |
 
 On the normal-depth scale the afflux is +0.03 m (5 m standard flow), +0.06
-(SGS `none`), +0.09 (`loss`), +0.18 (`advection`; Borda +0.16) and +0.40 m
+(SGS `none`), +0.18 (`advection`; Borda +0.16) and +0.40 m
 (5 m SWE; abrupt coefficients +0.45). `advection` loses the Borda–Carnot head
 at the expansion (the momentum balance over a sudden widening is that loss)
 but not the extra head of separated flow at sharp corners, which 25 m blocks
-do not resolve. Which of the two answers SGS should aim at here is an open
-decision (HYDRAULICS §9.8).
+do not resolve. The pass mark for SGS is Borda's afflux (±5 cm); the
+abrupt-transition coefficients and 5 m SWE are context, not targets
+(HYDRAULICS §9.8).
 
 Checks: 5 m standard flow and SGS within 5 cm of the local-inertial answer;
 5 m SWE between the Borda–Carnot head and the abrupt-transition
-coefficients ($`\pm 5`$ cm); SGS `loss` more than 1 cm above SGS `none`; SGS
-`advection` at least the lossless energy answer (−5 cm) and above `loss`.
+coefficients ($`\pm 5`$ cm); SGS `advection` within 5 cm of the Borda–Carnot
+answer.
 
 ### 2h. A gradual contraction and expansion (`channel_transition`)
 
@@ -622,8 +622,7 @@ channel (65 m, slope 0.0005, $`n = 0.03`$, 300 m³/s, the sill holding normal
 depth 2.99 m), its walls stepping in one pixel each side at
 $`s = 1800`$, 1830 and 1860 m (to 35 m), a throat to 2000 m, and out again at
 2000, 2100 and 2200 m. 4 h. Runs: standard flow and SWE on the 5 m pixels;
-SGS on the exact 25 m blocks with `--sgs-momentum none`, `loss` and
-`advection`.
+SGS on the exact 25 m blocks with `--sgs-momentum none` and `advection`.
 
 *Answers*: 1-D from each run's own level at $`s = 2700`$ m — local-inertial,
 lossless energy, and energy with a Borda–Carnot loss at each widening step.
@@ -636,18 +635,17 @@ throat), the drawdown (throat − above).
 |---|---|---|---|
 | standard flow, 5 m | −0.074 | −0.474 | −0.138 |
 | SGS 25 m, `none` | −0.036 | −0.398 | −0.110 |
-| SGS 25 m, `loss` | −0.031 | −0.398 | −0.091 |
 | SGS 25 m, `advection` | **−0.406** | −0.455 | **−0.005** |
 | SWE, 5 m | **−0.385** | −0.344 | +0.107 |
 
 SGS with `advection` draws down into the throat as the energy answer does and
-loses the Borda head; `none` and `loss` have no drawdown. 5 m SWE loses 0.11 m
+loses the Borda head; `none` has no drawdown. 5 m SWE loses 0.11 m
 more than Borda (separation at the one-pixel corners of each step).
 
 Checks: SWE and SGS `advection` drawdowns within 5 cm of the energy answer;
 SGS `advection` between the energy and the Borda levels ($`\pm 5`$ cm); SWE at
-least the Borda level (−5 cm); standard flow and SGS `none` / `loss` with no
-drawdown (< 0.10 m).
+least the Borda level (−5 cm); standard flow and SGS `none` with no drawdown
+(< 0.10 m).
 
 ### 2i. A hydraulic jump below a chute (`channel_jump`)
 
@@ -677,7 +675,6 @@ not the sheet's; the depth at its lowest pixel is what its faces carry.)
 | 1-D answer | 0.30 | 404.5 | |
 | standard flow, 5 m | 0.862 | (388.8) | (−0.058) |
 | SGS 25 m, `none` | 1.148 | no jump | |
-| SGS 25 m, `loss` | 1.150 | no jump | |
 | SGS 25 m, `advection` | **0.313** | **425.7** | −0.070 |
 | SWE, 5 m | 0.322 | 402.1 | +0.010 |
 
@@ -689,7 +686,7 @@ depth for its own toe.
 
 Checks: SWE and SGS `advection`: the chute depth within 10% of normal depth,
 the toe within 25 m of the 1-D answer and the depth below it within 10 cm of
-the 1-D profile; standard flow and SGS `none` / `loss` are expected to fail
+the 1-D profile; standard flow and SGS `none` are expected to fail
 the chute depth (xfail).
 
 ### 2j. Dam breaks on a flat strip (`dam_break_1d`)
@@ -703,7 +700,7 @@ answers (Stoker for a wet bed, Ritter for a dry one; SWASHES §4.1,
 5 m pixels, closed, $`n = 0`$; the dam at $`x = 1000`$ m; 2 m above it and 0.5 m
 (Stoker) or nothing (Ritter) below, from a depth raster (`--start-depth`).
 120 s. Runs, per dam break: standard flow and SWE on the 5 m pixels; SGS on the
-exact 25 m blocks with each `--sgs-momentum`.
+exact 25 m blocks with `--sgs-momentum none` and `advection`.
 
 *Results* (120 s; exact: plateau 1.103 m, bore 500 m, Ritter 0.1 m front
 706.5 m):
@@ -712,20 +709,18 @@ exact 25 m blocks with each `--sgs-momentum`.
 |---|---|---|---|---|---|
 | standard flow, 5 m | 0.081 | 1.212 | 440.9 | 0.136 | 331.7 |
 | SGS 25 m, `none` | 0.090 | 1.200 | 379.1 | 0.133 | 278.6 |
-| SGS 25 m, `loss` | 0.110 | 1.051 | 280.4 | 0.139 | 256.6 |
 | SGS 25 m, `advection` | **0.012** | **1.115** | **496.6** | **0.032** | 576.3 |
 | SWE, 5 m | 0.001 | 1.103 | 500.1 | 0.001 | 706.1 |
 
 With `advection` the Stoker answer is matched to within a cell; the Ritter
 front over the dry bed runs 18% short, because the momentum terms ramp in
 over the first 5 cm of face depth and the critical-flow limit holds the thin
-front (−13% with `--sgs-critical off`). Local-inertial runs (and `loss`) are
-slow, as de Almeida & Bates (2013) found.
+front (−13% with `--sgs-critical off`). Local-inertial runs are slow, as de Almeida & Bates (2013) found.
 
 Checks: no volume change; SWE mean depth error < 0.02 m; SGS `advection`
 mean depth error < 0.05 m, plateau within 3%, bore within 25 m; the Ritter
 front within 10% is expected to fail (xfail), as is the Stoker bore for
-standard flow and SGS `none` / `loss`.
+standard flow and SGS `none`.
 
 ---
 
@@ -773,7 +768,7 @@ open boundaries, and output every 15 or 30 min.
 | Case | Window | Meshes | Runs |
 |---|---|---|---|
 | `carlisle` | 0–6 h, with a 10 mm/h test rain | A5 res 18; Cartesian 20 m | standard and SWE on each; SGS on A5; standard without rain on each |
-| `carlisle_peak` | 0–55.5 h, compared at 49.5, 52.5, 55.5 h; river inflow only | the same meshes | standard and SWE on each; SGS on A5, with and without the critical-flow limit, and with `--sgs-momentum loss` and `advection` |
+| `carlisle_peak` | 0–55.5 h, compared at 49.5, 52.5, 55.5 h; river inflow only | the same meshes | standard and SWE on each; SGS on A5, with and without the critical-flow limit, and with `--sgs-momentum advection` |
 | `carlisle_peak_fine` | as `carlisle_peak` | Cartesian 5 m (582 012 cells, GPU) | standard (Float64) and SWE (Float32): **the benchmark** |
 | `mesh_families_carlisle` (§8) | as `carlisle_peak` | 11 more families at ~22 m | standard and SGS on each |
 
@@ -817,7 +812,6 @@ At 55.5 h (0.9.0; the same to the digits shown since 0.8.0; HYDRAULICS §15.14):
 | local-inertial, Cartesian | 0.95 | −0.22 (0.29) m | 0.85 | 1.12 | +0.20 (0.32) m | 0.85 |
 | SGS, A5, no critical-flow limit | 0.71 | −0.49 (0.53) m | 0.77 | 0.84 | −0.14 (0.23) m | 0.81 |
 | **SGS, A5** | **0.74** | **−0.47 (0.52) m** | **0.81** | **0.87** | **−0.12 (0.16) m** | **0.85** |
-| SGS, A5, `--sgs-momentum loss` | 1.64 | +1.15 (1.27) m | 0.79 | 1.94 | +1.51 (1.58) m | 0.76 |
 | **SGS, A5, `--sgs-momentum advection`** | **0.85** | **−0.27 (0.29) m** | **0.85** | **1.01** | **+0.11 (0.27) m** | **0.87** |
 
 The ~22 m SWE runs store 12–26% more than 5 m SWE, so they are not
@@ -848,8 +842,6 @@ through the window, its rms level difference falls from 0.47–0.52 m to
 to the benchmark than SGS without momentum at all three times (checked), but
 the SGS bar is still an expected failure, in storage and rms (the cell-mean
 run's 0.94–0.97 and 0.25–0.27 m come partly from compensating errors).
-`loss` raises the levels by more than a metre: on the A5 floodplain the
-Borda term acts wherever the flow spreads between cells.
 
 ### `carlisle_peak`: the 6 h before the Eden's peak, river inflow only
 
@@ -858,8 +850,8 @@ the model has no start-time option) and compares the solvers on each mesh
 at 49.5, 52.5 and 55.5 h. It has no rain and outputs every 1800 s. Its runs
 are standard flow and SWE on each mesh, SGS on A5, and SGS without the
 critical-flow limit (`a5_sgs_nocrit`, `--sgs-critical off`: the 0.7.x
-hydraulics on the same tables), and SGS with `--sgs-momentum loss` and
-`advection` (`a5_sgs_loss`, `a5_sgs_adv`). The two SWE runs over 55.5 h take several
+hydraulics on the same tables), and SGS with `--sgs-momentum advection`
+(`a5_sgs_adv`). The two SWE runs over 55.5 h take several
 hours on CPU, at 6 threads each.
 
 Results in the window (0.9.0; the same to the digits shown since 0.8.0;
@@ -1255,25 +1247,24 @@ checkerboard).
 
 | Mesh ($`\sqrt{\text{mean area}}`$) | LI storage | LI rms (m) | LI CSI | SGS storage | SGS rms (m) | SGS CSI | SGS rms vs 5 m LI | SGS extrema |
 |---|---|---|---|---|---|---|---|---|
-| cart (22.2 m) | 0.935 | 0.274 | 0.849 | 0.740 | 0.482 | 0.883 | 0.127 | 0.007 |
+| cart (22.2 m) | 0.935 | 0.274 | 0.849 | 0.740 | 0.482 | 0.884 | 0.128 | 0.008 |
 | cart (20.0 m, `carlisle_peak`) | 0.946 | 0.289 | 0.853 | – | – | – | – | – |
-| rotcart (22.2 m) | 0.953 | 0.291 | 0.845 | 0.748 | 0.518 | 0.820 | 0.237 | 0.017 |
-| hex (22.2 m) | 0.920 | 0.265 | 0.841 | 0.786 | 0.461 | 0.875 | 0.116 | 0.005 |
-| voronoi (22.2 m) | 0.929 | 0.274 | 0.840 | 0.753 | 0.533 | 0.843 | 0.196 | 0.007 |
-| voronoi_jit (22.2 m) | 0.970 | 0.267 | 0.831 | 0.765 | 0.522 | 0.845 | 0.188 | 0.007 |
-| a5 (22.2 m) | 0.943 | 0.254 | 0.848 | 0.736 | 0.515 | 0.813 | 0.155 | 0.009 |
-| h3 (16.4 m) | 0.868 | 0.283 | 0.877 | 0.716 | 0.508 | 0.816 | 0.221 | 0.005 |
-| igeo7 (22.9 m) | 0.943 | 0.269 | 0.832 | 0.718 | 0.561 | 0.800 | 0.269 | 0.004 |
-| isea3h (23.2 m) | 0.915 | 0.277 | 0.833 | 0.703 | 0.545 | 0.799 | 0.230 | 0.007 |
-| healpix (24.8 m) | 0.995 | 0.300 | 0.823 | 0.766 | 0.436 | 0.826 | 0.244 | 0.014 |
-| rhealpix (17.3 m) | 0.939 | 0.261 | 0.874 | 0.782 † | 0.517 † | 0.855 † | 0.265 † | 0.319 † |
-| tri_delaunay (22.1 m) | 0.960 | 0.290 | 0.839 | 0.747 | 0.483 | 0.859 | 0.174 | 0.017 |
+| rotcart (22.2 m) | 0.953 | 0.291 | 0.845 | 0.748 | 0.517 | 0.818 | 0.240 | 0.020 |
+| hex (22.2 m) | 0.920 | 0.265 | 0.841 | 0.786 | 0.461 | 0.873 | 0.117 | 0.004 |
+| voronoi (22.2 m) | 0.929 | 0.274 | 0.840 | 0.753 | 0.534 | 0.842 | 0.197 | 0.005 |
+| voronoi_jit (22.2 m) | 0.970 | 0.267 | 0.831 | 0.765 | 0.523 | 0.844 | 0.189 | 0.008 |
+| a5 (22.2 m) | 0.943 | 0.254 | 0.848 | 0.735 | 0.521 | 0.813 | 0.156 | 0.005 |
+| h3 (16.4 m) | 0.868 | 0.283 | 0.877 | 0.716 | 0.509 | 0.815 | 0.221 | 0.003 |
+| igeo7 (22.9 m) | 0.943 | 0.269 | 0.831 | 0.718 | 0.561 | 0.799 | 0.269 | 0.005 |
+| isea3h (23.2 m) | 0.915 | 0.277 | 0.833 | 0.703 | 0.545 | 0.799 | 0.229 | 0.005 |
+| healpix (24.8 m) | 0.995 | 0.300 | 0.823 | 0.765 | 0.436 | 0.826 | 0.244 | 0.012 |
+| rhealpix (17.3 m) | 0.939 | 0.262 | 0.874 | 0.763 | 0.499 | 0.850 | 0.183 | 0.005 |
+| tri_delaunay (22.1 m) | 0.960 | 0.290 | 0.839 | 0.747 | 0.483 | 0.860 | 0.175 | 0.019 |
 
-† rHEALPix SGS as recorded on the Ryzen 9 9950X3D: checkerboarded from 9–10 h
-(storage falling on the rising limb, 0.35 of the final volume). Built on another
-CPU (an Intel Xeon E-2278G), the mesh differs by ≤ 2e-12 m in the bed and the
-run is smooth: 0.763, 0.500, 0.851, 0.182, extrema 0.004 (the 0.9.9 values).
-Which of the two a machine gets is decided by round-off; HYDRAULICS §9.7.
+The values are those of 0.17.0 (SGS flow path at the face's flow level,
+HYDRAULICS §15.17). Up to 0.16.x rHEALPix SGS depended on round-off: as built on
+the Ryzen 9 9950X3D it checkerboarded from 9–10 h (extrema 0.319, storage 0.782,
+falling on the rising limb), as built on a Xeon it was smooth (`LEGACY.md §H15.17`).
 
 Local-inertial: on a real event the mesh family matters little at matched
 cell size — storage 0.92–0.97 of the benchmark's, level rms 0.25–0.30 m, CSI
@@ -1284,19 +1275,19 @@ of them are smooth (extrema $`\le 0.008`$, storage rising throughout).
 SGS stores 0.70–0.79 of the benchmark's volume on every mesh, with levels
 0.44–0.56 m rms from it (§15.14: it is local-inertial on the 5 m geometry),
 and stays within 0.12–0.27 m rms of the 5 m local-inertial run, which it
-approximates. It is smooth on every mesh but rHEALPix (extrema $`\le 0.017`$,
-storage rising throughout) since 0.9.0, when the sources moved after the flux update
+approximates. It is smooth on every mesh (extrema $`\le 0.020`$, storage rising
+throughout) since 0.9.0, when the sources moved after the flux update
 (`--source-order post`, the SGS default; HYDRAULICS §15.15). Before that it
 checkerboarded on most meshes, the Cartesian grid included: LEGACY.md §T8.1.
 Notebook 06 §8 maps it per mesh and is the re-check after SGS changes
-(`RERUN_SGS = true`). On rHEALPix it is marginal: round-off in the bed decides
-whether it stays smooth or checkerboards (†; 2 of 8 round-off-sized
-perturbations of the bed flip it, neither of two of 1 mm; `test/diag_sgs_roundoff.jl`),
-and the check leaves it out (0.10.0).
+(`RERUN_SGS = true`). On rHEALPix it was marginal until 0.17.0 — round-off in
+the bed decided whether it stayed smooth — and the check left it out
+(0.10.0–0.16.x); with the flow path at the face's level every perturbed bed
+tried is smooth (HYDRAULICS §15.17).
 
 Checks: mass; volume added = the hydrographs' integral ($`< 2 \cdot 10^{-5}`$); every
 family compared with the 5 m runs at the three times; local-inertial smooth on
-every mesh and SGS on every mesh but rHEALPix (storage never falls on the
+every mesh and SGS on every mesh (storage never falls on the
 rising limb, 40–55.5 h, and $`< 5`$% of the wet cells are local level extrema
 at 55.5 h).
 

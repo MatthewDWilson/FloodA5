@@ -16,7 +16,7 @@
 # 2100, 2200 m. 4 h (steady after about 2 h).
 #
 # Runs: standard flow and SWE on the 5 m pixels; SGS on the exact 25 m blocks
-# (`--sgs-sampling pixels`) without and with each momentum formulation.
+# (`--sgs-sampling pixels`) without and with `--sgs-momentum advection`.
 # Metrics, per run, from the channel cells' levels at 4 h: the mean level above
 # the transition (s = 1300–1750 m) and in the throat (s = 1900–1975 m) less
 # normal depth (`afflux_up`, `throat`), the drawdown `throat − up`; and the
@@ -31,7 +31,6 @@ const _CT_UP = (1300.0, 1750.0)
 const _CT_TH = (1900.0, 1975.0)
 const _CT_JOBS = ("li5" => ("m5", "standard", String[]), "swe5" => ("m5", "swe", String[]),
                   "sgs25" => ("m25_sgs_px", "sgs", String[]),
-                  "sgs25_loss" => ("m25_sgs_px", "sgs", ["--sgs-momentum", "loss"]),
                   "sgs25_adv" => ("m25_sgs_px", "sgs", ["--sgs-momentum", "advection"]))
 
 "The generator's inflow point (lat, lon), s = 20 m on the axis."
@@ -129,7 +128,7 @@ let
         the water surface down by about 0.44 m into the throat (energy) and
         lose little head; local-inertial models show neither. Runs: standard
         flow and SWE on the 5 m pixels; SGS on the exact 25 m blocks, without
-        and with --sgs-momentum loss and advection. About 25 min.""",
+        and with --sgs-momentum advection. About 25 min.""",
         prep = prep, jobs = jobs,
         analyse = _ct_metrics,
         checks = [
@@ -146,9 +145,9 @@ let
                   m -> _ct_in_band(m, "sgs25_adv", 0.05); detail = _ct_detail("sgs25_adv")),
             Check("SGS advection (25 m): the drawdown into the throat is the energy answer's (±5 cm)",
                   m -> _ct_draw_ok(m, "sgs25_adv", 0.05); detail = _ct_detail("sgs25_adv")),
-            Check("local-inertial (standard flow 5 m, SGS none and loss) have no drawdown (< 0.10 m): the gap advection closes",
-                  m -> all(abs(_ctm(m, j, "drawdown")) < 0.10 for j in ("li5", "sgs25", "sgs25_loss"));
-                  detail = m -> join((_ct_detail(j)(m) for j in ("li5", "sgs25", "sgs25_loss")), "; ")),
+            Check("local-inertial (standard flow 5 m, SGS none) have no drawdown (< 0.10 m): the gap advection closes",
+                  m -> all(abs(_ctm(m, j, "drawdown")) < 0.10 for j in ("li5", "sgs25"));
+                  detail = m -> join((_ct_detail(j)(m) for j in ("li5", "sgs25")), "; ")),
         ],
         rtol = Dict("*" => 1e-6), atol = Dict("*" => 1e-9),
     ))
