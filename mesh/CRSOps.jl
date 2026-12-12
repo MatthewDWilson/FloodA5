@@ -451,9 +451,50 @@ function _task_pj(i::Int)
     end
 end
 
+const _PIPE_EVAL = Dict{String,Any}()        # pipeline string → PipelineEval, or nothing (PROJ)
+
+# The pipeline's Julia evaluator (CRSEval.jl), or nothing: PROJ evaluates it
+# (a warning, once per pipeline, in "julia" mode)
+function _pipeline_eval(pipe::AbstractString, opname::AbstractString)
+    lock(_CRS_LOCK) do
+        get!(_PIPE_EVAL, pipe) do
+            P = parse_pipeline(pipe)
+            P === nothing && @warn "Coordinate transformation \"$opname\": a step of its pipeline is not " *
+                                   "one FloodA5 evaluates (mesh/CRSEval.jl), so PROJ evaluates it — with the " *
+                                   "platform's maths library, so a mesh built from it can differ in the last " *
+                                   "bits from one built on another CPU. Pipeline: $pipe"
+            P
+        end
+    end
+end
+
+"""
+    crs_evaluator(e::CRSOp) → "julia" | "proj"
+
+Who evaluates operation `e` in this run: Julia (`PipelineEval`) when the
+mode is `"julia"` and every step of both its pipelines is one CRSEval.jl
+knows, PROJ otherwise.
+"""
+function crs_evaluator(e::CRSOp)
+    crs_eval_mode() == "julia" || return "proj"
+    _pipeline_eval(e.pipeline, e.name) === nothing && return "proj"
+    isempty(e.pipeline_inverse) || _pipeline_eval(e.pipeline_inverse, e.name) !== nothing || return "proj"
+    return "julia"
+end
+
 function _pinned_trans!(xs::Vector{Float64}, ys::Vector{Float64}, i::Int, dir::Int32)
     n = length(xs)
     n == 0 && return nothing
+    e = lock(() -> _CRS_OPS[i], _CRS_LOCK)
+    if crs_evaluator(e) == "julia"
+        inv_given = dir == _PJ_FWD || !isempty(e.pipeline_inverse)
+        P = _pipeline_eval(dir == _PJ_FWD || !inv_given ? e.pipeline : e.pipeline_inverse, e.name)
+        eval_pipeline!(P, xs, ys, zeros(n); inverse = !inv_given)
+        bad = count(k -> !(isfinite(xs[k]) && isfinite(ys[k]) && abs(xs[k]) < 1e30), 1:n)
+        bad > 0 && error("Coordinate transformation $(e.crs_name) ↔ WGS 84 with \"$(e.name)\" failed for " *
+                         "$bad of $n point(s) (outside the projection's domain?)")
+        return nothing
+    end
     # each direction its own pipeline, run forward (a record without an
     # inverse pipeline, e.g. from mesh/crs_ops.py: the pipeline inverted)
     P = _task_pj(dir == _PJ_FWD ? i : -i)
@@ -537,7 +578,8 @@ end
 _crs_op_dict(e::CRSOp) = Dict{String,Any}(
     "crs" => e.crs_name, "crs_wkt" => e.crs_wkt, "operation" => e.name, "pipeline" => e.pipeline,
     "pipeline_inverse" => e.pipeline_inverse,
-    "accuracy_m" => e.accuracy, "area_of_use" => collect(e.area), "chosen_for" => collect(e.aoi))
+    "accuracy_m" => e.accuracy, "area_of_use" => collect(e.area), "chosen_for" => collect(e.aoi),
+    "evaluator" => crs_evaluator(e))
 
 """
     crs_ops_json(ops = crs_ops()) → String

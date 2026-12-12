@@ -79,50 +79,50 @@ n_cells = 423.0
 stored_m3 = 32191.017631745406
 
 [meta]
-flooda5_version = "0.9.9"
-git_commit = "8949d0393b26941465ba855989e5479bfc2a86fc"
+flooda5_version = "0.14.2"
+git_commit = "66a0adb80bef6fd0e0989bf8cfe8738b10ced884"
 git_dirty = false
 platform = "NT x86_64"
-recorded_utc = "2026-12-08T03:35:37Z"
+recorded_utc = "2026-12-11T00:15:34Z"
 
 [sgs25_a0]
 W_raster = 15.0
 angle_deg = 0.0
 err_max = -0.021661477726631517
-err_mean = -0.029778944443174044
+err_mean = -0.029778944443172712
 err_min = -0.050281353764425774
 h_normal = 1.1728462340247165
 inflow_mismatch_deg = 1.3989104476587813e-10
-input_error_rel = -9.376314830899771e-5
-mass_balance_rel = 8.292874632164e-13
+input_error_rel = -9.376322599815293e-5
+mass_balance_rel = 2.4937391428247e-13
 n_cells = 24.0
-stored_m3 = 24961.993813727604
+stored_m3 = 24958.985313981728
 
 ["sgs25_a26.565"]
 W_raster = 15.708333333333334
 angle_deg = 26.565
 err_max = 0.09270069146452897
-err_mean = 0.08219241543782761
+err_mean = 0.08219241543782713
 err_min = 0.056703086953369564
 h_normal = 1.1408216856892943
 inflow_mismatch_deg = 4.140687792641984e-10
 input_error_rel = -9.523809523809524e-5
-mass_balance_rel = 1.7264373376944234e-13
+mass_balance_rel = 4.018374381377386e-13
 n_cells = 22.0
-stored_m3 = 27566.71309264916
+stored_m3 = 27573.217061762523
 
 [sgs25_a45]
 W_raster = 17.625
 angle_deg = 45.0
 err_max = 0.06943001510241231
-err_mean = 0.06026577192973067
-err_min = 0.036884654712082465
+err_mean = 0.06026577192973109
+err_min = 0.03688465471207891
 h_normal = 1.0646781902639295
 inflow_mismatch_deg = 2.41051623106614e-10
 input_error_rel = -9.523809523809524e-5
-mass_balance_rel = 1.0866464938603307e-14
+mass_balance_rel = 1.911610770831847e-13
 n_cells = 17.0
-stored_m3 = 28245.812273149142
+stored_m3 = 28254.999285722926
 
 [swe5_a0]
 W_raster = 15.0
