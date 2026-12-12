@@ -98,7 +98,11 @@ command-line defaults (`--flow-model standard`; Courant 0.7, or 0.5 for
    With `--vis cesium|giro3d` the viewer's server starts now.
 2. **Mesh.** Generated (`mesh_for_aoi`, `generate_cartesian_mesh[_raster]`,
    `dggs_generate`) or loaded (`load_mesh_geoparquet`, which refuses an A5
-   mesh whose ID scheme differs from the installed pya5's).
+   mesh whose ID scheme differs from the installed pya5's). A loaded mesh
+   that the run does not change (no `--dem`; no friction raster re-saved
+   with `--meshout`) is read from its prepared file instead when that is
+   valid (`prepared_mesh_data`; step 6): a `MeshData` (§3), flat arrays, no
+   GeoParquet load and no `A5Cell`s. Every later step takes either.
 3. **DEM.** `check_dem_coverage`, then `sample_dem_mean!` (default: the mean
    of 256 Halton points per cell) or `sample_dem_centroid!`; elevations are
    sampled at pixel centres (0.8.0). The mesh is re-saved to `--meshout`.
@@ -140,8 +144,12 @@ command-line defaults (`--flow-model standard`; Courant 0.7, or 0.5 for
    `prepare_mesh` and all it calls), the Julia version and the cell order;
    otherwise it is prepared (all optional parts included) and the file
    written, atomically. Then `assemble_state` as above. `--no-prep` calls
-   `initialise_flow_model` instead. The run still loads the `A5Mesh` (the
-   viewers, sources, boundary files, output metadata and SGS tables use it).
+   `initialise_flow_model` instead. On a `MeshData` (step 2) the viewers,
+   sources, boundary files, start depth, gridded rain, friction raster,
+   output metadata, checkpoints and SGS tables read the flat arrays; only
+   preparing the mesh (a variant missing or unreadable) loads the `A5Mesh`
+   (`_mesh_loader`). DEM sampling, SGS table builds and re-saves need an
+   `A5Mesh`, and such runs load the mesh file.
 7. **Sources and boundaries.** Point sources are resolved to their nearest
    cells (`InjectionPoint`, `RainPoint`, `InflowPoint`; `.bci` `QVAR`/`QFIX`
    entries; `.bci` edge `QVAR`/`QFIX` per selected cell), then boundary
@@ -259,7 +267,8 @@ them.
 **`A5Grid.jl`** (module `A5Grid`). Despite the name, the mesh layer for every
 family:
 
-- **Types** — `A5Cell`, `A5Mesh` (§3), `DEMSource`/`FileDEM`, `SGSTable`.
+- **Types** — `A5Cell`, `A5Mesh`, `MeshData` (`AnyMesh` = either; §3),
+  `DEMSource`/`FileDEM`, `SGSTable`.
 - **I/O** — `load_mesh_geoparquet`, `save_mesh_geoparquet` (keeps the
   `flooda5` schema metadata, `mesh.meta`), `save_mesh_geojson`,
   `mesh_summary`; ID-scheme checks (`a5_id_scheme`, `check_id_scheme`).
@@ -349,8 +358,13 @@ order, which nothing reads), `prep_builder_digest` (the file's code key:
 `FloodA5Prep.builder_digest` from `prepare_mesh` and these two functions,
 once per session), `prepared_mesh_for_run` (read if valid and its cells are
 the mesh's, else prepare and write; in memory only for a mesh without a
-GeoParquet file or a file that cannot be written) and `_prep_run_attrs`
-(the run record's `prep_*`). **Rule:** code that produces prepared data must
+GeoParquet file or a file that cannot be written; it takes a `MeshData` too,
+with a loader for the `A5Mesh` it then prepares) and `_prep_run_attrs`
+(the run record's `prep_*`). The file's `/mesh` (stage E): `_mesh_record` /
+`_mesh_columns_from_record` (the mesh file's `MeshColumns` and back; written
+from `load_mesh_columns` of the file, or kept from the old file when it is
+this mesh's) and `prepared_mesh_data` (the `MeshData` of a valid file; both
+are covered by the digest). **Rule:** code that produces prepared data must
 be reached from `prepare_mesh` through functions of the code base (not
 through methods added to Base or package functions, globals holding
 functions, or Python), or it escapes the digest and an edit to it leaves old
@@ -561,6 +575,33 @@ end
 
 `static_vars` and `array_vars` are persisted as GeoParquet columns
 (DATA_FORMATS.md §1), so a loaded mesh keeps its elevation and SGS tables.
+
+### `MeshData` (a mesh without per-cell objects)
+
+```julia
+struct MeshData
+    resolution, aoi_geojson                  # as A5Mesh
+    cell_id         :: Vector{String}        # as stored
+    cell_resolution :: Vector{Int}
+    center          :: Matrix{Float64}       # 2 × n (lon; lat)
+    ring_start      :: Vector{Int}           # n + 1, 0-based: cell i = coords[:, ring_start[i]+1:ring_start[i+1]]
+    coords          :: Matrix{Float64}       # 2 × n_vertices, as stored (closing vertex included)
+    static_vars, array_vars, id_scheme, meta # as A5Mesh
+    has_adjacency   :: Bool                  # the file has neighbour lists (not held)
+end
+```
+
+What a run reads from the prepared file (`/mesh`, DATA_FORMATS §8) instead of
+the GeoParquet file (fast start-up stage E): about 150 B per cell of
+geometry and IDs, against about 560 B for the `A5Cell`s and twice that for
+the adjacency Dicts of an `A5Mesh`. It stands in for an `A5Mesh` wherever a run
+only reads the mesh: `mesh.cells` is a view (`MeshDataCells`) whose elements
+have an `A5Cell`'s fields, computed on access (`boundary` is a new
+`Vector{Vector{Float64}}` each time; `cell_ring(mesh, i)` gives the vertices
+without a copy, for loops over every cell: the raster → cell operator, the
+lon/lat extent). `MeshData(::A5Mesh)` and `A5Mesh(::MeshData)` (no
+adjacency) convert; `A5Grid.A5MESH_BUILDS[]` counts the `A5Mesh`es loaded or
+built (a warm run builds none; `test/test_warm_mesh.jl`).
 
 ### `FlowState`
 
@@ -1149,7 +1190,7 @@ the viewer's `node --test`, and then the thread-determinism check (1 against
 | Meshes and DEM | `test_pya5_compat.jl` (pya5 0.x/1.x, ID schemes), `test_mesh_families.jl` (planar families), `test_dggs_meshes.jl` (DGGS families), `test_dem_registration.jl` (pixel-centre sampling), `test_edge_geometry.jl` (`_edge_geometry`) |
 | SGS | `test_sgs_general.jl` (tables on a hexagonal mesh, slot order), `test_sgs_pixels.jl` (`--sgs-sampling pixels`), `test_sgs_unit.jl` (lookups, a 5-cell chain), `test_sgs_edge_ra_tables.jl` (face tables, critical-flow limit), `test_sgs_connectivity.jl` (connectivity, flow-path geometry) |
 | Scheme and hydraulic options | `test_default_scheme.jl` (`--scheme`), `test_qcentre.jl` (Q-centring orientation), `test_wp1_vector_friction.jl`, `test_wp2_momentum_limiters.jl`, `test_limiter_stats.jl`, `test_eta_filter.jl`, `test_momentum_damping.jl`, `test_noc_correction.jl` (WLSQ gradient), `test_gradient_direction.jl`, `test_mirror_symmetry.jl`, `test_cell_momentum.jl` |
-| Solvers and backends | `test_swe_reference.jl` (SWE), `test_wp4_equivalence.jl` (fast paths `===` the code they replaced), `test_wp4_stage2.jl` (live steps against `reference_steps.jl`, cell order, active edges), `test_startup_equivalence.jl` (start-up builders against the code they replaced), `test_prepare_mesh.jl` (`prepare_mesh` + `assemble_state` against `reference_init.jl`, also through a prepared file), `test_prepared_file.jl` (prepared file: no file, cold, warm runs identical; invalidation; builder digest), `test_backend.jl` (device path on the CPU bit-identical), `test_precision.jl` (Float32) |
+| Solvers and backends | `test_swe_reference.jl` (SWE), `test_wp4_equivalence.jl` (fast paths `===` the code they replaced), `test_wp4_stage2.jl` (live steps against `reference_steps.jl`, cell order, active edges), `test_startup_equivalence.jl` (start-up builders against the code they replaced), `test_prepare_mesh.jl` (`prepare_mesh` + `assemble_state` against `reference_init.jl`, also through a prepared file), `test_prepared_file.jl` (prepared file: no file, cold, warm runs identical; invalidation; builder digest), `test_warm_mesh.jl` (the mesh from the prepared file: `MeshData` against `A5Mesh`, warm runs without an `A5Mesh` identical, output `/mesh` included), `test_backend.jl` (device path on the CPU bit-identical), `test_precision.jl` (Float32) |
 | Sources and boundaries | `test_inflow_point.jl` (hydrographs, `.bdy`/`.bci`), `test_open_boundary.jl` (ghost edges, BC types, outflow, mass balance) |
 | Output and analysis | `test_output_format.jl` (format 2, run record, `--rerun` bit-identical, format-1 reader), `test_run_statistics.jl` (`/statistics`), `test_analysis.jl` (runs `test/analysis/test_*.jl`) |
 | Visualisation | `test_replay.jl` (replay data), `test_vis_server.jl` (protocol 2), `test_keys.jl`, `test_vis_live.jl` (a live run with the server), `test_vis_local.jl` (browser-side reader against the server), `test_plots.jl` (FP without CairoMakie) |

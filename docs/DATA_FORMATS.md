@@ -1338,18 +1338,35 @@ kept beside the mesh file so that a later run on the same mesh reads it
 instead of computing it (fast start-up). `X.parquet` →
 `X.prep.h5` (`--prep-file` names another); written by the run that first
 needs it, by mesh generation to a `.parquet` file and by
-`--meshload X --mesh-only` (`USER_GUIDE.md` §2.4). Results are the same
-with or without it, bit for bit. The reader and writer are
+`--meshload X --mesh-only` (`USER_GUIDE.md` §2.4). It also holds the mesh
+itself (`/mesh`), so that such a run reads neither the mesh file nor makes
+per-cell objects: the mesh as flat arrays (`MeshData`). Results are the same
+with or without it, bit for bit, output included. The reader and writer are
 `io/FloodA5Prep.jl` (`PREP` in `FloodModel.jl`); which fields go in it,
 `mesh/prepare/prepared_file.jl`. A cache: delete it at will.
 
 ```
-/                 attrs: format = "flooda5-prepared-mesh", layout = 1,
+/                 attrs: format = "flooda5-prepared-mesh", layout = 2,
                          flooda5_version, created_utc, mesh_sha256, mesh_size,
                          mesh_path, builder_digest, julia_version, blas, cpu
+/mesh             the mesh file's columns, in its cell order (attr mesh_sha256)
 /order_spatial    the mesh prepared in spatial (Morton) cell order
 /order_file       … in the mesh file's cell order
 ```
+
+`/mesh` holds what the GeoParquet reader returns for the mesh file
+(`A5Grid.load_mesh_columns`; §1), as a record like a variant's (below):
+
+| Item | Description |
+|---|---|
+| `cell_id`, `resolution` | Per cell, as stored |
+| `center` | 2 × n: centre longitude; latitude (degrees) |
+| `ring_start`, `coords` | The polygons: cell *i*'s vertices are `coords[:, ring_start[i]+1 : ring_start[i+1]]` (2 × n_vertices, lon; lat; as stored, closing vertex included) |
+| `scalar_cols`, `static/k` | The scalar columns' names, in the file's order, and the k-th column's values (`NaN` for nulls) |
+| `array_cols`, `array_lens`, `array/k` | The list columns' names, lengths and the k-th as a matrix (length × n; none when all its lists are empty) |
+| `has_neighbours`, `nb_count`, `nb_index`, `nb_extras` | The neighbour lists, slot for slot: per cell the list's length (-1: none) and its entries as rows (1-based) or, negative, indices into `nb_extras` (IDs that are not cells of the file). A run reads only the lengths |
+| `has_id_scheme`, `id_scheme` | The recorded cell-ID scheme (§1) |
+| `meta_json` | The file's other `flooda5` metadata, JSON (bytes) |
 
 Each order ("variant") is a group, written when a run first needs it (a
 run keeps the file's order with `--cell-order file` and with unoriented
@@ -1392,9 +1409,12 @@ the file again:
   the file's own record functions (`FloodA5Prep.builder_digest`) — so a
   change to that code makes every older file a miss;
 - `julia_version` (the BLAS library and CPU are recorded, not compared);
-- the variant's group.
+- `/mesh` and the variant's group.
 
-A run also checks that the file's cells are the mesh's (count, cell order,
+A run on a loaded mesh that it does not change (no `--dem`; no `--friction`
+re-saved into it with `--meshout`) reads `/mesh` instead of the mesh file
+when the key matches and the variant is there; otherwise it loads the mesh
+file. A run also checks that the file's cells are the mesh's (count, cell order,
 centres, elevations) and prepares in memory if not. Writing is atomic: the
 file is written as `X.prep.h5.tmp-<pid>` and renamed over the old one,
 carrying over the old file's other variant when that was valid. If the file
@@ -1405,17 +1425,21 @@ first and so has a new checksum; a generated mesh not saved as GeoParquet
 is prepared in memory only. `--rerun` prepares its extracted mesh afresh
 (the recorded `--prep*` flags are dropped).
 
-Size: about 0.9–1 KB per cell per cell order (Carlisle res-20, 472,681
-cells: 388 MiB beside a 68 MB mesh file; uncompressed, so that it reads
-fast).
+Size: about 0.9–1 KB per cell per cell order, plus about 180 B per cell of
+`/mesh` (Carlisle res-20, 472,681 cells: 388 MiB in one order and 83 MiB of
+`/mesh` beside a 68 MB mesh file; uncompressed, so that it reads fast).
 
 ```julia
 P = FloodA5Prep
 P.file_info("m.prep.h5")                     # root attributes and "variants"
 r = P.read_variant("m.prep.h5", "spatial")   # every field, typed back (Dict)
 pm = _prepared_from_record(r)                # the PreparedMesh (FloodModel.jl)
+md = MeshData(_mesh_columns_from_record(P.read_mesh("m.prep.h5")))   # the mesh
 ```
 
 ### History
 
-Layout 1 is the first (fast start-up stage C; `CHANGELOG.md`).
+| Layout | Version | Change |
+|---|---|---|
+| 1 | 0.15.0 | The first (fast start-up stage C) |
+| 2 | 0.18.1 | `/mesh`: the mesh file's columns, read by a run instead of the mesh file (stage E); layout-1 files are rebuilt |

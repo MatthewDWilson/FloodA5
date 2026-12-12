@@ -201,7 +201,10 @@ const N_STATES = Ref(0)
     pfile = joinpath(DIR, "$name.prep.h5")
     key = PREP.PrepKey("sha-$name", 0, "$name.parquet", "digest")
     variant = order === :file ? "file" : "spatial"
-    PREP.write_variant(pfile, key, variant, _prepared_record(pm))
+    # (layout 2: a file holds its mesh's columns too; these meshes have no
+    # file, so a stand-in record — not read here)
+    PREP.write_variant(pfile, key, variant, _prepared_record(pm);
+                       mesh = Pair{String,Any}["n_cells" => length(base.cells)])
     @test PREP.check(pfile, key, variant) == (true, "valid")
     @test PREP.file_info(pfile)["variants"] == (order === :file ? ["file"] : ["spatial", "file"])
     pm_rt = _prepared_from_record(PREP.read_variant(pfile, variant))

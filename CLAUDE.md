@@ -14,7 +14,7 @@ Physics plan of record: `projectinstructions/FloodA5_Review_and_ForwardPlan_2026
 and on pull requests, once per push; a branch without a PR runs on request,
 `gh workflow run ci.yml --ref BRANCH` — push a PR branch in few steps, a run is
 two jobs of ~80 min); every merged PR bumps the version and is tagged
-(`VERSIONING.md`). Status (2026-12-13): 0.18.0 — the default engine is
+(`VERSIONING.md`). Status (2026-12-13): 0.18.1 — the default engine is
 `--flow-model standard` (SGS opt-in; `swe` a full option). Before: WP0–WP5, the SWE engine, the
 Δt-consistent 0.3.0 scheme, CPU/GPU backends, the channel series, output
 format 2 (0.4.0). The **consolidation** phase
@@ -145,6 +145,7 @@ was smooth or checkerboarded by round-off until 0.17.0.)
 0.17.0 (Track S): SGS flow path at the face's flow level (`--sgs-path face|cell|off`; `cell` = the 0.7.0–0.16.x geometry, bit-identical) — a nearly empty pit no longer swings the global Δt; rHEALPix SGS smooth on every perturbed bed, back in the `mesh_families_carlisle` check (HYDRAULICS §15.17). Pinned CRS pipelines evaluated in pure Julia (`mesh/CRSEval.jl`, `--crs-eval julia|proj`): meshes build bit-identically on any CPU. `--dem-perturb E,SEED` for round-off ensembles (`test/diag_sgs_roundoff.jl`). SGS cases and Carlisle re-recorded (old values `cases/expected/v0.14.2/`).
 0.17.1: CI runs once per change — pushes to `main` and pull requests (a branch without a PR on request, `gh workflow run ci.yml --ref BRANCH`); no code or results change.
 0.18.0: ⚠ `--closed-boundaries` is applied first (the default for every side); `.bci` FREE entries and open `--bc-file` features open sides over it, as in LISFLOOD-FP (LEGACY §U3.5).
+0.18.1: fast start-up stage E — a warm run reads the mesh from the prepared file (`/mesh`, `PREP_LAYOUT` 2) into a `MeshData` (`mesh/A5Grid.jl`, flat arrays; `AnyMesh`) and builds no `A5Mesh`; the builder digest skips singletons (`ENV`); bit-identical.
 Next and open findings: `projectinstructions/PROJECT_STATE.md`
 "Pending Work → Current plan". Physics results: `docs/HYDRAULICS.md` §15
 (§15.11 the 0.3.0 defaults, §15.12 channel series, §15.13–15.17 SGS). SGS meshes

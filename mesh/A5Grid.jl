@@ -77,7 +77,7 @@ Public API
 """
 module A5Grid
 
-export A5Mesh, A5Cell, PolyMesh, PolyCell
+export A5Mesh, A5Cell, PolyMesh, PolyCell, MeshData, AnyMesh, cell_ring
 export pya5_version, a5_id_scheme, check_id_scheme, migrate_cell_id
 export DEMSource, FileDEM
 export mesh_for_aoi, save_mesh, save_mesh_geoparquet, save_mesh_geojson, load_mesh_geoparquet
@@ -381,6 +381,179 @@ Base.show(io::IO, m::A5Mesh) =
     print(io, "A5Mesh(resolution=$(m.resolution), cells=$(length(m.cells)), " *
               "id_scheme=$(m.id_scheme), " *
               "static_vars=[$(join(keys(m.static_vars), ", "))])")
+
+# ---------------------------------------------------------------------------
+# MeshData — the mesh as flat arrays (fast start-up stage E, 2026-12)
+# ---------------------------------------------------------------------------
+
+"""
+    MeshData
+
+A mesh as flat arrays, without per-cell objects: what a run reads from the
+prepared mesh file (`X.prep.h5`, `/mesh`) instead of loading the GeoParquet
+file into an `A5Mesh` (fast start-up stage E;
+projectinstructions/FloodA5_FastStartup_Design_2026-12.md §2.5). Holds the
+columns `load_mesh_columns` reads, except the neighbour lists: `cell_id`
+(as stored), `cell_resolution`, `center` (2 × n: lon; lat), `ring_start`
+(n + 1, 0-based: cell i's polygon is `coords[:, ring_start[i]+1:ring_start[i+1]]`,
+as stored, closing vertex included), `coords` (2 × n_vertices), and, as in an
+`A5Mesh`, `resolution`, `aoi_geojson`, `static_vars`, `array_vars`,
+`id_scheme`, `meta`; `has_adjacency` whether the file has neighbour lists.
+
+It stands in for an `A5Mesh` where a run only reads the mesh: `mesh.cells`
+is a view whose cells have the fields of an `A5Cell` (`id`, `resolution`,
+`center_lon`, `center_lat`, `boundary` — a new `Vector{Vector{Float64}}` at
+each access —, `elevation`), computed on access; `length`, `permute_mesh`,
+`mesh_summary`, `sgs_table`, the raster → cell operator, the coordinate
+operations and the run's sources, boundaries, viewers and output take it.
+Mesh preparation (`prepare_mesh`), DEM sampling, SGS table builds and saving
+need an `A5Mesh` (`AnyMesh` = either).
+"""
+struct MeshData
+    resolution      :: Int
+    aoi_geojson     :: String
+    cell_id         :: Vector{String}
+    cell_resolution :: Vector{Int}
+    center          :: Matrix{Float64}
+    ring_start      :: Vector{Int}
+    coords          :: Matrix{Float64}
+    static_vars     :: Dict{String,Vector{Float64}}
+    array_vars      :: Dict{String,Matrix{Float64}}
+    id_scheme       :: String
+    meta            :: Dict{String,Any}
+    has_adjacency   :: Bool
+end
+
+"An `A5Mesh` or a `MeshData` (the run path takes either)."
+const AnyMesh = Union{A5Mesh,MeshData}
+
+"A cell of a `MeshData`, with the fields of an `A5Cell` computed on access."
+struct MeshDataCell
+    mesh :: MeshData
+    i    :: Int
+end
+
+"`mesh.cells` of a `MeshData`: its cells as `MeshDataCell`s."
+struct MeshDataCells <: AbstractVector{MeshDataCell}
+    mesh :: MeshData
+end
+Base.size(c::MeshDataCells) = (length(getfield(c, :mesh).cell_id),)
+Base.IndexStyle(::Type{MeshDataCells}) = IndexLinear()
+Base.@propagate_inbounds function Base.getindex(c::MeshDataCells, i::Int)
+    @boundscheck checkbounds(c, i)
+    return MeshDataCell(getfield(c, :mesh), i)
+end
+
+Base.getproperty(m::MeshData, s::Symbol) = s === :cells ? MeshDataCells(m) : getfield(m, s)
+Base.propertynames(::MeshData, private::Bool = false) = (fieldnames(MeshData)..., :cells)
+Base.length(m::MeshData) = length(getfield(m, :cell_id))
+Base.iterate(m::MeshData, s = 1) = s > length(m) ? nothing : (MeshDataCell(m, s), s + 1)
+Base.show(io::IO, m::MeshData) =
+    print(io, "MeshData(resolution=$(m.resolution), cells=$(length(m)), id_scheme=$(m.id_scheme), " *
+              "static_vars=[$(join(keys(m.static_vars), ", "))])")
+
+function Base.getproperty(c::MeshDataCell, s::Symbol)
+    m = getfield(c, :mesh); i = getfield(c, :i)
+    s === :center_lon && return getfield(m, :center)[1, i]
+    s === :center_lat && return getfield(m, :center)[2, i]
+    s === :id         && return getfield(m, :cell_id)[i]
+    s === :boundary   && return _ring_vectors(m, i)
+    s === :resolution && return getfield(m, :cell_resolution)[i]
+    s === :elevation  && return (e = get(getfield(m, :static_vars), "elevation", nothing);
+                                 e === nothing ? NaN : e[i])
+    return getfield(c, s)
+end
+Base.propertynames(::MeshDataCell, private::Bool = false) =
+    (:id, :resolution, :center_lon, :center_lat, :boundary, :elevation)
+
+# cell i's polygon as an A5Cell holds it (a vector of [lon, lat] per vertex)
+function _ring_vectors(m::MeshData, i::Int)
+    rs = getfield(m, :ring_start); co = getfield(m, :coords)
+    off = rs[i]
+    return [[co[1, off + k], co[2, off + k]] for k in 1:(rs[i+1] - off)]
+end
+
+"""
+    RingView
+
+Cell i's polygon without copying it: `r[k]` is vertex k as `(lon, lat)`
+(`r[k][1]`, `r[k][2]` as with an `A5Cell`'s boundary). `cell_ring(mesh, i)`.
+"""
+struct RingView <: AbstractVector{NTuple{2,Float64}}
+    coords :: Matrix{Float64}
+    off    :: Int
+    len    :: Int
+end
+Base.size(r::RingView) = (r.len,)
+Base.IndexStyle(::Type{RingView}) = IndexLinear()
+Base.@propagate_inbounds function Base.getindex(r::RingView, k::Int)
+    @boundscheck checkbounds(r, k)
+    return (r.coords[1, r.off + k], r.coords[2, r.off + k])
+end
+
+"""
+    cell_ring(mesh, i)
+
+Cell i's polygon vertices, each indexable as `v[1]` (lon), `v[2]` (lat):
+the `A5Cell`'s own boundary, or a `RingView` of a `MeshData` (no copy).
+"""
+cell_ring(m::A5Mesh, i::Int) = m.cells[i].boundary
+cell_ring(m::MeshData, i::Int) =
+    (rs = getfield(m, :ring_start); RingView(getfield(m, :coords), rs[i], rs[i+1] - rs[i]))
+
+"""
+    MeshData(mesh::A5Mesh) → MeshData
+
+The flat arrays of an `A5Mesh` (cells, polygons; its static/array variable
+Dicts and metadata are shared, not copied).
+"""
+function MeshData(mesh::A5Mesh)
+    n = length(mesh.cells)
+    rs = Vector{Int}(undef, n + 1); rs[1] = 0
+    for i in 1:n
+        rs[i+1] = rs[i] + length(mesh.cells[i].boundary)
+    end
+    co = Matrix{Float64}(undef, 2, rs[end])
+    center = Matrix{Float64}(undef, 2, n)
+    for (i, c) in enumerate(mesh.cells)
+        center[1, i] = c.center_lon; center[2, i] = c.center_lat
+        for (k, v) in enumerate(c.boundary)
+            co[1, rs[i] + k] = v[1]; co[2, rs[i] + k] = v[2]
+        end
+    end
+    return MeshData(mesh.resolution, mesh.aoi_geojson, [c.id for c in mesh.cells],
+                    [c.resolution for c in mesh.cells], center, rs, co, mesh.static_vars,
+                    mesh.array_vars, mesh.id_scheme, mesh.meta, !isempty(mesh.adjacency))
+end
+
+"""
+    A5Mesh(md::MeshData) → A5Mesh
+
+An `A5Mesh` with the cells of `md` (built now; its static/array variable
+Dicts and metadata are shared) and no adjacency — for code that needs
+`A5Cell`s. Counted in `A5MESH_BUILDS`.
+"""
+function A5Mesh(md::MeshData)
+    n = length(md)
+    elev = get(md.static_vars, "elevation", nothing)
+    cells = Vector{A5Cell}(undef, n)
+    for i in 1:n
+        cells[i] = A5Cell(md.cell_id[i], md.cell_resolution[i], md.center[1, i], md.center[2, i],
+                          _ring_vectors(md, i), elev === nothing ? NaN : elev[i])
+    end
+    A5MESH_BUILDS[] += 1
+    return A5Mesh(md.resolution, md.aoi_geojson, cells, md.static_vars, md.array_vars,
+                  Dict{String,Vector{String}}(), md.id_scheme, md.meta)
+end
+
+"""
+    A5MESH_BUILDS[]
+
+How many `A5Mesh`es were built from files or `MeshData` in this session
+(`load_mesh_geoparquet`, `A5Mesh(::MeshData)`): a warm run builds none
+(test/test_warm_mesh.jl).
+"""
+const A5MESH_BUILDS = Ref(0)
 
 # ---------------------------------------------------------------------------
 # DEM source abstraction
@@ -1642,10 +1815,8 @@ function mesh_from_columns(mc::MeshColumns, aoi_geojson::String = "", resolution
         @info "Loaded adjacency for $(length(adjacency)) cells from parquet neighbours column"
     end
 
-    id_scheme = _resolve_id_scheme(mc.id_scheme, cells, source)
-    meta = Dict{String,Any}(String(k) => (v isa AbstractString ? String(v) : v)
-                            for (k, v) in mc.meta
-                            if !(String(k) in ("a5_id_scheme", "pya5_version")))
+    id_scheme = _resolve_id_scheme(mc.id_scheme, mc.resolution, source)
+    meta = _loaded_meta(mc.meta)
     # the vectors are the columns' own (MeshColumns is not used afterwards)
     mesh = A5Mesh(res, aoi_geojson, cells, mc.static_vars, mc.array_vars, adjacency, id_scheme, meta)
     # 0.13.0: the coordinate operations the mesh was made with, for this run too
@@ -1654,15 +1825,49 @@ function mesh_from_columns(mc::MeshColumns, aoi_geojson::String = "", resolution
     return mesh
 end
 
+"""
+    MeshData(mc::MeshColumns, aoi_geojson = "", resolution = 0; source = "mesh") → MeshData
+
+The `MeshData` of a mesh file's columns (`load_mesh_columns`, or the
+prepared file's `/mesh`): as `mesh_from_columns` makes the `A5Mesh` — the
+same ID-scheme check, metadata and coordinate operations — without cells.
+The arrays are the columns' own.
+"""
+function MeshData(mc::MeshColumns, aoi_geojson::String = "", resolution::Int = 0;
+                  source::AbstractString = "mesh")
+    nc = length(mc.cell_id)
+    res = resolution > 0 ? resolution : (nc == 0 ? 0 : mc.resolution[1])
+    has_adj = mc.has_neighbours && any(>=(0), mc.nb_count)
+    has_adj && @info "Loaded adjacency for $(count(>=(0), mc.nb_count)) cells from parquet neighbours column"
+    id_scheme = _resolve_id_scheme(mc.id_scheme, mc.resolution, source)
+    meta = _loaded_meta(mc.meta)
+    md = MeshData(res, aoi_geojson, mc.cell_id, mc.resolution, mc.center, mc.ring_start, mc.coords,
+                  mc.static_vars, mc.array_vars, id_scheme, meta, has_adj)
+    _register_mesh_crs_ops!(meta)
+    parts = String[]
+    !isempty(mc.scalar_cols) && push!(parts, "scalar: [$(join(mc.scalar_cols, ", "))]")
+    !isempty(mc.array_cols)  && push!(parts, "arrays: [$(join(mc.array_cols, ", "))]")
+    has_adj && push!(parts, "adjacency: $(count(>=(0), mc.nb_count)) cells")
+    isempty(parts) || @info "Loaded mesh — $(join(parts, ", "))"
+    return md
+end
+
+# a loaded mesh's metadata: the file's `flooda5` metadata without the ID scheme
+# and the pya5 version (kept apart)
+_loaded_meta(meta) = Dict{String,Any}(String(k) => (v isa AbstractString ? String(v) : v)
+                                      for (k, v) in meta
+                                      if !(String(k) in ("a5_id_scheme", "pya5_version")))
+
 # Cell-ID scheme: recorded in the file since WP-M1 (2026-10) by every
 # generator. A file without one predates that — a pya5 0.7.x A5 mesh
 # ("a5-v0") or a Cartesian mesh (resolution 0) — and is guessed, with a
 # warning: a mesh written by other software would be guessed wrongly.
-function _resolve_id_scheme(sch, cells, path)
+# (`resolutions`: the cells' resolutions)
+function _resolve_id_scheme(sch, resolutions::AbstractVector{<:Integer}, path)
     id_scheme = if sch !== nothing
         String(sch)
     else
-        guess = (!isempty(cells) && all(c -> c.resolution == 0, cells)) ? "cartesian" : "a5-v0"
+        guess = (!isempty(resolutions) && all(==(0), resolutions)) ? "cartesian" : "a5-v0"
         @warn "$path records no cell-ID scheme (written before 2026-10, or not by FloodA5): " *
               "assuming \"$guess\". Re-save it with FloodA5 to record one."
         guess
@@ -1876,6 +2081,7 @@ Static variables (elevation, etc.) are restored automatically. `io`: see
 [`_load_from_geoparquet`](@ref).
 """
 function load_mesh_geoparquet(path::String; io::Symbol = mesh_io_mode())::A5Mesh
+    A5MESH_BUILDS[] += 1
     return _load_from_geoparquet(path, "", 0; io = io)
 end
 
@@ -2162,7 +2368,7 @@ function diagnose()
     println("==========================")
 end
 
-function mesh_summary(mesh::A5Mesh)::String
+function mesh_summary(mesh::AnyMesh)::String
     isempty(mesh.cells) && return "A5Mesh: empty (0 cells) at resolution $(mesh.resolution)"
     lons  = [c.center_lon for c in mesh.cells]
     lats  = [c.center_lat for c in mesh.cells]
@@ -3584,7 +3790,7 @@ Reconstruct an `SGSTable` for cell index `i` from the stored array_vars.
 Used by the flow solver; called once per cell during initialisation to
 build a cached vector of SGSTable objects.
 """
-function sgs_table(mesh::A5Mesh, i::Int)::SGSTable
+function sgs_table(mesh::AnyMesh, i::Int)::SGSTable
     haskey(mesh.array_vars, "sgs_elev_bins") ||
         error("SGS tables not built — call build_sgs_tables! first.")
     n_bins = size(mesh.array_vars["sgs_elev_bins"], 1)
