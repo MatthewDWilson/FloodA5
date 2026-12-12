@@ -8,11 +8,17 @@ the same mesh skips the preparation. This module is the file: its layout, its
 key, reading and writing. What goes in it (the `PreparedMesh` fields) is
 `mesh/prepare/prepared_file.jl`.
 
-Layout (format "flooda5-prepared-mesh", `PREP_LAYOUT` 1)
+Layout (format "flooda5-prepared-mesh", `PREP_LAYOUT` 2)
 --------------------------------------------------------
     /                 attrs: format, layout, flooda5_version, created_utc,
                              mesh_sha256, mesh_size, mesh_path, builder_digest,
                              julia_version, blas, cpu
+    /mesh             the mesh file's columns as the GeoParquet reader returns
+                      them (layout 2, stage E): ids, resolutions, centres,
+                      polygons, the scalar and array columns, the neighbour
+                      lists, the ID scheme, the metadata — a run reads the
+                      mesh from here, not from the GeoParquet file. A record
+                      as below (its `fields` attribute).
     /order_spatial    one group per cell order ("variant"): the mesh prepared
     /order_file       in spatial (Morton) order or in the file's order
       attrs           variant, built_utc, build_seconds, and `fields`: one
@@ -25,8 +31,8 @@ Layout (format "flooda5-prepared-mesh", `PREP_LAYOUT` 1)
 
 The key: the file is used only if `format`, `layout`, `mesh_sha256` (SHA-256 of
 the mesh file's bytes), `builder_digest` (SHA-256 of the source of the code
-that prepares a mesh, `builder_digest`) and `julia_version` all match, and the
-variant's group is there. Anything else — another mesh, edited builder code,
+that prepares a mesh, `builder_digest`) and `julia_version` all match, and
+`/mesh` and the variant's group are there. Anything else — another mesh, edited builder code,
 another Julia, a damaged file — is a miss: the caller prepares the mesh and
 writes the file again (`write_variant`: a temporary file, renamed over the old
 one; the other variant is carried over when the old file was valid).
@@ -40,8 +46,9 @@ using Dates
 using LinearAlgebra: BLAS
 
 const FORMAT_NAME = "flooda5-prepared-mesh"
-const PREP_LAYOUT = 1
+const PREP_LAYOUT = 2           # 2 (stage E, 2026-12): /mesh
 const VARIANTS    = ("spatial", "file")
+const MESH_GROUP  = "mesh"
 
 _nowutc() = Dates.format(Dates.now(Dates.UTC), "yyyy-mm-ddTHH:MM:SS") * "Z"
 
@@ -76,10 +83,11 @@ PrepKey(sha, size, path, digest; julia_version = string(VERSION)) =
 """
     check(path, key, variant) → (ok::Bool, reason::String)
 
-Whether `path` is a prepared file for `key` holding `variant`; if not, why
-(for the log). Never throws: an unreadable file is a reason.
+Whether `path` is a prepared file for `key` holding `/mesh` and `variant`
+(`nothing`: any or none); if not, why (for the log). Never throws: an
+unreadable file is a reason.
 """
-function check(path::AbstractString, key::PrepKey, variant::AbstractString)
+function check(path::AbstractString, key::PrepKey, variant::Union{Nothing,AbstractString})
     isfile(path) || return (false, "no prepared file")
     try
         h5open(path, "r") do f
@@ -92,7 +100,9 @@ function check(path::AbstractString, key::PrepKey, variant::AbstractString)
                 return (false, "the code that prepares meshes has changed")
             _attr(a, "julia_version", "") == key.julia_version ||
                 return (false, "made by Julia $(_attr(a, "julia_version", "?"))")
-            haskey(f, _group(variant)) || return (false, "no $variant cell order in the file")
+            haskey(f, MESH_GROUP) || return (false, "no mesh in the file")
+            variant === nothing || haskey(f, _group(variant)) ||
+                return (false, "no $variant cell order in the file")
             return (true, "valid")
         end
     catch e
@@ -225,16 +235,17 @@ end
 _to_strings(x::Vector, w::Int, n::Int) = _to_strings(convert(Vector{UInt8}, x), w, n)
 
 """
-    read_record(group) → Dict{String,Any}
+    read_record(group; skip = nothing) → Dict{String,Any}
 
 Every value stored in a variant's group (its `fields` table), typed back
 (`Int` indices, `Bool`, `BitVector`, `String` vectors, the arrays in their
-shapes); names with a '/' as nested Dicts.
+shapes); names with a '/' as nested Dicts. `skip(name)` true: not read.
 """
-function read_record(g)::Dict{String,Any}
+function read_record(g; skip = nothing)::Dict{String,Any}
     r = Dict{String,Any}()
     for line in split(read_attribute(g, "fields")::String, '\n'; keepempty = false)
         name, kind, storage, spec = split(line, '\t'; limit = 4)
+        skip === nothing || !skip(name) || continue
         v = _get(g, name, kind, storage, spec)
         parts = split(name, '/')
         h = r
@@ -255,6 +266,18 @@ cannot be read; check the key first (`check`).
 read_variant(path::AbstractString, variant::AbstractString) =
     h5open(f -> read_record(f[_group(variant)]), path, "r")
 
+"""
+    read_mesh(path; neighbours = false) → Dict{String,Any}
+
+The record of `/mesh` (`read_record`); the neighbour lists' entries
+(`nb_index`, `nb_extras`) only with `neighbours = true` (a run needs only
+their lengths, `nb_count`). Errors if it cannot be
+read; check the key first (`check`).
+"""
+read_mesh(path::AbstractString; neighbours::Bool = false) =
+    h5open(f -> read_record(f[MESH_GROUP]; skip = neighbours ? nothing : n -> n == "nb_index" || n == "nb_extras"),
+           path, "r")
+
 function _write_record!(g, record)
     lines = String[]
     for (name, v) in record
@@ -265,19 +288,23 @@ function _write_record!(g, record)
 end
 
 """
-    write_variant(path, key, variant, record; attrs = Dict(), flooda5_version = "")
+    write_variant(path, key, variant, record; mesh = nothing, attrs = Dict(), flooda5_version = "")
 
 Write `record` (ordered `name => value` pairs) as the `variant` group of the
-prepared file `path` for `key`. Atomic: the file is written as
-`path.tmp-<pid>` and renamed over `path`; a valid file for the same key keeps
-its other variant (copied into the new file). Throws if the file cannot be
-written or renamed (the caller warns and goes on without it); the temporary
-file is removed then.
+prepared file `path` for `key`, and `mesh` (a record) as its `/mesh` —
+`nothing`: the `/mesh` of the file there, which must be valid for `key`.
+Atomic: the file is written as `path.tmp-<pid>` and renamed over `path`; a
+valid file for the same key keeps its other variant (copied into the new
+file). Throws if the file cannot be written or renamed (the caller warns and
+goes on without it); the temporary file is removed then.
 """
 function write_variant(path::AbstractString, key::PrepKey, variant::AbstractString, record;
-                       attrs::AbstractDict = Dict{String,Any}(), flooda5_version::AbstractString = "")
+                       mesh = nothing, attrs::AbstractDict = Dict{String,Any}(),
+                       flooda5_version::AbstractString = "")
     variant in VARIANTS || throw(ArgumentError("variant must be one of $VARIANTS (got $variant)"))
-    others = [v for v in VARIANTS if v != variant && check(path, key, v)[1]]
+    old_ok = check(path, key, nothing)[1]
+    mesh === nothing && !old_ok && throw(ArgumentError("write_variant: no mesh record and no valid /mesh to keep"))
+    others = old_ok ? [v for v in VARIANTS if v != variant && check(path, key, v)[1]] : String[]
     tmp = string(path, ".tmp-", getpid())
     try
         h5open(tmp, "w") do f
@@ -293,12 +320,18 @@ function write_variant(path::AbstractString, key::PrepKey, variant::AbstractStri
             a["julia_version"] = key.julia_version
             a["blas"] = string(BLAS.get_config())        # recorded, not compared
             a["cpu"] = Sys.CPU_NAME
-            if !isempty(others)
+            if !isempty(others) || mesh === nothing
                 h5open(path, "r") do src
+                    mesh === nothing && HDF5.copy_object(src[MESH_GROUP], f, MESH_GROUP)
                     for v in others
                         HDF5.copy_object(src[_group(v)], f, _group(v))
                     end
                 end
+            end
+            if mesh !== nothing
+                gm = create_group(f, MESH_GROUP)
+                attributes(gm)["mesh_sha256"] = key.mesh_sha256
+                _write_record!(gm, mesh)
             end
             g = create_group(f, _group(variant))
             attributes(g)["variant"] = String(variant)
@@ -467,7 +500,9 @@ function builder_digest(roots; root_dir::AbstractString)
                 if v isa Union{Function,DataType,UnionAll}
                     haskey(visited, v) || push!(queue, v)
                 elseif _in_main(ref.mod) && isconst(ref.mod, ref.name) &&
-                       (isbits(v) || v isa Union{String,Symbol})
+                       (isbits(v) || v isa Union{String,Symbol}) && !Base.issingletontype(typeof(v))
+                    # (singletons hold no value: `ENV` is one, and its repr is
+                    # the process's environment)
                     consts[string(ref.mod, ".", ref.name)] = repr(v)
                 end
             end

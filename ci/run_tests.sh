@@ -63,6 +63,7 @@ TESTS=(
   test/test_startup_equivalence.jl
   test/test_prepare_mesh.jl
   test/test_prepared_file.jl
+  test/test_warm_mesh.jl
   test/test_mesh_io.jl
   test/test_output_format.jl
   test/test_start_depth.jl

@@ -340,7 +340,7 @@ end
 
 Error unless the mesh holds SGS tables of the current layout (4, 0.8.0).
 """
-function _check_sgs_layout(mesh::A5Mesh)
+function _check_sgs_layout(mesh::AnyMesh)
     haskey(mesh.array_vars, "sgs_elev_bins") ||
         error("SGS tables not found in mesh — call build_sgs_tables! first.")
     # WP3 (2026-10): tables built before the fix store edge curves and
@@ -371,7 +371,7 @@ the face sills by adjacency slot (`sgs_edge_sills`; without it, the lower of
 the two cells' lowest ground, with a warning) — what `assemble_state` takes
 for an `SGSFlow` state. Refuses tables older than layout 4.
 """
-function sgs_flow_tables(mesh::A5Mesh, pm::PreparedMesh)
+function sgs_flow_tables(mesh::AnyMesh, pm::PreparedMesh)
     _check_sgs_layout(mesh)
     @info "Loading SGS tables from mesh array_vars..."
     n = pm.n_cells

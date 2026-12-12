@@ -127,8 +127,11 @@ Create a format-2 output file (overwriting `path`) with its static parts.
 - `cells`: NamedTuple with `ids`, `center_lons`, `center_lats`, `elevations`,
   `static_vars` (Dict name → vector), `id_scheme`, and optionally `cell_area`,
   `manning_n` (the n each cell uses, 0.12.0),
-  `polygons` (per cell a vector of `[lon, lat]` vertices) and `neighbours`
-  (max_nb × n_cells, 1-based, 0 = none) — all in the mesh file's cell order.
+  `polygons` (per cell a vector of `[lon, lat]` vertices) — or the same as
+  flat arrays, `polygon_offsets` (n + 1, 0-based), `polygon_lon`,
+  `polygon_lat` — and `neighbours` (max_nb × n_cells, 1-based, 0 = none) —
+  all in the mesh file's cell order. The static variables and the metadata
+  are written in the order of their names.
 - `run`: Dict of run metadata (see the module docstring); `argv` (vector of
   strings) and `options` (Dict) are stored as JSON, `git_diff`, `project`,
   `manifest` as text, everything else scalar as attributes.
@@ -197,7 +200,9 @@ function _write_mesh!(f, c, mesh_source)
     # The mesh file's other metadata (0.8.1; docs/DATA_FORMATS.md §2): scalar
     # values as attributes of /mesh (DGGS: mesh_family, dggs_level, …)
     if haskey(c, :mesh_meta) && c.mesh_meta !== nothing
-        for (k, v) in c.mesh_meta
+        # (by name: the file does not depend on the Dict's order)
+        for k in sort!(collect(keys(c.mesh_meta)))
+            v = c.mesh_meta[k]
             k in ("id_scheme", "a5_id_scheme") && continue
             if v isa Bool
                 attributes(g)[k] = Int8(v)            # HDF5 has no boolean attributes
@@ -212,9 +217,9 @@ function _write_mesh!(f, c, mesh_source)
     reserved = ("cell_ids", "center_lons", "center_lats", "elevations", "cell_area",
                 "polygon_offsets", "polygon_lon", "polygon_lat", "neighbours",
                 "edge_cells", "source", "manning_n")
-    for (name, vals) in c.static_vars
+    for name in sort!(collect(keys(c.static_vars)))
         (name == "elevation" || name in reserved) && continue
-        g[name] = vals
+        g[name] = c.static_vars[name]
     end
     if haskey(c, :cell_area) && c.cell_area !== nothing
         g["cell_area"] = c.cell_area
@@ -223,16 +228,24 @@ function _write_mesh!(f, c, mesh_source)
     if haskey(c, :manning_n) && c.manning_n !== nothing
         g["manning_n"] = collect(Float64, c.manning_n)
     end
-    if haskey(c, :polygons) && c.polygons !== nothing
-        offs = Vector{Int64}(undef, n + 1); offs[1] = 0
-        for i in 1:n
-            offs[i+1] = offs[i] + length(c.polygons[i])
+    flat = haskey(c, :polygon_offsets) && c.polygon_offsets !== nothing
+    if flat || (haskey(c, :polygons) && c.polygons !== nothing)
+        offs, lon, lat = if flat
+            length(c.polygon_offsets) == n + 1 ||
+                throw(DimensionMismatch("polygon_offsets: $(length(c.polygon_offsets)) for $n cells"))
+            (Vector{Int64}(c.polygon_offsets), Vector{Float64}(c.polygon_lon), Vector{Float64}(c.polygon_lat))
+        else
+            o = Vector{Int64}(undef, n + 1); o[1] = 0
+            for i in 1:n
+                o[i+1] = o[i] + length(c.polygons[i])
+            end
+            x = Vector{Float64}(undef, o[end]); y = Vector{Float64}(undef, o[end])
+            for i in 1:n, (j, v) in enumerate(c.polygons[i])
+                x[o[i] + j] = v[1]; y[o[i] + j] = v[2]
+            end
+            (o, x, y)
         end
         nv = offs[end]
-        lon = Vector{Float64}(undef, nv); lat = Vector{Float64}(undef, nv)
-        for i in 1:n, (j, v) in enumerate(c.polygons[i])
-            lon[offs[i] + j] = v[1]; lat[offs[i] + j] = v[2]
-        end
         g["polygon_offsets"] = offs
         attributes(g["polygon_offsets"])["start_index"] = 0
         if nv > 0

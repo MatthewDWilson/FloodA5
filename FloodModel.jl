@@ -1392,11 +1392,12 @@ _fresh_output(path::AbstractString) = isfile(path) &&
 
 Create the HDF5 output file (format 2, `io/FloodA5Output.jl`) with its
 static parts: run record, mesh (cells, polygons, neighbours, areas, and the
-mesh file itself) and an empty `/results` group. `mesh` is in the mesh
-file's cell order; `state` (optional) is in the simulation's order and
-supplies cell areas and neighbour lists. Called once, before the first frame.
+mesh file itself) and an empty `/results` group. `mesh` (an `A5Mesh` or a
+`MeshData`: the same file) is in the mesh file's cell order; `state`
+(optional) is in the simulation's order and supplies cell areas and neighbour
+lists. Called once, before the first frame.
 """
-function _write_mesh_metadata!(output::SimOutput, mesh::A5Mesh;
+function _write_mesh_metadata!(output::SimOutput, mesh::AnyMesh;
                                state = nothing,
                                run::AbstractDict = Dict{String,Any}(),
                                inputs = NamedTuple[],
@@ -1432,7 +1433,11 @@ function _write_mesh_metadata!(output::SimOutput, mesh::A5Mesh;
              mesh_meta   = mesh.meta,
              cell_area   = cell_area,
              manning_n   = manning_n,     # 0.12.0: the n each cell uses
-             polygons    = [c.boundary for c in mesh.cells],
+             # the polygons: a MeshData's flat arrays as they are (stage E)
+             polygons    = mesh isa MeshData ? nothing : [c.boundary for c in mesh.cells],
+             polygon_offsets = mesh isa MeshData ? mesh.ring_start : nothing,
+             polygon_lon = mesh isa MeshData ? mesh.coords[1, :] : nothing,
+             polygon_lat = mesh isa MeshData ? mesh.coords[2, :] : nothing,
              neighbours  = nbrs)
     FO.create_output(output.path; flooda5_version = FLOODA5_VERSION, cells = cells,
                      run = run, inputs = inputs, mesh_source = mesh_source)
@@ -2469,7 +2474,7 @@ Sample a raster of Manning's n onto `mesh` (`A5Grid.friction_cells`:
 mesh's own) — and record the source in `mesh.meta` (`friction_source`,
 `friction_sampling`, `friction_epsg`), which a saved mesh keeps.
 """
-function sample_friction!(mesh::A5Mesh, path::AbstractString; sampling::Symbol = :harmonic,
+function sample_friction!(mesh::AnyMesh, path::AbstractString; sampling::Symbol = :harmonic,
                           epsg::Union{Integer,Nothing} = nothing)
     haskey(mesh.static_vars, "friction") &&
         @info "Friction: $(basename(path)) replaces the mesh's own friction column" *
@@ -2491,7 +2496,7 @@ end
 The n each cell uses: the mesh's `friction` column where it is finite and
 positive, else the global `manning_n` (`--manning-n`).
 """
-cell_manning_n(mesh::A5Mesh, manning_n::Float64) =
+cell_manning_n(mesh::AnyMesh, manning_n::Float64) =
     _cell_manning_n(get(mesh.static_vars, "friction", nothing), length(mesh.cells), manning_n)
 
 # ---------------------------------------------------------------------------
@@ -3340,7 +3345,7 @@ end
 Return the index and ID of the mesh cell whose centre is closest to (lon, lat).
 Uses Euclidean distance in degree-space (sufficient for small AOIs).
 """
-function _find_nearest_cell(mesh::A5Mesh, lon::Float64, lat::Float64)
+function _find_nearest_cell(mesh::AnyMesh, lon::Float64, lat::Float64)
     best_i    = 1
     best_dist = Inf
     for (i, c) in enumerate(mesh.cells)
@@ -3377,6 +3382,14 @@ function _web_vis_mesh(mesh::A5Mesh, flow_method::Symbol)
         [c.boundary for c in mesh.cells], [c.id for c in mesh.cells], elev,
         VisualisationServer.depth_datum(flow_method, elev, mesh.static_vars);
         lon = [c.center_lon for c in mesh.cells], lat = [c.center_lat for c in mesh.cells])
+end
+# (a MeshData's polygons are already the payload's CSR arrays: the same payload)
+function _web_vis_mesh(mesh::MeshData, flow_method::Symbol)
+    elev = Float64.(get(mesh.static_vars, "elevation", [c.elevation for c in mesh.cells]))
+    return VisualisationServer.encode_mesh_csr(
+        mesh.ring_start, view(mesh.coords, 1, :), view(mesh.coords, 2, :), mesh.cell_id, elev,
+        VisualisationServer.depth_datum(flow_method, elev, mesh.static_vars);
+        lon = mesh.center[1, :], lat = mesh.center[2, :])
 end
 
 """
@@ -3692,7 +3705,7 @@ identity: `id_scheme`, `n_cells`, `n_edges`, `n_ghost`, `cell_order`,
 file order), `geometry_id` and `sgs_tables_crc` (`_geometry_id`), and
 `prepared_mesh_id` when given. `mesh`: the mesh in simulation order.
 """
-function _ckpt_mesh_ref(state::FlowState, mesh::A5Mesh; mesh_path = nothing, cell_order = :spatial,
+function _ckpt_mesh_ref(state::FlowState, mesh::AnyMesh; mesh_path = nothing, cell_order = :spatial,
                         cell_perm::AbstractVector{<:Integer} = Int[], output_path = nothing,
                         prepared_mesh_id = nothing)
     r = Dict{String,Any}()
@@ -4058,7 +4071,7 @@ Backward compatibility
 and appended to `all_sources` for callers that haven't been updated.
 """
 function run_simulation!(state            :: FlowState,
-                         mesh             :: A5Mesh,
+                         mesh             :: AnyMesh,          # A5Mesh or MeshData (stage E)
                          sim_duration     :: Float64,
                          dt_max           :: Float64,
                          vis,
@@ -4436,16 +4449,28 @@ file's — without running (`--mesh-only`, mesh generation): fast start-up
 stage C. `mode` `:auto` refreshes it only if it is not valid, `:rebuild`
 always.
 """
-function _prepare_mesh_file(mesh::A5Mesh, mesh_path::Union{String,Nothing};
-                            spatial::Bool, mode::Symbol, prep_file = nothing)
+function _prepare_mesh_file(mesh::AnyMesh, mesh_path::Union{String,Nothing};
+                            spatial::Bool, mode::Symbol, prep_file = nothing, sha256 = nothing)
     if mesh_path === nothing
         @info "Prepared mesh: none (the mesh is not saved as GeoParquet)"
         return nothing
     end
     perm = spatial && length(mesh) > 1 ? spatial_cell_order(mesh) : Int[]
     m = isempty(perm) ? mesh : permute_mesh(mesh, perm)
-    _, rec = prepared_mesh_for_run(m, mesh_path; perm, mode, prep_file)
+    _, rec = prepared_mesh_for_run(m, mesh_path; perm, mode, prep_file, sha256,
+                                   load_a5 = _mesh_loader(mesh_path, perm))
     return rec
+end
+
+# the checksum computed for the loaded mesh file (`known`: path, sha256), if `p` is that file
+_known_sha(known::NamedTuple, p) = p !== nothing && abspath(p) == known.path ? known.sha256 : nothing
+
+# the A5Mesh of the GeoParquet file `path` in the cell order `perm` (empty: the
+# file's), loaded when called — what a run on a MeshData needs to prepare it
+_mesh_loader(path::AbstractString, perm::Vector{Int}) = function ()
+    @info "Loading $path to prepare it..."
+    m = load_mesh_geoparquet(String(path))
+    return isempty(perm) ? m : permute_mesh(m, perm)
 end
 
 """
@@ -4551,7 +4576,7 @@ centres (WP4 stage 2). Neighbouring cells then sit close together in memory:
 on Carlisle res-18 the mean index distance across an edge falls from ~10,000
 (A5 file order) to ~140, and the standard step runs ~2.7× faster on 8 threads.
 """
-function spatial_cell_order(mesh::A5Mesh)::Vector{Int}
+function spatial_cell_order(mesh::AnyMesh)::Vector{Int}
     n = length(mesh.cells)
     n <= 1 && return collect(1:n)
     lon = [c.center_lon for c in mesh.cells]; lat = [c.center_lat for c in mesh.cells]
@@ -4580,6 +4605,25 @@ function permute_mesh(mesh::A5Mesh, perm::Vector{Int})::A5Mesh
     av = Dict{String,Matrix{Float64}}(k => v[:, perm] for (k, v) in mesh.array_vars)
     return A5Mesh(mesh.resolution, mesh.aoi_geojson, mesh.cells[perm], sv, av,
                   mesh.adjacency, mesh.id_scheme, mesh.meta)
+end
+# the same for a MeshData (stage E): the polygons repacked in the new order
+function permute_mesh(mesh::MeshData, perm::Vector{Int})::MeshData
+    sv = Dict{String,Vector{Float64}}(k => v[perm] for (k, v) in mesh.static_vars)
+    av = Dict{String,Matrix{Float64}}(k => v[:, perm] for (k, v) in mesh.array_vars)
+    rs0 = mesh.ring_start; co0 = mesh.coords
+    n = length(perm)
+    rs = Vector{Int}(undef, n + 1); rs[1] = 0
+    for k in 1:n
+        i = perm[k]
+        rs[k+1] = rs[k] + (rs0[i+1] - rs0[i])
+    end
+    co = Matrix{Float64}(undef, 2, rs[end])
+    for k in 1:n
+        i = perm[k]
+        copyto!(co, 2 * rs[k] + 1, co0, 2 * rs0[i] + 1, 2 * (rs[k+1] - rs[k]))
+    end
+    return MeshData(mesh.resolution, mesh.aoi_geojson, mesh.cell_id[perm], mesh.cell_resolution[perm],
+                    mesh.center[:, perm], rs, co, sv, av, mesh.id_scheme, mesh.meta, mesh.has_adjacency)
 end
 
 """
@@ -4733,6 +4777,13 @@ seconds or `"30m"`; one file, overwritten, and a last write at the end),
 `checkpoint_path` (the `every` file and the `at` files' stem; default from
 `output_path`, which it must differ from); `checkpoint_clock` replaces the
 wall clock (tests). Configuration errors are refused before any work.
+
+The prepared mesh file (`prep`, `prep_file`; docs/DATA_FORMATS.md §8): a
+loaded mesh that the run does not change (no `dem_source`; no friction raster
+re-saved into it) is read from its prepared file when that is valid — a
+`MeshData`, no GeoParquet load, no `A5Mesh` (fast start-up stage E). Returns
+`(mesh, state)`: the mesh in simulation order (an `A5Mesh` or a `MeshData`)
+and the final state.
 """
 # --rerun (0.13.0): the recorded run's coordinate operations (`crs_operations`
 # in its run record), registered by run_flood_model after its reset
@@ -4952,6 +5003,10 @@ function run_flood_model(;
     if !mesh_only
         @info "Flow method : $flow_method"
     end
+    prep in (:auto, :off, :rebuild) ||
+        throw(ArgumentError("prep must be :auto, :off or :rebuild (got :$prep)"))
+    # the cell order a run with these options uses (5b): its prepared mesh's variant
+    prep_spatial = cell_order === :spatial && (q_centre_mode !== :legacy || q_centre_theta == 1.0)
 
     tl = TimingLog()
     t_total = time()
@@ -4976,6 +5031,7 @@ function run_flood_model(;
         @info "Globe viewer: http://localhost:$vis_port once the run is set up (the address is printed then)"
 
     # 2. Acquire mesh
+    mesh_sha = (path = "", sha256 = "")      # the loaded mesh file's checksum, when computed
     mesh = if mesh_source[1] === :generate
         _, aoi_path, resolution, mesh_out = mesh_source
         @info "AOI        : $aoi_path"
@@ -5029,9 +5085,22 @@ function run_flood_model(;
         m
     else
         _, parquet_path, mesh_out = mesh_source
-        @info "Loading mesh from $parquet_path..."
         t0 = time()
-        m = load_mesh_geoparquet(parquet_path)
+        # Fast start-up stage E: a mesh the run does not change (no DEM; no
+        # friction raster re-saved into it) is read from its prepared file —
+        # a MeshData, no GeoParquet load, no A5Mesh — when that file is valid
+        m = nothing
+        if prep === :auto && dem_source === nothing &&
+           !(friction_source !== nothing && mesh_out isa AbstractString && endswith(mesh_out, ".parquet"))
+            m, warm = prepared_mesh_data(parquet_path; prep_file, variant = prep_spatial ? "spatial" : "file")
+            mesh_sha = (path = abspath(parquet_path), sha256 = warm.sha256)
+            m === nothing && @info "Prepared mesh: not read ($(warm.reason))"
+        end
+        if m === nothing
+            @info "Loading mesh from $parquet_path..."
+            # (called dynamically: a run on a MeshData does not compile the reader)
+            m = Base.invokelatest(load_mesh_geoparquet, parquet_path)::A5Mesh
+        end
         tl.mesh = time() - t0
         @info "Mesh loaded in $(_fmt_elapsed(tl.mesh)) — $(length(m)) cells"
 
@@ -5053,7 +5122,7 @@ function run_flood_model(;
             @info "Note: mesh contains SGS tables but --flow-model standard was " *
                   "requested — SGS data will be ignored."
         end
-        if isempty(m.adjacency)
+        if !(m isa MeshData ? m.has_adjacency : !isempty(m.adjacency))
             @warn "Mesh has no pre-computed adjacency (old format). " *
                   "Adjacency will be computed from boundary geometry at initialisation."
         end
@@ -5158,21 +5227,19 @@ function run_flood_model(;
     # Fast start-up stage C: a mesh generated here, or any mesh with --mesh-only,
     # gets its prepared file (in the cell order these options would run in)
     # before the run exits without simulating
-    prep in (:auto, :off, :rebuild) ||
-        throw(ArgumentError("prep must be :auto, :off or :rebuild (got :$prep)"))
     # (not a closure: it would capture `mesh`, reassigned below, and box it)
     prep_exit = prep !== :off && (mesh_only || mesh_source[1] !== :load)
-    prep_spatial = cell_order === :spatial && (q_centre_mode !== :legacy || q_centre_theta == 1.0)
+    run_mesh_file = _run_mesh_file(mesh_source, mesh_modified)
     if !mesh_only && !has_water
-        prep_exit && _prepare_mesh_file(mesh, _run_mesh_file(mesh_source, mesh_modified);
-                                        spatial = prep_spatial, mode = prep, prep_file)
+        prep_exit && _prepare_mesh_file(mesh, run_mesh_file; spatial = prep_spatial, mode = prep, prep_file,
+                                        sha256 = _known_sha(mesh_sha, run_mesh_file))
         @info "No water source provided (rainfall=0, no inflow). " *
               "Mesh saved and ready. Re-run with --rainfall <mm/hr> to simulate."
         return nothing
     end
     if mesh_only && flow_method !== :sgs
-        prep_exit && _prepare_mesh_file(mesh, _run_mesh_file(mesh_source, mesh_modified);
-                                        spatial = prep_spatial, mode = prep, prep_file)
+        prep_exit && _prepare_mesh_file(mesh, run_mesh_file; spatial = prep_spatial, mode = prep, prep_file,
+                                        sha256 = _known_sha(mesh_sha, run_mesh_file))
         @info "Mesh-only run complete (--mesh-only flag set). Exiting without simulation."
         return nothing
     end
@@ -5214,8 +5281,9 @@ function run_flood_model(;
 
     # 5c. Deferred mesh-only exit (after SGS tables built and saved)
     if mesh_only
-        prep_exit && _prepare_mesh_file(mesh, _run_mesh_file(mesh_source, mesh_modified);
-                                        spatial = prep_spatial, mode = prep, prep_file)
+        run_mesh_file = _run_mesh_file(mesh_source, mesh_modified)
+        prep_exit && _prepare_mesh_file(mesh, run_mesh_file; spatial = prep_spatial, mode = prep, prep_file,
+                                        sha256 = _known_sha(mesh_sha, run_mesh_file))
         @info "Mesh-only run complete (--mesh-only --flow-model sgs). " *
               "SGS tables built and saved. Exiting without simulation."
         return nothing
@@ -5287,10 +5355,15 @@ function run_flood_model(;
                             momentum_damping_scale, gradient_correction, open_boundary, friction_face)
         method_obj isa SWEFlow && _check_swe_options(swe_order, swe_viscosity)
         method_obj isa SGSFlow && _check_sgs_layout(mesh)
-        pm, prep_rec = prepared_mesh_for_run(mesh, _run_mesh_file(mesh_source, mesh_modified);
+        run_mesh_file = _run_mesh_file(mesh_source, mesh_modified)
+        pm, prep_rec = prepared_mesh_for_run(mesh, run_mesh_file;
                                              perm = cell_perm, mode = prep, prep_file,
                                              diamond = face_flux_method in (:diamond, :diamond_wetdry),
-                                             swe = method_obj isa SWEFlow)
+                                             swe = method_obj isa SWEFlow,
+                                             sha256 = _known_sha(mesh_sha, run_mesh_file),
+                                             # (a MeshData is prepared from its file's A5Mesh)
+                                             load_a5 = mesh isa MeshData ? _mesh_loader(run_mesh_file, cell_perm) :
+                                                                           nothing)
         sgs_tables, sgs_sills = method_obj isa SGSFlow ? sgs_flow_tables(mesh, pm) : (SGSTable[], nothing)
         assemble_state(pm, method_obj; manning_n = manning_n,
                        friction = get(mesh.static_vars, "friction", nothing),
