@@ -33,6 +33,10 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+## [0.18.0] — 2026-12-13
+
+Boundary inputs: `--closed-boundaries` is the default the `.bci` and `--bc-file` entries are applied over (MINOR; results change only for runs combining them).
+
 ### Changed
 - ⚠ `--closed-boundaries` is applied first, as the default for every boundary
   side, and the `.bci` entries (FREE points, `N`/`E`/`S`/`W` FREE ranges) and
