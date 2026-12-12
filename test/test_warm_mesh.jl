@@ -181,7 +181,11 @@ end
     m, o = _three("std", M; extra = [BCI_ARGS; "--checkpoint-at"; "300"])
     @test _same_group(o[1], o[3], "initial") && _same_group(o[2], o[3], "initial")
     ck(k) = FO.checkpoint_info(joinpath(DIR, "std_$(k)_t000300s.ckpt.h5"))["mesh_ref"]
-    @test ck("noprep") == ck("cold") == ck("warm")
+    # the same mesh reference; the prepared mesh's ID (0.16.2) only where a
+    # prepared file was used, the same one cold and warm
+    @test ck("cold") == ck("warm") && haskey(ck("warm"), "prepared_mesh_id")
+    @test !haskey(ck("noprep"), "prepared_mesh_id")
+    @test ck("noprep") == delete!(ck("warm"), "prepared_mesh_id")
     @test ck("warm")["kind"] == "parquet" && ck("warm")["sha256"] == FO.sha256_file(m)
     # the friction raster reached the warm run's cells (and its record)
     @test FO.read_var(o[3], "manning_n") == FO.read_var(o[1], "manning_n")
