@@ -30,56 +30,41 @@ stored_m3 = 719166.0620470678
 swe5_minus_this_up = 0.5643636199905586
 
 [meta]
-flooda5_version = "0.16.0"
-git_commit = "dfc728950209b5e10653e1e2ad04f2aa1a1bca12"
+flooda5_version = "0.17.0"
+git_commit = "5ed74448edec3b90fe6f52f4d242febed5ca7f20"
 git_dirty = false
 platform = "NT x86_64"
-recorded_utc = "2026-12-11T16:33:22Z"
+recorded_utc = "2026-12-12T07:18:26Z"
 
 [sgs25]
-afflux_up = 0.13006930764903993
-err_abrupt = -0.3860213624801641
-err_borda = -0.09632105516950142
-err_energy = 0.0030721304271802787
-err_li = 0.021695084194491916
+afflux_up = 0.1300693076509286
+err_abrupt = -0.38602136246973195
+err_borda = -0.09632105515687882
+err_energy = 0.0030721304408122384
+err_li = 0.021695084209488513
 inflow_mismatch_deg = 1.3989104476587813e-10
-input_error_rel = -6.968434378782926e-5
-level_sd_minus_normal = 0.13321168690988117
-level_up_mean = 42.254934041558236
-mass_balance_rel = 3.783413888074435e-15
+input_error_rel = -6.968436472244748e-5
+level_sd_minus_normal = 0.13321168688973728
+level_up_mean = 42.254934041560126
+mass_balance_rel = 8.234489050687345e-15
 n_cells = 36.0
-stored_m3 = 751640.9331020195
-swe5_minus_this_up = 0.4309844916303689
+stored_m3 = 751640.891739456
+swe5_minus_this_up = 0.43098449162847885
 
 [sgs25_adv]
-afflux_up = 0.1583405738904082
-err_abrupt = -0.2915459729953586
-err_borda = 0.01574845600682077
-err_energy = 0.12319916560831443
-err_li = 0.1551853539932182
+afflux_up = 0.15792161627926482
+err_abrupt = -0.29167173326724694
+err_borda = 0.015704769030096186
+err_energy = 0.12319084715835674
+err_li = 0.1552570462120389
 inflow_mismatch_deg = 1.3989104476587813e-10
-input_error_rel = -6.908792030876291e-5
-level_sd_minus_normal = -0.03822111136251749
-level_up_mean = 42.2832053077996
-mass_balance_rel = 4.451072507531355e-16
+input_error_rel = -6.9087917458493e-5
+level_sd_minus_normal = -0.039060805629723916
+level_up_mean = 42.28278635018846
+mass_balance_rel = 2.559366691823234e-15
 n_cells = 36.0
-stored_m3 = 712503.0882428464
-swe5_minus_this_up = 0.40271322538900733
-
-[sgs25_loss]
-afflux_up = 0.1510039557117554
-err_abrupt = -0.3650872882341264
-err_borda = -0.07538712532402236
-err_energy = 0.02400599269619836
-err_li = 0.04262886059987024
-inflow_mismatch_deg = 1.3989104476587813e-10
-input_error_rel = -6.968384527466666e-5
-level_sd_minus_normal = 0.13321304443717707
-level_up_mean = 42.27586868962095
-mass_balance_rel = 2.5593682171273267e-15
-n_cells = 36.0
-stored_m3 = 753710.7793641088
-swe5_minus_this_up = 0.4100498435676556
+stored_m3 = 712357.9477352506
+swe5_minus_this_up = 0.40313218300014597
 
 [swe5]
 afflux_up = 0.5610537992794111

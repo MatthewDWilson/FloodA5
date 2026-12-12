@@ -675,19 +675,21 @@ not the sheet's; the depth at its lowest pixel is what its faces carry.)
 | 1-D answer | 0.30 | 404.5 | |
 | standard flow, 5 m | 0.862 | (388.8) | (−0.058) |
 | SGS 25 m, `none` | 1.148 | no jump | |
-| SGS 25 m, `advection` | **0.313** | **425.7** | −0.070 |
+| SGS 25 m, `advection` | 0.343 | **399.0** | −0.069 |
 | SWE, 5 m | 0.322 | 402.1 | +0.010 |
 
 Standard flow leaves the chute near critical depth (0.86 m; critical 0.74 m),
 so its rise at 389 m is not a jump. With `advection` SGS carries the
-supercritical flow off the chute at normal depth and jumps one block (21 m)
-lower than the answer; the depth below the jump is 1.06 of Bélanger's sequent
-depth for its own toe.
+supercritical flow off the chute and jumps 5.5 m upstream of the answer; the depth
+below the jump is 0.90 of Bélanger's sequent depth for its own toe. Its
+chute stands 14% over normal depth with the flow path at the face's level
+(`--sgs-path face`, the default since 0.17.0); with `--sgs-path cell` it is
+0.313 m (toe 425.7 m, depth below 1.06 of Bélanger's). HYDRAULICS §9.8.
 
 Checks: SWE and SGS `advection`: the chute depth within 10% of normal depth,
 the toe within 25 m of the 1-D answer and the depth below it within 10 cm of
 the 1-D profile; standard flow and SGS `none` are expected to fail
-the chute depth (xfail).
+the chute depth (xfail), and so is SGS `advection` (open, above).
 
 ### 2j. Dam breaks on a flat strip (`dam_break_1d`)
 

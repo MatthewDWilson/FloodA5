@@ -17,11 +17,11 @@ toe = 388.77890465238124
 toe_1d = 404.5
 
 [meta]
-flooda5_version = "0.16.0"
-git_commit = "dfc728950209b5e10653e1e2ad04f2aa1a1bca12"
+flooda5_version = "0.17.0"
+git_commit = "5ed74448edec3b90fe6f52f4d242febed5ca7f20"
 git_dirty = false
 platform = "NT x86_64"
-recorded_utc = "2026-12-11T16:33:20Z"
+recorded_utc = "2026-12-12T07:18:23Z"
 
 [sgs25]
 M_ratio = "NaN"
@@ -33,42 +33,26 @@ h2_1d = 1.432390230713055
 h_down = "NaN"
 inflow_mismatch_deg = 2.4088819827738917e-10
 input_error_rel = -0.00014492753623188405
-mass_balance_rel = 2.3202068055085574e-15
+mass_balance_rel = 9.491755113444099e-16
 sequent_ratio = "NaN"
-stored_m3 = 27173.504564323008
+stored_m3 = 27172.75590664531
 toe = "NaN"
 toe_1d = 404.5
 
 [sgs25_adv]
-M_ratio = 0.8752738917502235
-chute_depth = 0.312865724223333
+M_ratio = 0.955938795749659
+chute_depth = 0.34265157530663626
 chute_depth_1d = 0.2996275557827262
-down_minus_1d = -0.06985628024104001
+down_minus_1d = -0.06931181663353281
 h1_1d = 0.32432592245737923
 h2_1d = 1.432390230713055
-h_down = 1.3231735157475046
+h_down = 1.332393917819671
 inflow_mismatch_deg = 2.4088819827738917e-10
-input_error_rel = -0.0001031474200580556
-mass_balance_rel = 2.717692318857099e-13
-sequent_ratio = 1.0633195553009003
-stored_m3 = 18751.295975143596
-toe = 425.70865991438677
-toe_1d = 404.5
-
-[sgs25_loss]
-M_ratio = "NaN"
-chute_depth = 1.1498443672065881
-chute_depth_1d = 0.2996275557827262
-down_minus_1d = "NaN"
-h1_1d = 0.32432592245737923
-h2_1d = 1.432390230713055
-h_down = "NaN"
-inflow_mismatch_deg = 2.4088819827738917e-10
-input_error_rel = -0.00014492753623188405
-mass_balance_rel = 4.640413611017115e-15
-sequent_ratio = "NaN"
-stored_m3 = 27177.786413719463
-toe = "NaN"
+input_error_rel = -0.00011681184244799373
+mass_balance_rel = 2.0533252838421782e-13
+sequent_ratio = 0.8945643301755617
+stored_m3 = 19379.449990530746
+toe = 399.0299292829079
 toe_1d = 404.5
 
 [swe5]

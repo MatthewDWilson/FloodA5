@@ -1053,7 +1053,7 @@ irregular floodplain.
 | `channel_transition`, level above less Borda (m) | 0 | −0.110 | **−0.005** | +0.107 |
 | `dam_break_1d` Stoker, plateau / bore at 120 s | 1.103 m / 500 m | 1.200 / 379 | **1.115 / 497** | 1.103 / 500 |
 | `dam_break_1d` Ritter, 0.1 m front at 120 s | 706 m | 279 | **576** | 706 |
-| `channel_jump`, toe (1-D 404.5 m) / chute depth (1-D 0.300 m) | | no jump / 1.15 | **425.7 / 0.313** | 402.1 / 0.322 |
+| `channel_jump`, toe (1-D 404.5 m) / chute depth (1-D 0.300 m) | | no jump / 1.15 | **399.0 / 0.343** | 402.1 / 0.322 |
 | `carlisle_peak_fine`, A5 ~22 m: storage ÷ 5 m SWE / rms level difference at 55.5 h | 1 / 0 | 0.74 / 0.52 m | **0.85 / 0.29 m** | |
 
 The afflux at `channel_constriction` is read from each run's own level
@@ -1069,7 +1069,12 @@ On a chute, an SGS block's level-pool volume is not the sheet of water on
 it. At `channel_jump` a 25 m block on the 0.05 chute holds 38 m³ where the
 sheet holds 150 m³, although its faces carry the normal depth 0.31 m. The
 depth to compare there is the level less the block's lowest bed. This is a
-property of the geometry, not of the momentum terms.
+property of the geometry, not of the momentum terms. With the flow path at
+the face's level (`--sgs-path face`, the default since 0.17.0) the chute
+stands 0.343 m deep, 14% over normal depth, and the toe is at 399.0 m;
+with `--sgs-path cell` 0.313 m and 425.7 m. Why the face-level path slows
+the sheet is open (the chute-depth check of `channel_jump` is an expected
+failure until then).
 
 At Carlisle (TEST_CASES §3, `carlisle_peak_fine`) `advection` is closer to
 the 5 m SWE benchmark than SGS without momentum at 49.5, 52.5 and 55.5 h
@@ -1094,8 +1099,8 @@ Removing that oblique-channel loss is an open follow-up; until then
 `advection` stays opt-in.
 
 *Cost* (Carlisle, A5 ~22 m, 55.5 h, 8 threads on a Ryzen 9 9950X3D):
-`none` 170 727 steps in 155 s (0.91 ms a step); `advection` 194 198 steps in
-402 s (2.07 ms a step: three extra passes over faces and cells, and a time
+`none` 170 726 steps in 165 s (0.97 ms a step); `advection` 191 547 steps in
+495 s (2.58 ms a step: three extra passes over faces and cells, and a time
 step shortened by the flow speed).
 
 ---
