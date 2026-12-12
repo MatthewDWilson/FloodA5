@@ -1,8 +1,11 @@
 name: CI
 
+# One run per change: pushes to main, and pull requests (each push to a PR's
+# branch runs once, on the merge with main). A branch without a PR runs on
+# request (Actions → CI → Run workflow, or `gh workflow run ci.yml --ref BRANCH`).
 on:
   push:
-    branches: [main, 'wp*', 'maint-*']
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
