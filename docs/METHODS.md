@@ -259,7 +259,7 @@ and no gradient correction, plus options of its own, all on by default:
 | Choice | Default | Flag |
 |---|---|---|
 | Conveyance | 2-D: $`K = \sum dx \cdot h^{5/3}`$ over the face profile, $`R = (K/A)^{3/2}`$ — every strip of the face carries its own Manning flow | `--sgs-conveyance 2d` |
-| Flow path of partly wet cells | the head difference over the distance between the cells' wetted-area centroids, and the face's flow area projected on that direction | `--sgs-path on` |
+| Flow path of partly wet cells | the head difference over the distance between the cells' wetted-area centroids, both at the face's flow level, and the face's flow area projected on that direction | `--sgs-path face` |
 | Critical-flow limit | no face (or open boundary side) passes more than critical flow, strip by strip, with the upstream level as head (0.8.0) | `--sgs-critical on` |
 | Connectivity | a face point conveys only from the level at which it is connected, below the water, to the main basins of both cells (set at mesh generation) | `--sgs-connectivity on` |
 | Sources | added with the flux update, after it (0.9.0) | `--source-order post` |

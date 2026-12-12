@@ -162,8 +162,9 @@ const RESTART_OPTION_CLASSES = Dict{Symbol,Vector{String}}(
                 "face_flux_method", "friction_model", "limiter", "cfl_mode", "q_centre_mode", "q_centre_theta",
                 "eta_filter", "momentum_damping", "momentum_damping_scale", "open_boundary", "boundary_limiter",
                 "sgs_conveyance", "sgs_path", "sgs_critical", "swe_order", "swe_viscosity", "cell_order",
-                "precision", "crs_op"],
-    :mesh => ["mesh_source", "dem", "dem_method", "dem_samples", "halton_seed", "sgs_bins", "sgs_samples"],
+                "precision", "crs_op", "crs_eval"],
+    :mesh => ["mesh_source", "dem", "dem_method", "dem_samples", "halton_seed", "sgs_bins", "sgs_samples",
+              "dem_perturb"],
     :numerics => ["courant", "dt_max", "source_order"],
     :scenario => ["manning_n", "friction", "friction_sampling", "friction_epsg", "friction_face",
                   "rainfall_rate_m_per_s", "rainfall_series", "rainfall_series_name", "rainfall_grid",
@@ -210,6 +211,10 @@ _restart_option_class(key::AbstractString) = get(_RESTART_CLASS_OF, String(key),
 # file-valued one only by whether it is given, an inflow point without its file
 function _restart_option_value(key::AbstractString, v)
     key in RESTART_BY_CONTENT && return v !== nothing
+    # sgs_path was true/false before 0.17.0: true is the "cell" geometry
+    key == "sgs_path" && v isa Bool && return v ? "cell" : "off"
+    # and crs_eval not recorded: PROJ evaluated the operations
+    key == "crs_eval" && v === nothing && return "proj"
     if key == "inflow_points" && v isa AbstractVector
         return [[x for (k, x) in enumerate(p) if k != 3] for p in v]
     end

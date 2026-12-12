@@ -1,35 +1,35 @@
 # Expected metrics for case "sgs_strip" — written by `julia --project=. cases/run.jl baseline sgs_strip`.
 # Tolerances are in cases/registry (Case.rtol / Case.atol).
 [a5r18_sgs_q20]
-dSdt_rel_end = 1.5055093604153766e-5
-delta_channel = 0.34034481249129017
-delta_floodplain = 0.3400177575326058
-delta_slope_per_km = 0.006651414111938242
-delta_spread = 0.043789366702306154
-input_error_rel = -3.886750298552215e-5
-mass_balance_rel = 1.0008021915803807e-14
+dSdt_rel_end = 0.00010685101509926133
+delta_channel = 0.34034481099571007
+delta_floodplain = 0.34001775606355605
+delta_slope_per_km = 0.006651407798254971
+delta_spread = 0.04378936679568568
+input_error_rel = -3.9048034283577614e-5
+mass_balance_rel = 9.191042194257135e-16
 n_wet_reach = 193.0
-store_above_mean_per_m = 37.33528157223639
-store_per_m = 37.34847847672853
-stored_m3 = 141715.2377255097
-t_arrive_x1000 = 2415.1379994554613
-t_arrive_x2000 = 4520.021764831273
+store_above_mean_per_m = 37.33528143143972
+store_per_m = 37.348478335931866
+stored_m3 = 141657.48897802283
+t_arrive_x1000 = 2413.655364587509
+t_arrive_x2000 = 4516.81055842201
 t_end = 28800.0
 
 [a5r18_sgs_q3]
-dSdt_rel_end = 7.564276787117819e-6
-delta_channel = -0.2771811833333416
-delta_floodplain = -0.2763667905585159
-delta_slope_per_km = -0.0020340595273553347
-delta_spread = 0.010569710336699956
-input_error_rel = -6.24178006769531e-5
-mass_balance_rel = 5.106253888985467e-15
+dSdt_rel_end = 7.586169971766194e-6
+delta_channel = -0.2770514653549647
+delta_floodplain = -0.27604892098933487
+delta_slope_per_km = -0.0020833859215273185
+delta_spread = 0.010525686513645383
+input_error_rel = -6.19471570315542e-5
+mass_balance_rel = 1.531875445683192e-15
 n_wet_reach = 79.0
 store_above_mean_per_m = 0.0
-store_per_m = 3.5000570101207673
-stored_m3 = 13465.611286793435
-t_arrive_x1000 = 1511.8148328125635
-t_arrive_x2000 = 2713.7722503042514
+store_per_m = 3.5007293624922307
+stored_m3 = 13465.422287777561
+t_arrive_x1000 = 1513.6022018004492
+t_arrive_x2000 = 2715.515580687115
 t_end = 28800.0
 
 [a5r18_std_q20]
@@ -102,67 +102,67 @@ t_arrive_lumped20_q3_x2000 = 2686.0445241128828
 width_a5 = 95.15639225664886
 
 [cart20_sgs_q20]
-dSdt_rel_end = 0.00014757458478467355
-delta_channel = 0.36186947758884513
+dSdt_rel_end = 0.00014325494406881205
+delta_channel = 0.3618694775888453
 delta_floodplain = 0.36186948171767097
-delta_slope_per_km = -2.410463699413375e-6
-delta_spread = 3.2987786173777067e-6
-input_error_rel = -7.462122535185987e-5
-mass_balance_rel = 6.740337393794994e-14
+delta_slope_per_km = -2.410463699340871e-6
+delta_spread = 3.29877861560135e-6
+input_error_rel = -7.463991397301454e-5
+mass_balance_rel = 1.2612601268058229e-13
 n_wet_reach = 150.0
-store_above_mean_per_m = 26.720471245912698
-store_per_m = 26.709204702688197
-stored_m3 = 101521.36716063852
-t_arrive_x1000 = 1817.3205508386852
-t_arrive_x2000 = 3332.4259686363557
+store_above_mean_per_m = 26.720471245912695
+store_per_m = 26.709204702688194
+stored_m3 = 101521.06505191997
+t_arrive_x1000 = 1817.364126219795
+t_arrive_x2000 = 3332.5516901462174
 t_end = 28800.0
 
 [cart20_sgs_q3]
-dSdt_rel_end = 7.766300762278462e-5
-delta_channel = -0.2792046982095113
+dSdt_rel_end = 7.454601747656635e-5
+delta_channel = -0.27920469821387905
 delta_floodplain = "NaN"
-delta_slope_per_km = -2.7216414067996804e-5
-delta_spread = 3.398481355176841e-5
-input_error_rel = -0.0001115911611796994
-mass_balance_rel = 5.651198876263133e-14
+delta_slope_per_km = -2.7216429384255136e-5
+delta_spread = 3.398483267691432e-5
+input_error_rel = -0.00011162265841250051
+mass_balance_rel = 5.702264105975432e-14
 n_wet_reach = 50.0
 store_above_mean_per_m = 0.0
-store_per_m = 3.4988553778675557
-stored_m3 = 13373.085297684729
-t_arrive_x1000 = 1518.4202832089884
-t_arrive_x2000 = 2723.043690466632
+store_per_m = 3.4988553778441194
+stored_m3 = 13373.05217905862
+t_arrive_x1000 = 1518.4852814868916
+t_arrive_x2000 = 2723.1092653037376
 t_end = 28800.0
 
 [cart20_sgslumped_q20]
-dSdt_rel_end = 0.00013928694628788447
+dSdt_rel_end = 9.231223067779367e-5
 delta_channel = 0.3986045573456531
 delta_floodplain = 0.3986045583143066
-delta_slope_per_km = -1.21301605572062e-6
-delta_spread = 1.7082266214885067e-6
-input_error_rel = -7.50838601481774e-5
-mass_balance_rel = 1.9567412760076744e-13
+delta_slope_per_km = -1.2130160550808757e-6
+delta_spread = 1.7082266197121498e-6
+input_error_rel = -7.513318662531674e-5
+mass_balance_rel = 2.338694020408687e-14
 n_wet_reach = 150.0
-store_above_mean_per_m = 28.924576755082224
-store_per_m = 28.913310211857727
-stored_m3 = 109821.41441166852
-t_arrive_x1000 = 2123.2622407216504
-t_arrive_x2000 = 3633.0144136054155
+store_above_mean_per_m = 28.92457675508223
+store_per_m = 28.913310211857723
+stored_m3 = 109818.07016388263
+t_arrive_x1000 = 2124.5431778154953
+t_arrive_x2000 = 3635.980154261993
 t_end = 28800.0
 
 [cart20_sgslumped_q3]
-dSdt_rel_end = 7.197377749195107e-5
-delta_channel = -0.27053827871962144
+dSdt_rel_end = 7.499808472336113e-5
+delta_channel = -0.27053827872350494
 delta_floodplain = "NaN"
-delta_slope_per_km = -2.692480132497561e-5
-delta_spread = 3.3555059650858254e-5
-input_error_rel = -0.0001114900707201188
-mass_balance_rel = 5.634176623275825e-14
+delta_slope_per_km = -2.6924814902468484e-5
+delta_spread = 3.355507656976897e-5
+input_error_rel = -0.00011151007742400428
+mass_balance_rel = 5.617155054027797e-14
 n_wet_reach = 50.0
 store_above_mean_per_m = 0.0
-store_per_m = 3.5453581345309977
-stored_m3 = 13548.134623279442
-t_arrive_x1000 = 1519.450723159047
-t_arrive_x2000 = 2731.740898117783
+store_per_m = 3.5453581345101592
+stored_m3 = 13548.168067525474
+t_arrive_x1000 = 1519.515053579351
+t_arrive_x2000 = 2731.805733989412
 t_end = 28800.0
 
 [cart20_std_q20]
@@ -294,11 +294,11 @@ t_arrive_x2000 = 2710.5504077789633
 t_end = 14400.0
 
 [meta]
-flooda5_version = "0.9.9"
-git_commit = "8949d0393b26941465ba855989e5479bfc2a86fc"
+flooda5_version = "0.14.2"
+git_commit = "66a0adb80bef6fd0e0989bf8cfe8738b10ced884"
 git_dirty = false
 platform = "NT x86_64"
-recorded_utc = "2026-12-08T03:35:47Z"
+recorded_utc = "2026-12-11T00:15:47Z"
 
 [tables_a5r18]
 edge_A_ratio_channel_1m = 0.9999869274127078

@@ -234,6 +234,10 @@ end
                                  Dict("courant" => 0.7, "sim_duration" => 900.0, "friction" => "/x/a.tif",
                                       "new_option" => 1))
     @test [(c.key, c.class) for c in ch] == [("new_option", :scheme), ("sim_duration", :free)]
+    # a checkpoint from before 0.17.0: sgs_path true is "cell", no crs_eval is "proj"
+    @test isempty(_restart_option_changes(Dict("sgs_path" => true), Dict("sgs_path" => "cell", "crs_eval" => "proj")))
+    ch = _restart_option_changes(Dict("sgs_path" => true), Dict("sgs_path" => "face", "crs_eval" => "julia"))
+    @test [(c.key, c.class) for c in ch] == [("crs_eval", :scheme), ("sgs_path", :scheme)]
 end
 
 @testset "R6 — different code warns; the continuation is the same" begin

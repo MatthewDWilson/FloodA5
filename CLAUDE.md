@@ -12,7 +12,7 @@ A5 pentagonal DGGS (plus a Cartesian backend). The core is a flat script,
 Physics plan of record: `projectinstructions/FloodA5_Review_and_ForwardPlan_2026-10.md`
 (work packages WP0–WP7). Branch per work package (CI runs on `main`, `wp*` and
 `maint-*` pushes); every merged PR bumps the version and is tagged
-(`VERSIONING.md`). Status (2026-12-11): 0.16.2 — the default engine is
+(`VERSIONING.md`). Status (2026-12-12): 0.17.0 — the default engine is
 `--flow-model standard` (SGS opt-in; `swe` a full option). Before: WP0–WP5, the SWE engine, the
 Δt-consistent 0.3.0 scheme, CPU/GPU backends, the channel series, output
 format 2 (0.4.0). The **consolidation** phase
@@ -115,9 +115,8 @@ Courant 0.5 for SGS), stale docstrings fixed (`EdgeList`: flux > 0 is j → i).
 `tri-equi`, `tri-delaunay`; wet fronts on right triangles: `--q-centre-theta 0.95`,
 HYDRAULICS §14), the channel cases close the valley upstream. Every case is
 re-recorded on the Ryzen 9 9950X3D (old values in `cases/expected/v0.9.9/`);
-another machine can differ ~1e-5 relative on long runs. SGS on rHEALPix
-is smooth or checkerboarded by round-off (known limitation, HYDRAULICS §9.7;
-`projectinstructions/FloodA5_SGS_rHEALPix_Roundoff_2026-12.md`).
+another machine can differ ~1e-5 relative on long runs. (SGS on rHEALPix
+was smooth or checkerboarded by round-off until 0.17.0.)
 0.10.1: `--info-steps N` (progress lines every 1000 steps by default).
 0.10.2: faster start-up, bit-identical (IGEO7 Alzette init 198 → 28 s; `test/test_startup_equivalence.jl`, `test/state_digest.jl`).
 0.11.0: a raster's nodata pixels are dropped from Cartesian meshes (sides facing them start closed, `nodata_sides`); `--keep-nodata` keeps them (LEGACY §G2). Results move only on meshes from rasters with nodata (no case).
@@ -141,9 +140,10 @@ is smooth or checkerboarded by round-off (known limitation, HYDRAULICS §9.7;
 0.16.0 (⚠ Paper 1 F2): vertex matching — `A5Grid._shared_edge` no longer takes a polygon's closing repeat for a second vertex, and matches copies in neighbouring rounding bins within `_VERTEX_TOL` = 1e-12° (A5 copies differ by ≤ 1.1e-13°); the diamond table merges them the same way (`DiamondFlux._vertex_canon`). Results change only on meshes with such copies (some A5 meshes); `test/test_vertex_match.jl`.
 0.16.1: checkpoint/restart step 4 — `--restart CK` continues a run bit for bit (stored argv + overrides, mesh from `/mesh_ref`, identity and option-class checks in `boundaryinputs/restart.jl` `RESTART_OPTION_CLASSES`, `/run/restart`, frames t > t0, event-wide summary, `FA.stitch_restart`); branches later.
 0.16.2: checkpoint/restart step 5 — scenario branches (`--restart-mode branch`: numerics warned, scenario and statistics allowed, friction flagged; groups rain/sources/boundaries replaced as a whole, `--restart-clear`, `--restart-stats`); piecewise `vol_added`; changed boundaries zero their ghost momentum (`/boundaries/ghost_bc`); `prepared_mesh_id` in `/mesh_ref`.
+0.17.0 (Track S): SGS flow path at the face's flow level (`--sgs-path face|cell|off`; `cell` = the 0.7.0–0.16.x geometry, bit-identical) — a nearly empty pit no longer swings the global Δt; rHEALPix SGS smooth on every perturbed bed, back in the `mesh_families_carlisle` check (HYDRAULICS §15.17). Pinned CRS pipelines evaluated in pure Julia (`mesh/CRSEval.jl`, `--crs-eval julia|proj`): meshes build bit-identically on any CPU. `--dem-perturb E,SEED` for round-off ensembles (`test/diag_sgs_roundoff.jl`). SGS cases and Carlisle re-recorded (old values `cases/expected/v0.14.2/`).
 Next and open findings: `projectinstructions/PROJECT_STATE.md`
 "Pending Work → Current plan". Physics results: `docs/HYDRAULICS.md` §15
-(§15.11 the 0.3.0 defaults, §15.12 channel series, §15.13–15.16 SGS). SGS meshes
+(§15.11 the 0.3.0 defaults, §15.12 channel series, §15.13–15.17 SGS). SGS meshes
 built before 0.8.0 (table layout < 4) are refused until rebuilt. Edge orientation (`cell_i < cell_j`)
 is not geometric on A5: never combine stored edge fluxes of different edges
 without `_orient_collinear!`-style signs.
