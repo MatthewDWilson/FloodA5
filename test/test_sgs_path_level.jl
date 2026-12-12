@@ -13,7 +13,10 @@
 #   P1  face: the face's flow area for the time step does not depend on the
 #       lower cell's level (it changes in `cell` mode, on the same state)
 #   P2  a level surface (lake at rest): face and cell give the same faces
-#       and fluxes, bit for bit
+#       and fluxes, bit for bit — when the cells' levels are the same bits
+#       (the volume → level round trip is not exact: the state's volumes are
+#       chosen so that it is; with levels a few ulps apart the two modes
+#       differ by as many ulps, as on pya5 1.0's mesh in CI)
 #   P3  the options: --sgs-path face|cell|on|off, the keyword (Bool, Symbol)
 #
 #   FLOODA5_NO_VIS=1 julia --project=. test/test_sgs_path_level.jl
@@ -32,7 +35,7 @@ _quiet(f) = with_logger(f, SimpleLogger(stderr, Logging.Error))
 # A state on synthetic partly wet tables: ground from z to z + 2 m, wetted
 # area from 5% to the whole cell, the wetted-area centroid moving from an
 # offset corner to the centre as the level rises; levels `level(i)`.
-function _state(level)
+function _state(level; exact = false)
     s = _quiet(() -> initialise_flow_model(_MESH, StandardFlow(); scheme_options(:recommended, :sgs)...))
     nb = 21; nsl = s.max_neighbours
     tbls = SGSTable[]
@@ -52,7 +55,7 @@ function _state(level)
     end
     s.sgs_tables = tbls
     for i in eachindex(s.cell_ids)
-        s.volume[i] = _vol(tbls[i], level(i))
+        s.volume[i] = exact ? _vol_exact(tbls[i], level(i)) : _vol(tbls[i], level(i))
     end
     return s
 end
@@ -65,9 +68,22 @@ function _vol(t, η)
     return t.vol_curve[k] + f * (t.vol_curve[k+1] - t.vol_curve[k])
 end
 
-function _faces(mode, level; bump = nothing)
+# a volume whose level as the step takes it (`wse_from_volume`) is η bit for
+# bit: the nearest float to the interpolated volume that gives it
+function _vol_exact(t, η)
+    v = _vol(t, η)
+    up = v; dn = v
+    for _ in 0:4096
+        wse_from_volume(t, up) == η && return up
+        wse_from_volume(t, dn) == η && return dn
+        up = nextfloat(up); dn = prevfloat(dn)
+    end
+    return v
+end
+
+function _faces(mode, level; bump = nothing, exact = false)
     SGS_PATH_LEVEL[] = mode
-    s = _state(level)
+    s = _state(level; exact)
     bump === nothing || bump(s)
     step_sgs!(s, 0.5)
     return copy(s.ws.face_A), s
@@ -92,8 +108,10 @@ end
 end
 
 @testset "P2 — level water: face == cell, bit for bit" begin
-    Af, sf = _faces(:face, i -> 0.9)
-    Ac, sc = _faces(:cell, i -> 0.9)
+    s0 = _state(i -> 0.9; exact = true)
+    @test all(i -> wse_from_volume(s0.sgs_tables[i], s0.volume[i]) === 0.9, eachindex(s0.volume))
+    Af, sf = _faces(:face, i -> 0.9; exact = true)
+    Ac, sc = _faces(:cell, i -> 0.9; exact = true)
     @test Af == Ac
     @test sf.volume == sc.volume && sf.edges.flux_Q == sc.edges.flux_Q
     @test any(>(0), Af)
