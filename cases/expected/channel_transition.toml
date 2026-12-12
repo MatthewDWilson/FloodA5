@@ -1,0 +1,80 @@
+# Expected metrics for case "channel_transition" — written by `julia --project=. cases/run.jl baseline channel_transition`.
+# Tolerances are in cases/registry (Case.rtol / Case.atol).
+[li5]
+afflux_up = 0.16470550539137171
+drawdown = -0.07423751398658927
+drawdown_borda = -0.4405047050363088
+drawdown_energy = -0.47427459383080933
+drawdown_li = -0.07124370544821887
+err_borda_up = -0.1381823740579956
+err_energy_up = -0.1086979792022022
+err_li_up = 0.007856760383222972
+inflow_mismatch_deg = 1.3989104476587813e-10
+input_error_rel = -3.7898640150678304e-5
+level_sd_minus_normal = -0.08149875851241717
+mass_balance_rel = 8.456773985392575e-15
+n_cells_throat = 112.0
+n_cells_up = 1170.0
+stored_m3 = 713438.571568494
+throat = 0.09046799140478244
+
+[meta]
+flooda5_version = "0.17.0"
+git_commit = "5ed74448edec3b90fe6f52f4d242febed5ca7f20"
+git_dirty = false
+platform = "NT x86_64"
+recorded_utc = "2026-12-12T07:18:24Z"
+
+[sgs25]
+afflux_up = 0.25920175435681553
+drawdown = -0.035770518615911684
+drawdown_borda = -0.3729797773277115
+drawdown_energy = -0.39754430349351083
+drawdown_li = -0.038266191995951854
+err_borda_up = -0.10995590992090894
+err_energy_up = -0.08150710173424436
+err_li_up = 0.004883045113545808
+inflow_mismatch_deg = 1.3989104476587813e-10
+input_error_rel = -6.968436472611936e-5
+level_sd_minus_normal = 0.14029862208441557
+mass_balance_rel = 5.118736436913773e-15
+n_cells_throat = 6.0
+n_cells_up = 36.0
+stored_m3 = 742849.7536330827
+throat = 0.22343123574090384
+
+[sgs25_adv]
+afflux_up = 0.30863548491916937
+drawdown = -0.4063047997121158
+drawdown_borda = -0.42358314071114495
+drawdown_energy = -0.4547749083188556
+drawdown_li = -0.06300951005277082
+err_borda_up = -0.004725482452685349
+err_energy_up = 0.024620029486091335
+err_li_up = 0.13537767666084832
+inflow_mismatch_deg = 1.3989104476587813e-10
+input_error_rel = -6.90879174607184e-5
+level_sd_minus_normal = -0.041271883403474874
+mass_balance_rel = 2.8931971298871407e-15
+n_cells_throat = 6.0
+n_cells_up = 36.0
+stored_m3 = 703680.8068271469
+throat = -0.09766931479294645
+
+[swe5]
+afflux_up = 0.5459349252717498
+drawdown = -0.3854767771443609
+drawdown_borda = -0.3250280521417014
+drawdown_energy = -0.34437989977638567
+drawdown_li = -0.016022647418225955
+err_borda_up = 0.10737738903739083
+err_energy_up = 0.13458610954751177
+err_li_up = 0.20024889575915186
+inflow_mismatch_deg = 1.3989104476587813e-10
+input_error_rel = -5.2904712955335e-6
+level_sd_minus_normal = 0.32011045915223946
+mass_balance_rel = 7.455070802754106e-15
+n_cells_throat = 112.0
+n_cells_up = 1170.0
+stored_m3 = 771504.4990866401
+throat = 0.16045814812738893

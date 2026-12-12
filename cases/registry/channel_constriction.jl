@@ -16,7 +16,8 @@
 # normal depth (2.99 m for 300 m³/s, n = 0.03). 4 h (steady after about 2 h).
 #
 # Runs: standard flow (local-inertial) and SWE on the 5 m pixels; SGS on the
-# exact 25 m blocks (`--sgs-sampling pixels`); standard flow on the block means.
+# exact 25 m blocks (`--sgs-sampling pixels`), also with `--sgs-momentum
+# advection` (HYDRAULICS §9.8); standard flow on the block means.
 # Per run: the mean level over the channel cells of s = 1500–1950 m (above the
 # opening) less each 1-D answer, started from the run's own level at
 # s = 2600 m (so the downstream control drops out): `err_li` (local-inertial:
@@ -28,8 +29,10 @@ include(joinpath(@__DIR__, "..", "scripts", "channel_constriction_1d.jl"))
 const _CC_T = 14400.0
 const _CC_SD = 2600.0
 const _CC_UP = (1500.0, 1950.0)
-const _CC_JOBS = ("li5" => ("m5", "standard"), "swe5" => ("m5", "swe"),
-                  "sgs25" => ("m25_sgs_px", "sgs"), "li25" => ("m25", "standard"))
+const _CC_JOBS = ("li5" => ("m5", "standard", String[]), "swe5" => ("m5", "swe", String[]),
+                  "sgs25" => ("m25_sgs_px", "sgs", String[]), "li25" => ("m25", "standard", String[]),
+                  # Track M: the SGS momentum terms (HYDRAULICS §9.8)
+                  "sgs25_adv" => ("m25_sgs_px", "sgs", ["--sgs-momentum", "advection"]))
 
 "The generator's inflow point (its arithmetic, at 0°; the job arguments need it first)."
 function _cc_inflow(; P = 5.0, s_in = 20.0)
@@ -57,6 +60,8 @@ function _cc_metrics(ctx)
         ηd = sum(dn) / length(dn)
         up = [i for i in eachindex(s) if inch(i) && _CC_UP[1] <= s[i] <= _CC_UP[2]]
         dd = Dict{String,Float64}("level_sd_minus_normal" => ηd - (zb(_CC_SD) + hn), "n_cells" => length(up),
+                                  # the afflux: the level above the opening less normal depth
+                                  "afflux_up" => sum(η[i] - (zb(s[i]) + hn) for i in up) / length(up),
                                   "level_up_mean" => sum(η[up]) / length(up), "stored_m3" => FA.storage(r, k),
                                   "inflow_mismatch_deg" => max(abs(Float64(p["inflow_lat"]) - lat_j),
                                                                abs(Float64(p["inflow_lon"]) - lon_j)))
@@ -73,7 +78,7 @@ function _cc_metrics(ctx)
     end
     # the head the local-inertial runs do not lose: SWE's level above the opening less theirs
     if haskey(out, "swe5")
-        for j in ("li5", "sgs25")
+        for j in ("li5", "sgs25", "sgs25_adv")
             haskey(out, j) && (out[j]["swe5_minus_this_up"] = out["swe5"]["level_up_mean"] - out[j]["level_up_mean"])
         end
     end
@@ -101,8 +106,8 @@ let
     lat, lon = _cc_inflow()
     jobs = [Job(name, ["--meshload", mesh(m), "--flow-model", fm, "--inflow-point", "$lat,$lon,$D/inflow.csv",
                        "--manning-n", "0.03", "--sim-duration", string(round(Int, _CC_T)), "--dt-max", "2",
-                       "--output-interval", "900"]; threads = 2, model = name)
-            for (name, (m, fm)) in _CC_JOBS]
+                       "--output-interval", "900", extra...]; threads = 2, model = name)
+            for (name, (m, fm, extra)) in _CC_JOBS]
     register!(Case(
         name = "channel_constriction", tier = :standard,
         title = "An abrupt contraction and expansion in a channel aligned with the grid: the head each model loses there",
@@ -111,8 +116,9 @@ let
         A channel 65 m wide between walls (bed slope 0.0005) narrows abruptly to
         35 m for 25 m; 300 m³/s, n = 0.03, a sill downstream holding normal depth
         (2.99 m); aligned with the 5 m grid, so there is no staircase. Runs:
-        standard flow and SWE on the 5 m pixels, SGS on the exact 25 m blocks,
-        standard flow on the block means. The level above the opening is
+        standard flow and SWE on the 5 m pixels, SGS on the exact 25 m blocks
+        (also with --sgs-momentum advection), standard flow on the
+        block means. The level above the opening is
         compared with 1-D answers started from each run's own level below it:
         local-inertial (no convective term: the level is continuous through the
         opening), lossless energy, energy with the Borda–Carnot expansion loss,
@@ -132,6 +138,11 @@ let
             Check("SWE on the 5 m pixels loses at least the Borda–Carnot head and no more than the abrupt-transition " *
                   "coefficients give (±5 cm)",
                   m -> _ccm(m, "swe5", "err_borda") > -0.05 && _ccm(m, "swe5", "err_abrupt") < 0.05; detail = _cc_detail("swe5")),
+            # --sgs-momentum advection (HYDRAULICS §9.8): the pass mark is the Borda–Carnot
+            # afflux (decided 2026-12-12); 5 m SWE and the abrupt coefficients lose more
+            # (separation at the sharp corners), context in TEST_CASES §2g, not a target
+            Check("SGS with --sgs-momentum advection loses the Borda–Carnot head at the expansion (±5 cm)",
+                  m -> abs(_ccm(m, "sgs25_adv", "err_borda")) < 0.05; detail = _cc_detail("sgs25_adv")),
         ],
         rtol = Dict("*" => 1e-6), atol = Dict("*" => 1e-9),
     ))

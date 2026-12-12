@@ -50,13 +50,22 @@ end
     cc_profile(model, η_d, s_d, s_up; Q, n, W, zb, edges, ds = 0.5) -> (s, η)
 
 The level from s_d (level η_d) upstream to s_up; `model` ∈ (:li, :energy, :abrupt,
-:borda), `W(s)` the width, `zb(s)` the bed, `edges` the positions where the
-width changes.
+:borda), `W(s)` the width, `zb(s)` the bed, `edges` the positions of the abrupt
+width changes (where :borda and :abrupt apply their transition rules).
+
+The energy models march the energy head H itself (Track M): between two
+`edges` the width may also change gradually, and H then falls by friction
+alone, the level following from H with the local width. (Before Track M H
+was recomputed from the level with each sub-step's width, which is right
+only where the width is constant between `edges`: within a gradual change it
+gained or lost head.)
 """
 function cc_profile(model::Symbol, η_d, s_d, s_up; Q, n, W, zb, edges, ds = 0.5)
     model in (:li, :energy, :borda, :abrupt) || throw(ArgumentError("model must be :li, :energy, :borda or :abrupt"))
     ss = [Float64(s_d)]; ηs = [Float64(η_d)]
     s = Float64(s_d); η = Float64(η_d)
+    _H(η, s, w) = η + (Q / w)^2 / (2 * _CC_G * (η - zb(s))^2)
+    H = _H(η, s, W(s - 1e-6))                          # the head of the reach above s_d
     while s > s_up + 1e-9
         s1 = max(s - ds, s_up)
         for e in edges
@@ -67,10 +76,9 @@ function cc_profile(model::Symbol, η_d, s_d, s_up; Q, n, W, zb, edges, ds = 0.5
             ηm = η + _cc_sf(q, η - zb(s), n) * L / 2
             η += _cc_sf(q, ηm - zb(sm), n) * L
         else
-            H = η + q^2 / (2 * _CC_G * (η - zb(s))^2)
-            Hm = H + _cc_sf(q, η - zb(s), n) * L / 2
+            Hm = H + _cc_sf(q, _cc_depth(H - zb(s), q), n) * L / 2
             H += _cc_sf(q, _cc_depth(Hm - zb(sm), q), n) * L
-            η = zb(s1) + _cc_depth(H - zb(s1), q)
+            η = zb(s1) + _cc_depth(H - zb(s1), Q / W(s1 + 1e-6))
         end
         s = s1
         if model !== :li && s > s_up && any(e -> abs(s - e) < 1e-9, edges)
@@ -93,6 +101,7 @@ function cc_profile(model::Symbol, η_d, s_d, s_up; Q, n, W, zb, edges, ds = 0.5
             else
                 η = zb(s) + _cc_depth(Ed, Q / Wu)
             end
+            H = _H(η, s, Wu)                            # the head of the reach above the change
         end
         push!(ss, s); push!(ηs, η)
     end

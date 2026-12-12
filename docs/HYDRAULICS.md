@@ -27,7 +27,7 @@ raster, `--friction`; per cell and per face §11.5) and output.
 
 | | **standard** (default) | **sgs** (opt-in) | **swe** |
 |---|---|---|---|
-| Equations | Local-inertial (Bates et al. 2010): momentum without advection, semi-implicit friction | Local-inertial, in discharge–area (R–A) form on sub-grid tables | Full 2-D shallow-water equations, advection included |
+| Equations | Local-inertial (Bates et al. 2010): momentum without advection, semi-implicit friction | Local-inertial, in discharge–area (R–A) form on sub-grid tables; advection opt-in (`--sgs-momentum advection`, §9.8) | Full 2-D shallow-water equations, advection included |
 | Bed | One elevation per cell (mean of the DEM over the cell) | Each cell's volume–level table and one conveyance table per face, from the DEM | One elevation per cell |
 | Face gradient | Diamond face-normal derivative; two-point next to dry cells (§7) | Two-point (§9.2) | WLSQ-reconstructed states, MUSCL (§10) |
 | Friction | Manning, vector $`\lvert q \rvert`$ (§7.4) | Manning, vector $`\lvert Q \rvert`$, 2-D conveyance $`K = \sum h^{5/3}`$ (§9.2) | Manning, semi-implicit, cell vector |
@@ -44,7 +44,8 @@ standard run. Use `sgs` where the mesh is much coarser than the DEM and
 sub-cell features decide where water goes; its geometry is exact, but with
 local-inertial hydraulics it does not lose the head that full shallow-water
 flow loses at constrictions (§9.7), so at the Carlisle peak it stores about
-0.74 of the 5 m SWE benchmark.
+0.74 of the 5 m SWE benchmark. `--sgs-momentum advection` (opt-in, CPU)
+adds the convective terms (§9.8).
 
 ### The defaults under `--scheme recommended`
 
@@ -70,7 +71,7 @@ explicit flags always win. `--scheme v0.2` reproduces the 0.2.x defaults and
 | `--open-boundary` | `normal` | `normal` | — (own transmissive boundary) |
 | `--source-order` | `pre` | `post` | `pre` (only) |
 | `--dt-max` | 60 s | 60 s | 60 s |
-| SGS only | — | `--sgs-conveyance 2d`, `--sgs-path face`, `--sgs-critical on`; at mesh generation `--sgs-connectivity on`, `--sgs-sampling bilinear`, `--sgs-samples 1600`, `--sgs-bins 100` | — |
+| SGS only | — | `--sgs-conveyance 2d`, `--sgs-path face`, `--sgs-critical on`, `--sgs-momentum none`; at mesh generation `--sgs-connectivity on`, `--sgs-sampling bilinear`, `--sgs-samples 1600`, `--sgs-bins 100` | — |
 | SWE only | — | — | `--swe-order 2`, `--swe-viscosity 0` |
 
 The scheme options do not apply to `--flow-model swe` (`scheme_options`
@@ -83,7 +84,7 @@ returns the legacy values, none of which it reads). The SGS Courant number
   and dry · §4 Face bed (sill) · §5 Time step · §6 Limiters · §7 Directional
   consistency: face gradient, momentum, friction · §8 Damping: $`\eta`$ filter,
   Q-centring, momentum damping
-- §9 SGS (sub-grid sampling)
+- §9 SGS (sub-grid sampling; §9.8 momentum)
 - §10 SWE (full shallow-water equations)
 - Shared: §11 Boundaries, sources and mass balance (§11.5 bed roughness) · §12 Velocity output ·
   §13 References · §14 Mesh generality
@@ -969,7 +970,138 @@ local-inertial hydraulics. In detail (§15.13–§15.16):
   sub-grid geometry with local-inertial hydraulics cannot lose that head;
   the next development is a hydraulic formulation for SGS that carries
   convective momentum, or at least form losses where a face's flow area
-  changes sharply (§15.16).
+  changes sharply (§15.16). `--sgs-momentum advection` (§9.8) is that
+  formulation; it is opt-in while it is being validated.
+
+### 9.8 Momentum (`--sgs-momentum none|advection`, opt-in)
+
+`none` (the default) is §9.2: local-inertial, no convective term.
+`advection` adds terms to each face's R–A update (`surfacewater/sgs_momentum.jl`;
+CPU backend only, the device backends refuse it):
+
+```math
+Q^{n+1} = \frac{Q' - g A \Delta t \, \Delta\eta / L + N}{1 + g \Delta t\, n^2 \lvert Q \rvert / (R^{4/3} A) + D}
+```
+
+with $`N`$ and $`D`$ the explicit and implicit parts of the momentum terms.
+Everything is computed from the start-of-step discharges and volumes in
+three passes before the face update (faces, cells, cells), so the option
+carries no state of its own: the discharges stay in `flux_Q` and the last
+step's flow areas in `face_A`, both in the checkpoint.
+
+**`advection`** — the advection of momentum in the face-velocity upwind form
+of Stelling and Duinmeijer (2003), as Kernkamp et al. (2011) and Volp et
+al. (2013) use it on staggered sub-grid meshes:
+
+- *Face and cell velocities.* $`u_f = Q/A_{\text{old}}`$ at each face
+  ($`A_{\text{old}}`$ its flow area of the last step, desingularised below
+  1 cm). Each cell's vector is Perot's (2000) reconstruction from its faces'
+  discharges, divided by the cell's volume:
+  $`\bar{\mathbf u} = \sum_k \mathbf r_k Q_k^{\text{out}} / V`$, exact for
+  uniform flow on any polygon. The lever arm $`\mathbf r_k`$ runs from the
+  wetted area's centroid to the side, moved along the side to the
+  centroid's level: $`\mathbf r_k = (\mathbf x_k - \mathbf x_c) - (\hat{\mathbf n}_k \cdot \boldsymbol\delta)\hat{\mathbf n}_k`$,
+  $`\boldsymbol\delta`$ the wet centroid's offset. Without that move, a cell
+  wet only in a strip beside a wall overstates the velocity across the strip
+  up to $`L/b`$ times. Advected downstream, that grows a cross-channel
+  oscillation (found at `channel_constriction` on 25 m blocks).
+- *What enters a cell.* Over the faces through which water enters cell
+  $`c`$ from cell $`b`$: $`\Phi_c = \sum \lvert Q \rvert`$ and the momentum
+  $`\mathbf M_c = \sum \lvert Q \rvert \mathbf v`$, with
+  $`\mathbf v = \bar{\mathbf u}_b + (u_k - \bar{\mathbf u}_b \cdot \hat{\mathbf n}_k)\hat{\mathbf n}_k`$:
+  the face's own normal velocity and the upstream cell's tangential part
+  ($`\mathbf v = \mathbf u`$ in uniform flow, so the terms vanish there on
+  every polygon).
+- *The face term.* For a face carrying flow out of its upstream cell $`c`$,
+  $`w = \max(0, \mathbf M_c \cdot \hat{\mathbf d} / \Phi_c)`$ is the inflow
+  velocity along the flow direction $`\hat{\mathbf d}`$. Where the flow slows
+  ($`u_f \le w`$) the momentum form holds, implicit in $`u`$:
+  $`V_u \,\mathrm{d}u/\mathrm{d}t = \Phi_c (w - u)`$ with
+  $`V_u = \alpha_i V_i + \alpha_j V_j`$ (centre-to-face distances). Where it
+  speeds up ($`u_f > 1.1\,w`$) the energy form holds:
+  $`\mathrm{d}u/\mathrm{d}t = -(u\lvert u_f \rvert - w^2)/(2L^*)`$, with
+  $`L^*`$ the length the pressure term acts over. The two are blended
+  linearly between. In 1-D the momentum form is exact
+  Borda–Carnot at an expansion and the energy form exact Bernoulli at a
+  contraction. The design note's two-sided form (the face's momentum volume
+  fed by both cells) recovers half the Borda head in 1-D and was not used.
+- *The velocity form.* In discharge, the momentum equation has
+  $`Q_t = A u_t + u A_t`$. The update therefore starts from
+  $`Q' = A\,(Q/A_{\text{old}})`$ rather than $`Q`$: the stored discharge is
+  carried as a velocity, which puts in $`u\,\partial A/\partial t`$. Without
+  it a bore runs slow (Stoker, 25 m: bore −52 m at 120 s, plateau +7%).
+- All terms ramp in over the first 5 cm of face depth
+  ($`\omega = \min(h_{\text{flow}}/0.05, 1)`$).
+- *Critical-flow limit and time step.* The critical-flow limit (§9.2)
+  measures the upstream energy as the level plus the larger of two velocity
+  heads: that of the water entering the upstream cell, and the face's own.
+  The time-step limit of each cell uses $`(\lvert \bar{\mathbf u} \rvert + \sqrt{g h})/\ell`$.
+
+A form-loss-only variant (local-inertial with a Borda–Carnot head loss on
+the faces leaving a cell whose flow spreads) was tried and dropped before
+release: it recovered only about a fifth of the Borda head at
+`channel_constriction`, slowed dam breaks (Stoker bore −220 m) and raised
+the Carlisle levels by about 1.2 m, acting wherever the flow spreads over an
+irregular floodplain.
+
+**Evidence** (25 m SGS on pixel tables; the cases in TEST_CASES §2g–§2j):
+
+| case | answer | `none` | `advection` | 5 m SWE |
+|---|---|---|---|---|
+| `channel_constriction`, afflux above normal (m) | Borda +0.160, abrupt +0.464 | +0.064 | **+0.176** | +0.398 |
+| `channel_transition`, drawdown into the throat (m) | energy −0.455 | −0.036 | **−0.406** | −0.385 |
+| `channel_transition`, level above less Borda (m) | 0 | −0.110 | **−0.005** | +0.107 |
+| `dam_break_1d` Stoker, plateau / bore at 120 s | 1.103 m / 500 m | 1.200 / 379 | **1.115 / 497** | 1.103 / 500 |
+| `dam_break_1d` Ritter, 0.1 m front at 120 s | 706 m | 279 | **576** | 706 |
+| `channel_jump`, toe (1-D 404.5 m) / chute depth (1-D 0.300 m) | | no jump / 1.15 | **399.0 / 0.343** | 402.1 / 0.322 |
+| `carlisle_peak_fine`, A5 ~22 m: storage ÷ 5 m SWE / rms level difference at 55.5 h | 1 / 0 | 0.74 / 0.52 m | **0.85 / 0.29 m** | |
+
+The afflux at `channel_constriction` is read from each run's own level
+below the opening (`err_borda` + 0.160). The pass mark for SGS there is
+Borda's afflux within 5 cm; the abrupt-transition coefficients (+0.464) and
+5 m SWE (+0.398) are context, not targets (at 5 m, SWE loses more than Borda
+at one-pixel corners, as at the opening: separation). Nothing was tuned
+towards any of them. The Ritter front
+over a dry bed runs 18% short: the terms ramp in over the first 5 cm, and the
+critical-flow limit holds the thin front (−13% with `--sgs-critical off`).
+
+On a chute, an SGS block's level-pool volume is not the sheet of water on
+it. At `channel_jump` a 25 m block on the 0.05 chute holds 38 m³ where the
+sheet holds 150 m³, although its faces carry the normal depth 0.31 m. The
+depth to compare there is the level less the block's lowest bed. This is a
+property of the geometry, not of the momentum terms. With the flow path at
+the face's level (`--sgs-path face`, the default since 0.17.0) the chute
+stands 0.343 m deep, 14% over normal depth, and the toe is at 399.0 m;
+with `--sgs-path cell` 0.313 m and 425.7 m. Why the face-level path slows
+the sheet is open (the chute-depth check of `channel_jump` is an expected
+failure until then).
+
+At Carlisle (TEST_CASES §3, `carlisle_peak_fine`) `advection` is closer to
+the 5 m SWE benchmark than SGS without momentum at 49.5, 52.5 and 55.5 h
+(storage 0.84–0.85 against 0.73–0.74; rms level difference 0.28–0.31 m
+against 0.47–0.52 m), and stores what the 5 m standard-flow run stores
+(1.00–1.01). The SGS bar (no further from the benchmark than standard flow
+on the same mesh) is still not met in storage and rms.
+
+*Known limitation (open): head lost on channels oblique to the cells.*
+Where a straight channel runs across
+the cells rather than along their faces, `advection` loses head that the
+analytic answer does not have: on the A5 res-18 strip of `sgs_strip` in bank
+(TEST_CASES §2c) the channel stands about 0.14 m higher than without it
+(storage +23%), and in `oblique_channel` (§2f, 25 m blocks) the mean level
+rises by 0.16 m at 26.565° and 0.22 m at 45° (0° and the Cartesian strip:
+within 1–5 cm). The inflow momentum reaches each face at an angle to its
+normal, and the energy branch charges the difference, as 5 m SWE pays at
+the staircase banks of an oblique channel. In the other regression
+cases the rms level change is at most 2 cm (`planar_wall`,
+`planar_embankment`), and still water stays still to 1 mm (`sgs_pool`).
+Removing that oblique-channel loss is an open follow-up; until then
+`advection` stays opt-in.
+
+*Cost* (Carlisle, A5 ~22 m, 55.5 h, 8 threads on a Ryzen 9 9950X3D):
+`none` 170 726 steps in 165 s (0.97 ms a step); `advection` 191 547 steps in
+495 s (2.58 ms a step: three extra passes over faces and cells, and a time
+step shortened by the flow speed).
 
 ---
 
@@ -1246,12 +1378,26 @@ directional bias. History: `LEGACY.md §H10`.
   Friction decoupling and loss of rotational invariance in 2D flooding models.
   *Advances in Water Resources* 152, 103919.
   https://doi.org/10.1016/j.advwatres.2021.103919 (preprint: arXiv:2009.11188)
+- Chanson, H. (2009). Development of the Bélanger equation and backwater
+  equation by Jean-Baptiste Bélanger (1828). *Journal of Hydraulic
+  Engineering* 135(3), 159-163.
+  https://doi.org/10.1061/(ASCE)0733-9429(2009)135:3(159)
 - de Almeida, G.A.M., Bates, P., Freer, J.E., Souvignet, M. (2012). Improving
   the stability of a simple formulation of the shallow water equations for
   2-D flood modeling. *Water Resources Research* 48, W05528.
+- de Almeida, G.A.M., Bates, P. (2013). Applicability of the local inertial
+  approximation of the shallow water equations to flood modeling. *Water
+  Resources Research* 49(8), 4833-4844. https://doi.org/10.1002/wrcr.20366
+- Delestre, O. et al. (2013). SWASHES: a compilation of shallow water analytic
+  solutions for hydraulic and environmental studies. *International Journal
+  for Numerical Methods in Fluids* 72(3), 269-300. https://doi.org/10.1002/fld.3741
 - Jasak, H. (1996). *Error analysis and estimation for the finite volume
   method with applications to fluid flows.* PhD thesis, Imperial College
   London.
+- Kernkamp, H.W.J., van Dam, A., Stelling, G.S., de Goede, E.D. (2011).
+  Efficient scheme for the shallow water equations on unstructured grids with
+  application to the Continental Shelf. *Ocean Dynamics* 61(8), 1175-1188.
+  https://doi.org/10.1007/s10236-011-0423-6
 - Moukalled, F., Mangani, L., Darwish, M. (2016). *The Finite Volume Method
   in Computational Fluid Dynamics.* Springer.
 - Neal, J., Schumann, G., Bates, P. (2012). A subgrid channel model for
@@ -1263,10 +1409,18 @@ directional bias. History: `LEGACY.md §H10`.
   e2024WR038919. https://doi.org/10.1029/2024WR038919
 - Perot, B. (2000). Conservation properties of unstructured staggered mesh
   schemes. *Journal of Computational Physics* 159(1), 58-89.
+- Stelling, G.S., Duinmeijer, S.P.A. (2003). A staggered conservative scheme
+  for every Froude number in rapidly varied shallow water flows.
+  *International Journal for Numerical Methods in Fluids* 43(12), 1329-1354.
+  https://doi.org/10.1002/fld.537
 - Thacker, W.C. (1981). Some exact solutions to the nonlinear shallow-water
   wave equations. *Journal of Fluid Mechanics* 107, 499-508.
 - Toro, E.F. (2001). *Shock-Capturing Methods for Free-Surface Shallow
   Flows.* Wiley.
+- Volp, N.D., van Prooijen, B.C., Stelling, G.S. (2013). A finite volume
+  approach for shallow water flow accounting for high-resolution bathymetry
+  and roughness data. *Water Resources Research* 49(7), 4126-4135.
+  https://doi.org/10.1002/wrcr.20324
 - Weller, H. (2014). Non-orthogonal version of the arbitrary polygonal
   C-grid and a new diamond grid. *Geoscientific Model Development* 7,
   779-797.

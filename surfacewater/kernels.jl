@@ -222,21 +222,25 @@ function _face_flux_std_list!(opts::StdOpts, M, act::Vector{Int}, n_act::Int, dt
 end
 
 """
-    SGSOpts{GC, QCC, VF, POS, K2D, PG, CR}
+    SGSOpts{GC, QCC, VF, POS, K2D, PG, CR, MOM}
 
 SGS (R–A kernel) options as type parameters: gradient correction (Bool),
 consistent Q-centring (Bool; otherwise `_q_centred` with whatever partner
 signs the edge list holds), vector friction (Bool), positivity limiting (Bool),
 2-D conveyance (Bool; `SGS_CONVEYANCE[]`, see `_sgs_radius`), flow-path geometry
 (`:off`, `:cell` or `:face`; `SGS_PATH[]`, `SGS_PATH_LEVEL[]`, see `_sgs_path`), critical-flow limit (Bool;
-`SGS_CRITICAL[]`, see `_sgs_critical_q`; 0.8.0).
+`SGS_CRITICAL[]`, see `_sgs_critical_q`; 0.8.0), momentum terms (Symbol,
+`:none | :advection`; `--sgs-momentum`, Track M: the state's
+`sgs_mom.mode`, surfacewater/sgs_momentum.jl). `_face_flux_sgs!` below is the
+`:none` kernel; the other is in sgs_momentum.jl.
 """
-struct SGSOpts{GC, QCC, VF, POS, K2D, PG, CR} end
+struct SGSOpts{GC, QCC, VF, POS, K2D, PG, CR, MOM} end
 
 SGSOpts(state::FlowState) =
     SGSOpts{state.gradient_correction, state.q_centre_mode === :consistent,
             state.friction_model === :vector, state.limiter !== :legacy,
-            SGS_CONVEYANCE[] === :twod, SGS_PATH[] ? SGS_PATH_LEVEL[] : :off, SGS_CRITICAL[]}()
+            SGS_CONVEYANCE[] === :twod, SGS_PATH[] ? SGS_PATH_LEVEL[] : :off, SGS_CRITICAL[],
+            state.sgs_mom === nothing ? :none : state.sgs_mom.mode}()
 
 function _sgs_arrays(state::FlowState, ws::StepWorkspace)
     E = state.edges
@@ -262,7 +266,7 @@ Phase A of `step_sgs!` for edge `e` (R–A kernel; Q in M.flux_Q[e], edge volume
 after the donor cap with Fix C back-propagation in M.edge_vol[e]). Transcribed
 from the stage-1 loop body; bit-identical to it.
 """
-@inline function _face_flux_sgs!(e::Int, ::SGSOpts{GC, QCC, VF, POS, K2D, PG, CR}, M,
+@inline function _face_flux_sgs!(e::Int, ::SGSOpts{GC, QCC, VF, POS, K2D, PG, CR, :none}, M,
                                  dt::Float64) where {GC, QCC, VF, POS, K2D, PG, CR}
     @inbounds begin
         ci = M.ci[e]; cj = M.cj[e]

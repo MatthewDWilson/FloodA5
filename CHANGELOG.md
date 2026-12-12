@@ -33,6 +33,20 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+SGS momentum (Track M): momentum terms on SGS faces, opt-in (`--sgs-momentum`, default `none`: results unchanged, bit-identical).
+
+### Added
+- `--sgs-momentum none|advection` (SGS, CPU backend; HYDRAULICS §9.8). `advection`: the convective momentum of the flow on every SGS face — the inflow momentum carried by the upstream faces of the cell behind the face (Perot cell vectors with the lever arm from the cell's wet centroid; after Stelling & Duinmeijer 2003), a momentum branch where the flow decelerates and an energy branch where it accelerates, the stored discharge kept as a velocity when the face's flow area changes ($`u\,\partial A/\partial t`$), and the critical-flow limit counting the velocity head. Ramped in over the first 5 cm of face depth. At `channel_constriction` the afflux is +0.176 m against Borda's +0.160 (the case's pass mark: Borda ±5 cm). No new carried state (the terms read the stored discharge and last step's face areas, already in the checkpoint): a checkpoint and `--restart` continue an `advection` run bit for bit. For `--restart` it is a scheme option (`RESTART_OPTION_CLASSES`): a restart may not change it. A form-loss-only variant (`loss`) was tried during development and dropped before release (about a fifth of the Borda head, slower dam breaks, Carlisle levels ~1.2 m high); a run, checkpoint or output naming it is refused with a message.
+  **Known limitation (open follow-up):** `advection` loses head where a channel crosses the cells obliquely — `sgs_strip` (A5 res 18, in bank) +0.14 m, `oblique_channel` (25 m blocks) +0.16 m at 26.565° and +0.22 m at 45° above the runs without it; it therefore stays opt-in. Also open: with the flow path at the face's level (`--sgs-path face`, 0.17.0's default) the `channel_jump` chute stands 0.343 m, 14% over normal depth (0.313 m with `--sgs-path cell`); that check is an expected failure (the toe, 399.0 m against 404.5 m, and the depth below it pass).
+- Cases `channel_transition` (a gradual contraction and expansion: the drawdown into the throat; TEST_CASES §2h), `channel_jump` (a hydraulic jump below a chute against Bélanger; §2i) and `dam_break_1d` (Stoker and Ritter dam breaks against the exact answers; §2j); `channel_constriction` gains the SGS `advection` run (§2g; its check: the afflux within 5 cm of Borda's) and is re-recorded (its other runs did not move; the 0.9.9 values in `cases/expected/v0.16.0/`); `carlisle_peak` gains the same run, and `carlisle_peak_fine` compares it with the 5 m runs (two new checks). Expected values of the new cases recorded on the Ryzen 9 9950X3D.
+- `test/test_sgs_momentum.jl` (in `ci/run_tests.sh`): `none` bit-identical, still water at rest, the inflow momentum and the Perot reconstruction on strips, the velocity form of the stored discharge, mass conservation, the dam-break and constriction answers on small domains; `test/test_checkpoint.jl` gains an SGS `advection` configuration.
+
+### Fixed
+- `cc_profile` (`cases/scripts/channel_constriction_1d.jl`): the energy answers march the energy head itself, so a width that changes gradually between abrupt steps neither gains nor loses head (before, the head was recomputed from the level with each sub-step's width). `channel_constriction`'s expected values still match (its width is constant between the steps).
+
+### Changed
+- `test/test_swe_reference.jl` takes the Stoker answer from the shared `cases/scripts/dam_break_1d.jl` (same arithmetic).
+
 ## [0.17.1] — 2026-12-12
 
 CI runs once per change (PATCH; no code or results change).
