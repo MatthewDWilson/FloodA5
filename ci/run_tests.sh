@@ -23,6 +23,7 @@ TESTS=(
   test/test_crs_eval.jl
   test/test_sgs_general.jl
   test/test_sgs_pixels.jl
+  test/test_sgs_momentum.jl
   test/test_default_scheme.jl
   test/test_qcentre.jl
   test/test_wp4_equivalence.jl

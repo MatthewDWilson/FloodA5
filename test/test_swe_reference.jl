@@ -79,18 +79,9 @@ end
 end
 
 # exact dam-break solutions (frictionless, flat bed, dam at x = 0)
-function _stoker(x, t, hL, hR)
-    g = _G; cL = sqrt(g * hL)
-    hR == 0.0 && return x < -cL * t ? hL : x <= 2cL * t ? (2cL - x / t)^2 / (9g) : 0.0
-    f(h) = 2 * (sqrt(g * h) - cL) + (h - hR) * sqrt(g / 2 * (1 / h + 1 / hR))
-    a, b = hR, hL
-    for _ in 1:200; m = 0.5(a + b); f(m) > 0 ? (b = m) : (a = m); end
-    hs = 0.5(a + b); cs = sqrt(g * hs); us = 2(cL - cs); S = hs * us / (hs - hR)
-    x < -cL * t && return hL
-    x < (us - cs) * t && return (2cL - x / t)^2 / (9g)
-    x < S * t && return hs
-    return hR
-end
+# the exact solution: shared with case dam_break_1d
+include(joinpath(@__DIR__, "..", "cases", "scripts", "dam_break_1d.jl"))
+_stoker(x, t, hL, hR) = dam_break_h(x, t, hL, hR; g = _G)
 function _dambreak(dx, order, hL, hR; T = 20.0)
     nx = round(Int, 1000.0 / dx)
     mesh = _cart(nx, 3, dx)

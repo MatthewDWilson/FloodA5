@@ -317,6 +317,10 @@ let
                 # the 0.7.x SGS hydraulics (no critical-flow limit) on the same tables
                 Job("a5_sgs_nocrit", vcat(["--meshload", sgsmesh, "--flow-model", "sgs", "--sgs-critical", "off"],
                                           _CARL_PEAK_RUN);
+                    mesh = "a5", solver = "sgs", reference = "a5_swe"),
+                # SGS with the momentum terms (--sgs-momentum advection, HYDRAULICS §9.8), compared with the 5 m runs in carlisle_peak_fine
+                Job("a5_sgs_adv", vcat(["--meshload", sgsmesh, "--flow-model", "sgs", "--sgs-momentum", "advection"],
+                                       _CARL_PEAK_RUN);
                     mesh = "a5", solver = "sgs", reference = "a5_swe")],
         analyse = _carl_peak_metrics,
         checks = [Check("mass conserved (|conservation error| < 1e-6 of the volume applied)",
@@ -363,7 +367,7 @@ end
 # `carlisle_peak`, which runs on a CPU. The mesh is the benchmark suite's
 # (`julia --project=. benchmarks/run.jl`, test/case_runs/perf/).
 "The 22 m runs of `carlisle_peak` compared with the 5 m runs (`_carl_fine_metrics`)."
-const _CARL_FINE_VS = ("a5_swe", "a5_li", "a5_sgs", "a5_sgs_nocrit", "cart_swe", "cart_li")
+const _CARL_FINE_VS = ("a5_swe", "a5_li", "a5_sgs", "a5_sgs_nocrit", "a5_sgs_adv", "cart_swe", "cart_li")
 
 """
 Metrics of `carlisle_peak_fine`: each 5 m run's storage, and for each 22 m run
@@ -474,6 +478,22 @@ let
                                 "level and extent at every time): the 5 m run's Petteril overtops into the city and " *
                                 "the defended compartments, a threshold that moves with the grid's alignment — on a " *
                                 "5 m grid turned 26.565° standard flow stores 6.6% less (HYDRAULICS §15.16; Nguyen et " *
-                                "al. 2025, doi:10.1029/2024WR038919)")],
+                                "al. 2025, doi:10.1029/2024WR038919)"),
+                  # Track M (HYDRAULICS §9.8): the momentum terms on the same SGS tables
+                  Check("SGS with --sgs-momentum advection is closer to the 5 m SWE benchmark than SGS without it, " *
+                        "at 49.5, 52.5 and 55.5 h: storage and rms water-level difference",
+                        m -> all(abs(m["vs5:a5_sgs_adv"]["swe5_storage_ratio_$w"] - 1) <
+                                 abs(m["vs5:a5_sgs"]["swe5_storage_ratio_$w"] - 1) &&
+                                 m["vs5:a5_sgs_adv"]["swe5_level_rms_$w"] < m["vs5:a5_sgs"]["swe5_level_rms_$w"]
+                                 for w in ("w0", "wmid", "w1"));
+                        detail = m -> "advection: " * _carl_bar_detail(m, "vs5:a5_sgs_adv", "vs5:a5_li") *
+                                      " | none: " * _carl_bar_detail(m, "vs5:a5_sgs", "vs5:a5_li")),
+                  Check("SGS with --sgs-momentum advection meets the SGS bar against the 5 m SWE benchmark " *
+                        "(no further than local-inertial on the same mesh: storage, rms, CSI at the three times)",
+                        m -> _carl_bar(m, "vs5:a5_sgs_adv", "vs5:a5_li");
+                        detail = m -> _carl_bar_detail(m, "vs5:a5_sgs_adv", "vs5:a5_li"),
+                        xfail = "storage 0.84–0.85 of 5 m SWE (the cell-mean run 0.94–0.97, by compensating " *
+                                "errors) and rms 0.28–0.31 m (0.25–0.27 m); CSI as good or better after 49.5 h. " *
+                                "Without momentum SGS stores 0.73–0.74 at rms 0.47–0.52 m (HYDRAULICS §9.8)")],
     ))
 end

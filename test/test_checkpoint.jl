@@ -96,6 +96,13 @@ const _CONFIGS = [
      [CPUThreads(), KACPU], (:pre, :post), 0.5, :none),
     ("sgs positivity", SGSFlow(), mesh -> _sgs_state(mesh; merge(_sgs_opts, (; limiter = :positivity))...),
      [CPUThreads(), KACPU], (:pre, :post), 0.5, :none),
+    # --sgs-momentum advection (CPU only): its passes read the faces' flow
+    # areas of the last step (`face_A`), nothing of their own
+    ("sgs advection", SGSFlow(), mesh -> begin
+         m, s, srcs = _sgs_state(mesh; _sgs_opts...)
+         s.sgs_mom = _sgs_mom_work(_swe_face_geometry(m.cells, s.edges), s, :advection)
+         (m, s, srcs)
+     end, [CPUThreads()], (:pre, :post), 0.5, :none),
     ("swe", SWEFlow(), mesh -> _state(mesh, SWEFlow()),
      [CPUThreads(), KACPU, KAF32], (:pre,), 0.7, :none)]
 

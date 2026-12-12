@@ -57,14 +57,17 @@ workstation with the commands shown in each section.
 | `planar_wall` | standard | 2d | A5 res 18; Cartesian 20 m | SGS, standard | a wall with no gap, wider or narrower than a cell, holds water below its crest | 8 | ~20 min |
 | `sgs_pool` | standard | 2e | Cartesian 5 m and 25 m | SGS, standard | water at rest on rough ground against the pixels' exact volume | 4 | ~15 min |
 | `oblique_channel` | standard | 2f | Cartesian 5 m and 25 m, channel at 0°, 26.6°, 45° | standard, SWE, SGS | a channel at an angle to the grid against the analytic normal depth | 12 | ~40 min |
-| `channel_constriction` | standard | 2g | Cartesian 5 m and 25 m | standard, SWE, SGS | the head lost at an abrupt contraction and expansion, against 1-D answers | 4 | ~20 min |
+| `channel_constriction` | standard | 2g | Cartesian 5 m and 25 m | standard, SWE, SGS (none, advection) | the head lost at an abrupt contraction and expansion, against 1-D answers | 5 | ~30 min |
+| `channel_transition` | standard | 2h | Cartesian 5 m and 25 m | standard, SWE, SGS (none, advection) | a gradual contraction and expansion: the drawdown into the throat and the head lost | 4 | ~40 min |
+| `channel_jump` | standard | 2i | Cartesian 5 m and 25 m | standard, SWE, SGS (none, advection) | a stationary hydraulic jump below a chute (Bélanger) | 4 | ~30 min |
+| `dam_break_1d` | standard | 2j | Cartesian 5 m and 25 m | standard, SWE, SGS (none, advection) | Stoker and Ritter dam breaks on a flat frictionless strip, against the exact answers | 8 | ~10 min |
 | `channel` | standard | 7 | A5 res 18, 19; Cartesian of equal cell area | standard, SWE | conveyance of a 20 m channel one or two cells wide, at 0° and 45° | 16 | ~15 min |
 | `channel_series` | full | 7 | A5 res 17–20; Cartesian of equal cell area | standard, SWE | the whole series: 4 resolutions × 7 orientations × 2 offsets | 224 | hours |
 | `mesh_families_point_spread` | standard | 8 | 12 families at ~22 m | standard | `point_spread` on every family | 12 | ~5 min |
 | `mesh_families_planar_slope` | standard | 8 | 12 families at ~22 m | standard | `planar_slope` on every family | 12 | ~10 min |
 | `mesh_families_channel` | standard | 8 | 12 families at ~22 m | standard, SWE | `channel` at 0–45° on every family: orientation dependence | 96 | ~45 min |
 | `carlisle` | full | 3 | A5 res 18; Cartesian 20 m (raster-aligned) | standard, SWE, SGS | the first 6 h of the 2005 event, with a 10 mm/h test rain | 7 | ~1 h |
-| `carlisle_peak` | full | 3 | A5 res 18; Cartesian 20 m | standard, SWE, SGS | the 6 h before the River Eden's peak, river inflow only | 6 | several hours (two SWE runs) |
+| `carlisle_peak` | full | 3 | A5 res 18; Cartesian 20 m | standard, SWE, SGS | the 6 h before the River Eden's peak, river inflow only | 8 | several hours (two SWE runs) |
 | `carlisle_peak_fine` | full | 3 | Cartesian 5 m (GPU) | standard, SWE | the 5 m benchmark; compares every `carlisle_peak` run with it | 2 | ~5 h on a GPU |
 | `mesh_families_carlisle` | full | 8 | 11 families at ~22 m (with `carlisle_peak`'s A5 and Cartesian runs) | standard, SGS | the Eden peak on every family against the 5 m runs | 22 | ~11 h |
 | `ea_test4` | full | 9 | Cartesian 5 m; A5 res 20; hexagons, Voronoi, Delaunay triangles at 5 m | standard | EA benchmark Test 4: a flood spreading over a flat floodplain, against the 17 packages of Néelz & Pender (2013) | 5 | ~25 min |
@@ -104,8 +107,9 @@ with a deliberate change were re-recorded, and the previous values kept:
 | `cases/expected/v0.7.1/` | 0.8.0 | DEM sampled at pixel centres; SGS critical-flow limit |
 | `cases/expected/v0.8.16/` | 0.9.0 | SGS sources added after the flux update (`--source-order post`) |
 | `cases/expected/v0.9.9/` | 0.10.0 | Every case: no fixed length scales in the solver (cells under 1 m²); the channel cases close the valley upstream of the inflow |
+| `cases/expected/v0.16.0/` | SGS momentum | `channel_constriction` only: one more run (`--sgs-momentum advection`) and a metric; the existing runs did not move |
 
-The values in force were all recorded at 0.10.0 on one machine (Ryzen 9
+The values in force were recorded at 0.10.0 or later on one machine (Ryzen 9
 9950X3D with an RTX 4090; Julia 1.12.6). Another machine's round-off can
 move a long run's metrics by more than the 1e-6 tolerances (about 1e-5
 relative on Carlisle, from 0.9.9 to 0.10.0's machine); check the physics
@@ -585,9 +589,140 @@ and a model without the convective term does not have it. (On the 25 m block
 means the opening, 35 m wide, is not resolved: the level stands about 1.4 m
 above every answer.)
 
+*Momentum on SGS faces* (`--sgs-momentum advection`, HYDRAULICS §9.8; one
+more run on the 25 m blocks):
+
+| run | local-inertial | lossless | Borda | abrupt |
+|---|---|---|---|---|
+| SGS 25 m, `advection` | +0.155 | +0.123 | **+0.016** | −0.292 |
+
+On the normal-depth scale the afflux is +0.03 m (5 m standard flow), +0.06
+(SGS `none`), +0.18 (`advection`; Borda +0.16) and +0.40 m
+(5 m SWE; abrupt coefficients +0.45). `advection` loses the Borda–Carnot head
+at the expansion (the momentum balance over a sudden widening is that loss)
+but not the extra head of separated flow at sharp corners, which 25 m blocks
+do not resolve. The pass mark for SGS is Borda's afflux (±5 cm); the
+abrupt-transition coefficients and 5 m SWE are context, not targets
+(HYDRAULICS §9.8).
+
 Checks: 5 m standard flow and SGS within 5 cm of the local-inertial answer;
 5 m SWE between the Borda–Carnot head and the abrupt-transition
-coefficients ($`\pm 5`$ cm).
+coefficients ($`\pm 5`$ cm); SGS `advection` within 5 cm of the Borda–Carnot
+answer.
+
+### 2h. A gradual contraction and expansion (`channel_transition`)
+
+*Question.* Where a channel narrows gradually the shallow-water equations
+lose almost no head, but the level draws down into the narrow reach by the
+change in velocity head. Local-inertial equations have neither the drawdown
+nor the loss.
+
+*Terrain* (`cases/scripts/channel_transition_dem.jl`): `channel_constriction`'s
+channel (65 m, slope 0.0005, $`n = 0.03`$, 300 m³/s, the sill holding normal
+depth 2.99 m), its walls stepping in one pixel each side at
+$`s = 1800`$, 1830 and 1860 m (to 35 m), a throat to 2000 m, and out again at
+2000, 2100 and 2200 m. 4 h. Runs: standard flow and SWE on the 5 m pixels;
+SGS on the exact 25 m blocks with `--sgs-momentum none` and `advection`.
+
+*Answers*: 1-D from each run's own level at $`s = 2700`$ m — local-inertial,
+lossless energy, and energy with a Borda–Carnot loss at each widening step.
+Metrics: the mean level over $`s = 1300`$–1750 m (above) and 1900–1975 m (the
+throat), the drawdown (throat − above).
+
+*Results* (4 h; drawdown, and the level above less the Borda answer, m):
+
+| run | drawdown | 1-D energy drawdown | above − Borda |
+|---|---|---|---|
+| standard flow, 5 m | −0.074 | −0.474 | −0.138 |
+| SGS 25 m, `none` | −0.036 | −0.398 | −0.110 |
+| SGS 25 m, `advection` | **−0.406** | −0.455 | **−0.005** |
+| SWE, 5 m | **−0.385** | −0.344 | +0.107 |
+
+SGS with `advection` draws down into the throat as the energy answer does and
+loses the Borda head; `none` has no drawdown. 5 m SWE loses 0.11 m
+more than Borda (separation at the one-pixel corners of each step).
+
+Checks: SWE and SGS `advection` drawdowns within 5 cm of the energy answer;
+SGS `advection` between the energy and the Borda levels ($`\pm 5`$ cm); SWE at
+least the Borda level (−5 cm); standard flow and SGS `none` with no drawdown
+(< 0.10 m).
+
+### 2i. A hydraulic jump below a chute (`channel_jump`)
+
+*Question.* Does a model carry supercritical flow off a chute and put the
+jump where the momentum balance puts it? Standard flow caps the Froude
+number at 0.8 and SGS limits each face to critical flow, so without momentum
+the flow down a chute stays near critical depth.
+
+*Terrain* (`cases/scripts/channel_jump_dem.jl`): a channel 20 m wide,
+$`n = 0.015`$, 40 m³/s ($`q = 2`$ m²/s): a pool, a chute at 0.05 from $`s = 200`$
+to 400 m (normal depth 0.30 m, Froude 3.9), a horizontal apron to 1000 m, a
+sill 0.20 m high, then a steep outlet. 2 h. Runs as §2h.
+
+*Answer* (`cases/scripts/channel_jump_1d.jl`): the supercritical profile from
+the brink and the subcritical profile from the sill meet where their
+momentum functions are equal (Bélanger); toe at 404.5 m. Metrics at 2 h
+from each column's depth (its cells' level less their lowest bed): the chute
+depth over $`s = 300`$–390 m, the toe (where the depth first passes the mean
+of the two sequent depths), the depth 50–150 m below the toe less the 1-D
+subcritical profile. (An SGS block on the chute stores its level-pool volume,
+not the sheet's; the depth at its lowest pixel is what its faces carry.)
+
+*Results* (2 h):
+
+| run | chute depth (m) | toe (m) | below the toe − 1-D (m) |
+|---|---|---|---|
+| 1-D answer | 0.30 | 404.5 | |
+| standard flow, 5 m | 0.862 | (388.8) | (−0.058) |
+| SGS 25 m, `none` | 1.148 | no jump | |
+| SGS 25 m, `advection` | 0.343 | **399.0** | −0.069 |
+| SWE, 5 m | 0.322 | 402.1 | +0.010 |
+
+Standard flow leaves the chute near critical depth (0.86 m; critical 0.74 m),
+so its rise at 389 m is not a jump. With `advection` SGS carries the
+supercritical flow off the chute and jumps 5.5 m upstream of the answer; the depth
+below the jump is 0.90 of Bélanger's sequent depth for its own toe. Its
+chute stands 14% over normal depth with the flow path at the face's level
+(`--sgs-path face`, the default since 0.17.0); with `--sgs-path cell` it is
+0.313 m (toe 425.7 m, depth below 1.06 of Bélanger's). HYDRAULICS §9.8.
+
+Checks: SWE and SGS `advection`: the chute depth within 10% of normal depth,
+the toe within 25 m of the 1-D answer and the depth below it within 10 cm of
+the 1-D profile; standard flow and SGS `none` are expected to fail
+the chute depth (xfail), and so is SGS `advection` (open, above).
+
+### 2j. Dam breaks on a flat strip (`dam_break_1d`)
+
+*Question.* The momentum of the flow with nothing to hide it: a rarefaction,
+a moving bore and a wet/dry front on a frictionless bed, against exact
+answers (Stoker for a wet bed, Ritter for a dry one; SWASHES §4.1,
+`cases/scripts/dam_break_1d.jl`).
+
+*Terrain* (`cases/scripts/dam_break_dem.jl`): a flat strip 3000 m × 25 m on
+5 m pixels, closed, $`n = 0`$; the dam at $`x = 1000`$ m; 2 m above it and 0.5 m
+(Stoker) or nothing (Ritter) below, from a depth raster (`--start-depth`).
+120 s. Runs, per dam break: standard flow and SWE on the 5 m pixels; SGS on the
+exact 25 m blocks with `--sgs-momentum none` and `advection`.
+
+*Results* (120 s; exact: plateau 1.103 m, bore 500 m, Ritter 0.1 m front
+706.5 m):
+
+| run | Stoker L1 (m) | plateau (m) | bore (m) | Ritter L1 (m) | 0.1 m front (m) |
+|---|---|---|---|---|---|
+| standard flow, 5 m | 0.081 | 1.212 | 440.9 | 0.136 | 331.7 |
+| SGS 25 m, `none` | 0.090 | 1.200 | 379.1 | 0.133 | 278.6 |
+| SGS 25 m, `advection` | **0.012** | **1.115** | **496.6** | **0.032** | 576.3 |
+| SWE, 5 m | 0.001 | 1.103 | 500.1 | 0.001 | 706.1 |
+
+With `advection` the Stoker answer is matched to within a cell; the Ritter
+front over the dry bed runs 18% short, because the momentum terms ramp in
+over the first 5 cm of face depth and the critical-flow limit holds the thin
+front (−13% with `--sgs-critical off`). Local-inertial runs are slow, as de Almeida & Bates (2013) found.
+
+Checks: no volume change; SWE mean depth error < 0.02 m; SGS `advection`
+mean depth error < 0.05 m, plateau within 3%, bore within 25 m; the Ritter
+front within 10% is expected to fail (xfail), as is the Stoker bore for
+standard flow and SGS `none`.
 
 ---
 
@@ -635,7 +770,7 @@ open boundaries, and output every 15 or 30 min.
 | Case | Window | Meshes | Runs |
 |---|---|---|---|
 | `carlisle` | 0–6 h, with a 10 mm/h test rain | A5 res 18; Cartesian 20 m | standard and SWE on each; SGS on A5; standard without rain on each |
-| `carlisle_peak` | 0–55.5 h, compared at 49.5, 52.5, 55.5 h; river inflow only | the same meshes | standard and SWE on each; SGS on A5, with and without the critical-flow limit |
+| `carlisle_peak` | 0–55.5 h, compared at 49.5, 52.5, 55.5 h; river inflow only | the same meshes | standard and SWE on each; SGS on A5, with and without the critical-flow limit, and with `--sgs-momentum advection` |
 | `carlisle_peak_fine` | as `carlisle_peak` | Cartesian 5 m (582 012 cells, GPU) | standard (Float64) and SWE (Float32): **the benchmark** |
 | `mesh_families_carlisle` (§8) | as `carlisle_peak` | 11 more families at ~22 m | standard and SGS on each |
 
@@ -679,6 +814,7 @@ At 55.5 h (0.9.0; the same to the digits shown since 0.8.0; HYDRAULICS §15.14):
 | local-inertial, Cartesian | 0.95 | −0.22 (0.29) m | 0.85 | 1.12 | +0.20 (0.32) m | 0.85 |
 | SGS, A5, no critical-flow limit | 0.71 | −0.49 (0.53) m | 0.77 | 0.84 | −0.14 (0.23) m | 0.81 |
 | **SGS, A5** | **0.74** | **−0.47 (0.52) m** | **0.81** | **0.87** | **−0.12 (0.16) m** | **0.85** |
+| **SGS, A5, `--sgs-momentum advection`** | **0.85** | **−0.27 (0.29) m** | **0.85** | **1.01** | **+0.11 (0.27) m** | **0.87** |
 
 The ~22 m SWE runs store 12–26% more than 5 m SWE, so they are not
 references. SGS reproduces the fine local-inertial solution best (level and
@@ -700,6 +836,15 @@ is an expected failure only in storage at 55.5 h, by 0.01 ($`\lvert 0.872 - 1 \r
 against $`\lvert 1.118 - 1 \rvert`$; the 5 m run's Petteril overtops into the city, a
 threshold that moves with the grid's alignment, HYDRAULICS §15.16).
 
+With `--sgs-momentum advection` (HYDRAULICS §9.8; the momentum rows were
+run on the A5 mesh and tables of the SGS row) SGS stores 0.84–0.85 of 5 m SWE
+through the window, its rms level difference falls from 0.47–0.52 m to
+0.28–0.31 m, and its CSI is as good as standard flow's or better after
+49.5 h; against the 5 m standard-flow run it stores 1.00–1.01. It is closer
+to the benchmark than SGS without momentum at all three times (checked), but
+the SGS bar is still an expected failure, in storage and rms (the cell-mean
+run's 0.94–0.97 and 0.25–0.27 m come partly from compensating errors).
+
 ### `carlisle_peak`: the 6 h before the Eden's peak, river inflow only
 
 It simulates the event from $`t = 0`$ to the Eden's peak (1 273 m³/s at 55.5 h;
@@ -707,7 +852,8 @@ the model has no start-time option) and compares the solvers on each mesh
 at 49.5, 52.5 and 55.5 h. It has no rain and outputs every 1800 s. Its runs
 are standard flow and SWE on each mesh, SGS on A5, and SGS without the
 critical-flow limit (`a5_sgs_nocrit`, `--sgs-critical off`: the 0.7.x
-hydraulics on the same tables). The two SWE runs over 55.5 h take several
+hydraulics on the same tables), and SGS with `--sgs-momentum advection`
+(`a5_sgs_adv`). The two SWE runs over 55.5 h take several
 hours on CPU, at 6 threads each.
 
 Results in the window (0.9.0; the same to the digits shown since 0.8.0;

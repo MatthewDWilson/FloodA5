@@ -419,7 +419,9 @@ the run's options, each O(n) or O(edges) — Manning's n per cell (the
 orientation (`q_centre_mode ≠ :legacy`), the ghost edges (sills, the
 interior neighbour of `open_boundary`, SGS slots and slopes, BCs: ZeroGradient,
 Closed where a side faced dropped nodata), the diamond table when
-`face_flux_method` needs it, the SWE arrays for `SWEFlow`, zeros for the
+`face_flux_method` needs it, the SWE arrays for `SWEFlow`, the SGS momentum
+arrays for `sgs_momentum` ≠ `:none` (`SGSFlow` only; the mesh prepared with
+`swe = true` for its face geometry), zeros for the
 water and the fluxes. The options are `initialise_flow_model`'s (same
 defaults), without the friction raster (sample it onto the mesh before
 `prepare_mesh`, or pass the column as `friction`).
@@ -453,11 +455,17 @@ function assemble_state(pm::PreparedMesh,
                         swe_open_inflow           :: Bool    = false,
                         open_boundary             :: Symbol  = :legacy,
                         friction_face             :: Symbol  = :legacy,
+                        sgs_momentum              :: Symbol  = :none,
                         share                     :: Bool    = false)::FlowState
     _check_init_options(method; q_centre_mode, momentum_model, face_flux_method, friction_model,
                         limiter, cfl_mode, eta_filter, momentum_damping, momentum_damping_scale,
                         gradient_correction, open_boundary, friction_face)
     method isa SWEFlow && _check_swe_options(swe_order, swe_viscosity)
+    _check_sgs_momentum(sgs_momentum)
+    sgs_momentum === :none || method isa SGSFlow ||
+        throw(ArgumentError("sgs_momentum :$sgs_momentum needs the SGS flow model (--flow-model sgs)"))
+    sgs_momentum === :none || pm.has_swe ||
+        error("sgs_momentum :$sgs_momentum needs the face geometry: prepare_mesh(…; swe = true)")
     cp(x) = share ? x : copy(x)
     n      = pm.n_cells
     max_nb = pm.max_neighbours
@@ -581,6 +589,12 @@ function assemble_state(pm::PreparedMesh,
                  rxj = cp(pm.swe_rxj), ryj = cp(pm.swe_ryj))
         state.swe = _swe_work(faces, state; order = swe_order, visc_ce = swe_viscosity,
                               open_inflow = swe_open_inflow)
+    end
+    # Track M: the SGS momentum terms (surfacewater/sgs_momentum.jl)
+    if sgs_momentum !== :none
+        faces = (nx = cp(pm.swe_nx), ny = cp(pm.swe_ny), rxi = cp(pm.swe_rxi), ryi = cp(pm.swe_ryi),
+                 rxj = cp(pm.swe_rxj), ryj = cp(pm.swe_ryj))
+        state.sgs_mom = _sgs_mom_work(faces, state, sgs_momentum)
     end
     return state
 end
