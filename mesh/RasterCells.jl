@@ -133,11 +133,11 @@ of `mesh` (polygons in lon/lat, any family) with every pixel of the raster
 top of mesh/RasterCells.jl for the method. Apply to a layer with
 `cell_integrals` / `cell_averages`. Cells are processed `chunk` at a time.
 """
-raster_cell_weights(mesh::A5Mesh, path::AbstractString; epsg::Union{Integer,Nothing} = nothing,
+raster_cell_weights(mesh::AnyMesh, path::AbstractString; epsg::Union{Integer,Nothing} = nothing,
                     chunk::Integer = 262_144) =
     (g = raster_grid(path; epsg); raster_cell_weights(mesh, g.gt, g.nx, g.ny, g.proj; chunk))
 
-function raster_cell_weights(mesh::A5Mesh, gt::AbstractVector{<:Real}, nx::Integer, ny::Integer,
+function raster_cell_weights(mesh::AnyMesh, gt::AbstractVector{<:Real}, nx::Integer, ny::Integer,
                              proj::AbstractString; chunk::Integer = 262_144)
     isempty(proj) && error("raster_cell_weights: the raster has no CRS")
     gt = Float64.(collect(gt)); nx = Int(nx); ny = Int(ny)
@@ -205,13 +205,13 @@ function _weights_block(mesh, c1, c2, proj::String, gt, nx, ny, rowA, ::Type{I},
     bp = I[]; bw = Float64[]; cnt = zeros(Int, max(0, c2 - c1 + 1))
     voff = Vector{Int}(undef, length(cnt) + 1); voff[1] = 0
     for i in c1:c2
-        b = mesh.cells[i].boundary; nv = length(b)
+        b = cell_ring(mesh, i); nv = length(b)
         (nv >= 2 && b[nv][1] == b[1][1] && b[nv][2] == b[1][2]) && (nv -= 1)
         voff[i - c1 + 2] = voff[i - c1 + 1] + nv
     end
     lons = Vector{Float64}(undef, voff[end]); lats = similar(lons)
     for i in c1:c2
-        b = mesh.cells[i].boundary; o = voff[i - c1 + 1]
+        b = cell_ring(mesh, i); o = voff[i - c1 + 1]
         for k in 1:(voff[i - c1 + 2] - o)
             lons[o + k] = Float64(b[k][1]); lats[o + k] = Float64(b[k][2])
         end
@@ -438,7 +438,7 @@ falls back to the global n). `sampling`:
 `epsg` gives the raster's CRS (required by `:harmonic` when the file has
 none; `:centroid` then takes the coordinates as lon/lat, as before).
 """
-function friction_cells(mesh::A5Mesh, path::AbstractString; sampling::Symbol = :harmonic,
+function friction_cells(mesh::AnyMesh, path::AbstractString; sampling::Symbol = :harmonic,
                         epsg::Union{Integer,Nothing} = nothing)
     sampling in (:harmonic, :centroid) ||
         throw(ArgumentError("friction sampling must be :harmonic or :centroid (got :$sampling)"))

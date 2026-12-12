@@ -11,6 +11,11 @@
 # The builder digest (the file's code key) covers `prepare_mesh` and
 # everything it calls in this code base, and the record functions below:
 # editing any of them makes old files misses (rebuilt on the next run).
+#
+# Stage E (2026-12): the file also holds the mesh itself (`/mesh`: the
+# GeoParquet file's columns as `A5Grid.load_mesh_columns` reads them), so that
+# a run on a mesh prepared before reads a `MeshData` from it — no GeoParquet
+# load, no `A5Mesh` (`prepared_mesh_data`); the run path takes either.
 
 if !isdefined(Main, :FloodA5Prep)
     include(joinpath(@__DIR__, "..", "..", "io", "FloodA5Prep.jl"))
@@ -181,6 +186,106 @@ function _prepared_from_record(r::AbstractDict)
     return PreparedMesh((vals[f] for f in fieldnames(PreparedMesh))...)
 end
 
+# ── the mesh itself (/mesh, stage E) ─────────────────────────────────────
+"""
+    _mesh_record(mc::MeshColumns) → Vector{Pair{String,Any}}
+
+A mesh file's columns (`A5Grid.load_mesh_columns`) as named values for the
+prepared file's `/mesh`: `cell_id`, `resolution`, `center`, `ring_start`,
+`coords`, the scalar columns (`scalar_cols`; `static/k` the k-th) and the
+array columns (`array_cols`, `array_lens`; `array/k`), the neighbour lists
+(`has_neighbours`, `nb_count`, `nb_index`, `nb_extras`), the ID scheme
+(`has_id_scheme`, `id_scheme`) and the metadata as JSON (`meta_json`, bytes).
+"""
+function _mesh_record(mc::A5Grid.MeshColumns)
+    rec = Pair{String,Any}["cell_id" => mc.cell_id, "resolution" => mc.resolution, "center" => mc.center,
+                           "ring_start" => mc.ring_start, "coords" => mc.coords,
+                           "scalar_cols" => mc.scalar_cols, "array_cols" => mc.array_cols,
+                           "array_lens" => mc.array_lens,
+                           "has_id_scheme" => mc.id_scheme !== nothing,
+                           "id_scheme" => something(mc.id_scheme, ""),
+                           "meta_json" => Vector{UInt8}(codeunits(JSON3.write(mc.meta)))]
+    for (k, col) in enumerate(mc.scalar_cols)
+        push!(rec, "static/$k" => mc.static_vars[col])
+    end
+    for (k, col) in enumerate(mc.array_cols)
+        mc.array_lens[k] > 0 && push!(rec, "array/$k" => mc.array_vars[col])
+    end
+    push!(rec, "has_neighbours" => mc.has_neighbours)
+    if mc.has_neighbours
+        append!(rec, Pair{String,Any}["nb_count" => mc.nb_count, "nb_index" => mc.nb_index,
+                                      "nb_extras" => mc.nb_extras])
+    end
+    return rec
+end
+
+"""
+    _mesh_columns_from_record(r) → MeshColumns
+
+The inverse of `_mesh_record`, as `A5Grid.load_mesh_columns` builds it (the
+neighbour lists' entries empty when `r` was read without them:
+`PREP.read_mesh`; their lengths `nb_count` are always there).
+"""
+function _mesh_columns_from_record(r::AbstractDict)
+    scalar_cols = r["scalar_cols"]::Vector{String}
+    array_cols  = r["array_cols"]::Vector{String}
+    array_lens  = r["array_lens"]::Vector{Int}
+    st = get(r, "static", Dict{String,Any}()); ar = get(r, "array", Dict{String,Any}())
+    static_vars = Dict{String,Vector{Float64}}(
+        col => st[string(k)]::Vector{Float64} for (k, col) in enumerate(scalar_cols))
+    array_vars = Dict{String,Matrix{Float64}}(
+        col => ar[string(k)]::Matrix{Float64} for (k, col) in enumerate(array_cols) if array_lens[k] > 0)
+    n = length(r["cell_id"])
+    has_nb = r["has_neighbours"]::Bool
+    nb_count = has_nb ? r["nb_count"]::Vector{Int} : Int[]
+    nb_start = zeros(Int, has_nb ? n + 1 : 0)
+    for i in 1:(has_nb ? n : 0)
+        nb_start[i+1] = nb_start[i] + max(nb_count[i], 0)
+    end
+    has_nb &= haskey(r, "nb_index")
+    return A5Grid.MeshColumns(r["cell_id"], r["resolution"], r["center"], r["ring_start"], r["coords"],
+                              scalar_cols, static_vars, array_cols, array_lens, array_vars,
+                              r["has_neighbours"]::Bool, nb_count, nb_start,
+                              has_nb ? r["nb_index"]::Vector{Int} : Int[],
+                              has_nb ? r["nb_extras"]::Vector{String} : String[],
+                              r["has_id_scheme"]::Bool ? String(r["id_scheme"]) : nothing,
+                              JSON3.read(String(copy(r["meta_json"])), Dict))
+end
+
+# the /mesh record of the GeoParquet file at `mesh_path` (its columns, read now)
+_mesh_record_of_file(mesh_path::AbstractString) =
+    _mesh_record(A5Grid.load_mesh_columns(String(mesh_path)))
+
+"""
+    prepared_mesh_data(mesh_path; prep_file = nothing, variant) → (md, info)
+
+The mesh of `mesh_path` (a GeoParquet file) read from its prepared file
+(default `X.prep.h5` beside it) as a `MeshData` — no GeoParquet load, no
+`A5Mesh` — if the file's key matches (`PREP.check`: the mesh file's
+SHA-256, the builder digest, Julia, the layout) and it holds `variant` (the
+cell order the run will use); otherwise `md = nothing`. `info`: `reason`
+(why not), `sha256` (the mesh file's checksum, computed here; the caller
+passes it on to `prepared_mesh_for_run`), `path`, `seconds`.
+"""
+function prepared_mesh_data(mesh_path::AbstractString; prep_file::Union{AbstractString,Nothing} = nothing,
+                            variant::AbstractString)
+    t0 = time()
+    path = abspath(something(prep_file, PREP.prep_path(mesh_path)))
+    sha = PREP.mesh_sha256(mesh_path)
+    key = PREP.PrepKey(sha, filesize(mesh_path), abspath(mesh_path), prep_builder_digest())
+    ok, reason = PREP.check(path, key, variant)
+    ok || return nothing, (reason = reason, sha256 = sha, path = path, seconds = time() - t0)
+    mc = try
+        _mesh_columns_from_record(PREP.read_mesh(path))
+    catch e
+        return nothing, (reason = "unreadable ($(first(split(sprint(showerror, e), '\n'))))", sha256 = sha,
+                         path = path, seconds = time() - t0)
+    end
+    md = MeshData(mc; source = String(mesh_path))      # (the ID-scheme check, the CRS operations)
+    @info "Mesh read from its prepared file in $(round(time() - t0; digits = 2)) s: $path"
+    return md, (reason = "valid", sha256 = sha, path = path, seconds = time() - t0)
+end
+
 # ── the code key ──────────────────────────────────────────────────────────
 const _PREP_DIGEST = Ref{Union{Nothing,Tuple{String,Vector{String}}}}(nothing)
 
@@ -192,7 +297,8 @@ and the record functions), computed once per session.
 """
 function prep_builder_digest(; covered::Bool = false)
     if _PREP_DIGEST[] === nothing
-        _PREP_DIGEST[] = PREP.builder_digest((prepare_mesh, _prepared_record, _prepared_from_record);
+        _PREP_DIGEST[] = PREP.builder_digest((prepare_mesh, _prepared_record, _prepared_from_record,
+                                              _mesh_record_of_file, _mesh_columns_from_record, MeshData);
                                              root_dir = _REPO_DIR)
     end
     d, c = _PREP_DIGEST[]
@@ -231,19 +337,38 @@ ask for them; a file always holds them (one file serves every run).
 `record` describes what happened, for the run record (`run/prep`):
 `status` ("hit" | "built" | "memory"), `path`, `mesh_sha256`,
 `builder_digest`, `layout`, `variant`, `reason`, `seconds`.
+
+`mesh` may be a `MeshData` (read from the prepared file:
+`prepared_mesh_data`); preparing it then needs the `A5Mesh` that
+`load_a5()` returns (the same mesh, in the same cell order). `sha256`: the
+mesh file's checksum if the caller has it.
 """
-function prepared_mesh_for_run(mesh::A5Mesh, mesh_path::Union{AbstractString,Nothing};
+function prepared_mesh_for_run(mesh::AnyMesh, mesh_path::Union{AbstractString,Nothing};
                                perm::Vector{Int} = Int[], mode::Symbol = :auto,
                                prep_file::Union{AbstractString,Nothing} = nothing,
-                               diamond::Bool = true, swe::Bool = true)
+                               diamond::Bool = true, swe::Bool = true, load_a5 = nothing,
+                               sha256::Union{AbstractString,Nothing} = nothing)
     mode in (:auto, :rebuild) || throw(ArgumentError("prep mode must be :auto or :rebuild (got :$mode)"))
     t0 = time()
     variant = prep_variant(perm)
     rec = Dict{String,Any}("variant" => variant, "layout" => PREP.PREP_LAYOUT, "path" => "",
                            "mesh_sha256" => "", "builder_digest" => "")
+    # prepare_mesh needs an A5Mesh; the cell areas go to `mesh` as prepare_mesh
+    # puts them into the mesh it prepares (SGS builds, re-saves, the output)
+    function prepared(; diamond, swe)
+        m = mesh isa A5Mesh ? mesh :
+            load_a5 === nothing ? error("prepared_mesh_for_run: a MeshData needs load_a5 to be prepared") :
+            load_a5()::A5Mesh
+        pm = prepare_mesh(m; perm, diamond, swe)
+        haskey(mesh.static_vars, "sgs_cell_area") || (mesh.static_vars["sgs_cell_area"] = copy(pm.cell_area))
+        return pm
+    end
+    # (the preparing paths are called dynamically, `invokelatest`: a warm run
+    # then compiles none of prepare_mesh, the GeoParquet reader or the A5Mesh
+    # loader — seconds of compilation for code it does not run)
     function in_memory(reason)
         @info "Prepared mesh: in memory only ($reason)"
-        pm = prepare_mesh(mesh; perm, diamond, swe)
+        pm = Base.invokelatest(prepared; diamond, swe)::PreparedMesh
         merge!(rec, Dict("status" => "memory", "reason" => reason, "seconds" => time() - t0))
         return pm, rec
     end
@@ -253,7 +378,7 @@ function prepared_mesh_for_run(mesh::A5Mesh, mesh_path::Union{AbstractString,Not
     end
     path = abspath(something(prep_file, PREP.prep_path(mesh_path)))
     t_sha = time()
-    sha = PREP.mesh_sha256(mesh_path)
+    sha = something(sha256, PREP.mesh_sha256(mesh_path))
     key = PREP.PrepKey(sha, filesize(mesh_path), abspath(mesh_path), prep_builder_digest())
     merge!(rec, Dict("path" => path, "mesh_path" => abspath(mesh_path), "mesh_sha256" => sha,
                      "builder_digest" => key.builder_digest, "sha_seconds" => time() - t_sha))
@@ -285,11 +410,13 @@ function prepared_mesh_for_run(mesh::A5Mesh, mesh_path::Union{AbstractString,Not
     end
     writable || return in_memory(reason)
     @info "Prepared mesh: building ($reason) → $path"
-    pm = prepare_mesh(mesh; perm, diamond = true, swe = true)
+    pm = Base.invokelatest(prepared; diamond = true, swe = true)::PreparedMesh
     t_build = time() - t0
     try
         t_w = time()
-        PREP.write_variant(path, key, variant, _prepared_record(pm);
+        # /mesh: kept from the file there if it is this mesh's, else the mesh file's columns
+        mrec = PREP.check(path, key, nothing)[1] ? nothing : Base.invokelatest(_mesh_record_of_file, mesh_path)
+        PREP.write_variant(path, key, variant, _prepared_record(pm); mesh = mrec,
                            attrs = Dict("build_seconds" => t_build), flooda5_version = FLOODA5_VERSION)
         @info "Prepared mesh written in $(round(time() - t_w; digits = 2)) s: $path " *
               "($(round(filesize(path) / 2^20; digits = 1)) MiB)"
@@ -321,7 +448,7 @@ end
 
 # `nothing` if `pm`'s cells are `mesh`'s (count, permutation, centres, bed),
 # else what differs — a check that the file is this mesh's, beyond its key
-function _prepared_mismatch(pm::PreparedMesh, mesh::A5Mesh, perm::Vector{Int})
+function _prepared_mismatch(pm::PreparedMesh, mesh::AnyMesh, perm::Vector{Int})
     n = length(mesh.cells)
     pm.n_cells == n || return "$(pm.n_cells) cells, the mesh has $n"
     pm.perm == perm || return "cell order"

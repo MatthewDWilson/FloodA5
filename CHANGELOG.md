@@ -33,7 +33,9 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
-SGS momentum (Track M): momentum terms on SGS faces, opt-in (`--sgs-momentum`, default `none`: results unchanged, bit-identical).
+## [0.19.0] — 2026-12-13
+
+SGS momentum (Track M): momentum terms on SGS faces, opt-in (MINOR; `--sgs-momentum`, default `none`: results unchanged, bit-identical).
 
 ### Added
 - `--sgs-momentum none|advection` (SGS, CPU backend; HYDRAULICS §9.8). `advection`: the convective momentum of the flow on every SGS face — the inflow momentum carried by the upstream faces of the cell behind the face (Perot cell vectors with the lever arm from the cell's wet centroid; after Stelling & Duinmeijer 2003), a momentum branch where the flow decelerates and an energy branch where it accelerates, the stored discharge kept as a velocity when the face's flow area changes ($`u\,\partial A/\partial t`$), and the critical-flow limit counting the velocity head. Ramped in over the first 5 cm of face depth. At `channel_constriction` the afflux is +0.176 m against Borda's +0.160 (the case's pass mark: Borda ±5 cm). No new carried state (the terms read the stored discharge and last step's face areas, already in the checkpoint): a checkpoint and `--restart` continue an `advection` run bit for bit. For `--restart` it is a scheme option (`RESTART_OPTION_CLASSES`): a restart may not change it. A form-loss-only variant (`loss`) was tried during development and dropped before release (about a fifth of the Borda head, slower dam breaks, Carlisle levels ~1.2 m high); a run, checkpoint or output naming it is refused with a message.
@@ -46,6 +48,86 @@ SGS momentum (Track M): momentum terms on SGS faces, opt-in (`--sgs-momentum`, d
 
 ### Changed
 - `test/test_swe_reference.jl` takes the Stoker answer from the shared `cases/scripts/dam_break_1d.jl` (same arithmetic).
+
+## [0.18.1] — 2026-12-13
+
+Fast start-up stage E: warm runs without the mesh file (PATCH; results bit-identical; prepared files are rebuilt once, layout 2).
+
+### Added
+- Fast start-up, stage E: a warm run makes no per-cell `A5Mesh` objects.
+  The prepared file (`X.prep.h5`, `PREP_LAYOUT` 2; DATA_FORMATS.md §8) now
+  also holds the mesh file's columns (`/mesh`: cell IDs, resolutions,
+  centres, the polygons as offsets and flat coordinates, the static and list
+  columns, neighbour lists slot for slot, the ID scheme and the `flooda5`
+  metadata), keyed and checked as before (the mesh file's SHA-256, no mtime
+  shortcut). A run on a loaded mesh it does not change (no `--dem`; no
+  `--friction` re-saved with `--meshout`) whose prepared file is valid and
+  has its cell order reads `/mesh` into a **`MeshData`** (`mesh/A5Grid.jl`:
+  flat arrays in file order, about 150 B per cell against about 560 B for
+  the `A5Cell`s) instead of the mesh file, and runs on it: friction and
+  start-depth rasters, rain grids (`RasterCells`), `.bci` point and edge
+  entries, `--bc-file`, the CRS operations, the output's `/mesh`, the
+  checkpoint's mesh reference, the live globe viewers (CSR encoding straight
+  from the flat arrays) and Makie (by duck typing: `mesh.cells[i]` is a view
+  with `id`, `center_lon`, `center_lat`, `boundary`, `resolution`,
+  `elevation`; `cell_ring(mesh, i)` gives a copy-free ring). The `A5Mesh` is
+  loaded lazily, only where it is still needed: preparing a cell order the
+  file does not have (or cannot read), DEM sampling, SGS table builds, a
+  friction raster re-saved into the mesh, mesh generation and re-saves, and
+  `--no-prep` / `--prep-rebuild` runs. Results unchanged, bit for bit
+  (cold, warm and without the file; the output's `/mesh` included).
+  Layout-1 files are rebuilt on first use (reason `layout 1 (this version
+  reads 2)`). The preparing paths (`prepare_mesh`, the GeoParquet reader,
+  the `A5Mesh` loader) are called dynamically (`invokelatest`), so a warm
+  run does not compile them. Warm start, `-t 4`, `--meshload X --rainfall 10
+  --sim-duration 1 --prep-file F` (the timing table's mesh load + flow
+  initialisation, a first run in a fresh process; then a second run in the
+  same process, compiled; peak RSS of the process): Carlisle res-20
+  (472,681 cells) 8.8 → 4.4 s, compiled 5.9 → 1.9 s, 2.5–2.6 → 2.3 GiB;
+  IGEO7 Alzette (893,375 cells) 11.0 → 6.6 s, compiled 7.6 → 3.0 s,
+  4.4–4.6 → 3.3–3.5 GiB (a shared machine: ±1–2 s). Files: `/mesh` adds
+  83 MiB (Carlisle, 388 → 471 MiB) and 174 MiB (Alzette, 873 → 1046 MiB),
+  about 180–200 B per cell; a cold run reads the mesh file's columns again
+  to write it (Alzette: writing 6.0 → 11.9 s). Tests: new
+  `test/test_warm_mesh.jl` (CI): `MeshData` against `A5Mesh` (the `/mesh` round trip, cells, permutation,
+  summary, lon/lat box, nearest cell, viewer payload, raster weights); no
+  file, cold and warm runs identical with no `A5Mesh` built on the warm one
+  (`A5Grid.A5MESH_BUILDS`) for standard with a `.bci` (point and edge
+  entries), start depth, friction raster and a checkpoint (same mesh
+  reference), `--bc-file` with a rain grid, SWE, SGS, a Cartesian mesh from
+  a raster with nodata; the lazy paths (an unreadable variant, `--mesh-only`,
+  friction re-saved), a layout-1 file rebuilt, a file without `/mesh`, and a
+  live `--vis giro3d` warm run; `test/test_prepare_mesh.jl` writes a
+  stand-in `/mesh` (its meshes have no file).
+
+### Changed
+- The output's `/mesh` writes its static variables and metadata attributes
+  in name order (was the Dict's order), so it does not depend on how the
+  mesh was read; `FO._write_mesh!` also takes the polygons as offsets and
+  flat coordinates.
+
+### Fixed
+- The prepared file's builder digest no longer hashes `ENV`: a constant the
+  walker took for a plain value (a singleton, `isbits`) whose `repr` is the
+  process's whole environment, so code that reads `ENV` (now reached: the
+  mesh reader) gave every process with another environment another digest
+  and a rebuilt file. Singleton constants are skipped
+  (`FloodA5Prep.builder_digest`); test in `test/test_warm_mesh.jl`.
+
+## [0.18.0] — 2026-12-13
+
+Boundary inputs: `--closed-boundaries` is the default the `.bci` and `--bc-file` entries are applied over (MINOR; results change only for runs combining them).
+
+### Changed
+- ⚠ `--closed-boundaries` is applied first, as the default for every boundary
+  side, and the `.bci` entries (FREE points, `N`/`E`/`S`/`W` FREE ranges) and
+  `--bc-file` features are applied over it. A closed domain with a `.bci` FREE
+  range therefore drains through that range, as in LISFLOOD-FP (closed by
+  default, the `.bci` opens). Until now `--closed-boundaries` came last and
+  closed those sides again. Results change only for runs that combine
+  `--closed-boundaries` with `--inflow-bci` FREE entries or open `--bc-file`
+  features (USER_GUIDE.md §3.5; the old order in LEGACY.md §U3.5;
+  `test/test_bci_edges.jl` E7).
 
 ## [0.17.1] — 2026-12-12
 
@@ -130,6 +212,7 @@ SGS stability (Track S): the flow-path geometry at the face's flow level ends th
 - Courant 0.7 for SGS (55.5 h): A5 res 18 stays smooth with either path
   geometry (storage 0.7% below Courant 0.5's), rHEALPix checkerboards with
   either (0.46 of the wet cells local extrema). 0.5 stays the SGS default.
+
 ## [0.16.2] — 2026-12-11
 
 Checkpoint/restart step 5: scenario branches from a checkpoint, `--restart-mode branch` (PATCH; existing runs unchanged).
