@@ -33,6 +33,10 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+## [0.18.1] — 2026-12-13
+
+Fast start-up stage E: warm runs without the mesh file (PATCH; results bit-identical; prepared files are rebuilt once, layout 2).
+
 ### Added
 - Fast start-up, stage E: a warm run makes no per-cell `A5Mesh` objects.
   The prepared file (`X.prep.h5`, `PREP_LAYOUT` 2; DATA_FORMATS.md §8) now

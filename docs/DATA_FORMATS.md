@@ -1439,7 +1439,7 @@ md = MeshData(_mesh_columns_from_record(P.read_mesh("m.prep.h5")))   # the mesh
 
 ### History
 
-| Layout | Change |
-|---|---|
-| 1 | The first (fast start-up stage C) |
-| 2 | `/mesh`: the mesh file's columns, read by a run instead of the mesh file (stage E); layout-1 files are rebuilt |
+| Layout | Version | Change |
+|---|---|---|
+| 1 | 0.15.0 | The first (fast start-up stage C) |
+| 2 | 0.18.1 | `/mesh`: the mesh file's columns, read by a run instead of the mesh file (stage E); layout-1 files are rebuilt |
