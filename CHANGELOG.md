@@ -47,6 +47,13 @@ SGS momentum (Track M): momentum terms on SGS faces, opt-in (`--sgs-momentum`, d
 ### Changed
 - `test/test_swe_reference.jl` takes the Stoker answer from the shared `cases/scripts/dam_break_1d.jl` (same arithmetic).
 
+## [0.17.1] — 2026-12-12
+
+CI runs once per change (PATCH; no code or results change).
+
+### Changed
+- `.github/workflows/ci.yml` runs on pushes to `main` and on pull requests only. Before, a push to a `wp*`/`maint-*` branch with an open PR started two identical workflow runs (push and pull_request), each two jobs of about 80 min. A branch without a PR runs on request: `gh workflow run ci.yml --ref BRANCH`. CLAUDE.md and ARCHITECTURE updated.
+
 ## [0.17.0] — 2026-12-12
 
 SGS stability (Track S): the flow-path geometry at the face's flow level ends the round-off checkerboard on rHEALPix; coordinate operations evaluated in Julia, so a mesh is the same on every machine (MINOR; ⚠ SGS results change).

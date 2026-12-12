@@ -1134,8 +1134,9 @@ Tests include `FloodModel.jl` with `ENV["FLOODMODEL_INCLUDE_ONLY"] = "1"` and
 build small meshes in-process (mostly Cartesian), so most need no data files
 or mesh generation; pya5 must still be importable.
 
-**CI** (`.github/workflows/ci.yml`, on pushes to `main`, `wp*`, `maint-*`
-and on pull requests): Ubuntu, Julia 1.12, a matrix over pya5 0.7.3 and
+**CI** (`.github/workflows/ci.yml`, on pushes to `main` and on pull requests,
+once per push; other branches on request with `gh workflow run ci.yml --ref
+BRANCH`): Ubuntu, Julia 1.12, a matrix over pya5 0.7.3 and
 1.0.0, Python packages from `ci/python-requirements.txt` (with h3 and DGGAL;
 `FLOODA5_REQUIRE_DGGS=1` makes a missing DGGS library a failure). It runs
 `ci/run_tests.sh ci`, which runs every file below even if one fails, then

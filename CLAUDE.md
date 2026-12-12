@@ -10,9 +10,11 @@ A5 pentagonal DGGS (plus a Cartesian backend). The core is a flat script,
 `surfacewater/`, `boundaryinputs/` and `visualisation/`.
 
 Physics plan of record: `projectinstructions/FloodA5_Review_and_ForwardPlan_2026-10.md`
-(work packages WP0–WP7). Branch per work package (CI runs on `main`, `wp*` and
-`maint-*` pushes); every merged PR bumps the version and is tagged
-(`VERSIONING.md`). Status (2026-12-12): 0.17.0 — the default engine is
+(work packages WP0–WP7). Branch per work package (CI runs on pushes to `main`
+and on pull requests, once per push; a branch without a PR runs on request,
+`gh workflow run ci.yml --ref BRANCH` — push a PR branch in few steps, a run is
+two jobs of ~80 min); every merged PR bumps the version and is tagged
+(`VERSIONING.md`). Status (2026-12-12): 0.17.1 — the default engine is
 `--flow-model standard` (SGS opt-in; `swe` a full option). Before: WP0–WP5, the SWE engine, the
 Δt-consistent 0.3.0 scheme, CPU/GPU backends, the channel series, output
 format 2 (0.4.0). The **consolidation** phase
@@ -141,6 +143,7 @@ was smooth or checkerboarded by round-off until 0.17.0.)
 0.16.1: checkpoint/restart step 4 — `--restart CK` continues a run bit for bit (stored argv + overrides, mesh from `/mesh_ref`, identity and option-class checks in `boundaryinputs/restart.jl` `RESTART_OPTION_CLASSES`, `/run/restart`, frames t > t0, event-wide summary, `FA.stitch_restart`); branches later.
 0.16.2: checkpoint/restart step 5 — scenario branches (`--restart-mode branch`: numerics warned, scenario and statistics allowed, friction flagged; groups rain/sources/boundaries replaced as a whole, `--restart-clear`, `--restart-stats`); piecewise `vol_added`; changed boundaries zero their ghost momentum (`/boundaries/ghost_bc`); `prepared_mesh_id` in `/mesh_ref`.
 0.17.0 (Track S): SGS flow path at the face's flow level (`--sgs-path face|cell|off`; `cell` = the 0.7.0–0.16.x geometry, bit-identical) — a nearly empty pit no longer swings the global Δt; rHEALPix SGS smooth on every perturbed bed, back in the `mesh_families_carlisle` check (HYDRAULICS §15.17). Pinned CRS pipelines evaluated in pure Julia (`mesh/CRSEval.jl`, `--crs-eval julia|proj`): meshes build bit-identically on any CPU. `--dem-perturb E,SEED` for round-off ensembles (`test/diag_sgs_roundoff.jl`). SGS cases and Carlisle re-recorded (old values `cases/expected/v0.14.2/`).
+0.17.1: CI runs once per change — pushes to `main` and pull requests (a branch without a PR on request, `gh workflow run ci.yml --ref BRANCH`); no code or results change.
 Next and open findings: `projectinstructions/PROJECT_STATE.md`
 "Pending Work → Current plan". Physics results: `docs/HYDRAULICS.md` §15
 (§15.11 the 0.3.0 defaults, §15.12 channel series, §15.13–15.17 SGS). SGS meshes
