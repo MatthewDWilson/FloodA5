@@ -724,7 +724,7 @@ Valid `bc_type` property values: "Closed", "ZeroGradient", "Critical".
 Cells not matched by any feature retain `default_bc`.
 """
 function load_bc_file(path          :: String,
-                       cells         :: Vector{A5Grid.A5Cell},
+                       cells         :: AbstractVector,          # A5Cells or a MeshData's cells
                        boundary_mask :: BitVector,
                        ghost_edges   :: AbstractVector,
                        ghost_cell_bc :: AbstractVector,
@@ -1162,7 +1162,7 @@ free boundary) entries are logged as unsupported.
 """
 function apply_bci_free_entries!(ghost_edges   :: AbstractVector,
                                   ghost_cell_bc :: AbstractVector,
-                                  cells         :: Vector{A5Grid.A5Cell},
+                                  cells         :: AbstractVector,       # A5Cells or a MeshData's cells
                                   bci_entries   :: Vector{BCIEntry})
     warned_F        = false
 

@@ -19,7 +19,7 @@ the whole raster holds, m³), `vol_mesh` (Σ volume: what it holds over the
 mesh), `n_negative` (negative pixels set to 0), `n_entries` (weights) and
 `seconds` (the mapping's wall time).
 """
-function start_depth_volumes(mesh::A5Mesh, path::AbstractString; epsg::Union{Integer,Nothing} = nothing)
+function start_depth_volumes(mesh::AnyMesh, path::AbstractString; epsg::Union{Integer,Nothing} = nothing)
     t0 = time()
     r = load_raster(path; epsg)
     band = r.band
@@ -52,7 +52,7 @@ order). Returns the report of `start_depth_volumes` plus `vol_dropped`,
 `n_dropped` (cells), `vol_initial` (Σ state.volume) and `n_wet` (cells with
 water).
 """
-function apply_start_depth!(state::FlowState, mesh::A5Mesh, method::FlowMethod, path::AbstractString;
+function apply_start_depth!(state::FlowState, mesh::AnyMesh, method::FlowMethod, path::AbstractString;
                             epsg::Union{Integer,Nothing} = nothing)
     n = length(state.volume)
     length(mesh.cells) == n || throw(DimensionMismatch("mesh and state differ in cell count"))

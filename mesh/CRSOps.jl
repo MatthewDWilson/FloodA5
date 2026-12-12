@@ -404,12 +404,14 @@ The lon/lat extent of the mesh's cell polygons.
 """
 function mesh_lonlat_box(mesh)
     w = Inf; s = Inf; e = -Inf; n = -Inf
-    for c in mesh.cells
-        for v in c.boundary
+    for i in 1:length(mesh.cells)
+        b = cell_ring(mesh, i)
+        for v in b
             x = Float64(v[1]); y = Float64(v[2])
             w = min(w, x); e = max(e, x); s = min(s, y); n = max(n, y)
         end
-        if isempty(c.boundary)
+        if isempty(b)
+            c = mesh.cells[i]
             w = min(w, c.center_lon); e = max(e, c.center_lon)
             s = min(s, c.center_lat); n = max(n, c.center_lat)
         end
@@ -417,7 +419,7 @@ function mesh_lonlat_box(mesh)
     return (w, s, e, n)
 end
 
-pin_crs_op!(crs::AbstractString, mesh::A5Mesh; what::AbstractString = "the mesh") =
+pin_crs_op!(crs::AbstractString, mesh::AnyMesh; what::AbstractString = "the mesh") =
     (isempty(crs) || crs_op_mode() == "per-point") ? nothing :
     pin_crs_op!(crs, mesh_lonlat_box(mesh); what)
 
@@ -635,7 +637,7 @@ already records) in `mesh.meta["crs_operations"]`, so that the mesh file and
 the run's output keep them (a loaded mesh's are registered again:
 `register_crs_ops!`). Nothing in `"per-point"` mode or when there are none.
 """
-function record_crs_ops!(mesh::A5Mesh)
+function record_crs_ops!(mesh::AnyMesh)
     crs_op_mode() == "per-point" && return mesh
     return _record_ops!(mesh, crs_ops())
 end
@@ -646,14 +648,14 @@ end
 The same for the one operation of `crs` (the CRS of a raster sampled onto the
 mesh); nothing for WGS 84 itself or an empty `crs`.
 """
-function record_crs_ops!(mesh::A5Mesh, crs::AbstractString)
+function record_crs_ops!(mesh::AnyMesh, crs::AbstractString)
     (isempty(crs) || crs_op_mode() == "per-point") && return mesh
     i = _crs_entry(crs; aoi = mesh_lonlat_box(mesh), what = "the mesh")
     i == 0 && return mesh
     return _record_ops!(mesh, [lock(() -> _CRS_OPS[i], _CRS_LOCK)])
 end
 
-function _record_ops!(mesh::A5Mesh, ops::AbstractVector{CRSOp})
+function _record_ops!(mesh::AnyMesh, ops::AbstractVector{CRSOp})
     isempty(ops) && return mesh
     recs = Any[_crs_op_dict(e) for e in ops]
     old = get(mesh.meta, "crs_operations", "")
