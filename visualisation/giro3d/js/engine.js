@@ -187,6 +187,7 @@ export class Giro3DEngine {
         this.tiles = tiles; this.tilesKind = '3dtiles';
       } else if (imagery !== 'none') await this._addLayer(colorLayer(entry(imagery)));
     }
+    this._tilesetLights(this.tilesKind === '3dtiles');
     this.basemap = selectionName({ imagery, terrain });
     this.shown = { imagery: entry(imagery), terrain: entry(terrain), base };
     inst.notifyChange();
@@ -258,6 +259,30 @@ export class Giro3DEngine {
       .addScaledVector(toward, 0.5).addScaledVector(east, -0.5).normalize();
     const sun = ELL.toCartesian(lat, lon, 0).addScaledVector(dir, 1.5e11);
     this.atmosphere?.setSunPosition(sun);
+    this._sunDir = dir.clone();
+    if (this._lights) this._lights.sun.position.copy(dir).multiplyScalar(1e7);
+    this.instance.notifyChange();
+  }
+
+  /**
+   * Lights for a local 3D tileset: its glTF materials are lit (PBR), and the
+   * scene has no lights otherwise (the Google tiles are unlit; the water is a
+   * shader; the RIB is lit by its own environment map), so they are added only
+   * while such a tileset is shown. The sun's direction is `setSun`'s.
+   */
+  _tilesetLights(on) {
+    const scene = this.instance.scene;
+    if (on && !this._lights) {
+      const sun = new THREE.DirectionalLight(0xffffff, 2.2);
+      sun.position.copy(this._sunDir ?? new THREE.Vector3(1, 0, 0)).multiplyScalar(1e7);
+      sun.target.position.set(0, 0, 0);
+      this._lights = { sun, ambient: new THREE.AmbientLight(0xffffff, 1.1) };
+    }
+    if (!this._lights) return;
+    for (const l of [this._lights.sun, this._lights.sun.target, this._lights.ambient]) {
+      if (on && !l.parent) scene.add(l);
+      if (!on && l.parent) l.parent.remove(l);
+    }
     this.instance.notifyChange();
   }
 
@@ -296,6 +321,26 @@ export class Giro3DEngine {
     return q ? this._toLonLat(q) : null;
   }
 
+  /**
+   * The area of a local 3D tileset, [west, south, east, north] in degrees
+   * (its root's bounding region, or its bounding sphere), once its root has
+   * loaded (up to 15 s); null for other basemaps. The offset is estimated
+   * from the cells inside it.
+   */
+  async basemapBounds() {
+    if (this.tilesKind !== '3dtiles') return null;
+    const r = this.tiles?.tiles;
+    for (let t = 0; t < 15000 && r && !r.root?.boundingVolume; t += 250) await new Promise(ok => setTimeout(ok, 250));
+    const bv = r?.root?.boundingVolume;
+    if (!bv || this.tiles?.tiles !== r) return null;
+    if (Array.isArray(bv.region)) { const [w, s, e, n] = bv.region; return [w / DEG, s / DEG, e / DEG, n / DEG]; }
+    const sp = new THREE.Sphere();
+    if (!r.getBoundingSphere?.(sp) || !(sp.radius > 0)) return null;
+    sp.applyMatrix4(r.group.matrixWorld);
+    const c = this._toLonLat(sp.center), dlat = sp.radius / 6371000 / DEG, dlon = dlat / Math.cos(c.lat * DEG);
+    return [c.lon - dlon, c.lat - dlat, c.lon + dlon, c.lat + dlat];
+  }
+
   /** Canvas pixels of (lon, lat, h), or null when behind the globe or the camera. */
   project(lon, lat, h) {
     const cam = this.instance.view.camera, rect = this.canvas.getBoundingClientRect();
@@ -317,7 +362,7 @@ export class Giro3DEngine {
    * the 3D tile each ray hit (NaN: unknown), and `cameraHeight` (m).
    */
   async sampleBasemapHeights(points, surfaces, { view = false } = {}) {
-    if (this.shown?.terrain) return sampleTerrainTiles(points, this.shown.terrain);
+    if (this.shown?.terrain && !this.tiles) return sampleTerrainTiles(points, this.shown.terrain);
     const out = new Float64Array(points.length).fill(NaN);
     out.detail = new Float64Array(points.length).fill(NaN);
     if (!this.tiles || !points.length) return out;
