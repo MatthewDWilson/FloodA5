@@ -42,7 +42,9 @@ Globe viewers: local 3D tilesets as basemaps (branch `wpv-tiles`). Viewer only.
   heights `ellipsoid` (default) or `geoid`; the vertical offset is saved under its id and, in
   Giro3D, estimated from the tileset alone. Both engines (Giro3D `Tiles3D`, CesiumJS
   `Cesium3DTileset`). Engines may declare `allowsTerrain(name)` (the Terrain menu stays enabled
-  under a tileset; not under the Google tiles).
+  under a tileset; not under the Google tiles). A local tileset's tiles get up to 2 GB
+  (`?tilesmb=N`): 3d-tiles-renderer's default ~430 MB filled up over Luxembourg City and its
+  textured buildings never loaded (only the grey coarse level).
 - `web_replay.jl --tiles NAME=FOLDER` (repeatable; `FLOODA5_VIS_TILES` for any server): the folder
   served at `/tiles/NAME/` (inside the folder only) and offered as `tiles-NAME` under *Local 3D
   tiles*, its attribution from the folder's `ATTRIBUTION.md`. `test/test_vis_server.jl`,

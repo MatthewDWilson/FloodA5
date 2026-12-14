@@ -31,6 +31,10 @@ export const GIRO3D_VERSION = '2.0.7';         // keep in step with ../index.htm
 const GOOGLE_ION_ASSET = '2275207';
 const ELL = Ellipsoid.WGS84;
 const DEG = Math.PI / 180;
+// memory for a local 3D tileset's tiles, MB (?tilesmb=): a textured city tileset needs
+// well over the libraries' defaults (3d-tiles-renderer ~430 MB, then it loads nothing
+// finer, e.g. the buildings' textured walls and roofs; CesiumJS 512 + 512 MB)
+const TILESET_CACHE_MB = Number(new URLSearchParams(location.search).get('tilesmb')) || 2048;
 
 export class Giro3DEngine {
   constructor() {
@@ -184,6 +188,8 @@ export class Giro3DEngine {
         // meshopt, Draco, KTX2 and implicit tiling: Giro3D's Tiles3D sets up their decoders
         const tiles = new Tiles3D({ url: new URL(tileset.url, location.href).href });
         await inst.add(tiles);
+        const cache = tiles.tiles?.lruCache;
+        if (cache) { cache.maxBytesSize = TILESET_CACHE_MB * 1e6; cache.minBytesSize = 0.75 * cache.maxBytesSize; }
         this.tiles = tiles; this.tilesKind = '3dtiles';
       } else if (imagery !== 'none') await this._addLayer(colorLayer(entry(imagery)));
     }

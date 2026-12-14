@@ -1309,8 +1309,9 @@ settings (e.g. `web_replay.jl --offset`, `--autoplay`), then the keys
 | `autoplay` | — | `false` | Start playing a replay when the page opens (`web_replay.jl --autoplay`; the page's `?autoplay=1` overrides) |
 
 The page's own query parameters: `?basemap=`, `?autoplay=`, `?file=URL`
-(§6) and `?cachemb=N` (the frames the page, and its local-file worker,
-keep: MB, default 512).
+(§6), `?cachemb=N` (the frames the page, and its local-file worker,
+keep: MB, default 512) and `?tilesmb=N` (the tiles of a local 3D tileset
+the page keeps: MB, default 2048).
 
 The two keys are looked up (`io/FloodA5Keys.jl`) in the environment
 variable of that name, then in JSON key files: the file named by

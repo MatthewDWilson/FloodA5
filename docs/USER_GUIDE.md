@@ -1620,7 +1620,10 @@ DEM then needs an offset equal to the geoid height there, the same across
 the tileset (*From view* over it checks this: a spread of several metres
 or a trend points to a datum problem). For another label, its attribution
 or imagery around it (`base`), add a `3dtiles` entry with
-`"url": "/tiles/NAME/tileset.json"` to `basemaps.local.json`.
+`"url": "/tiles/NAME/tileset.json"` to `basemaps.local.json`. A textured
+city tileset needs memory: the page keeps up to 2 GB of its tiles
+(`?tilesmb=N`); with less, the finest levels (textured walls and roofs)
+stop loading once it is full and the coarse ones stay.
 
 and the value in your key file (`"FLOODA5_MAPTILER_KEY": "…"` in
 `~/.flooda5/keys.json`, below) or the environment. The server reads both

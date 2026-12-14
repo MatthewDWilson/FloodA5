@@ -7,6 +7,11 @@ import { FlowLayer } from './flowlayer.js';
 import { imageryProvider, terrainProvider } from './layers.js';
 import { parseSelection, selectionName, selectionDatum, isImagery, isTileset } from '../../viewer-common/js/basemaps.js';
 
+// memory for a local 3D tileset's tiles, MB (?tilesmb=): a textured city tileset needs
+// well over the libraries' defaults (3d-tiles-renderer ~430 MB, then it loads nothing
+// finer, e.g. the buildings' textured walls and roofs; CesiumJS 512 + 512 MB)
+const TILESET_CACHE_MB = Number(new URLSearchParams(location.search).get('tilesmb')) || 2048;
+
 function loadCesium(base) {
   window.CESIUM_BASE_URL = base;
   const css = document.createElement('link');
@@ -123,7 +128,8 @@ export class CesiumEngine {
     const base = local?.base && isImagery(entry(local.base)) ? local.base : null;
     if (local) {
       if (!this._tilesets.has(imagery)) {
-        const p = C.Cesium3DTileset.fromUrl(new URL(local.url, location.href).href, { enableCollision: true })
+        const p = C.Cesium3DTileset.fromUrl(new URL(local.url, location.href).href,
+          { enableCollision: true, cacheBytes: 0.75 * TILESET_CACHE_MB * 1e6, maximumCacheOverflowBytes: 0.25 * TILESET_CACHE_MB * 1e6 })
           .then(t => { t.show = false; scene.primitives.add(t); return t; });
         this._tilesets.set(imagery, p.catch(e => { this._tilesets.delete(imagery); throw e; }));
       }
