@@ -33,6 +33,23 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+Globe viewers: local 3D tilesets as basemaps (branch `wpv-tiles`). Viewer only.
+
+### Added
+- Basemap kind `3dtiles` (`basemaps.json` / `basemaps.local.json`; DATA_FORMATS.md §6): an OGC 3D
+  tileset (its `tileset.json` on the web, or a folder the replay server serves) chosen in the
+  *Basemap* menu, drawn over the globe with the terrain chosen and an optional `base` imagery;
+  heights `ellipsoid` (default) or `geoid`; the vertical offset is saved under its id and, in
+  Giro3D, estimated from the tileset alone. Both engines (Giro3D `Tiles3D`, CesiumJS
+  `Cesium3DTileset`). Engines may declare `allowsTerrain(name)` (the Terrain menu stays enabled
+  under a tileset; not under the Google tiles).
+- `web_replay.jl --tiles NAME=FOLDER` (repeatable; `FLOODA5_VIS_TILES` for any server): the folder
+  served at `/tiles/NAME/` (inside the folder only) and offered as `tiles-NAME` under *Local 3D
+  tiles*, its attribution from the folder's `ATTRIBUTION.md`. `test/test_vis_server.jl`,
+  `viewer-common/test/basemaps.test.js`.
+
+Globe viewers: vertical-offset diagnostics (branch `wpv-offset`). Viewer only.
+
 ## [0.19.1] — 2026-12-15
 
 Globe viewers: vertical-offset diagnostics. Viewer only.

@@ -19,7 +19,7 @@ import { sampleTerrainTiles } from './terrarium.js';
 import { colorLayer, elevationLayer } from './layers.js';
 import { SurfaceMesh } from './water.js';
 import { FlowLayer } from './flowlayer.js';
-import { parseSelection, selectionName, selectionDatum, attributionHtml } from '../../viewer-common/js/basemaps.js';
+import { parseSelection, selectionName, selectionDatum, attributionHtml, isImagery, isTileset } from '../../viewer-common/js/basemaps.js';
 import { ecefToGeodetic, WGS84_A, WGS84_B } from '../../viewer-common/js/geometry.js';
 
 /** The official Google Maps logo with a dark outline (Google's attribution assets: viewer-common/img). */
@@ -128,14 +128,26 @@ export class Giro3DEngine {
     return e.kind === 'quantized-mesh' ? 'Giro3D cannot read quantized-mesh terrain (the CesiumJS viewer can)' : '';
   }
 
-  builtinDatum(id) { return id === 'google3d' ? 'ellipsoid' : undefined; }
+  /** The heights of a basemap that brings its own: the Google tiles, a 3D tileset of basemaps.json. */
+  builtinDatum(id) {
+    if (id === 'google3d') return 'ellipsoid';
+    const e = this.catalog?.get(id);
+    return isTileset(e) ? e.heights : undefined;
+  }
 
   defaultBasemap(cfg) { return cfg.ion_token || cfg.google_key ? 'google3d' : 'osm'; }
 
   /** The terrain of the old 'terrain' basemap (Terrarium + OSM, before 0.9.5). */
   defaultTerrain() { return 'terrarium'; }
 
-  photoreal(name) { return parseSelection(name).imagery === 'google3d'; }
+  /** Whether the basemap's heights are 3D tiles (buildings, trees): the Google tiles or a 3D tileset. */
+  photoreal(name) {
+    const { imagery } = parseSelection(name);
+    return imagery === 'google3d' || isTileset(this.catalog?.get(imagery));
+  }
+
+  /** Whether terrain can be chosen under the basemap: not under the Google tiles (they cover the globe). */
+  allowsTerrain(name) { return parseSelection(name).imagery !== 'google3d'; }
 
   /**
    * The height reference of a basemap: 'ellipsoid' (Google tiles: heights
@@ -151,23 +163,32 @@ export class Giro3DEngine {
     if (imagery === 'google3d' && !(cfg.ion_token || cfg.google_key)) imagery = 'osm';
     if (imagery !== 'google3d' && imagery !== 'none' && !entry(imagery)) imagery = entry('osm') ? 'osm' : 'none';
     if (imagery === 'google3d' || (terrain !== 'flat' && !entry(terrain))) terrain = 'flat';
-    if (this.tiles) { inst.remove(this.tiles); this.tiles = null; }
+    if (this.tiles) { inst.remove(this.tiles); this.tiles = null; this.tilesKind = null; }
     for (const l of this.layers) this.globe.removeLayer(l, { disposeLayer: true });
     this.layers = [];
     this.globe.visible = imagery !== 'google3d';
+    // a 3D tileset of basemaps.json: over the globe, with its base imagery and the chosen terrain
+    const tileset = isTileset(entry(imagery)) ? entry(imagery) : null;
+    const base = tileset?.base && isImagery(entry(tileset.base)) ? entry(tileset.base) : null;
     if (imagery === 'google3d') {
       const tiles = new Tiles3D({ enableFetchPlugin: false });
       tiles.tiles.registerPlugin(cfg.google_key
         ? new GoogleCloudAuthPlugin({ apiToken: cfg.google_key, autoRefreshToken: true })
         : new CesiumIonAuthPlugin({ apiToken: cfg.ion_token, assetId: GOOGLE_ION_ASSET, autoRefreshToken: true }));
       await inst.add(tiles);
-      this.tiles = tiles;
+      this.tiles = tiles; this.tilesKind = 'google3d';
     } else {
       if (terrain !== 'flat') await this._addLayer(elevationLayer(entry(terrain)));
-      if (imagery !== 'none') await this._addLayer(colorLayer(entry(imagery)));
+      if (tileset) {
+        if (base) await this._addLayer(colorLayer(base));
+        // meshopt, Draco, KTX2 and implicit tiling: Giro3D's Tiles3D sets up their decoders
+        const tiles = new Tiles3D({ url: new URL(tileset.url, location.href).href });
+        await inst.add(tiles);
+        this.tiles = tiles; this.tilesKind = '3dtiles';
+      } else if (imagery !== 'none') await this._addLayer(colorLayer(entry(imagery)));
     }
     this.basemap = selectionName({ imagery, terrain });
-    this.shown = { imagery: entry(imagery), terrain: entry(terrain) };
+    this.shown = { imagery: entry(imagery), terrain: entry(terrain), base };
     inst.notifyChange();
     return this.basemap;
   }
@@ -179,7 +200,7 @@ export class Giro3DEngine {
 
   credits() {
     const parts = [];
-    if (this.tiles) {
+    if (this.tiles && this.tilesKind === 'google3d') {
       // Google's terms (Map Tiles API policies): the Google Maps logo — the official
       // outlined one, on a map — with the data providers of the displayed tiles
       // beside it, kept apart from other credits.
@@ -195,7 +216,7 @@ export class Giro3DEngine {
       if (!this.cfg.google_key) parts.push('Data via <a href="https://cesium.com/ion" target="_blank" rel="noopener">Cesium ion</a>');
     }
     // the attributions of basemaps.json (escaped text, linked to attributionUrl)
-    for (const e of [this.shown?.imagery, this.shown?.terrain]) if (e) parts.push(attributionHtml(e));
+    for (const e of [this.shown?.imagery, this.shown?.base, this.shown?.terrain]) if (e) parts.push(attributionHtml(e));
     return parts.join(' · ');
   }
 

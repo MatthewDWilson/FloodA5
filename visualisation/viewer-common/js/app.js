@@ -15,6 +15,7 @@
 //   defaultBasemap(cfg), defaultTerrain(cfg) → id
 //   setBasemap(name) → name actually set   name: imagery[+terrain] ('osm+mapterhorn'; basemaps.js)
 //   photoreal(name) → bool                 basemap heights include buildings/trees
+//   allowsTerrain?(name) → bool            terrain can be chosen under it (default: !photoreal)
 //   heightDatum(name) → 'ellipsoid' | 'geoid' | 'flat'   what the basemap's heights are
 //   createSurface(mesh, {role, h0}) → surface {setDepth, setColorValues,
 //                                      setStyle, show, destroy}
@@ -303,14 +304,17 @@ export function startViewer(engine) {
     app.basemap = got; status.basemap = got;
     const sel = parseSelection(got);
     $('basemap').value = sel.imagery;
-    if (!engine.photoreal(got)) $('terrain').value = sel.terrain;
-    $('terrain').disabled = engine.photoreal(got);           // 3D tiles bring their own heights
+    // the Google tiles bring their own heights everywhere; a 3D tileset of
+    // basemaps.json covers its area only, over the chosen terrain
+    const ownTerrain = engine.allowsTerrain ? !engine.allowsTerrain(got) : engine.photoreal(got);
+    if (!ownTerrain) $('terrain').value = sel.terrain;
+    $('terrain').disabled = ownTerrain;
     // the bed surface stands in for terrain on the flat basemaps
     if (app.bed && app.bedUser === null) setBed(heightDatum(got) === 'flat' && !largeMesh(), false);
     if (app.mesh) applyOffset();
     app.water?.setStyle(biasStyle(got));
     log(`Basemap: ${$('basemap').selectedOptions[0]?.textContent || sel.imagery}` +
-        (engine.photoreal(got) || sel.terrain === 'flat' ? '' : `, terrain: ${$('terrain').selectedOptions[0]?.textContent || sel.terrain}`));
+        (ownTerrain || sel.terrain === 'flat' ? '' : `, terrain: ${$('terrain').selectedOptions[0]?.textContent || sel.terrain}`));
     updateCredits();
   }
 

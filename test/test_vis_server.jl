@@ -687,6 +687,78 @@ json_(port, path) = JSON3.read(String(get_(port, path).body))
         @test !occursin(fake, logged)
     end
 
+    @testset "local 3D tilesets (--tiles, kind 3dtiles)" begin
+        # the entry checks, as the viewer's (viewer-common/test/basemaps.test.js)
+        t = Dict("id" => "lux", "label" => "Luxembourg 3D", "kind" => "3dtiles",
+                 "url" => "/tiles/luxembourg-central/tileset.json", "attribution" => "© ACT Luxembourg")
+        e, err = VS.validate_basemap(t)
+        @test err === nothing && e["heights"] == "ellipsoid" && !haskey(e, "minZoom") && !haskey(e, "projection")
+        @test VS.validate_basemap(merge(t, Dict("url" => "https://t.example.org/a/tileset.json", "heights" => "geoid",
+                                                "base" => "osm")))[1]["base"] == "osm"
+        for d in (Dict("url" => "/tiles/../keys.json"), Dict("url" => "/viz/viewer-common/defaults.json"),
+                  Dict("url" => "/tiles/lux/tileset.glb"), Dict("url" => "file:///C:/tiles/tileset.json"),
+                  Dict("maxZoom" => 15), Dict("projection" => "EPSG:3857"), Dict("heights" => "msl"),
+                  Dict("base" => "lux"), Dict("base" => "Not An Id"), Dict("url" => "/tiles/lux/{z}.json"),
+                  Dict("url" => "https://t.example.org/{z}/tileset.json"))
+            @test VS.validate_basemap(merge(t, d))[1] === nothing
+        end
+        @test VS.validate_basemap(merge(t, Dict("available" => true)); served = true)[2] === nothing
+
+        # FLOODA5_VIS_TILES / --tiles: name=FOLDER; unusable entries left out
+        dir = mktempdir()
+        lux = joinpath(dir, "lux"); mkpath(joinpath(lux, "layers"))
+        write(joinpath(lux, "tileset.json"), """{"asset": {"version": "1.1"}, "geometricError": 100}""")
+        write(joinpath(lux, "layers", "a.glb"), UInt8[0x67, 0x6c, 0x54, 0x46])
+        write(joinpath(lux, "ATTRIBUTION.md"), "# Attribution\n\nBuildings: [ACT Luxembourg](https://act.lu), *CC BY 4.0*\n")
+        empty_dir = joinpath(dir, "empty"); mkpath(empty_dir)
+        tl = Base.CoreLogging.with_logger(Test.TestLogger()) do
+            VS.local_tilesets("lux=$lux; Bad Name=$lux;empty=$empty_dir;noequals;lux=$empty_dir")
+        end
+        @test tl == Dict("lux" => abspath(lux))
+        @test isempty(VS.local_tilesets(""))
+        b = VS.tileset_basemap("lux", lux)
+        @test b["id"] == "tiles-lux" && b["url"] == "/tiles/lux/tileset.json" && b["kind"] == "3dtiles"
+        @test b["attribution"] == "Buildings: ACT Luxembourg, CC BY 4.0"
+        @test VS.validate_basemap(b)[2] === nothing
+        @test VS.tileset_basemap("x", empty_dir)["attribution"] == "3D tiles: x"
+
+        # served at /tiles/<name>/, inside the folder only; offered in /api/basemaps
+        viz = mktempdir(); common = joinpath(viz, "viewer-common"); mkpath(common)
+        port = free_port()
+        vis = VS.start(; port, viz_dir = viz, tiles = tl)
+        try
+            r = get_(port, "/tiles/lux/tileset.json")
+            @test r.status == 200 && HTTP.header(r, "Content-Type") == "application/json" &&
+                  occursin("geometricError", String(r.body))
+            r = get_(port, "/tiles/lux/layers/a.glb")
+            @test r.status == 200 && HTTP.header(r, "Content-Type") == "model/gltf-binary" && length(r.body) == 4
+            @test get_(port, "/tiles/nope/tileset.json").status == 404
+            @test get_(port, "/tiles/lux/missing.glb").status == 404
+            @test get_(port, "/tiles/lux/%2e%2e/empty").status in (403, 404)
+            @test get_(port, "/tiles/lux/.hidden").status == 403
+            @test get_(port, "/tiles/lux").status == 404
+            bm = json_(port, "/api/basemaps")
+            mine = only(filter(x -> x["id"] == "tiles-lux", bm["basemaps"]))
+            @test mine["url"] == "/tiles/lux/tileset.json" && mine["group"] == "Local 3D tiles" && mine["available"] == true
+            @test VS.validate_basemap(mine; served = true)[2] === nothing
+            # an entry of basemaps.local.json with the same url replaces it (its own label and base)
+            own = merge(t, Dict("id" => "lux-own", "url" => "/tiles/lux/tileset.json", "base" => "osm"))
+            write(joinpath(common, "basemaps.local.json"), JSON3.write(Dict("flooda5_basemaps" => 1, "basemaps" => [own])))
+            ids = [x["id"] for x in json_(port, "/api/basemaps")["basemaps"]]
+            @test "lux-own" in ids && !("tiles-lux" in ids)
+        finally
+            VS.stop(vis)
+        end
+        # without tiles nothing is served there
+        port = free_port()
+        vis = VS.start(; port, viz_dir = viz, tiles = Dict{String,String}())
+        try
+            @test get_(port, "/tiles/lux/tileset.json").status == 404
+        finally
+            VS.stop(vis)
+        end
+    end
+
     @testset "viewer choice" begin
         port = free_port()
         vis = VS.start(; port, viewer = "giro3d")
