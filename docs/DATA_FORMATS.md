@@ -992,14 +992,15 @@ refuses requests whose `Host` header is not `localhost`, `127.0.0.1` or
 | `GET /viz/{dir}/{path}` | file | Viewer files; `dir` is `cesium`, `giro3d` or `viewer-common` (`..`, hidden files, `config.json`, `keys.json`, `palettes.json`, `basemaps.json` and `basemaps.local.json` refused) |
 | `GET /tiles/{name}/{path}` | file | A local 3D tileset (`web_replay.jl --tiles name=FOLDER`, `FLOODA5_VIS_TILES`): the files of its folder only (`..`, hidden files refused); cached for an hour |
 | `GET /api/config` | JSON | The viewer configuration — §7 |
-| `GET /api/info` | JSON | `{protocol, viewer, mode: "live"\|"replay", complete, frames, vars, derived, stats, mesh_ready, n_cells, label, flow_model, flooda5_version, …}` (`derived`, `stats`: the hazard variables and statistics the run supports; a replay adds `source`, `id_scheme`; a live run `frame_interval`, the seconds between its frames now) |
+| `GET /api/info` | JSON | `{protocol, viewer, mode: "live"\|"replay", complete, frames, vars, derived, stats, static, mesh_ready, n_cells, label, flow_model, flooda5_version, …}` (`derived`, `stats`: the hazard variables and statistics the run supports; `static`: its static layers, below; a replay adds `source`, `id_scheme`; a live run `frame_interval`, the seconds between its frames now) |
 | `GET /api/mesh` | binary | The mesh (below); 204 until it is set |
 | `GET /api/frames` | JSON | `{complete, frames: [{id, t}, …]}` in time order |
 | `GET /api/frames/{id}/{var}` | binary | Float32 LE, `n_cells` values in mesh order; 404 if absent. `var` may be a hazard variable, with the hazard parameters in the query — below |
-| `GET /api/ranges?wet=0.05` | JSON | Colour ranges over the run: `{wet, frames, of, complete, vars: {var: {p02, p98, min, max, n}}}` — below; hazard variables too (with the hazard parameters) |
+| `GET /api/ranges?wet=0.05` | JSON | Colour ranges over the run: `{wet, frames, of, complete, vars: {var: {p02, p98, min, max, n}}}` — below; hazard variables too (with the hazard parameters), and the static layers |
 | `GET /api/stats/{name}` | binary | A statistic over the run, Float32 LE in mesh order, with the hazard parameters in the query; 404 if the run lacks its inputs — below |
-| `GET /api/cell/{i}?frame={id}` | JSON | Cell `i` (0-based): `{index, id, lon, lat, elevation, base, frame, values: {var: v}}` (`values`: the frame variables and the hazard variables at `frame`, same query parameters) |
-| `GET /api/series/{i}?var=V` | JSON | Cell `i` (0-based) over the frames kept (`var` default `water_depth`; hazard variables with the hazard parameters in the query, as for frames; not the statistics): `{index, id, var, frames: [id], t: [s], values: [v or null]}`; 404 if the cell or variable is absent |
+| `GET /api/static/{name}` | binary | A static layer (`/api/info` `static`), Float32 LE in mesh order (NaN where a cell has no value); 404 if the run has no such layer — below |
+| `GET /api/cell/{i}?frame={id}` | JSON | Cell `i` (0-based): `{index, id, lon, lat, elevation, base, frame, values: {var: v}}` (`values`: the static layers' values, and with `frame` the frame variables and the hazard variables at that frame, same query parameters) |
+| `GET /api/series/{i}?var=V` | JSON | Cell `i` (0-based) over the frames kept (`var` default `water_depth`; hazard variables with the hazard parameters in the query, as for frames; not the statistics or the static layers): `{index, id, var, frames: [id], t: [s], values: [v or null]}`; 404 if the cell or variable is absent |
 | `GET /api/run` | JSON | The run record (`{}` until set) — below |
 | `GET /api/about` | JSON | Variable descriptions: `io/variables.toml` as JSON, `{variables: {name: {label, unit, definition, notes?, viewer?, references?}}, topics: {name: {title, text}}}` |
 | `GET /api/palettes` | JSON | A group's shared palettes: `viewer-common/palettes.json` after the checks below, `{flooda5_palettes: 1, palettes: [...], error?}`; `palettes` is empty when the file is absent or fails (then `error` says why) |
@@ -1018,8 +1019,10 @@ values in JSON are `null`.
 maximum and count of the values in wet cells (`water_depth ≥ wet`, default
 0.05 m) over up to 24 frames spread evenly over the run (`frames` of `of`);
 cells are subsampled evenly beyond 4 million values. A live run's ranges
-cover the frames so far (`complete` false). Cached until the mesh or the
-frames change.
+cover the frames so far (`complete` false). The static layers' entries are
+over every cell with a finite value (no wet threshold; subsampled beyond 4
+million cells) and do not depend on `wet`. Cached until the mesh, the static
+layers or the frames change.
 
 Hazard variables and statistics (`analysis/hazard.jl`, the same functions
 as `FloodA5Analysis`). Derived from `water_depth` and `velocity` (both
@@ -1040,6 +1043,19 @@ whose file has `/statistics` (§2) serves those that depend on no hazard
 parameter — and the time of first flooding and the duration when
 `flood_depth` is the file's — from the file instead.
 
+Static layers (`VisualisationServer.set_static!`): per-cell values without
+time that the run used — inputs such as Manning's n. A replay offers every
+per-cell variable of the file's `/mesh` (`FloodA5Output.mesh_vars`, §2)
+except the cell centres (`center_lons`, `center_lats`), the bed
+(`elevations`: the mesh's `elevation`), the cells' geometry (`cell_area`,
+`cell_size_m`, `dem_registration`) and the sub-grid tables' columns
+(`sgs_*`) — `VisualisationServer.static_layer_names`: `manning_n` (since
+0.12.0), and the mesh's own columns (`friction`, land cover, …). Each is
+read from the file when first asked for and kept (one field, 4 bytes a
+cell); `/api/cell` reads one cell's value alone until then. A live run
+serves `manning_n`, the n each cell uses (in the simulation's cell order,
+as its mesh). Names sorted; values Float32, NaN where a cell has none.
+
 `/api/run` (`VisualisationServer.set_run!`, the viewer's *Run* tab):
 `FloodA5Output.run_record` — `run_info` (§2: version, git, environment,
 `argv`, `options`, `inputs`, `mesh_source`, `summary`) without `project`,
@@ -1057,7 +1073,7 @@ A viewer page can open an output file from the user's computer itself
 worker reads the file through Emscripten's WORKERFS — in place, a frame or a
 cell's series at a time, never uploaded — and `localrun.js` answers
 `/api/info`, `/api/mesh`, `/api/frames`, `/api/ranges`, `/api/stats`,
-`/api/cell`, `/api/series` and `/api/run` as the replay server does for
+`/api/static`, `/api/cell`, `/api/series` and `/api/run` as the replay server does for
 the same file (a JavaScript port of `web_replay.jl`, `encode_mesh`,
 `run_ranges`, `run_record` and `analysis/hazard.jl`; `/api/info` adds
 `local: true`, and `label`, `source` and the run record's `file` are the
@@ -1279,6 +1295,7 @@ sees nothing new until it opens the WebSocket.
 | 0.8.15 | `?file=URL` (range requests); `palettes.json` in the repository (before: git-ignored, template `palettes.example.json`) | — |
 | 0.9.5 | Basemap files (`basemaps.json`, `basemaps.local.json`), `/api/basemaps`; configuration `default_terrain`, `basemap_keys`, and `default_basemap` as `imagery+terrain` | — |
 | 0.15.1 | Live: frames only while a WebSocket client is connected, paced by their cost; `frame_interval` in `/api/info`; on meshes above 1M cells `water_depth` and `velocity` only | — |
+| Unreleased | Static layers: `/api/static/{name}`, `static` in `/api/info`, their ranges in `/api/ranges` and values in `/api/cell` | — |
 
 ---
 

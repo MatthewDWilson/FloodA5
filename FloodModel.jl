@@ -5744,6 +5744,11 @@ function run_flood_model(;
                         _mesh_save_path(mesh_source)
             VisualisationServer.set_run!(vis, _vis_run_record(run, run_inputs, mesh_file, mesh_path,
                                                               flow_state, output_path))
+            try   # a static layer: the n each cell uses (simulation order, as the mesh sent)
+                VisualisationServer.set_static!(vis, "manning_n", flow_state.manning_n)
+            catch e   # the viewer must never stop a run
+                @warn "Globe viewer: no Manning's n layer" exception = e
+            end
         end
     end
     # 9. Simulation loop

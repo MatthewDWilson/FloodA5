@@ -77,7 +77,7 @@ export class FlowController {
     const vars = v.vars;
     if (!vars || !vars.length) return 'waiting for the run\'s first frame';
     if (!vars.includes('vel_u') || !vars.includes('vel_v')) return 'this run has no velocity (vel_u, vel_v): no particles';
-    if (v.isStatic) return 'a statistic over the run has no time: choose a frame variable';
+    if (v.isStatic) return 'this layer has no time (a statistic over the run or an input): choose a frame variable';
     return '';
   }
 

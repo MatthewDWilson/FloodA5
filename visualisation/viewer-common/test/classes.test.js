@@ -68,3 +68,17 @@ test('hazard parameters: defaults, presets, clamping, query', () => {
                'landuse=urban&mass=75.1&height=1.77&theta=75&alpha=3.064&beta=0.303&flood_depth=0.1');
   assert.match(describeHazard({ landuse: 'woodland' }), /woodland/);
 });
+
+test("Manning's n classes: typical land covers, editable, a ramp of their own", () => {
+  const cs = CLASS_SETS.manning_n;
+  assert.ok(cs.editable);
+  assert.equal(cs.labels.length, cs.breaks.length + 1);
+  const lab = classLabels('manning_n', cs.breaks);
+  assert.match(lab[0], /^Paved, smooth \(< 0\.025\)$/);
+  assert.match(lab[5], /^Woodland \(0\.1 – 0\.15\)$/);
+  assert.deepEqual([...classify([0.012, 0.03, 0.035, 0.06, 0.12, 0.2], cs.breaks)], [0, 1, 2, 3, 5, 6]);
+  const cols = classColors(cs.ramp, cs.breaks.length + 1);
+  assert.equal(cols.length, 7);
+  assert.ok(cols[6][1] < cols[0][1]);                  // dark green at the rough end
+  assert.deepEqual(parseClassedName(classedName('manning_n', 7)), { set: 'manning_n', k: 7 });
+});

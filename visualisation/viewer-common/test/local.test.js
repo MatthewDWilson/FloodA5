@@ -8,7 +8,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { LocalRun, pickFrames, sortedQuantile, parseJsonInf, f32short, encodeMesh, encodeMeshSliced, depthDatum } from '../js/local/localrun.js';
+import { LocalRun, pickFrames, sortedQuantile, parseJsonInf, f32short, encodeMesh, encodeMeshSliced, depthDatum,
+         staticLayerNames, STATIC_SKIP } from '../js/local/localrun.js';
 import { hazardParams, deriveHazard, runStatistics, chenCriticalVelocity, HAZARD_DEFAULTS } from '../js/local/hazardcalc.js';
 import { parseMesh } from '../js/protocol.js';
 
@@ -248,4 +249,11 @@ test('runStatistics: duration weights and the first flooded time', () => {
   assert.deepEqual(Array.from(st.time_first_flooded), [10, 0]);
   assert.deepEqual(Array.from(st.time_max_water_depth), [10, 0]);     // the first frame with the maximum
   assert.equal(st.max_velocity, undefined);
+});
+
+test('static layers: the /mesh variables that are layers (VisualisationServer.static_layer_names)', () => {
+  assert.deepEqual(staticLayerNames(['sgs_z_min', 'manning_n', 'elevations', 'cell_area', 'friction', 'center_lons',
+                                     'center_lats', 'landcover', 'dem_registration', 'cell_size_m', 'sgs_n_bins']),
+                   ['friction', 'landcover', 'manning_n']);
+  for (const s of STATIC_SKIP) assert.deepEqual(staticLayerNames([s]), []);
 });

@@ -83,7 +83,10 @@ const PALETTES_URL = new URL('../palettes.json', import.meta.url).href;
 // source: the variable read from the server; stat: its name in /api/ranges;
 // colormap: the default palette; kind: 'frame' (a frame variable), 'derived'
 // (a hazard variable the server derives from depth and speed, with the hazard
-// parameters) or 'static' (a statistic over the run, /api/stats: no time);
+// parameters), 'stat' (a statistic over the run, /api/stats: no time) or
+// 'static' (a static per-cell layer, an input such as Manning's n: no time;
+// /api/static, added per run from /api/info "static": setStaticVars);
+// group: its group in the layer menu (VAR_GROUPS; default: its kind);
 // classes: its class set (classes.js), shown classed by default if
 // classedDefault, always if classedOnly; time: values are times (s).
 const T = COLOR_MODE.texture;
@@ -100,18 +103,60 @@ const VARS = {
   hr:         { label: 'Hazard rating (Defra)', unit: '', source: 'hazard_rating', stat: 'hazard_rating', cmode: T, colormap: 'turbo', fixed: null, kind: 'derived', classes: 'hazard_rating', classedDefault: true },
   arr:        { label: 'Hazard class (ARR H1–H6)', unit: '', source: 'hazard_class_arr', stat: 'hazard_class_arr', cmode: T, colormap: 'turbo', fixed: null, kind: 'derived', classes: 'hazard_class_arr', classedOnly: true },
   hd:         { label: 'Hazard degree (Chen et al.)', unit: '', source: 'hazard_degree', stat: 'hazard_degree', cmode: T, colormap: 'magma', fixed: [0, 1], kind: 'derived' },
-  max_depth:  { label: 'Maximum depth',   unit: 'm',   source: 'max_water_depth', cmode: T, colormap: 'depth', fixed: null, kind: 'static', classes: 'depth' },
-  max_speed:  { label: 'Maximum speed',   unit: 'm/s', source: 'max_velocity', cmode: T, colormap: 'magma', fixed: null, kind: 'static' },
-  max_dv:     { label: 'Maximum D·V',     unit: 'm²/s', source: 'max_depth_velocity', cmode: T, colormap: 'magma', fixed: null, kind: 'static', classes: 'depth_velocity' },
-  max_hr:     { label: 'Maximum hazard rating (Defra)', unit: '', source: 'max_hazard_rating', cmode: T, colormap: 'turbo', fixed: null, kind: 'static', classes: 'hazard_rating', classedDefault: true },
-  max_arr:    { label: 'Maximum hazard class (ARR)', unit: '', source: 'max_hazard_class_arr', cmode: T, colormap: 'turbo', fixed: null, kind: 'static', classes: 'hazard_class_arr', classedOnly: true },
-  max_hd:     { label: 'Maximum hazard degree (Chen et al.)', unit: '', source: 'max_hazard_degree', cmode: T, colormap: 'magma', fixed: [0, 1], kind: 'static' },
-  t_max:      { label: 'Time of maximum depth', unit: 's', source: 'time_max_water_depth', cmode: T, colormap: 'viridis', fixed: null, kind: 'static', time: true },
-  t_first:    { label: 'Time of first flooding', unit: 's', source: 'time_first_flooded', cmode: T, colormap: 'viridis', fixed: null, kind: 'static', time: true },
-  duration:   { label: 'Duration of flooding', unit: 's', source: 'flood_duration', cmode: T, colormap: 'viridis', fixed: null, kind: 'static', time: true },
+  max_depth:  { label: 'Maximum depth',   unit: 'm',   source: 'max_water_depth', cmode: T, colormap: 'depth', fixed: null, kind: 'stat', classes: 'depth' },
+  max_speed:  { label: 'Maximum speed',   unit: 'm/s', source: 'max_velocity', cmode: T, colormap: 'magma', fixed: null, kind: 'stat' },
+  max_dv:     { label: 'Maximum D·V',     unit: 'm²/s', source: 'max_depth_velocity', cmode: T, colormap: 'magma', fixed: null, kind: 'stat', classes: 'depth_velocity' },
+  max_hr:     { label: 'Maximum hazard rating (Defra)', unit: '', source: 'max_hazard_rating', cmode: T, colormap: 'turbo', fixed: null, kind: 'stat', classes: 'hazard_rating', classedDefault: true },
+  max_arr:    { label: 'Maximum hazard class (ARR)', unit: '', source: 'max_hazard_class_arr', cmode: T, colormap: 'turbo', fixed: null, kind: 'stat', classes: 'hazard_class_arr', classedOnly: true },
+  max_hd:     { label: 'Maximum hazard degree (Chen et al.)', unit: '', source: 'max_hazard_degree', cmode: T, colormap: 'magma', fixed: [0, 1], kind: 'stat' },
+  t_max:      { label: 'Time of maximum depth', unit: 's', source: 'time_max_water_depth', cmode: T, colormap: 'viridis', fixed: null, kind: 'stat', time: true },
+  t_first:    { label: 'Time of first flooding', unit: 's', source: 'time_first_flooded', cmode: T, colormap: 'viridis', fixed: null, kind: 'stat', time: true },
+  duration:   { label: 'Duration of flooding', unit: 's', source: 'flood_duration', cmode: T, colormap: 'viridis', fixed: null, kind: 'stat', time: true },
 };
-const VAR_GROUPS = [['frame', 'Each frame'], ['derived', 'Hazard (each frame)'], ['static', 'Over the run (no time)']];
-const isStatic = name => VARS[name]?.kind === 'static';
+/** The layer menu's groups, in order: [group, title]. A layer is in group `v.group ?? v.kind`. */
+const VAR_GROUPS = [['frame', 'Each frame'], ['derived', 'Hazard (each frame)'], ['stat', 'Over the run (no time)'],
+                    ['inputs', 'Inputs']];
+const groupOf = v => v.group ?? v.kind;
+/** The layers without time — statistics over the run and static layers: no slider, no playback, no time series. */
+const TIMELESS_KINDS = ['stat', 'static'];
+const isTimeless = name => TIMELESS_KINDS.includes(VARS[name]?.kind);
+const isInput = name => VARS[name]?.kind === 'static';
+
+/** A value to 3 significant digits ("0.035", "12.3"; '–' if not finite): the static layers' read-outs and legend. */
+const fmtSig = x => (Number.isFinite(x) ? String(+x.toPrecision(3)) : '–');
+
+/** A colour range around one value (a static layer with the same value everywhere, e.g. one n): ±10 %. */
+const aroundValue = x => { const w = Math.abs(x) * 0.1 || 0.1; return [x - w, x + w]; };
+
+/** The layers every run may have; the static layers are added per run (setStaticVars). */
+const BUILTIN_VARS = new Set(Object.keys(VARS));
+
+/**
+ * Static layers' looks by name (any other: STATIC_STYLE_DEFAULT): the default
+ * palette (sequential) and the class set offered. Labels and units come from
+ * the variable descriptions (io/variables.toml: /api/about), else the name.
+ */
+const STATIC_STYLES = {
+  manning_n: { colormap: 'viridis', classes: 'manning_n' },
+  friction: { colormap: 'viridis', classes: 'manning_n' },
+};
+const STATIC_STYLE_DEFAULT = { colormap: 'viridis' };
+
+/**
+ * The run's static layers (`names`: /api/info "static") into VARS, in the
+ * group "Inputs", replacing the previous run's: keyed by name (`static:name`
+ * if it is a built-in layer's), labelled from `docs` (about's variables).
+ */
+function setStaticVars(names, docs = {}) {
+  for (const k of Object.keys(VARS)) if (!BUILTIN_VARS.has(k) && VARS[k].kind === 'static') delete VARS[k];
+  for (const name of names) {
+    const d = docs[name] || {}, st = STATIC_STYLES[name] || STATIC_STYLE_DEFAULT;
+    VARS[BUILTIN_VARS.has(name) ? `static:${name}` : name] = {
+      label: d.label || name, unit: d.unit || '', source: name, stat: name, cmode: T, colormap: st.colormap,
+      fixed: null, kind: 'static', group: 'inputs', ...(st.classes ? { classes: st.classes } : {}),
+    };
+  }
+}
 
 /** The bed's default palette ('terrain': for the bed only; the palettes: palette-editor.js). */
 const BED_DEFAULT_PALETTE = 'terrain';
@@ -141,7 +186,7 @@ export function startViewer(engine) {
     offset: 0, offsetJob: 0, bedRange: { mode: 'auto', min: 0, max: 1 }, tab: 'layers', about: null, run: null,
     depth: null, cvals: null, render: { busy: false, next: null, promise: null }, cellIds: new Map(),
     plot: { series: [], varName: null, dock: 'bottom', chart: null, timer: null, ctxCell: -1 }, chartLib: null,
-    hazard: loadHazard(), stats: new Map(), statsAt: -Infinity, classBuf: null,
+    hazard: loadHazard(), stats: new Map(), statsAt: -Infinity, classBuf: null, statics: new Map(),
     source: null, ws: null, standalone: false, gen: 0,   // local file (LocalSource); no server; run generation
     smooth: { water: false, bed: false }, corners: null,                                  // smooth surface (0.8.14)
     shade: { water: SHADE.smooth, bed: SHADE.smooth }, gslots: null,                       // its shading (0.9.2)
@@ -272,6 +317,25 @@ export function startViewer(engine) {
     })();
     app.stats.set(key, p);
     p.catch(() => app.stats.delete(key));
+    return p;
+  }
+
+  /**
+   * A static layer (/api/static/{name}): fetched once per run and kept (one
+   * field, 4 bytes a cell; it does not change).
+   */
+  async function getStatic(name) {
+    if (app.statics.has(name)) return app.statics.get(name);
+    const p = (async () => {
+      const r = await fetchRetry(`/api/static/${encodeURIComponent(name)}`);
+      if (!r.ok) {
+        if (r.status === 404) return null;
+        throw new Error(`static layer ${name}: HTTP ${r.status}`);
+      }
+      return decodeFloat32(await r.arrayBuffer(), app.mesh.nCells);
+    })();
+    app.statics.set(name, p);
+    p.catch(() => app.statics.delete(name));
     return p;
   }
 
@@ -698,7 +762,8 @@ export function startViewer(engine) {
     if (!f || !app.water) return;
     const v = VARS[app.varName];
     const t0 = performance.now();
-    if (v.kind === 'static') return renderStatic(i, t0);
+    if (v.kind === 'stat') return renderStat(i, t0);
+    if (v.kind === 'static') return renderInput(i, t0);
     const gen = ++app.slotGen;                               // (a pair being loaded for playback is dropped)
     const { depth, cv } = await frameData(f, v);
     if (app.frames.at(i)?.id !== f.id) {
@@ -788,13 +853,48 @@ export function startViewer(engine) {
    * without a value, e.g. never flooded, are left out), coloured by the
    * statistic. Frame index i is kept for when a frame variable is chosen again.
    */
-  async function renderStatic(i, t0) {
+  async function renderStat(i, t0) {
     const v = VARS[app.varName];
     const [hmax, cv] = await Promise.all([getStat('max_water_depth'), getStat(v.source)]);
     if (VARS[app.varName] !== v) return;
     if (!hmax || !cv) { log(`${v.label} is not available for this run`, 'warn'); return; }
     const depth = new Float32Array(hmax.length);
     for (let k = 0; k < depth.length; k++) depth[k] = Number.isFinite(cv[k]) ? hmax[k] : 0;
+    showTimeless(i, t0, v, depth, cv);
+  }
+
+  /**
+   * A static layer (an input such as Manning's n): every cell with a value,
+   * drawn just above the bed (`inputDepth`), coloured by it. Frame index i is
+   * kept for when a frame variable is chosen again.
+   */
+  async function renderInput(i, t0) {
+    const v = VARS[app.varName];
+    const cv = await getStatic(v.source);
+    if (VARS[app.varName] !== v) return;
+    if (!cv) { log(`${v.label} is not available for this run`, 'warn'); return; }
+    showTimeless(i, t0, v, inputDepth(cv), cv);
+  }
+
+  /**
+   * The depths that draw a static layer's cells (those with a value) just
+   * above the bed: the wet threshold + 5 cm over the cell's elevation (with
+   * SGS the depth datum is below it), so that no cell is left out as dry; in
+   * the exaggerated display that much above the bed.
+   */
+  function inputDepth(cv) {
+    const m = app.mesh, lift = minDepth() + 0.05, exag = +$('display-mode').value === 1;
+    const d = new Float32Array(cv.length);
+    for (let k = 0; k < d.length; k++) {
+      if (!Number.isFinite(cv[k])) continue;
+      const above = exag ? 0 : m.elevation[k] - m.base[k];
+      d[k] = (above > 0 ? above : 0) + lift;
+    }
+    return d;
+  }
+
+  /** A layer without time (statistic or static layer) on the surface: `depth` and colour values `cv`. */
+  function showTimeless(i, t0, v, depth, cv) {
     writeSlot(0, { id: 'static' }, depth, cv, ++app.slotGen);
     app.slots = [null, null];
     app.water.setBlend(0);
@@ -885,7 +985,7 @@ export function startViewer(engine) {
   function prefetch(i) {
     const f = app.frames.at(i);
     if (f && cachedFrameData(f)) return;
-    if (!f || isStatic(app.varName)) return;
+    if (!f || isTimeless(app.varName)) return;
     getVar(f.id, 'water_depth').catch(() => {});
     const v = VARS[app.varName];
     if (v.cmode === COLOR_MODE.texture) getVar(f.id, v.source).catch(() => {});
@@ -897,7 +997,7 @@ export function startViewer(engine) {
 
   function availableVars() {
     const i = app.info || {};
-    const have = new Set([...(i.vars || []), ...(i.derived || []), ...(i.stats || [])]);
+    const have = new Set([...(i.vars || []), ...(i.derived || []), ...(i.stats || []), ...(i.static || [])]);
     const known = (i.vars || []).length > 0;
     return Object.keys(VARS).filter(k => (VARS[k].kind === 'frame' && !known) || have.has(VARS[k].source));
   }
@@ -906,8 +1006,8 @@ export function startViewer(engine) {
     const sel = $('var'), cur = sel.value || app.varName;
     const avail = availableVars();
     sel.innerHTML = '';
-    for (const [kind, title] of VAR_GROUPS) {
-      const ks = avail.filter(k => VARS[k].kind === kind);
+    for (const [group, title] of VAR_GROUPS) {
+      const ks = avail.filter(k => groupOf(VARS[k]) === group);
       if (!ks.length) continue;
       const g = document.createElement('optgroup');
       g.label = title;
@@ -1005,7 +1105,7 @@ export function startViewer(engine) {
 
   /** Show the shown frame (or statistic) again, e.g. after a style or parameter change. */
   function rerender() {
-    if (app.current >= 0 || isStatic(app.varName)) showFrame(Math.max(app.current, 0));
+    if (app.current >= 0 || isTimeless(app.varName)) showFrame(Math.max(app.current, 0));
   }
 
   function populateHazard() {
@@ -1033,7 +1133,7 @@ export function startViewer(engine) {
     showHazard();
     log(`Hazard parameters: ${describeHazard(next)}`);
     app.stats.clear();
-    if (VARS[app.varName].kind !== 'frame') { refreshRanges(true); rerender(); }
+    if (['derived', 'stat'].includes(VARS[app.varName].kind)) { refreshRanges(true); rerender(); }
     else app.runRanges && refreshRanges(true);
     if (app.plot.series.length && VARS[plotVar()].kind === 'derived') reloadSeries();
   }
@@ -1058,7 +1158,7 @@ export function startViewer(engine) {
     app.water?.setStyle({ cmode: classed ? COLOR_MODE.texture : v.cmode, colormap: colormapKey(cmap),
                           blend: classed ? 0 : 1 });       // (blended class numbers would be classes of their own)
     status.palette = cmap; status.classed = classed;
-    if (v.kind !== 'static') status.static = null;
+    if (!isTimeless(app.varName)) status.static = null;
     renderClassLegend();
     updateParams();
     updateTimeline();
@@ -1183,7 +1283,7 @@ export function startViewer(engine) {
     else if (app.range.mode === 'fixed') { lo = app.range.min; hi = app.range.max; }
     else if (app.range.mode === 'run' && run && Number.isFinite(run.p02) && Number.isFinite(run.p98)) {
       lo = run.p02; hi = run.p98;
-      if (!(hi > lo)) hi = lo + (app.varName === 'level' ? 1 : 0.1);
+      if (!(hi > lo)) [lo, hi] = v.kind === 'static' ? aroundValue(lo) : [lo, lo + (app.varName === 'level' ? 1 : 0.1)];
       app.range.min = lo; app.range.max = hi;
     } else if (app.depth) {
       const base = app.mesh.base, d = app.depth, cv = app.cvals;
@@ -1191,14 +1291,16 @@ export function startViewer(engine) {
                  : app.varName === 'depth' ? sampleWet(i => d[i])
                  : cv ? sampleWet(i => cv[i]) : [];
       if (vals.length) {
-        lo = app.varName === 'level' || v.time ? finiteQuantile(vals, 0.01) : 0;
+        lo = app.varName === 'level' || v.time || v.kind === 'static' ? finiteQuantile(vals, 0.01) : 0;
         hi = finiteQuantile(vals, 0.99);
       } else { lo = 0; hi = 1; }
-      if (!(hi > lo)) hi = lo + (app.varName === 'level' ? 1 : v.time ? 60 : 0.1);
+      if (!(hi > lo)) {
+        [lo, hi] = v.kind === 'static' ? aroundValue(lo) : [lo, lo + (app.varName === 'level' ? 1 : v.time ? 60 : 0.1)];
+      }
       app.range.min = lo; app.range.max = hi;
     } else return;
     app.water.setStyle({ cmin: lo, cmax: hi });
-    const fmt = v.time ? formatTime
+    const fmt = v.time ? formatTime : v.kind === 'static' ? fmtSig
       : x => (Math.abs(x) >= 100 ? x.toFixed(0) : Math.abs(x) >= 10 ? x.toFixed(1) : x.toFixed(2));
     $('legend-min').textContent = fmt(lo);
     $('legend-max').textContent = fmt(hi);
@@ -1207,13 +1309,17 @@ export function startViewer(engine) {
   function updateStats() {
     const d = app.depth;
     if (!d) return;
+    if (isInput(app.varName)) {          // (a static layer: its depths only lift it off the bed)
+      $('stat-wet').textContent = '–'; $('stat-max').textContent = '–'; $('stat-time').textContent = 'no time';
+      return;
+    }
     const th = +$('min-depth').value || 0;
     let wet = 0, max = 0;
     for (let i = 0; i < d.length; i++) { const x = d[i]; if (x >= th) wet++; if (x > max) max = x; }
     $('stat-wet').textContent = wet.toLocaleString();
     $('stat-max').textContent = `${max.toFixed(2)} m`;
     const f = app.frames.at(app.current);
-    $('stat-time').textContent = isStatic(app.varName) ? 'whole run' : f ? formatTime(f.t) : '–';
+    $('stat-time').textContent = isTimeless(app.varName) ? 'whole run' : f ? formatTime(f.t) : '–';
   }
 
   function updateTimeline() {
@@ -1225,12 +1331,12 @@ export function startViewer(engine) {
     if (at >= 0 && !app.scrubbing) tl.value = String(at);
     $('stat-frames').textContent = n.toLocaleString();
     const f = app.frames.at(app.current);
-    const stat = isStatic(app.varName);
-    $('time-label').textContent = stat
-      ? `over the run: ${n} frames${n ? `, ${formatTime(app.frames.at(0).t)} – ${formatTime(app.frames.last().t)}` : ''}`
-      : f ? `t = ${formatTime(app.playing && app.interp.clock != null ? app.interp.clock : app.interp.t ?? f.t)}   frame ${app.current + 1}${app.interp.t !== null && app.interp.w > 0 ? '+' : ''} / ${n}` : `${n} frames`;
+    const stat = isTimeless(app.varName);
+    $('time-label').textContent = isInput(app.varName) ? `${VARS[app.varName].label}: an input, the same at every time`
+      : stat ? `over the run: ${n} frames${n ? `, ${formatTime(app.frames.at(0).t)} – ${formatTime(app.frames.last().t)}` : ''}`
+      : f ? `t =${formatTime(app.playing && app.interp.clock != null ? app.interp.clock : app.interp.t ?? f.t)}   frame ${app.current + 1}${app.interp.t !== null && app.interp.w > 0 ? '+' : ''} / ${n}` : `${n} frames`;
     const done = app.complete || app.mode === 'replay';
-    // a statistic has no time: no slider, no playback
+    // a statistic or a static layer has no time: no slider, no playback
     for (const id of ['timeline', 'btn-start', 'btn-back', 'btn-play', 'btn-fwd', 'btn-end', 'speed']) $(id).disabled = stat;
     $('playbar').classList.toggle('static', stat);
     $('btn-live').disabled = done || stat;
@@ -1274,7 +1380,7 @@ export function startViewer(engine) {
         if (app.autoplay && !app.live && !app.playing) { app.autoplay = false; startPlay(); }
         break;
       case 'mesh':
-        app.runRanges = null;
+        app.runRanges = null; app.statics.clear();
         closePlot();                       // cell indices refer to the old mesh
         await refreshInfo();
         await loadMesh();
@@ -1286,9 +1392,9 @@ export function startViewer(engine) {
           status.frames = app.frames.length;
           if (app.info && !(app.info.vars || []).length) await refreshInfo();
           updateTimeline();
-          if (isStatic(app.varName)) refreshStatic();
-          else app.stats.clear();
-          if (!isStatic(app.varName) && app.live && app.mesh) showFrame(app.frames.length - 1);
+          if (VARS[app.varName].kind === 'stat') refreshStatic();
+          else app.stats.clear();                        // (a static layer does not change with the frames)
+          if (!isTimeless(app.varName) && app.live && app.mesh) showFrame(app.frames.length - 1);
           refreshRanges();
           schedulePlotRefresh();
         }
@@ -1310,11 +1416,23 @@ export function startViewer(engine) {
     refreshStatus();
   }
 
+  /**
+   * The run's static layers into the layer menu (setStaticVars), labelled from
+   * the variable descriptions (/api/about, fetched once; the names without it).
+   */
+  async function addStaticVars(names) {
+    if (names.length && !app.about) {
+      try { app.about = await fetchJson('/api/about'); } catch { /* labels: the names */ }
+    }
+    setStaticVars(names, app.about?.variables || {});
+  }
+
   async function refreshInfo() {
     app.info = await fetchJson('/api/info');
     const i = app.info;
     $('run-label').textContent = [i.label, i.flow_model].filter(Boolean).join(' · ');
     $('run-label').title = i.label || '';
+    await addStaticVars(i.static || []);
     populateVars();
     if (!$('plot').hidden) populatePlotVars();
     flow?.refresh();                                     // (has the run vel_u, vel_v?)
@@ -1371,7 +1489,7 @@ export function startViewer(engine) {
     // forget the previous run
     stopPlay(); closePlot();
     app.gen++;
-    app.cache.clear(); app.pending.clear(); app.stats.clear(); app.cellIds.clear();
+    app.cache.clear(); app.pending.clear(); app.stats.clear(); app.cellIds.clear(); app.statics.clear();
     app.runRanges = null; app.run = null; app.current = -1; app.target = -1;
     status.shownFrame = null;
     app.mode = 'replay'; status.mode = 'replay'; app.complete = true; status.complete = true;
@@ -1464,7 +1582,7 @@ export function startViewer(engine) {
   }
 
   function startPlay() {
-    if (app.frames.length < 2 || isStatic(app.varName)) return;
+    if (app.frames.length < 2 || isTimeless(app.varName)) return;
     setLive(false);
     if (app.target >= app.frames.length - 1) showFrame(0);
     app.playing = true;
@@ -1512,7 +1630,7 @@ export function startViewer(engine) {
    */
   function playTick(dt) {
     const it = app.interp, n = app.frames.length, sp = parseSpeed($('speed').value);
-    const smooth = it.on && !isStatic(app.varName);
+    const smooth = it.on && !isTimeless(app.varName);
     const plan = smooth ? app.pacer.plan(frameWallMs(app.frames, framePair(it.p, n).i0, sp)) : { mode: 'step', steps: 1 };
     if (app.render.busy || it.loading) return;            // wait for the frame (or pair) being made ready
     if (plan.mode === 'step') {
@@ -1656,16 +1774,16 @@ export function startViewer(engine) {
     if (i < 0) { tip.hidden = true; return; }
     const m = app.mesh, d = app.depth ? app.depth[i] : NaN;
     const f2 = v => (Number.isFinite(v) ? v.toFixed(2) : '–');
+    const v = VARS[app.varName], input = v.kind === 'static';
     const rows = [
       ['Cell', `${i}${app.cellIds.has(i) ? ` (${app.cellIds.get(i)})` : ''}`],
-      ['Depth', `${f2(d)} m`],
-      ['Level', `${f2(m.base[i] + d)} m`],
+      ...(input ? [] : [['Depth', `${f2(d)} m`], ['Level', `${f2(m.base[i] + d)} m`]]),   // (a static layer: no water)
       ['Bed', `${f2(m.elevation[i])} m`],
     ];
-    const v = VARS[app.varName];
     if ((v.cmode === COLOR_MODE.texture || classedNow()) && app.cvals) {
       const x = app.cvals[i];
-      let txt = v.time ? (Number.isFinite(x) ? formatTime(x) : 'never') : `${f2(x)} ${v.unit}`;
+      let txt = v.time ? (Number.isFinite(x) ? formatTime(x) : 'never')
+        : `${input ? fmtSig(x) : f2(x)}${v.unit ? ` ${v.unit}` : ''}`;
       if (classedNow()) {
         const c = classOf(x, breaksOf(v.classes));
         if (c >= 0) txt += ` · ${classLabels(v.classes, breaksOf(v.classes))[c]}`;
@@ -1698,16 +1816,16 @@ export function startViewer(engine) {
 
   function plotVar() {
     const v = app.plot.varName || app.varName;
-    return isStatic(v) ? 'depth' : v;            // statistics have no time series
+    return isTimeless(v) ? 'depth' : v;            // statistics and static layers have no time series
   }
 
-  /** The plot's variables: those with a value per frame (frame and hazard variables, not statistics). */
+  /** The plot's variables: those with a value per frame (frame and hazard variables, not statistics or static layers). */
   function populatePlotVars() {
     const sel = $('plot-var'), cur = plotVar();
-    const avail = availableVars().filter(k => !isStatic(k));
+    const avail = availableVars().filter(k => !isTimeless(k));
     sel.innerHTML = '';
-    for (const [kind, title] of VAR_GROUPS) {
-      const ks = avail.filter(k => VARS[k].kind === kind);
+    for (const [group, title] of VAR_GROUPS) {
+      const ks = avail.filter(k => groupOf(VARS[k]) === group);
       if (!ks.length) continue;
       const g = document.createElement('optgroup');
       g.label = title;
@@ -1961,11 +2079,11 @@ export function startViewer(engine) {
     setupDrop();
     $('panel-toggle').onclick = () => $('panel').classList.toggle('collapsed');
     $('var').onchange = () => {
-      const was = isStatic(app.varName);
+      const was = isTimeless(app.varName);
       app.varName = $('var').value;
-      if (isStatic(app.varName)) { stopPlay(); setLive(false); }
+      if (isTimeless(app.varName)) { stopPlay(); setLive(false); }
       applyVar();
-      if (app.current >= 0 || isStatic(app.varName) || was) rerender();
+      if (app.current >= 0 || isTimeless(app.varName) || was) rerender();
     };
     $('show-classes').onchange = () => setClassed($('show-classes').checked);
     $('breaks').onchange = () => setBreaks($('breaks').value);
@@ -1991,6 +2109,7 @@ export function startViewer(engine) {
       const mode = +$('display-mode').value;
       $('exag-row').hidden = mode !== 1;
       app.water?.setStyle({ mode });
+      if (isInput(app.varName)) rerender();            // (its height above the bed: inputDepth)
     };
     $('exag').oninput = () => {
       $('exag-val').textContent = `${$('exag').value}×`;
@@ -2002,7 +2121,8 @@ export function startViewer(engine) {
     };
     $('min-depth').onchange = () => {
       app.water?.setStyle({ minDepth: Math.max(+$('min-depth').value || 0, 0) });
-      if (app.smooth.water) rerender();                // (the corner values and slopes depend on it)
+      // (the corner values and slopes depend on it; a static layer is drawn above it: inputDepth)
+      if (app.smooth.water || isInput(app.varName)) rerender();
       updateStats(); updateRange();
       refreshRanges(true);
       if (app.plot.series.length && plotVar() === 'level') drawPlot();
@@ -2098,11 +2218,11 @@ export function startViewer(engine) {
       const v = app.cornerBuf[shownSlot()];
       return app.smooth.water && app.corners && v ? { corners: app.corners, values: v } : null;
     },
-    get frameId() { return isStatic(app.varName) || app.current < 0 ? null : app.frames.at(app.current)?.id ?? null; },
+    get frameId() { return isTimeless(app.varName) || app.current < 0 ? null : app.frames.at(app.current)?.id ?? null; },
     // smooth playback: the blend's second frame and its weight, as the shader draws them (null: one frame)
     get blend() {
       const it = app.interp;
-      if (!(it.i0 >= 0 && it.w > 0) || isStatic(app.varName)) return null;
+      if (!(it.i0 >= 0 && it.w > 0) || isTimeless(app.varName)) return null;
       const s = slotOf(it.i0 + 1), d = app.slotData[s];
       if (!d || d.i !== it.i0 + 1) return null;
       return { w: it.w, depth: d.depth, values: app.smooth.water ? app.cornerBuf[s] : null,
@@ -2121,7 +2241,7 @@ export function startViewer(engine) {
   const flowView = Object.create(boatView, {
     water: { get: () => app.water },
     vars: { get: () => app.info?.vars || [] },
-    isStatic: { get: () => isStatic(app.varName) },
+    isStatic: { get: () => isTimeless(app.varName) },
     runSpeed: { get: () => app.runRanges?.vars?.velocity?.p98 },
     // the domain's centre at the water, and degrees per metre there (for the streaks' width on screen)
     domainCentre: { get: () => {

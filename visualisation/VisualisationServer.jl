@@ -21,10 +21,15 @@
 #                                    hazard variable (HAZARD_VARS), with its parameters
 #                                    in the query (`hazard_params`: landuse, mass, …)
 #   GET /api/ranges?wet=0.05       → each variable's 2nd/98th percentiles over the run (`run_ranges`;
-#                                    hazard variables too, with the hazard parameters)
+#                                    hazard variables too, with the hazard parameters; the
+#                                    static layers over all their cells: `static_ranges`)
 #   GET /api/stats/{name}?…        → a statistic over the run (STAT_VARS: max_water_depth,
 #                                    time_first_flooded, …), Float32[n_cells] (`run_stats`)
-#   GET /api/cell/{i}?frame={id}   → one cell (0-based index): id, centre, values
+#   GET /api/static/{name}         → a static per-cell layer, an input that has no time
+#                                    (manning_n, …: /api/info "static"), Float32[n_cells]
+#                                    (`set_static!`, `static_data`)
+#   GET /api/cell/{i}?frame={id}   → one cell (0-based index): id, centre, values (the
+#                                    static layers' always; the frame's with frame=)
 #   GET /api/series/{i}?var=V      → one cell's values of V over the frames kept (`series_data`)
 #   GET /api/run                   → the run record (`set_run!`; {} until set)
 #   GET /api/about                 → variable descriptions (io/variables.toml)
@@ -70,6 +75,9 @@
 #
 # Usage (replay): set_replay!(vis, times, vars, (k, var) -> Vector{Float32};
 #                             series = (var, cell) -> Vector{Float32}).
+# Static layers (inputs without time, e.g. Manning's n; after set_mesh!):
+#   set_static!(vis, names, name -> Vector; cell = (name, k) -> value)   (replay: read when asked)
+#   set_static!(vis, "manning_n", values)                                 (live: the values)
 
 module VisualisationServer
 
@@ -285,6 +293,34 @@ end
 ReplayFrames(t, vars, read) = ReplayFrames(t, vars, read, nothing, nothing)
 ReplayFrames(t, vars, read, series) = ReplayFrames(t, vars, read, series, nothing)
 
+"""
+Static per-cell layers: values without time that the run used (inputs:
+Manning's n, …), served at `/api/static/{name}` and listed in `/api/info`
+as `static`. A replay reads each one from the file when it is first asked
+for (`read`), and keeps it (one field, 4 bytes a cell); one cell's value is
+read alone (`cell`) while its field is not kept. A live run gives the values.
+"""
+mutable struct StaticLayers
+    names  :: Vector{String}
+    read   :: Union{Function,Nothing}        # name → values (mesh order), or nothing
+    cell   :: Union{Function,Nothing}        # (name, cell 1-based) → value, or nothing
+    data   :: Dict{String,Vector{Float32}}   # the fields read (or given)
+    ranges :: Dict{String,Any}               # `static_ranges`, per layer
+end
+StaticLayers() = StaticLayers(String[], nothing, nothing, Dict{String,Vector{Float32}}(), Dict{String,Any}())
+
+"""
+The `/mesh` variables of an output file (`FloodA5Output.mesh_vars`) that are
+not static layers: the cell centres, the bed (drawn as the bed surface: the
+mesh payload's elevation), the cells' geometry and the sub-grid tables'
+columns (names starting `sgs_`). The rest — `manning_n` (0.12.0), the mesh's
+own columns (`friction`, land cover, …) — are (`static_layer_names`).
+"""
+const STATIC_SKIP = ("center_lons", "center_lats", "elevations", "cell_area", "cell_size_m", "dem_registration")
+
+"`names` (an output file's `mesh_vars`) without those that are no static layer (`STATIC_SKIP`, `sgs_*`), sorted."
+static_layer_names(names) = sort!(String[String(v) for v in names if !(v in STATIC_SKIP) && !startswith(v, "sgs_")])
+
 _frame_bytes(d) = sum(v -> sizeof(v), values(d); init = 0)
 
 """
@@ -357,6 +393,7 @@ mutable struct VisServer
     logged_at     :: Float64                # …and when (time())
     vars_policy   :: String                 # "auto", "all", "hazard" (`live_vars`)
     tiles         :: Dict{String,String}    # local 3D tilesets: name → folder, served at /tiles/<name>/ (`local_tilesets`)
+    static        :: StaticLayers           # static per-cell layers (`set_static!`)
 end
 
 _envnum(name, default) = something(tryparse(Float64, get(ENV, name, "")), default)
@@ -462,7 +499,7 @@ function start(; port::Int = 8080, host::AbstractString = "127.0.0.1",
                   nothing, nothing, Base.Event(), Dict{Any,Any}(),
                   Dict{String,Any}(), Dict{Any,Any}(), round(Int, cache_budget_mb * 2^20), 0,
                   0, false, Float64(min_interval), Float64(max_overhead), 0.0, NaN, -Inf, String(policy),
-                  Dict{String,String}(String(k) => String(v) for (k, v) in tiles))
+                  Dict{String,String}(String(k) => String(v) for (k, v) in tiles), StaticLayers())
     _port_free(s.host, port) ||
         error("VisServer: port $port is already in use. Stop the other process or use --vis-port.")
     listen && listen!(s)
@@ -582,11 +619,11 @@ function about()
     return (_ABOUT[] = TOML.parsefile(_VARIABLES_TOML))
 end
 
-"Set (or replace) the mesh and tell connected clients."
+"Set (or replace) the mesh and tell connected clients (the static layers, of the mesh before, are dropped)."
 function set_mesh!(s::VisServer, m::MeshPayload)
     lock(s.lock) do
         s.mesh = m
-        empty!(s.ranges); empty!(s.stats)
+        empty!(s.ranges); empty!(s.stats); s.static = StaticLayers()
         s.info["n_cells"] = m.n_cells
         _broadcast!(s, (type = "mesh", n_cells = m.n_cells))
     end
@@ -611,6 +648,96 @@ function set_replay!(s::VisServer, times::AbstractVector, vars::AbstractVector, 
         _broadcast!(s, (type = "complete", frames = length(times)))
     end
     return s
+end
+
+"""
+    set_static!(s, names, read; cell = nothing) → s
+    set_static!(s, name, values) → s
+
+Static per-cell layers (`StaticLayers`; after `set_mesh!`, which drops
+them): `read(name)` returns layer `name`'s values in mesh order, read when
+first asked for and kept; `cell(name, k)` (optional) one cell's (k 1-based),
+read alone while the field is not kept. The second form gives one layer's
+values (a live run: its `manning_n`), adding it to those served.
+"""
+function set_static!(s::VisServer, names::AbstractVector, read::Function; cell::Union{Function,Nothing} = nothing)
+    lock(s.lock) do
+        s.static = StaticLayers(String.(names), read, cell, Dict{String,Vector{Float32}}(), Dict{String,Any}())
+        empty!(s.ranges)
+    end
+    return s
+end
+function set_static!(s::VisServer, name::AbstractString, values::AbstractVector{<:Real})
+    n = s.mesh === nothing ? -1 : s.mesh.n_cells
+    length(values) == n || error("set_static!: $name has $(length(values)) values, the mesh $n cells")
+    v = Vector{Float32}(values)
+    lock(s.lock) do
+        st = s.static
+        name in st.names || (push!(st.names, String(name)); sort!(st.names))
+        st.data[String(name)] = v
+        delete!(st.ranges, String(name)); empty!(s.ranges)
+    end
+    return s
+end
+
+"Names of the static layers served (`/api/info` \"static\")."
+static_names(s::VisServer) = lock(() -> copy(s.static.names), s.lock)
+
+"""
+    static_data(s, name) → Vector{Float32} or nothing
+
+Static layer `name` (mesh order), read when first asked for and kept;
+`nothing` if it is not served or its length is not the mesh's.
+"""
+function static_data(s::VisServer, name::AbstractString)
+    st, n = lock(() -> (s.static, s.mesh === nothing ? -1 : s.mesh.n_cells), s.lock)
+    name in st.names || return nothing
+    v = lock(() -> get(st.data, name, nothing), s.lock)
+    v === nothing || return v
+    st.read === nothing && return nothing
+    x = st.read(name)
+    length(x) == n || return nothing
+    v = x isa Vector{Float32} ? x : Vector{Float32}(x)
+    return lock(() -> get!(st.data, name, v), s.lock)     # (two requests at once: the first kept)
+end
+
+"Static layer `name` at cell `k` (1-based) as Float32: from the kept field, else read alone; nothing if not served."
+function static_value(s::VisServer, name::AbstractString, k::Integer)
+    st = lock(() -> s.static, s.lock)
+    name in st.names || return nothing
+    v = lock(() -> get(st.data, name, nothing), s.lock)
+    v === nothing || return v[k]
+    if st.cell !== nothing
+        return Float32(st.cell(name, k))
+    end
+    d = static_data(s, name)
+    return d === nothing ? nothing : d[k]
+end
+
+"""
+    static_ranges(s; max_values = 4_000_000) → Dict(name => (p02, p98, min, max, n))
+
+The colour range of each static layer: over its finite values on every cell
+(no wet threshold: an input covers the whole mesh), evenly subsampled to at
+most `max_values` cells; the same percentiles as `run_ranges`. Each is
+computed once (it reads the layer: `static_data`).
+"""
+function static_ranges(s::VisServer; max_values::Int = 4_000_000)
+    out = Dict{String,Any}()
+    for name in static_names(s)
+        st = lock(() -> s.static, s.lock)
+        r = lock(() -> get(st.ranges, name, nothing), s.lock)
+        if r === nothing
+            v = static_data(s, name)
+            v === nothing && continue
+            stride = max(1, cld(length(v), max_values))
+            a = sort!(Float32[v[i] for i in 1:stride:length(v) if isfinite(v[i])])
+            r = _range_entry(a)
+            lock(() -> (st.ranges[name] = r), s.lock)
+        end
+        out[name] = r
+    end
+    return out
 end
 
 """
@@ -842,6 +969,14 @@ function _sorted_quantile(a::AbstractVector, q::Real)
     return Float64(a[lo]) + (h - lo) * (Float64(a[hi]) - Float64(a[lo]))
 end
 
+_finite_or_nothing(x) = isfinite(x) ? x : nothing           # (JSON has no NaN)
+
+"A variable's entry in `/api/ranges` from its sorted values: 2nd and 98th percentiles, min, max, count."
+_range_entry(a::AbstractVector) =
+    (p02 = _finite_or_nothing(_sorted_quantile(a, 0.02)), p98 = _finite_or_nothing(_sorted_quantile(a, 0.98)),
+     min = isempty(a) ? nothing : _finite_or_nothing(Float64(a[1])),
+     max = isempty(a) ? nothing : _finite_or_nothing(Float64(a[end])), n = length(a))
+
 """
     run_ranges(s; wet = 0.05, max_frames = 24, max_values = 4_000_000) → NamedTuple
 
@@ -849,8 +984,9 @@ Colour ranges fixed for the whole run: for each frame variable, and `level`
 (depth datum + depth), the 2nd and 98th percentiles (plus min, max and the
 count) over the wet cells — water depth ≥ `wet` — of up to `max_frames`
 frames spread evenly over the run (a live run: over its frames so far). Cells
-are subsampled evenly when frames × cells exceeds `max_values`. Cached until
-the mesh, the replay or the live frames change.
+are subsampled evenly when frames × cells exceeds `max_values`. The static
+layers' ranges (`static_ranges`: every cell, no wet threshold) are added.
+Cached until the mesh, the replay, the static layers or the live frames change.
 """
 function run_ranges(s::VisServer; wet::Real = 0.05, max_frames::Int = 24, max_values::Int = 4_000_000,
                     params::HazardParams = HazardParams())
@@ -893,14 +1029,11 @@ function run_ranges(s::VisServer; wet::Real = 0.05, max_frames::Int = 24, max_va
         end
         append!(vals["level"], (m.base[i] + d[i] for i in idx if isfinite(m.base[i] + d[i])))
     end
-    fl(x) = isfinite(x) ? x : nothing           # (JSON has no NaN)
     out = Dict{String,Any}()
     for (v, a) in vals
-        sort!(a)
-        out[v] = (p02 = fl(_sorted_quantile(a, 0.02)), p98 = fl(_sorted_quantile(a, 0.98)),
-                  min = isempty(a) ? nothing : fl(Float64(a[1])), max = isempty(a) ? nothing : fl(Float64(a[end])),
-                  n = length(a))
+        out[v] = _range_entry(sort!(a))
     end
+    merge!(out, static_ranges(s; max_values))          # (static layers: over every cell, no wet threshold)
     r = (wet = Float64(wet), frames = length(picks), of = n, complete = complete, vars = out)
     lock(s.lock) do
         filter!(kv -> kv[1][2] == stamp, s.ranges)     # older live states are stale
@@ -1272,6 +1405,13 @@ function _route(s::VisServer, req::HTTP.Request)
             v === nothing && return _text(404, "No statistic $name for this run")
             return _binary(_le_bytes(v))
         end
+        if a == "static" && length(parts) == 3
+            name = String(parts[3])
+            # (a layer is read from the file when first asked for: off the server's thread)
+            v = fetch(Threads.@spawn static_data(s, name))
+            v === nothing && return _text(404, "No static layer $name")
+            return _binary(_le_bytes(v))
+        end
         if a == "cell" && length(parts) == 3
             return _cell(s, tryparse(Int, parts[3]), HTTP.queryparams(uri))
         end
@@ -1293,6 +1433,7 @@ function _info(s::VisServer)
         d["vars"] = _vars(s)
         d["derived"] = _derived_names(s)
         d["stats"] = _stat_names(s)
+        d["static"] = copy(s.static.names)
         d["mesh_ready"] = s.mesh !== nothing
         s.mesh === nothing || (d["n_cells"] = s.mesh.n_cells)
         s.frames isa LiveFrames && (d["frame_interval"] = s.interval)     # live: s between frames now
@@ -1306,6 +1447,10 @@ function _cell(s::VisServer, i, q)
     k = i + 1          # the protocol's cell indices are 0-based (mesh order)
     fl = (x -> isfinite(x) ? x : nothing)
     vals = Dict{String,Any}()
+    for v in static_names(s)
+        x = static_value(s, v, k)
+        x === nothing || (vals[v] = fl(x))
+    end
     fid = tryparse(Int, get(q, "frame", ""))
     if fid !== nothing
         for v in _vars(s)

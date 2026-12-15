@@ -356,6 +356,62 @@ json_(port, path) = JSON3.read(String(get_(port, path).body))
         end
     end
 
+    @testset "static layers (Manning's n, …): /api/static, info, ranges, cell" begin
+        @test VS.static_layer_names(["sgs_z_min", "manning_n", "elevations", "cell_area", "friction", "center_lons",
+                                     "center_lats", "dem_registration", "cell_size_m", "landcover"]) ==
+              ["friction", "landcover", "manning_n"]
+        port = free_port()
+        vis = VS.start(; port)
+        try
+            VS.set_mesh!(vis, small_mesh())
+            VS.set_replay!(vis, [0.0, 60.0], ["water_depth"], (k, v) -> Float32[0.2, 0.0, 1.0])
+            @test json_(port, "/api/info")["static"] == []
+            @test get_(port, "/api/static/manning_n").status == 404
+            # replay: read when first asked for, then kept; one cell read alone until then
+            reads = Ref(0); cells = Ref(0)
+            src = Dict("manning_n" => [0.035, 0.1, NaN], "landcover" => [1, 2, 3])
+            VS.set_static!(vis, ["landcover", "manning_n"], v -> (reads[] += 1; src[v]);
+                           cell = (v, k) -> (cells[] += 1; src[v][k]))
+            @test json_(port, "/api/info")["static"] == ["landcover", "manning_n"]
+            c = json_(port, "/api/cell/0")
+            @test c["values"]["manning_n"] ≈ 0.035 && c["values"]["landcover"] == 1
+            @test cells[] == 2 && reads[] == 0
+            @test json_(port, "/api/cell/2")["values"]["manning_n"] === nothing          # NaN → null
+            @test isequal(collect(reinterpret(Float32, get_(port, "/api/static/manning_n").body)), Float32[0.035, 0.1, NaN])
+            get_(port, "/api/static/manning_n")
+            @test reads[] == 1                                                         # kept
+            n0 = cells[]; json_(port, "/api/cell/1?frame=1"); @test cells[] == n0 + 1   # (landcover not read yet)
+            c = json_(port, "/api/cell/1?frame=1")
+            @test c["values"]["manning_n"] ≈ 0.1 && c["values"]["water_depth"] ≈ 0.0
+            for p in ("/api/static/nonesuch", "/api/static/water_depth", "/api/static", "/api/series/0?var=manning_n")
+                @test get_(port, p).status == 404
+            end
+            # ranges: every cell with a value (no wet threshold), computed once
+            rr = json_(port, "/api/ranges?wet=0.5")["vars"]
+            @test rr["manning_n"]["n"] == 2 && rr["manning_n"]["min"] ≈ 0.035 && rr["manning_n"]["max"] ≈ 0.1
+            @test rr["landcover"]["n"] == 3 && rr["landcover"]["p02"] ≈ 1.04
+            @test rr["water_depth"]["n"] == 2                                          # (frames: wet cells)
+            n1 = reads[]; json_(port, "/api/ranges?wet=0"); @test reads[] == n1
+            @test VS.static_ranges(vis; max_values = 2)["manning_n"].n == 2            # (computed once: kept)
+            # a field of the wrong length is not served
+            VS.set_static!(vis, ["manning_n"], v -> [1.0, 2.0])
+            @test get_(port, "/api/static/manning_n").status == 404
+            # live: the values given (mesh order), added to those served
+            VS.set_static!(vis, "manning_n", [0.03, 0.04, 0.05])
+            VS.set_static!(vis, "porosity", [0.5, 0.6, 0.7])
+            @test json_(port, "/api/info")["static"] == ["manning_n", "porosity"]
+            @test reinterpret(Float32, get_(port, "/api/static/porosity").body) == Float32[0.5, 0.6, 0.7]
+            @test json_(port, "/api/ranges")["vars"]["manning_n"]["max"] ≈ 0.05
+            @test_throws ErrorException VS.set_static!(vis, "manning_n", [0.03, 0.04])
+            # a new mesh drops them
+            VS.set_mesh!(vis, small_mesh())
+            @test json_(port, "/api/info")["static"] == []
+            @test get_(port, "/api/static/porosity").status == 404
+        finally
+            VS.stop(vis)
+        end
+    end
+
     @testset "replay cache: bounded in bytes" begin
         port = free_port()
         vis = VS.start(; port, cache_budget_mb = 3 * 1000 * 4 / 2^20)      # three frames of 1000 cells
