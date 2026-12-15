@@ -990,6 +990,7 @@ refuses requests whose `Host` header is not `localhost`, `127.0.0.1` or
 |---|---|---|
 | `GET /` | 302 | → `/viz/{viewer}/index.html` (query kept), `viewer` = the server's (`cesium` default, `giro3d`) |
 | `GET /viz/{dir}/{path}` | file | Viewer files; `dir` is `cesium`, `giro3d` or `viewer-common` (`..`, hidden files, `config.json`, `keys.json`, `palettes.json`, `basemaps.json` and `basemaps.local.json` refused) |
+| `GET /tiles/{name}/{path}` | file | A local 3D tileset (`web_replay.jl --tiles name=FOLDER`, `FLOODA5_VIS_TILES`): the files of its folder only (`..`, hidden files refused); cached for an hour |
 | `GET /api/config` | JSON | The viewer configuration — §7 |
 | `GET /api/info` | JSON | `{protocol, viewer, mode: "live"\|"replay", complete, frames, vars, derived, stats, mesh_ready, n_cells, label, flow_model, flooda5_version, …}` (`derived`, `stats`: the hazard variables and statistics the run supports; a replay adds `source`, `id_scheme`; a live run `frame_interval`, the seconds between its frames now) |
 | `GET /api/mesh` | binary | The mesh (below); 204 until it is set |
@@ -1172,21 +1173,22 @@ the viewer's log.
 |---|---|---|---|
 | `id` | all | required | 1–40 of `a–z 0–9 _ . -`, starting with a letter or digit; unique. `google3d`, `none`, `flat`, `terrain` and `cesium-world-terrain` are reserved for the built-ins |
 | `label` | all | required | Menu text, 1–60 characters |
-| `kind` | — | required | Imagery: `xyz`, `wmts`, `wms`. Terrain: `terrarium`, `terrain-rgb` (the Mapbox/MapTiler encoding), `quantized-mesh` |
-| `url` | all | required | http(s), at most 2048 characters, no spaces or quotes. `xyz`, `terrarium`, `terrain-rgb`: `{z}`, `{x}` and `{y}` (or `{-y}`, rows from the south), optionally `{s}` and `{key}`. `wmts`: RESTful with `{TileMatrix}`, `{TileRow}`, `{TileCol}` (optionally `{TileMatrixSet}`, `{Style}`, `{s}`), or a KVP endpoint without them. `wms`: the GetMap endpoint. `quantized-mesh`: the tileset's base (where `layer.json` is). `wms` and `quantized-mesh` allow only `{key}` |
+| `kind` | — | required | Imagery: `xyz`, `wmts`, `wms`. Terrain: `terrarium`, `terrain-rgb` (the Mapbox/MapTiler encoding), `quantized-mesh`. A 3D tileset: `3dtiles` (chosen in the imagery menu; below) |
+| `url` | all | required | http(s), at most 2048 characters, no spaces or quotes. `xyz`, `terrarium`, `terrain-rgb`: `{z}`, `{x}` and `{y}` (or `{-y}`, rows from the south), optionally `{s}` and `{key}`. `wmts`: RESTful with `{TileMatrix}`, `{TileRow}`, `{TileCol}` (optionally `{TileMatrixSet}`, `{Style}`, `{s}`), or a KVP endpoint without them. `wms`: the GetMap endpoint. `quantized-mesh`: the tileset's base (where `layer.json` is). `3dtiles`: its `tileset.json`, or `/tiles/<name>/…json` (a folder the replay server serves). `wms`, `quantized-mesh` and `3dtiles` allow only `{key}` |
 | `attribution` | all | required | Plain text, 1–400 characters, shown with the map (CesiumJS's credits; the Giro3D viewer's credit line) |
 | `attributionUrl` | all | — | http(s) link of the attribution |
 | `group` | all | `Basemaps` (`Your basemaps` in basemaps.local.json) | Menu group (1–40 characters) |
 | `subdomains` | xyz, wmts, terrain tiles | needed with `{s}` | 1–10 names, e.g. `["a", "b", "c"]` |
-| `projection` | not quantized-mesh | `EPSG:3857` | Tile grid: `EPSG:3857` (GoogleMapsCompatible: one tile at zoom 0) or `EPSG:4326` (WorldCRS84Quad: 2 × 1 tiles at zoom 0); terrain tiles only `EPSG:3857` |
-| `tileSize` | not quantized-mesh | 256 | 256 or 512 |
-| `minZoom`, `maxZoom` | all | 0; 19 (imagery), 15 (terrain) | Zoom levels with tiles (0–24); beyond `maxZoom` the last level is enlarged |
+| `projection` | not quantized-mesh, 3dtiles | `EPSG:3857` | Tile grid: `EPSG:3857` (GoogleMapsCompatible: one tile at zoom 0) or `EPSG:4326` (WorldCRS84Quad: 2 × 1 tiles at zoom 0); terrain tiles only `EPSG:3857` |
+| `tileSize` | not quantized-mesh, 3dtiles | 256 | 256 or 512 |
+| `minZoom`, `maxZoom` | not 3dtiles | 0; 19 (imagery), 15 (terrain) | Zoom levels with tiles (0–24); beyond `maxZoom` the last level is enlarged |
 | `bounds` | all | — | `[west, south, east, north]` in degrees: no tiles requested outside |
 | `layer`, `tileMatrixSet` | wmts | required | WMTS layer and tile matrix set |
 | `style`, `format`, `matrixIdPrefix` | wmts | `default`, `image/png`, `""` | Matrix ids are `matrixIdPrefix` + zoom (e.g. `EPSG:3857:` + 5) |
 | `layers` | wms | required | WMS `LAYERS` |
 | `styles`, `format`, `version` | wms | `""`, `image/png`, `1.3.0` | `version` is `1.1.1` or `1.3.0` |
-| `heights` | terrain | `geoid` (terrarium, terrain-rgb), `ellipsoid` (quantized-mesh) | What the terrain's heights are above, for the vertical offset (USER_GUIDE §6.2) |
+| `heights` | terrain, 3dtiles | `geoid` (terrarium, terrain-rgb), `ellipsoid` (quantized-mesh, 3dtiles) | What the terrain's heights are above, for the vertical offset (USER_GUIDE §6.2) |
+| `base` | 3dtiles | — | The id of an imagery entry draped on the globe around and under the tileset |
 | `key` | all | — | The **name** of a key — `FLOODA5_` then capitals, digits, `_` — never a value: looked up like the Cesium ion token (`io/FloodA5Keys.jl`: the environment, `FLOODA5_KEYS`, `keys.json`, `~/.flooda5/keys.json`) |
 | `keyPlacement` | all | `path` if the url has `{key}` | `path` (the key replaces `{key}`) or `query:<param>` (appended as `param=key`) |
 
@@ -1201,6 +1203,16 @@ tooltip. The served form has `available` and `reason` and no
 quantized-mesh terrain. Without a server (a static host) the viewer reads
 `basemaps.json` and `basemaps.local.json` itself, with keys only from the
 host's `config.json` (`basemap_keys`, §7).
+
+A `3dtiles` entry (OGC 3D Tiles 1.0/1.1; Draco, meshopt, KTX2 and implicit
+tiling decoded) is drawn over the globe, which keeps its `base` imagery and
+the terrain chosen; its heights are its own, so the vertical offset is
+saved under its id and estimated from the tileset alone (the Giro3D viewer;
+CesiumJS's `sampleHeight` also sees the globe around it). A folder the
+replay server serves (`--tiles name=FOLDER`) is offered without a file as
+`tiles-<name>` (group *Local 3D tiles*, heights `ellipsoid`, attribution
+the first line of text of the folder's `ATTRIBUTION.md` or `README.md`);
+an entry with the same `url` in a basemap file replaces it.
 
 Terrain on CesiumJS: `quantized-mesh` through `CesiumTerrainProvider`;
 `terrarium` and `terrain-rgb` through the viewer's own heightmap provider
@@ -1297,8 +1309,9 @@ settings (e.g. `web_replay.jl --offset`, `--autoplay`), then the keys
 | `autoplay` | — | `false` | Start playing a replay when the page opens (`web_replay.jl --autoplay`; the page's `?autoplay=1` overrides) |
 
 The page's own query parameters: `?basemap=`, `?autoplay=`, `?file=URL`
-(§6) and `?cachemb=N` (the frames the page, and its local-file worker,
-keep: MB, default 512).
+(§6), `?cachemb=N` (the frames the page, and its local-file worker,
+keep: MB, default 512) and `?tilesmb=N` (the tiles of a local 3D tileset
+the page keeps: MB, default 2048).
 
 The two keys are looked up (`io/FloodA5Keys.jl`) in the environment
 variable of that name, then in JSON key files: the file named by

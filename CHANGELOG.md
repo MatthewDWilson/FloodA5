@@ -33,6 +33,47 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+## [0.19.2] — 2026-12-15
+
+Globe viewers: local 3D tilesets as basemaps. Viewer only.
+
+### Added
+- Basemap kind `3dtiles` (`basemaps.json` / `basemaps.local.json`; DATA_FORMATS.md §6): an OGC 3D
+  tileset (its `tileset.json` on the web, or a folder the replay server serves) chosen in the
+  *Basemap* menu, drawn over the globe with the terrain chosen and an optional `base` imagery;
+  heights `ellipsoid` (default) or `geoid`; the vertical offset is saved under its id and, in
+  Giro3D, estimated from the tileset alone. Both engines (Giro3D `Tiles3D`, CesiumJS
+  `Cesium3DTileset`). Engines may declare `allowsTerrain(name)` (the Terrain menu stays enabled
+  under a tileset; not under the Google tiles). A local tileset's tiles get up to 2 GB
+  (`?tilesmb=N`): 3d-tiles-renderer's default ~430 MB filled up over Luxembourg City and its
+  textured buildings never loaded (only the grey coarse level).
+- The offset estimate on 3D tiles uses the finest tiles hit (`finestSamples` in `offset.js`): coarse
+  tiles sag or bulge by metres (Alzette, 3DGeo-Tiles: all tiles 45.2 m, tiles ≤ 4 m 47.8 m, the
+  pipeline's anchor 47.9 m).
+- A local tileset's attribution comes from its `attribution.json` (3DGeo-Tiles: products grouped by
+  holder), else the first line of `ATTRIBUTION.md` that is not a heading or a "Licence:" line.
+- CesiumJS: `basemapBounds` for local tilesets, and its height samples only under the tileset (outside
+  it `scene.sampleHeight` hit the globe).
+- Giro3D offset estimate on a local tileset: a tileset with a bare-earth layer (an external tileset in
+  a folder named `terrain`, as 3DGeo-Tiles writes) is sampled on that layer alone, with the median
+  (the finest tiles hit were otherwise roofs: buildings have small geometric errors at every level);
+  finer tiles are loaded while sampling (error target 1 px); samplings run one at a time (an estimate
+  still running when the basemap changed moved the camera under the next one); a camera move asked
+  for during a sampling (*Home view*, a fly-to) is made when it ends instead of the old view coming
+  back, and an offset typed meanwhile stays (the estimate is dropped); the sampling waits again
+  while nothing is hit (a tileset just shown) and while the tiles hit still get finer (the wait could
+  end between levels); a sampling for a basemap no longer shown stops at once with no heights (it
+  went on over the new tileset, and the new basemap's estimate waited behind it: choosing the
+  Alzette tileset during the start-up estimate gave 45.9 m on 4–16 m tiles), and the finer error
+  target takes effect before the wait. Alzette: 48.0 m automatic (on ≤ 4 m tiles, about 2 min;
+  also when the tileset is chosen during the start-up estimate), 47.9–48.0 m *From view* close
+  up, the pipeline's anchor 47.9 m (was 45.2 m).
+- CesiumJS: a local tileset's attribution in its credits while it is shown.
+- `web_replay.jl --tiles NAME=FOLDER` (repeatable; `FLOODA5_VIS_TILES` for any server): the folder
+  served at `/tiles/NAME/` (inside the folder only) and offered as `tiles-NAME` under *Local 3D
+  tiles*, its attribution from the folder's `ATTRIBUTION.md`. `test/test_vis_server.jl`,
+  `viewer-common/test/basemaps.test.js`.
+
 ## [0.19.1] — 2026-12-15
 
 Globe viewers: vertical-offset diagnostics. Viewer only.

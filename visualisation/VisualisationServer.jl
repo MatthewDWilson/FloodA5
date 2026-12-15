@@ -356,9 +356,45 @@ mutable struct VisServer
     logged_interval :: Float64              # the interval last logged…
     logged_at     :: Float64                # …and when (time())
     vars_policy   :: String                 # "auto", "all", "hazard" (`live_vars`)
+    tiles         :: Dict{String,String}    # local 3D tilesets: name → folder, served at /tiles/<name>/ (`local_tilesets`)
 end
 
 _envnum(name, default) = something(tryparse(Float64, get(ENV, name, "")), default)
+
+"A local tileset's name: its path under /tiles/ and its basemap id `tiles-<name>`."
+const TILESET_NAME = r"^[a-z0-9][a-z0-9_.-]{0,29}$"
+
+"""
+    local_tilesets(spec = ENV["FLOODA5_VIS_TILES"]) → Dict(name => folder)
+
+Local 3D tilesets for the viewers: `"name=FOLDER;name2=FOLDER2"` (web_replay's
+`--tiles name=FOLDER` sets it). Each folder holds a `tileset.json`; the
+server serves the folder at `/tiles/<name>/` and offers it as a basemap
+(`tiles-<name>`, kind 3dtiles: `shared_basemaps`). A name is 1–30
+characters a–z, 0–9, `_ . -`. Entries that are not usable are left out with
+a warning.
+"""
+function local_tilesets(spec::AbstractString = get(ENV, "FLOODA5_VIS_TILES", ""))
+    out = Dict{String,String}()
+    for item in split(spec, r"[;\n]")
+        item = strip(item); isempty(item) && continue
+        i = findfirst('=', item)
+        if i === nothing
+            @warn "VisServer: 3D tiles \"$item\": give name=FOLDER"; continue
+        end
+        name, dir = lowercase(strip(item[1:i-1])), abspath(expanduser(strip(item[i+1:end])))
+        if !occursin(TILESET_NAME, name)
+            @warn "VisServer: 3D tiles: the name \"$name\" must be 1–30 characters a–z, 0–9, _ . -"; continue
+        elseif haskey(out, name)
+            @warn "VisServer: 3D tiles: \"$name\" given twice (the first is kept)"; continue
+        elseif !isfile(joinpath(dir, "tileset.json"))
+            @warn "VisServer: 3D tiles \"$name\": no tileset.json in $dir"; continue
+        end
+        out[name] = dir
+        @info "VisServer: 3D tiles \"$name\" from $dir at /tiles/$name/tileset.json"
+    end
+    return out
+end
 
 """
 Meshes above this many cells get live frames of depth and speed only (the
@@ -410,6 +446,7 @@ function start(; port::Int = 8080, host::AbstractString = "127.0.0.1",
                frame_budget_mb::Real = _envnum("FLOODA5_VIS_BUDGET_MB", 1024),
                min_frames::Integer = round(Int, _envnum("FLOODA5_VIS_MIN_FRAMES", 16)),
                cache_budget_mb::Real = _envnum("FLOODA5_VIS_CACHE_MB", 1024),
+               tiles::AbstractDict = local_tilesets(),
                listen::Bool = true)
     viewer in VIEWERS || error("VisServer: viewer must be one of $(join(VIEWERS, ", ")) (got $viewer)")
     max_overhead > 0 || error("VisServer: max_overhead must be positive (got $max_overhead)")
@@ -424,7 +461,8 @@ function start(; port::Int = 8080, host::AbstractString = "127.0.0.1",
                   Dict{Tuple{Int,String},Vector{Float32}}(), Tuple{Int,String}[], 48,
                   nothing, nothing, Base.Event(), Dict{Any,Any}(),
                   Dict{String,Any}(), Dict{Any,Any}(), round(Int, cache_budget_mb * 2^20), 0,
-                  0, false, Float64(min_interval), Float64(max_overhead), 0.0, NaN, -Inf, String(policy))
+                  0, false, Float64(min_interval), Float64(max_overhead), 0.0, NaN, -Inf, String(policy),
+                  Dict{String,String}(String(k) => String(v) for (k, v) in tiles))
     _port_free(s.host, port) ||
         error("VisServer: port $port is already in use. Stop the other process or use --vis-port.")
     listen && listen!(s)
@@ -1101,7 +1139,9 @@ const _MIME = Dict(".html" => "text/html; charset=utf-8", ".js" => "text/javascr
                    ".mjs" => "text/javascript; charset=utf-8", ".css" => "text/css; charset=utf-8",
                    ".json" => "application/json", ".png" => "image/png", ".svg" => "image/svg+xml",
                    ".ico" => "image/x-icon", ".wasm" => "application/wasm",
-                   ".glb" => "model/gltf-binary", ".txt" => "text/plain; charset=utf-8")
+                   ".glb" => "model/gltf-binary", ".txt" => "text/plain; charset=utf-8",
+                   ".gltf" => "model/gltf+json", ".ktx2" => "image/ktx2", ".jpg" => "image/jpeg",
+                   ".jpeg" => "image/jpeg", ".webp" => "image/webp")
 
 _json(x; status = 200) = HTTP.Response(status, ["Content-Type" => "application/json",
                                                 "Cache-Control" => "no-store"], JSON3.write(x))
@@ -1190,6 +1230,8 @@ function _route(s::VisServer, req::HTTP.Request)
                                                  (isempty(uri.query) ? "" : "?" * uri.query)], "")
     if parts[1] == "viz"
         return _static(s, parts[2:end])
+    elseif parts[1] == "tiles"
+        return _tiles_file(s, parts[2:end])
     elseif parts[1] == "api" && length(parts) >= 2
         a = parts[2]
         a == "config" && length(parts) == 2 && return _json(viewer_config(s))
@@ -1288,6 +1330,25 @@ function _series(s::VisServer, i, var, params::HazardParams = HazardParams())
     ids, t, vals = r
     return _json((index = i, id = m.ids[i + 1], var = var, frames = ids, t = t,
                   values = [isfinite(x) ? x : nothing for x in vals]))
+end
+
+"""
+A file of a local 3D tileset (`local_tilesets`): /tiles/<name>/<path>, inside
+the tileset's folder only (no `..`, hidden files or drive letters). Cached by
+the browser for an hour (a tileset's files do not change while it is shown).
+"""
+function _tiles_file(s::VisServer, parts)
+    (length(parts) >= 2 && haskey(s.tiles, parts[1])) || return _text(404, "Not found")
+    for p in parts
+        (p in (".", "..") || occursin('\\', p) || occursin(':', p) || startswith(p, ".")) &&
+            return _text(403, "Forbidden")
+    end
+    root = abspath(s.tiles[parts[1]])
+    f = abspath(joinpath(root, parts[2:end]...))
+    (startswith(f, rstrip(root, ['/', '\\'])) && isfile(f)) || return _text(404, "Not found")
+    ext = lowercase(splitext(f)[2])
+    return HTTP.Response(200, ["Content-Type" => get(_MIME, ext, "application/octet-stream"),
+                               "Cache-Control" => "max-age=3600"], read(f))
 end
 
 function _static(s::VisServer, parts)

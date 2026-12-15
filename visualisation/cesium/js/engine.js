@@ -5,7 +5,12 @@
 import { SurfaceLayer } from './water.js';
 import { FlowLayer } from './flowlayer.js';
 import { imageryProvider, terrainProvider } from './layers.js';
-import { parseSelection, selectionName, selectionDatum } from '../../viewer-common/js/basemaps.js';
+import { parseSelection, selectionName, selectionDatum, isImagery, isTileset, attributionHtml } from '../../viewer-common/js/basemaps.js';
+
+// memory for a local 3D tileset's tiles, MB (?tilesmb=): a textured city tileset needs
+// well over the libraries' defaults (3d-tiles-renderer ~430 MB, then it loads nothing
+// finer, e.g. the buildings' textured walls and roofs; CesiumJS 512 + 512 MB)
+const TILESET_CACHE_MB = Number(new URLSearchParams(location.search).get('tilesmb')) || 2048;
 
 function loadCesium(base) {
   window.CESIUM_BASE_URL = base;
@@ -76,14 +81,26 @@ export class CesiumEngine {
 
   support() { return ''; }        // every kind of basemaps.json (Terrarium, Terrain-RGB: layers.js)
 
-  builtinDatum(id) { return id === 'google3d' || id === 'cesium-world-terrain' ? 'ellipsoid' : undefined; }
+  /** The heights of a built-in, or of a 3D tileset of basemaps.json (its own heights). */
+  builtinDatum(id) {
+    if (id === 'google3d' || id === 'cesium-world-terrain') return 'ellipsoid';
+    const e = this.catalog?.get(id);
+    return isTileset(e) ? e.heights : undefined;
+  }
 
   defaultBasemap(cfg) { return cfg.ion_token || cfg.google_key ? 'google3d' : 'osm'; }
 
   /** The terrain of the old 'terrain' basemap (terrain + OSM, before 0.9.5). */
   defaultTerrain(cfg) { return cfg.ion_token ? 'cesium-world-terrain' : 'terrarium'; }
 
-  photoreal(name) { return parseSelection(name).imagery === 'google3d'; }
+  /** Whether the basemap's heights are 3D tiles (buildings, trees): the Google tiles or a 3D tileset. */
+  photoreal(name) {
+    const { imagery } = parseSelection(name);
+    return imagery === 'google3d' || isTileset(this.catalog?.get(imagery));
+  }
+
+  /** Whether terrain can be chosen under the basemap: not under the Google tiles (they cover the globe). */
+  allowsTerrain(name) { return parseSelection(name).imagery !== 'google3d'; }
 
   /** The height reference of a basemap: 'ellipsoid' (heights above WGS84), 'geoid' or 'flat'. */
   heightDatum(name) { return selectionDatum(name, [...(this.catalog?.values() || [])], id => this.builtinDatum(id)); }
@@ -105,6 +122,19 @@ export class CesiumEngine {
     // load what the new basemap needs before changing what is shown
     let tileset = null, terrainProv = null;
     this._terrains ??= new Map();
+    this._tilesets ??= new Map();
+    // a 3D tileset of basemaps.json: over the globe, with its base imagery and the chosen terrain
+    const local = isTileset(entry(imagery)) ? entry(imagery) : null;
+    const base = local?.base && isImagery(entry(local.base)) ? local.base : null;
+    if (local) {
+      if (!this._tilesets.has(imagery)) {
+        const p = C.Cesium3DTileset.fromUrl(new URL(local.url, location.href).href,
+          { enableCollision: true, cacheBytes: 0.75 * TILESET_CACHE_MB * 1e6, maximumCacheOverflowBytes: 0.25 * TILESET_CACHE_MB * 1e6 })
+          .then(t => { t.show = false; scene.primitives.add(t); return t; });
+        this._tilesets.set(imagery, p.catch(e => { this._tilesets.delete(imagery); throw e; }));
+      }
+      tileset = await this._tilesets.get(imagery);
+    }
     if (imagery === 'google3d') {
       this._google3d ??= C.createGooglePhotorealistic3DTileset(
         this.cfg.google_key ? { key: this.cfg.google_key, onlyUsingWithGoogleGeocoder: true }
@@ -112,7 +142,8 @@ export class CesiumEngine {
         { enableCollision: true }).then(t => { t.show = false; scene.primitives.add(t); return t; })
         .catch(e => { this._google3d = null; throw e; });
       tileset = await this._google3d;
-    } else if (terrain !== 'flat') {
+    }
+    if (imagery !== 'google3d' && terrain !== 'flat') {
       if (!this._terrains.has(terrain)) {
         const p = terrain === 'cesium-world-terrain' ? C.createWorldTerrainAsync() : terrainProvider(C, entry(terrain));
         this._terrains.set(terrain, p.catch(e => { this._terrains.delete(terrain); throw e; }));
@@ -121,16 +152,24 @@ export class CesiumEngine {
     }
     this._ellipsoid ??= new C.EllipsoidTerrainProvider();
     this._imagery ??= new Map();
-    if (imagery !== 'google3d' && imagery !== 'none' && !this._imagery.has(imagery)) {
-      this._imagery.set(imagery, viewer.imageryLayers.addImageryProvider(imageryProvider(C, entry(imagery))));
+    const drape = local ? base : imagery;           // the imagery on the globe
+    if (drape && drape !== 'google3d' && drape !== 'none' && !this._imagery.has(drape)) {
+      this._imagery.set(drape, viewer.imageryLayers.addImageryProvider(imageryProvider(C, entry(drape))));
     }
     const wantTerrain = terrainProv || this._ellipsoid;
     if (viewer.terrainProvider !== wantTerrain) viewer.terrainProvider = wantTerrain;
-    for (const [id, layer] of this._imagery) layer.show = id === imagery;
+    for (const [id, layer] of this._imagery) layer.show = id === drape;
     scene.globe.show = imagery !== 'google3d';
     scene.globe.depthTestAgainstTerrain = !!terrainProv;
     this._google3d?.then(t => { t.show = imagery === 'google3d'; }).catch(() => {});
+    for (const [id, p] of this._tilesets) p.then(t => { t.show = id === imagery; }).catch(() => {});
     this.tileset = tileset;
+    this.localTileset = local ? tileset : null;
+    // a local tileset's attribution (basemaps.json, or its attribution.json / ATTRIBUTION.md):
+    // a credit on screen while it is shown (its glTF copyrights, if any, CesiumJS adds itself)
+    const cd = viewer.creditDisplay;
+    if (this._localCredit) { cd.removeStaticCredit(this._localCredit); this._localCredit = null; }
+    if (local?.attribution) { this._localCredit = new C.Credit(attributionHtml(local), true); cd.addStaticCredit(this._localCredit); }
     this.terrainId = imagery === 'google3d' ? 'flat' : terrain;
     return selectionName({ imagery, terrain: this.terrainId });
   }
@@ -185,14 +224,46 @@ export class CesiumEngine {
     return w && Number.isFinite(w.x) && Number.isFinite(w.y) ? { x: w.x, y: w.y } : null;
   }
 
+  /**
+   * The area of a local 3D tileset, [west, south, east, north] in degrees (its
+   * root's bounding region, else the corners of its box, else its bounding
+   * sphere); null for other basemaps. The offset is estimated from the cells inside it.
+   */
+  async basemapBounds() {
+    const C = window.Cesium, t = this.localTileset;
+    if (!t) return null;
+    const bv = t.root?.boundingVolume, D = C.Math.toDegrees;
+    if (bv?.rectangle) { const r = bv.rectangle; return [D(r.west), D(r.south), D(r.east), D(r.north)]; }
+    const obb = bv?.boundingVolume;
+    if (obb instanceof C.OrientedBoundingBox && C.OrientedBoundingBox.computeCorners) {
+      const b = [Infinity, Infinity, -Infinity, -Infinity];
+      for (const p of C.OrientedBoundingBox.computeCorners(obb)) {
+        const c = C.Cartographic.fromCartesian(p);
+        if (!c) continue;
+        b[0] = Math.min(b[0], D(c.longitude)); b[1] = Math.min(b[1], D(c.latitude));
+        b[2] = Math.max(b[2], D(c.longitude)); b[3] = Math.max(b[3], D(c.latitude));
+      }
+      if (Number.isFinite(b[0])) return b;
+    }
+    const sp = t.boundingSphere, c = sp && C.Cartographic.fromCartesian(sp.center);
+    if (!c || !(sp.radius > 0)) return null;
+    const dlat = D(sp.radius / 6371000), dlon = dlat / Math.cos(c.latitude);
+    return [D(c.longitude) - dlon, D(c.latitude) - dlat, D(c.longitude) + dlon, D(c.latitude) + dlat];
+  }
+
   async sampleBasemapHeights(points, surfaces, { view = false } = {}) {
     const C = window.Cesium;
+    // a local tileset: only points under it (elsewhere scene.sampleHeight hits the globe,
+    // its terrain or the bare ellipsoid, and would mix those heights in)
+    const bb = this.localTileset ? await this.basemapBounds() : null;
+    const under = p => !bb || (p.lon >= bb[0] && p.lon <= bb[2] && p.lat >= bb[1] && p.lat <= bb[3]);
     const cartos = points.map(p => C.Cartographic.fromDegrees(p.lon, p.lat));
     const tp = this.viewer.terrainProvider, scene = this.viewer.scene;
     if (view) {
       // the tiles shown now, at their current detail (the camera does not move)
       const exclude = surfaces.map(s => s.model).filter(Boolean);
-      const out = Float64Array.from(cartos, c => {
+      const out = Float64Array.from(cartos, (c, k) => {
+        if (!under(points[k])) return NaN;
         const h = this.tileset ? scene.sampleHeight(c, exclude) : scene.globe.getHeight(c);
         return Number.isFinite(h) ? h : NaN;
       });
@@ -200,11 +271,12 @@ export class CesiumEngine {
       return out;
     }
     const res = this.tileset
-      ? await this.viewer.scene.sampleHeightMostDetailed(cartos, surfaces.map(s => s.model).filter(Boolean))
+      ? await this.viewer.scene.sampleHeightMostDetailed(cartos.map((c, k) => under(points[k]) ? c : C.Cartographic.fromDegrees(0, 0, NaN)),
+                                                         surfaces.map(s => s.model).filter(Boolean))
       : tp.availability ? await C.sampleTerrainMostDetailed(tp, cartos)
         // (Terrarium, Terrain-RGB: no availability; their finest level, at most 14)
         : await C.sampleTerrain(tp, Math.min(this.catalog?.get(this.terrainId)?.maxZoom ?? 14, 14), cartos);
-    return Float64Array.from(res, c => (c && Number.isFinite(c.height) ? c.height : NaN));
+    return Float64Array.from(res, (c, k) => (under(points[k]) && c && Number.isFinite(c.height) ? c.height : NaN));
   }
 
   tilesLoaded() {

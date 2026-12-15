@@ -1178,6 +1178,7 @@ julia --project=. --threads auto FloodModel.jl --meshload mesh.parquet \
 
 # replay an output file (format 2: the mesh is in the file)
 julia --project=. visualisation/web_replay.jl run.h5 [--viewer giro3d] [--port 8091] [--offset 53.2] [--autoplay] [--open]
+#   … --tiles lux=D:/tiles/luxembourg-central   (a local 3D tileset as a basemap; repeat for more)
 julia --project=. FloodModel.jl --replay run.h5 --vis cesium|giro3d [--vis-port 8091]   # the same
 
 # no run: open output files from this computer in the page (read in the browser)
@@ -1608,6 +1609,21 @@ quantized-mesh: there it is listed as unavailable), a `url` template, an
       "key": "FLOODA5_MAPTILER_KEY", "keyPlacement": "query:key",
       "attribution": "© MapTiler © OpenStreetMap contributors" } ] }
 ```
+
+*A local 3D tileset* (a folder with `tileset.json`, e.g. from a LiDAR and
+buildings pipeline): give it to the replay server with `--tiles NAME=FOLDER`
+(or `FLOODA5_VIS_TILES="NAME=FOLDER;…"`, also for live runs). It is served
+at `/tiles/NAME/` and listed under *Local 3D tiles*; the globe stays around
+it, on the terrain you choose. Its heights are taken as ellipsoidal, as 3D
+Tiles are placed on the globe; a tileset built from the same LiDAR as the
+DEM then needs an offset equal to the geoid height there, the same across
+the tileset (*From view* over it checks this: a spread of several metres
+or a trend points to a datum problem). For another label, its attribution
+or imagery around it (`base`), add a `3dtiles` entry with
+`"url": "/tiles/NAME/tileset.json"` to `basemaps.local.json`. A textured
+city tileset needs memory: the page keeps up to 2 GB of its tiles
+(`?tilesmb=N`); with less, the finest levels (textured walls and roofs)
+stop loading once it is full and the coarse ones stay.
 
 and the value in your key file (`"FLOODA5_MAPTILER_KEY": "…"` in
 `~/.flooda5/keys.json`, below) or the environment. The server reads both

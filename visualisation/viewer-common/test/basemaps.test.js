@@ -234,3 +234,37 @@ test('selections, menus, datums and offset keys', () => {
   assert.equal(heightSource('osm+tr', bd), 'terrain:tr');
   assert.equal(heightSource('my-map+tr', bd), 'terrain:tr');     // imagery does not change heights
 });
+
+test('3D tilesets (kind 3dtiles): a tileset.json on the web or served locally, own heights, in the imagery menu', () => {
+  const T = { id: 'lux', label: 'Luxembourg 3D', kind: '3dtiles', url: '/tiles/luxembourg-central/tileset.json',
+              attribution: '© ACT Luxembourg' };
+  const e = ok(T);
+  assert.equal(e.heights, 'ellipsoid');
+  assert.equal(e.minZoom, undefined);
+  assert.equal(e.projection, undefined);
+  assert.equal(ok({ ...T, url: 'https://tiles.example.org/a/tileset.json', heights: 'geoid', base: 'osm' }).base, 'osm');
+  assert.equal(ok({ ...T, url: 'https://t.example.org/tileset.json', key: 'FLOODA5_T', keyPlacement: 'query:key' }).key,
+               'FLOODA5_T');
+  fails({ ...T, url: '/tiles/../keys.json' }, /tileset\.json/);
+  fails({ ...T, url: '/viz/viewer-common/defaults.json' }, /tileset\.json/);
+  fails({ ...T, url: '/tiles/lux/tileset.glb' });
+  fails({ ...T, url: 'file:///C:/tiles/tileset.json' });
+  fails({ ...T, maxZoom: 15 }, /does not apply/);
+  fails({ ...T, projection: 'EPSG:3857' }, /unknown or misplaced/);
+  fails({ ...T, heights: 'msl' }, /heights/);
+  fails({ ...T, base: 'lux' }, /base/);
+  fails({ ...T, base: 'Not An Id' }, /base/);
+  fails({ ...T, url: '/tiles/lux/{z}.json' }, /tileset\.json/);
+  fails({ ...T, url: 'https://t.example.org/{z}/tileset.json' }, /placeholder/);
+  // served as it is (a local url keeps its path)
+  assert.ok(validateBasemap({ ...e, available: true }, { served: true }).ok);
+  // in the imagery menu, not the terrain menu
+  const groups = role => menuGroups(role, [], [ok(XYZ), e]).flatMap(g => g.items.map(i => i.value));
+  assert.deepEqual(groups('imagery'), ['my-map', 'lux']);
+  assert.deepEqual(groups('terrain'), []);
+  // a tileset keeps the terrain under it; its heights are its own (the engine's builtinDatum)
+  assert.equal(selectionName({ imagery: 'lux', terrain: 'terrarium' }), 'lux+terrarium');
+  const datum = id => (id === 'lux' ? 'ellipsoid' : undefined);
+  assert.equal(selectionDatum('lux+terrarium', [e], datum), 'ellipsoid');
+  assert.equal(heightSource('lux+terrarium', datum), 'lux');
+});

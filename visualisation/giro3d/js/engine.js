@@ -19,7 +19,7 @@ import { sampleTerrainTiles } from './terrarium.js';
 import { colorLayer, elevationLayer } from './layers.js';
 import { SurfaceMesh } from './water.js';
 import { FlowLayer } from './flowlayer.js';
-import { parseSelection, selectionName, selectionDatum, attributionHtml } from '../../viewer-common/js/basemaps.js';
+import { parseSelection, selectionName, selectionDatum, attributionHtml, isImagery, isTileset } from '../../viewer-common/js/basemaps.js';
 import { ecefToGeodetic, WGS84_A, WGS84_B } from '../../viewer-common/js/geometry.js';
 
 /** The official Google Maps logo with a dark outline (Google's attribution assets: viewer-common/img). */
@@ -31,6 +31,16 @@ export const GIRO3D_VERSION = '2.0.7';         // keep in step with ../index.htm
 const GOOGLE_ION_ASSET = '2275207';
 const ELL = Ellipsoid.WGS84;
 const DEG = Math.PI / 180;
+/** A 3D tileset's bare-earth layer: an external tileset in a folder named terrain (3DGeo-Tiles). */
+const TERRAIN_LAYER = /(^|\/)terrain\/?$/i;
+/** 3d-tiles-renderer's error target (px; default 8) while sampling a local tileset's heights. */
+const SAMPLE_ERROR_TARGET = 1;
+/** Sampling stops waiting for finer tiles once the median tile hit is this fine (geometric error, m). */
+const SAMPLE_FINE_ENOUGH = 1;
+// memory for a local 3D tileset's tiles, MB (?tilesmb=): a textured city tileset needs
+// well over the libraries' defaults (3d-tiles-renderer ~430 MB, then it loads nothing
+// finer, e.g. the buildings' textured walls and roofs; CesiumJS 512 + 512 MB)
+const TILESET_CACHE_MB = Number(new URLSearchParams(location.search).get('tilesmb')) || 2048;
 
 export class Giro3DEngine {
   constructor() {
@@ -128,14 +138,26 @@ export class Giro3DEngine {
     return e.kind === 'quantized-mesh' ? 'Giro3D cannot read quantized-mesh terrain (the CesiumJS viewer can)' : '';
   }
 
-  builtinDatum(id) { return id === 'google3d' ? 'ellipsoid' : undefined; }
+  /** The heights of a basemap that brings its own: the Google tiles, a 3D tileset of basemaps.json. */
+  builtinDatum(id) {
+    if (id === 'google3d') return 'ellipsoid';
+    const e = this.catalog?.get(id);
+    return isTileset(e) ? e.heights : undefined;
+  }
 
   defaultBasemap(cfg) { return cfg.ion_token || cfg.google_key ? 'google3d' : 'osm'; }
 
   /** The terrain of the old 'terrain' basemap (Terrarium + OSM, before 0.9.5). */
   defaultTerrain() { return 'terrarium'; }
 
-  photoreal(name) { return parseSelection(name).imagery === 'google3d'; }
+  /** Whether the basemap's heights are 3D tiles (buildings, trees): the Google tiles or a 3D tileset. */
+  photoreal(name) {
+    const { imagery } = parseSelection(name);
+    return imagery === 'google3d' || isTileset(this.catalog?.get(imagery));
+  }
+
+  /** Whether terrain can be chosen under the basemap: not under the Google tiles (they cover the globe). */
+  allowsTerrain(name) { return parseSelection(name).imagery !== 'google3d'; }
 
   /**
    * The height reference of a basemap: 'ellipsoid' (Google tiles: heights
@@ -151,23 +173,35 @@ export class Giro3DEngine {
     if (imagery === 'google3d' && !(cfg.ion_token || cfg.google_key)) imagery = 'osm';
     if (imagery !== 'google3d' && imagery !== 'none' && !entry(imagery)) imagery = entry('osm') ? 'osm' : 'none';
     if (imagery === 'google3d' || (terrain !== 'flat' && !entry(terrain))) terrain = 'flat';
-    if (this.tiles) { inst.remove(this.tiles); this.tiles = null; }
+    if (this.tiles) { inst.remove(this.tiles); this.tiles = null; this.tilesKind = null; }
     for (const l of this.layers) this.globe.removeLayer(l, { disposeLayer: true });
     this.layers = [];
     this.globe.visible = imagery !== 'google3d';
+    // a 3D tileset of basemaps.json: over the globe, with its base imagery and the chosen terrain
+    const tileset = isTileset(entry(imagery)) ? entry(imagery) : null;
+    const base = tileset?.base && isImagery(entry(tileset.base)) ? entry(tileset.base) : null;
     if (imagery === 'google3d') {
       const tiles = new Tiles3D({ enableFetchPlugin: false });
       tiles.tiles.registerPlugin(cfg.google_key
         ? new GoogleCloudAuthPlugin({ apiToken: cfg.google_key, autoRefreshToken: true })
         : new CesiumIonAuthPlugin({ apiToken: cfg.ion_token, assetId: GOOGLE_ION_ASSET, autoRefreshToken: true }));
       await inst.add(tiles);
-      this.tiles = tiles;
+      this.tiles = tiles; this.tilesKind = 'google3d';
     } else {
       if (terrain !== 'flat') await this._addLayer(elevationLayer(entry(terrain)));
-      if (imagery !== 'none') await this._addLayer(colorLayer(entry(imagery)));
+      if (tileset) {
+        if (base) await this._addLayer(colorLayer(base));
+        // meshopt, Draco, KTX2 and implicit tiling: Giro3D's Tiles3D sets up their decoders
+        const tiles = new Tiles3D({ url: new URL(tileset.url, location.href).href });
+        await inst.add(tiles);
+        const cache = tiles.tiles?.lruCache;
+        if (cache) { cache.maxBytesSize = TILESET_CACHE_MB * 1e6; cache.minBytesSize = 0.75 * cache.maxBytesSize; }
+        this.tiles = tiles; this.tilesKind = '3dtiles';
+      } else if (imagery !== 'none') await this._addLayer(colorLayer(entry(imagery)));
     }
+    this._tilesetLights(this.tilesKind === '3dtiles');
     this.basemap = selectionName({ imagery, terrain });
-    this.shown = { imagery: entry(imagery), terrain: entry(terrain) };
+    this.shown = { imagery: entry(imagery), terrain: entry(terrain), base };
     inst.notifyChange();
     return this.basemap;
   }
@@ -179,7 +213,7 @@ export class Giro3DEngine {
 
   credits() {
     const parts = [];
-    if (this.tiles) {
+    if (this.tiles && this.tilesKind === 'google3d') {
       // Google's terms (Map Tiles API policies): the Google Maps logo — the official
       // outlined one, on a map — with the data providers of the displayed tiles
       // beside it, kept apart from other credits.
@@ -195,7 +229,7 @@ export class Giro3DEngine {
       if (!this.cfg.google_key) parts.push('Data via <a href="https://cesium.com/ion" target="_blank" rel="noopener">Cesium ion</a>');
     }
     // the attributions of basemaps.json (escaped text, linked to attributionUrl)
-    for (const e of [this.shown?.imagery, this.shown?.terrain]) if (e) parts.push(attributionHtml(e));
+    for (const e of [this.shown?.imagery, this.shown?.base, this.shown?.terrain]) if (e) parts.push(attributionHtml(e));
     return parts.join(' · ');
   }
 
@@ -215,7 +249,13 @@ export class Giro3DEngine {
     return { east, north, up };
   }
 
-  _place(pos, target, up) {
+  /**
+   * Put the camera at pos looking at target. While a height sampling holds the camera
+   * (_sampleHeights), a move asked for meanwhile (flyTo, the home view) is kept and made
+   * when it ends, in place of putting the old view back.
+   */
+  _place(pos, target, up, { sampling = false } = {}) {
+    if (this._holding && !sampling) { this._wanted = [pos.clone(), target.clone(), up.clone()]; return; }
     const cam = this.instance.view.camera;
     cam.position.copy(pos);
     cam.up.copy(up);
@@ -237,6 +277,30 @@ export class Giro3DEngine {
       .addScaledVector(toward, 0.5).addScaledVector(east, -0.5).normalize();
     const sun = ELL.toCartesian(lat, lon, 0).addScaledVector(dir, 1.5e11);
     this.atmosphere?.setSunPosition(sun);
+    this._sunDir = dir.clone();
+    if (this._lights) this._lights.sun.position.copy(dir).multiplyScalar(1e7);
+    this.instance.notifyChange();
+  }
+
+  /**
+   * Lights for a local 3D tileset: its glTF materials are lit (PBR), and the
+   * scene has no lights otherwise (the Google tiles are unlit; the water is a
+   * shader; the RIB is lit by its own environment map), so they are added only
+   * while such a tileset is shown. The sun's direction is `setSun`'s.
+   */
+  _tilesetLights(on) {
+    const scene = this.instance.scene;
+    if (on && !this._lights) {
+      const sun = new THREE.DirectionalLight(0xffffff, 2.2);
+      sun.position.copy(this._sunDir ?? new THREE.Vector3(1, 0, 0)).multiplyScalar(1e7);
+      sun.target.position.set(0, 0, 0);
+      this._lights = { sun, ambient: new THREE.AmbientLight(0xffffff, 1.1) };
+    }
+    if (!this._lights) return;
+    for (const l of [this._lights.sun, this._lights.sun.target, this._lights.ambient]) {
+      if (on && !l.parent) scene.add(l);
+      if (!on && l.parent) l.parent.remove(l);
+    }
     this.instance.notifyChange();
   }
 
@@ -275,6 +339,26 @@ export class Giro3DEngine {
     return q ? this._toLonLat(q) : null;
   }
 
+  /**
+   * The area of a local 3D tileset, [west, south, east, north] in degrees
+   * (its root's bounding region, or its bounding sphere), once its root has
+   * loaded (up to 15 s); null for other basemaps. The offset is estimated
+   * from the cells inside it.
+   */
+  async basemapBounds() {
+    if (this.tilesKind !== '3dtiles') return null;
+    const r = this.tiles?.tiles;
+    for (let t = 0; t < 15000 && r && !r.root?.boundingVolume; t += 250) await new Promise(ok => setTimeout(ok, 250));
+    const bv = r?.root?.boundingVolume;
+    if (!bv || this.tiles?.tiles !== r) return null;
+    if (Array.isArray(bv.region)) { const [w, s, e, n] = bv.region; return [w / DEG, s / DEG, e / DEG, n / DEG]; }
+    const sp = new THREE.Sphere();
+    if (!r.getBoundingSphere?.(sp) || !(sp.radius > 0)) return null;
+    sp.applyMatrix4(r.group.matrixWorld);
+    const c = this._toLonLat(sp.center), dlat = sp.radius / 6371000 / DEG, dlon = dlat / Math.cos(c.lat * DEG);
+    return [c.lon - dlon, c.lat - dlat, c.lon + dlon, c.lat + dlat];
+  }
+
   /** Canvas pixels of (lon, lat, h), or null when behind the globe or the camera. */
   project(lon, lat, h) {
     const cam = this.instance.view.camera, rect = this.canvas.getBoundingClientRect();
@@ -295,13 +379,29 @@ export class Giro3DEngine {
    * camera does not move). The result has `detail`: the geometric error (m) of
    * the 3D tile each ray hit (NaN: unknown), and `cameraHeight` (m).
    */
-  async sampleBasemapHeights(points, surfaces, { view = false } = {}) {
-    if (this.shown?.terrain) return sampleTerrainTiles(points, this.shown.terrain);
+  /**
+   * One sampling at a time: each moves the camera and restores it, so two at once (an
+   * estimate still running when the basemap changes) leave each other the wrong tiles.
+   */
+  sampleBasemapHeights(points, surfaces, opts = {}) {
+    const run = () => this._sampleHeights(points, surfaces, opts);
+    const p = (this._sampling ?? Promise.resolve()).then(run, run);
+    this._sampling = p.catch(() => {});
+    return p;
+  }
+
+  async _sampleHeights(points, surfaces, { view = false } = {}) {
+    if (this.shown?.terrain && !this.tiles) return sampleTerrainTiles(points, this.shown.terrain);
     const out = new Float64Array(points.length).fill(NaN);
     out.detail = new Float64Array(points.length).fill(NaN);
     if (!this.tiles || !points.length) return out;
+    // the basemap changed since this sampling started (it waits in a queue, and for tiles):
+    // stop, with no heights — the estimate is dropped, and the new basemap's own sampling,
+    // queued behind this one, must not wait for it
+    const tiles0 = this.tiles, stale = () => this.tiles !== tiles0;
     const cam = this.instance.view.camera;
     const saved = { pos: cam.position.clone(), quat: cam.quaternion.clone(), up: cam.up.clone() };
+    let place = null, errorTarget = null;
     if (!view) {
       let w = Infinity, e = -Infinity, s = Infinity, n = -Infinity;
       for (const p of points) { w = Math.min(w, p.lon); e = Math.max(e, p.lon); s = Math.min(s, p.lat); n = Math.max(n, p.lat); }
@@ -309,32 +409,85 @@ export class Giro3DEngine {
       const span = Math.max((e - w) * DEG * 6371000 * Math.cos(lat * DEG), (n - s) * DEG * 6371000);
       const { north, up } = this._enu(lon, lat);
       const target = ELL.toCartesian(lat, lon, 0);
-      this._place(target.clone().addScaledVector(up, Math.max(span * 1.1, 1500)), target, north);
+      place = () => this._place(target.clone().addScaledVector(up, Math.max(span * 1.1, 1500)), target, north, { sampling: true });
+      this._holding = true; this._wanted = null;
+      place();
+      // a local tileset: finer tiles than the view would load (its coarse levels sag or
+      // bulge by metres: Alzette 3DGeo-Tiles terrain, 4–16 m tiles 45.9 m, ≤ 4 m 47.9 m)
+      const r = this.tilesKind === '3dtiles' ? this.tiles?.tiles : null;
+      if (r && Number.isFinite(r.errorTarget)) { errorTarget = r.errorTarget; r.errorTarget = SAMPLE_ERROR_TARGET; }
+      this.instance.notifyChange(this.tiles);        // (an update now: the finer tiles are asked for before the wait)
     }
     try {
       await this._waitTiles(view ? 20000 : 60000);
+      // something else moved the camera meanwhile (the page's own camera moves at start-up):
+      // back over the points, and wait again, or the tiles are those of the other view
+      for (let k = 0; place && k < 3 && !stale(); k++) {
+        const placed = cam.position.clone();
+        place();
+        if (cam.position.distanceTo(placed) < 1) break;
+        await this._waitTiles(60000);
+      }
       out.cameraHeight = this._toLonLat(cam.position).h;
-      const group = this.tiles.tiles.group, rc = new THREE.Raycaster();
+      if (stale() || !this.tiles?.tiles) return out;  // the basemap changed meanwhile: no heights (the estimate is dropped)
+      const rc = new THREE.Raycaster();
       rc.firstHitOnly = true;
-      const tileOf = this._tileIndex();
-      points.forEach((p, k) => {
-        const { up: u } = this._enu(p.lon, p.lat);
-        rc.set(ELL.toCartesian(p.lat, p.lon, 3000), u.clone().negate());
-        rc.far = 6000;
-        const hit = rc.intersectObject(group, true)[0];
-        if (!hit) return;
-        out[k] = this._toLonLat(hit.point).h;
-        for (let o = hit.object; o; o = o.parent) {
-          const t = tileOf.get(o);
-          if (t) { out.detail[k] = Number.isFinite(t.geometricError) ? t.geometricError : NaN; break; }
-        }
-      });
+      const cast = () => {
+        const group = this.tiles?.tiles?.group;
+        if (!group || stale()) return -1;             // the basemap changed meanwhile
+        const tileOf = this._tileIndex();
+        // a tileset with a bare-earth layer (3DGeo-Tiles: layers/terrain/): that layer alone,
+        // as the bed is bare earth too (buildings and trees would only raise it, and their
+        // tiles are fine at every level, so the finest tiles hit would be roofs)
+        const ground = [];
+        for (const [scene, t] of tileOf) if (TERRAIN_LAYER.test(t.internal?.basePath ?? '')) ground.push(scene);
+        out.layer = ground.length ? 'terrain' : null;
+        out.fill(NaN); out.detail.fill(NaN);
+        let hits = 0;
+        points.forEach((p, k) => {
+          const { up: u } = this._enu(p.lon, p.lat);
+          rc.set(ELL.toCartesian(p.lat, p.lon, 3000), u.clone().negate());
+          rc.far = 6000;
+          const hit = (ground.length ? rc.intersectObjects(ground, true) : rc.intersectObject(group, true))[0];
+          if (!hit) return;
+          hits++;
+          out[k] = this._toLonLat(hit.point).h;
+          for (let o = hit.object; o; o = o.parent) {
+            const t = tileOf.get(o);
+            if (t) { out.detail[k] = Number.isFinite(t.geometricError) ? t.geometricError : NaN; break; }
+          }
+        });
+        return hits;
+      };
+      // nothing hit: the tiles had not started loading when the wait ended (a tileset just
+      // shown) — wait again, a few times
+      for (let k = 0; cast() === 0 && k < 3; k++) await this._waitTiles(view ? 20000 : 60000);
+      // the wait can end between levels (the queue empty for a moment): while the tiles hit
+      // still get finer, wait and cast again (Alzette: 4–16 m tiles at 45.9 m, ≤ 4 m at 48.0 m)
+      const detail = () => {
+        const d = Array.from(out.detail).filter(Number.isFinite).sort((a, b) => a - b);
+        return d.length ? d[Math.floor(d.length / 2)] : Infinity;
+      };
+      for (let k = 0; !view && k < 4; k++) {
+        const before = detail(), n = out.filter(Number.isFinite).length;
+        if (before <= SAMPLE_FINE_ENOUGH || stale()) break;
+        this.instance.notifyChange(this.tiles);
+        await this._waitTiles(60000);
+        if (cast() < 0) break;
+        if (!(detail() < before) && out.filter(Number.isFinite).length <= n) break;
+      }
     } finally {
+      if (errorTarget !== null && !stale() && this.tiles?.tiles) this.tiles.tiles.errorTarget = errorTarget;
       if (!view) {
-        cam.position.copy(saved.pos); cam.quaternion.copy(saved.quat); cam.up.copy(saved.up);
-        cam.updateMatrixWorld(true);
-        this.controls.resetState?.();
-        this.instance.notifyChange(cam);
+        const wanted = this._wanted;
+        this._holding = false; this._wanted = null;
+        if (wanted) this._place(...wanted);            // a move asked for meanwhile
+        else {
+          cam.position.copy(saved.pos); cam.quaternion.copy(saved.quat); cam.up.copy(saved.up);
+          cam.updateMatrixWorld(true);
+          this.controls.resetState?.();
+          this.instance.notifyChange(cam);
+        }
       }
     }
     return out;

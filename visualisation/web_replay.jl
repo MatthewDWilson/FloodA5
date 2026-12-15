@@ -27,6 +27,9 @@
 #   --autoplay           start playing when the page opens (otherwise it shows
 #                        the first frame and waits for Play; also ?autoplay=1)
 #   --open               open the viewer in the default browser
+#   --tiles NAME=FOLDER  a local 3D tileset (a folder with tileset.json), served
+#                        at /tiles/NAME/ and offered as a basemap ("Local 3D
+#                        tiles"); repeat for several (also FLOODA5_VIS_TILES)
 #
 # Cesium ion: set FLOODA5_CESIUM_ION_TOKEN for Google Photorealistic 3D Tiles
 # (both viewers) and Cesium World Terrain (CesiumJS) — docs/USER_GUIDE.md §6.2.
@@ -108,6 +111,8 @@ computer in the browser (nothing is uploaded).
                        tiles); estimated from the basemap when not given
   --autoplay           start playing when the page opens
   --open               open the viewer in the default browser
+  --tiles NAME=FOLDER  a local 3D tileset (a folder with tileset.json), shown
+                       as a basemap; repeat for several
 """)
     code == 0 || exit(code)
     return nothing
@@ -136,6 +141,11 @@ function web_replay_main(args::Vector{String})
     off = opt("--offset")
     open_it = flag("--open")
     autoplay = flag("--autoplay")
+    tiles = String[]
+    while (v = opt("--tiles")) !== nothing
+        push!(tiles, v)
+    end
+    isempty(tiles) || (ENV["FLOODA5_VIS_TILES"] = join(filter(!isempty, [get(ENV, "FLOODA5_VIS_TILES", ""); tiles]), ";"))
     files = filter(a -> !startswith(a, "--"), args)
     length(files) <= 1 || (println("ERROR: give at most one output file"); return _web_replay_usage(1))
     length(args) == length(files) || error("unknown option(s): $(join(filter(startswith("--"), args), " "))")

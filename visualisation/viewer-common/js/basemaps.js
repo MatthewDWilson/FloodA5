@@ -14,7 +14,11 @@
 // A basemap shown is imagery (an entry of kind xyz, wmts or wms, or an
 // engine's built-in: Google Photorealistic 3D tiles, none) on terrain (kind
 // terrarium, terrain-rgb or quantized-mesh, a built-in such as Cesium World
-// Terrain, or flat). Keys: an entry names a key (`key`, a FLOODA5_* name
+// Terrain, or flat). A 3D tileset (kind 3dtiles: a tileset.json, on a web
+// server or a local folder the replay server serves under /tiles/<name>/) is
+// chosen like imagery and brings its own heights: drawn over the globe (with
+// its `base` imagery and the chosen terrain), the vertical offset sampled from
+// it alone. Keys: an entry names a key (`key`, a FLOODA5_* name
 // looked up by the server like the ion token, io/FloodA5Keys.jl) and where it
 // goes (`keyPlacement`: "path" — the url's {key} — or "query:<param>"). The
 // file itself never holds a key: the server substitutes it (/api/basemaps),
@@ -29,7 +33,8 @@ export const LIMITS = { maxEntries: 64, maxBytes: 64 * 1024, maxId: 40, maxLabel
 
 export const IMAGERY_KINDS = ['xyz', 'wmts', 'wms'];
 export const TERRAIN_KINDS = ['terrarium', 'terrain-rgb', 'quantized-mesh'];
-export const KINDS = [...IMAGERY_KINDS, ...TERRAIN_KINDS];
+export const TILESET_KINDS = ['3dtiles'];
+export const KINDS = [...IMAGERY_KINDS, ...TERRAIN_KINDS, ...TILESET_KINDS];
 export const PROJECTIONS = ['EPSG:3857', 'EPSG:4326'];
 
 /** Ids the engines use for their built-ins (and 'terrain', the name of terrain + OSM before 0.9.5). */
@@ -44,6 +49,7 @@ const PER_KIND = {
   terrarium: ['subdomains', 'projection', 'tileSize', 'heights'],
   'terrain-rgb': ['subdomains', 'projection', 'tileSize', 'heights'],
   'quantized-mesh': ['heights'],
+  '3dtiles': ['heights', 'base'],
 };
 /** What the server adds to each entry of /api/basemaps. */
 const SERVED = ['available', 'reason'];
@@ -52,7 +58,7 @@ const TILE_XYZ = ['z', 'x', 'y', '-y', 's', 'key'];
 const PLACEHOLDERS = {
   xyz: TILE_XYZ, terrarium: TILE_XYZ, 'terrain-rgb': TILE_XYZ,
   wmts: ['TileMatrix', 'TileRow', 'TileCol', 'TileMatrixSet', 'Style', 's', 'key'],
-  wms: ['key'], 'quantized-mesh': ['key'],
+  wms: ['key'], 'quantized-mesh': ['key'], '3dtiles': ['key'],
 };
 
 const DEFAULT_MAX_ZOOM = { xyz: 19, wmts: 19, wms: 19, terrarium: 15, 'terrain-rgb': 15, 'quantized-mesh': 15 };
@@ -69,6 +75,10 @@ const isInt = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
 
 export const isImagery = e => IMAGERY_KINDS.includes(e?.kind);
 export const isTerrain = e => TERRAIN_KINDS.includes(e?.kind);
+export const isTileset = e => TILESET_KINDS.includes(e?.kind);
+
+/** A tileset served by the replay server: /tiles/<name>/… (a .json file). */
+const LOCAL_TILES = /^\/tiles\/[a-z0-9][a-z0-9_.-]{0,39}\/[A-Za-z0-9_./-]*\.json$/;
 
 /** Text of 1–max characters (trimmed), no control characters; or null. */
 function cleanText(s, max) {
@@ -118,8 +128,13 @@ export function validateBasemap(e, { served = false } = {}) {
     if (g === null) return bad(`group must be text of 1–${LIMITS.maxGroup} characters`);
     out.group = g;
   }
-  const url = cleanUrl(e.url);
-  if (!url) return bad(`url must be an http(s) URL of at most ${LIMITS.maxUrl} characters, without spaces or quotes`);
+  const url = cleanUrl(e.url) ?? (kind === '3dtiles' && typeof e.url === 'string' && LOCAL_TILES.test(e.url) &&
+                                  !e.url.includes('..') ? e.url : null);
+  if (!url) {
+    return bad(kind === '3dtiles'
+      ? 'url must be the http(s) URL of a tileset.json, or /tiles/<name>/…json (a folder the replay server serves)'
+      : `url must be an http(s) URL of at most ${LIMITS.maxUrl} characters, without spaces or quotes`);
+  }
   out.url = url;
   const ph = placeholders(url);
   const unknown = ph.find(p => !PLACEHOLDERS[kind].includes(p));
@@ -140,17 +155,29 @@ export function validateBasemap(e, { served = false } = {}) {
     if (!ph.includes('s')) return bad('subdomains need {s} in the url');
     out.subdomains = e.subdomains.slice();
   } else if (ph.includes('s')) return bad('{s} needs subdomains');
+  // a 3D tileset: no grid or zooms; its heights (ellipsoid: tiles placed on the globe) and the imagery under it
+  if (kind === '3dtiles') {
+    for (const z of ['minZoom', 'maxZoom']) if (e[z] !== undefined) return bad(`${z} does not apply to kind 3dtiles`);
+    if (e.heights !== undefined && !['ellipsoid', 'geoid'].includes(e.heights)) return bad('heights must be "ellipsoid" or "geoid"');
+    out.heights = e.heights ?? 'ellipsoid';
+    if (e.base !== undefined) {
+      if (typeof e.base !== 'string' || !ID.test(e.base) || e.base === id) return bad('base is the id of an imagery basemap');
+      out.base = e.base;
+    }
+  }
   // grid
   if (e.projection !== undefined && !PROJECTIONS.includes(e.projection)) return bad(`projection must be ${PROJECTIONS.join(' or ')}`);
-  if (kind !== 'quantized-mesh') out.projection = e.projection ?? 'EPSG:3857';
-  if (e.tileSize !== undefined && ![256, 512].includes(e.tileSize)) return bad('tileSize must be 256 or 512');
-  if (kind !== 'quantized-mesh') out.tileSize = e.tileSize ?? 256;
-  for (const z of ['minZoom', 'maxZoom']) {
-    if (e[z] !== undefined && !isInt(e[z], 0, LIMITS.maxZoom)) return bad(`${z} must be an integer from 0 to ${LIMITS.maxZoom}`);
+  if (kind !== '3dtiles') {
+    if (kind !== 'quantized-mesh') out.projection = e.projection ?? 'EPSG:3857';
+    if (e.tileSize !== undefined && ![256, 512].includes(e.tileSize)) return bad('tileSize must be 256 or 512');
+    if (kind !== 'quantized-mesh') out.tileSize = e.tileSize ?? 256;
+    for (const z of ['minZoom', 'maxZoom']) {
+      if (e[z] !== undefined && !isInt(e[z], 0, LIMITS.maxZoom)) return bad(`${z} must be an integer from 0 to ${LIMITS.maxZoom}`);
+    }
+    out.minZoom = e.minZoom ?? 0;
+    out.maxZoom = e.maxZoom ?? DEFAULT_MAX_ZOOM[kind];
+    if (out.minZoom > out.maxZoom) return bad('minZoom is above maxZoom');
   }
-  out.minZoom = e.minZoom ?? 0;
-  out.maxZoom = e.maxZoom ?? DEFAULT_MAX_ZOOM[kind];
-  if (out.minZoom > out.maxZoom) return bad('minZoom is above maxZoom');
   if (e.bounds !== undefined) {
     const b = e.bounds;
     if (!Array.isArray(b) || b.length !== 4 || !b.every(v => typeof v === 'number' && Number.isFinite(v)) ||
@@ -388,7 +415,7 @@ export function parseSelection(name) {
   return { imagery, terrain: terrain || 'flat' };
 }
 
-/** {imagery, terrain} → 'osm+terrarium' ('osm' on flat terrain, 'google3d' whatever the terrain). */
+/** {imagery, terrain} → 'osm+terrarium' ('osm' on flat terrain, 'google3d' whatever the terrain; a 3D tileset keeps its terrain). */
 export function selectionName({ imagery, terrain }) {
   return imagery === 'google3d' || !terrain || terrain === 'flat' ? imagery : `${imagery}+${terrain}`;
 }
@@ -404,7 +431,7 @@ export function menuGroups(role, builtins, entries, support = () => '') {
   const add = (g, item) => { if (!groups.has(g)) groups.set(g, []); groups.get(g).push(item); };
   for (const b of builtins) if (b.role === role) add(b.group || 'Built-in', { value: b.value, label: b.label, available: b.available !== false, reason: b.reason || '' });
   for (const e of entries) {
-    if ((role === 'imagery') !== isImagery(e)) continue;
+    if ((role === 'imagery') !== (isImagery(e) || isTileset(e))) continue;
     const why = e.available === false ? (e.reason || 'unavailable') : support(e) || '';
     add(e.group || 'Basemaps', { value: e.id, label: e.label, available: !why, reason: why });
   }
