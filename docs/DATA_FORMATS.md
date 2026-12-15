@@ -212,7 +212,7 @@ Files of FloodA5 ≤ 0.3.x (format 1) are read by the same functions
 | `git_diff` | dataset, text | The uncommitted patch (only when `git_dirty`) |
 | `project`, `manifest` | datasets, text | `Project.toml` and `Manifest.toml` of the active environment (exact package versions) |
 | `julia_version`, `hostname`, `cwd`, `backend`, `precision` (since 0.6.0), `threads`, `cell_order`, `flow_model`, `started_utc` | attrs | Environment and run settings |
-| `start_time` | attr, text | The date and time of t = 0 (`--start-time`; unreleased), in UTC: `yyyy-mm-ddTHH:MM:SS[.sss]Z` (`FO.start_time` gives a `DateTime`, `nothing` without it). Absent when the run was given none; also in `options` (`null` there). Simulation time t is at `start_time` + t seconds. The globe viewers show dates and place the sun by it |
+| `start_time` | attr, text | The date and time of t = 0 (`--start-time`; since 0.19.5), in UTC: `yyyy-mm-ddTHH:MM:SS[.sss]Z` (`FO.start_time` gives a `DateTime`, `nothing` without it). Absent when the run was given none; also in `options` (`null` there). Simulation time t is at `start_time` + t seconds. The globe viewers show dates and place the sun by it |
 | `prep_status`, `prep_path`, `prep_variant`, `prep_reason`, `prep_seconds`, `prep_mesh_sha256`, `prep_builder_digest`, `prep_layout` | attrs | The prepared mesh (§8): `hit` (read from `prep_path`), `built` (prepared and written there), `memory` (prepared, not written: no GeoParquet file, or the file could not be written — `prep_reason`) or `off` (`--no-prep`); the cell order (`spatial` or `file`), why it was built, the time taken (s), and the file's key |
 | `crs_operations` | attr, JSON array | The coordinate operations the run used, one per CRS (since 0.13.0; the objects of the mesh metadata `crs_operations`, §1; `[]` for none or with `--crs-op per-point`). `--rerun` registers them before it loads the mesh; the mesh's own (in `/mesh`) are registered too |
 | `inputs/NN/` | groups | One per input file the run read (`--friction`, `--inflow-point` hydrographs, `--inflow-bci` and its `.bdy`, `--bc-file`, `--rainfall-series`, `--rainfall-grid`, `--start-depth`, `--restart`). Attrs `role`, `flag`, `argv_value` (as written in `argv`; empty for a `.bdy` found next to the `.bci`; the FILE part of a `FILE:NAME` argument), `original_path`, `sha256`, `size`, `embedded`; dataset `bytes` (the file) when `embedded`. Files over 64 MB are referenced by path and checksum only. A restart's checkpoint is never embedded; it has the attr `state_id` (`--rerun` refuses a checkpoint that holds another state). |
@@ -598,7 +598,7 @@ with h5py.File("sim.h5") as f:
 | 0.16.1 | `--restart`: `/run/restart`, `/run` attr `argv_effective`, the input attr `state_id`, `/initial` with `source = restart`, `/summary` attrs `restart_t0`, `n_steps_segment` | — |
 | 0.16.2 | Scenario branches (`--restart-mode branch`): `/run/restart` `mode = branch`, dataset `changes`, attrs `changed_classes`, `physics_changed`, `groups_replaced`, `groups_cleared`, `restart_stats`, `statistics_reason`, `vol_added_offset_m3`, `ghost_bc_changed`, `ghost_momentum_zeroed`; checkpoints: `/boundaries/ghost_bc`, `/mesh_ref` `prepared_mesh_id` written | — |
 | 0.17.0 | `options` include `crs_eval` (`julia` or `proj`) and `dem_perturb` (`[E, SEED]` or null); `sgs_path` is `face`, `cell` or `off` (was true/false; true was `cell`) | §G4, §H15.17 |
-| Unreleased | `/inputs` (layout 1): the resolved sources, rainfall and boundaries, and per frame the volumes applied (`/inputs/applied`). Files before it: `FO.read_inputs` derives the points, constant rates and uniform rain from `options` (`derived`, with a note) | — |
+| 0.19.6 | `/inputs` (layout 1): the resolved sources, rainfall and boundaries, and per frame the volumes applied (`/inputs/applied`). Files before it: `FO.read_inputs` derives the points, constant rates and uniform rain from `options` (`derived`, with a note) | — |
 
 ---
 
@@ -725,7 +725,7 @@ FO.checkpoint_info("run.ckpt.h5")              # attrs, /run, /mesh_ref, /accoun
 | Version | Change | LEGACY.md |
 |---|---|---|
 | 0.14.3 | Checkpoint format version 1 | — |
-| Unreleased | `/output/inputs`, the `/inputs/applied` ledger: its arrays (`sources`, `cum_sources`, with CRC32c) are in `state_id`, its scalars (attributes) and `keys` are not, as the statistics' scalars. Checkpoints without it restart with rows from t0 (`rows_from = t0`) | — |
+| 0.19.6 | `/output/inputs`, the `/inputs/applied` ledger: its arrays (`sources`, `cum_sources`, with CRC32c) are in `state_id`, its scalars (attributes) and `keys` are not, as the statistics' scalars. Checkpoints without it restart with rows from t0 (`rows_from = t0`) | — |
 
 ---
 
@@ -981,7 +981,7 @@ Each step $`[t, t + \Delta t]`$ adds the exact integral of $`r`$ over the
 step (with linear rates the trapezoid between times, split at the times),
 so the volume the steps add equals the analytic input of the mass balance.
 The default series (mm/h, linear) is as before; grids of rates were applied
-as `step` before `--rainfall-interp` (0.11.2, unreleased).
+as `step` before `--rainfall-interp` (0.11.2).
 
 **Check the unit before a run.** The same values read as 6-hour depths
 (mm) or as rates (mm/h) give totals that differ by a factor of 3 to 6. For
@@ -1500,7 +1500,10 @@ sees nothing new until it opens the WebSocket.
 | 0.8.15 | `?file=URL` (range requests); `palettes.json` in the repository (before: git-ignored, template `palettes.example.json`) | — |
 | 0.9.5 | Basemap files (`basemaps.json`, `basemaps.local.json`), `/api/basemaps`; configuration `default_terrain`, `basemap_keys`, and `default_basemap` as `imagery+terrain` | — |
 | 0.15.1 | Live: frames only while a WebSocket client is connected, paced by their cost; `frame_interval` in `/api/info`; on meshes above 1M cells `water_depth` and `velocity` only | — |
-| Unreleased | Static layers: `/api/static/{name}`, `static` in `/api/info`, their ranges in `/api/ranges` and values in `/api/cell`; `/api/buildings/{tileset}`, `buildings` in `/api/info`; `/api/inputs` (the server and the browser's local reader) | — |
+| 0.19.3 | Static layers: `/api/static/{name}`, `static` in `/api/info`, their ranges in `/api/ranges` and values in `/api/cell` | — |
+| 0.19.4 | `/api/buildings/{tileset}`, `buildings` in `/api/info` | — |
+| 0.19.5 | `start_time` in `/api/info` | — |
+| 0.19.6 | `/api/inputs` (the server and the browser's local reader) | — |
 
 ---
 
