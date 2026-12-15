@@ -164,6 +164,7 @@ export class CesiumEngine {
     this._google3d?.then(t => { t.show = imagery === 'google3d'; }).catch(() => {});
     for (const [id, p] of this._tilesets) p.then(t => { t.show = id === imagery; }).catch(() => {});
     this.tileset = tileset;
+    this.localTileset = local ? tileset : null;
     this.terrainId = imagery === 'google3d' ? 'flat' : terrain;
     return selectionName({ imagery, terrain: this.terrainId });
   }
@@ -218,14 +219,46 @@ export class CesiumEngine {
     return w && Number.isFinite(w.x) && Number.isFinite(w.y) ? { x: w.x, y: w.y } : null;
   }
 
+  /**
+   * The area of a local 3D tileset, [west, south, east, north] in degrees (its
+   * root's bounding region, else the corners of its box, else its bounding
+   * sphere); null for other basemaps. The offset is estimated from the cells inside it.
+   */
+  async basemapBounds() {
+    const C = window.Cesium, t = this.localTileset;
+    if (!t) return null;
+    const bv = t.root?.boundingVolume, D = C.Math.toDegrees;
+    if (bv?.rectangle) { const r = bv.rectangle; return [D(r.west), D(r.south), D(r.east), D(r.north)]; }
+    const obb = bv?.boundingVolume;
+    if (obb instanceof C.OrientedBoundingBox && C.OrientedBoundingBox.computeCorners) {
+      const b = [Infinity, Infinity, -Infinity, -Infinity];
+      for (const p of C.OrientedBoundingBox.computeCorners(obb)) {
+        const c = C.Cartographic.fromCartesian(p);
+        if (!c) continue;
+        b[0] = Math.min(b[0], D(c.longitude)); b[1] = Math.min(b[1], D(c.latitude));
+        b[2] = Math.max(b[2], D(c.longitude)); b[3] = Math.max(b[3], D(c.latitude));
+      }
+      if (Number.isFinite(b[0])) return b;
+    }
+    const sp = t.boundingSphere, c = sp && C.Cartographic.fromCartesian(sp.center);
+    if (!c || !(sp.radius > 0)) return null;
+    const dlat = D(sp.radius / 6371000), dlon = dlat / Math.cos(c.latitude);
+    return [D(c.longitude) - dlon, D(c.latitude) - dlat, D(c.longitude) + dlon, D(c.latitude) + dlat];
+  }
+
   async sampleBasemapHeights(points, surfaces, { view = false } = {}) {
     const C = window.Cesium;
+    // a local tileset: only points under it (elsewhere scene.sampleHeight hits the globe,
+    // its terrain or the bare ellipsoid, and would mix those heights in)
+    const bb = this.localTileset ? await this.basemapBounds() : null;
+    const under = p => !bb || (p.lon >= bb[0] && p.lon <= bb[2] && p.lat >= bb[1] && p.lat <= bb[3]);
     const cartos = points.map(p => C.Cartographic.fromDegrees(p.lon, p.lat));
     const tp = this.viewer.terrainProvider, scene = this.viewer.scene;
     if (view) {
       // the tiles shown now, at their current detail (the camera does not move)
       const exclude = surfaces.map(s => s.model).filter(Boolean);
-      const out = Float64Array.from(cartos, c => {
+      const out = Float64Array.from(cartos, (c, k) => {
+        if (!under(points[k])) return NaN;
         const h = this.tileset ? scene.sampleHeight(c, exclude) : scene.globe.getHeight(c);
         return Number.isFinite(h) ? h : NaN;
       });
@@ -233,11 +266,12 @@ export class CesiumEngine {
       return out;
     }
     const res = this.tileset
-      ? await this.viewer.scene.sampleHeightMostDetailed(cartos, surfaces.map(s => s.model).filter(Boolean))
+      ? await this.viewer.scene.sampleHeightMostDetailed(cartos.map((c, k) => under(points[k]) ? c : C.Cartographic.fromDegrees(0, 0, NaN)),
+                                                         surfaces.map(s => s.model).filter(Boolean))
       : tp.availability ? await C.sampleTerrainMostDetailed(tp, cartos)
         // (Terrarium, Terrain-RGB: no availability; their finest level, at most 14)
         : await C.sampleTerrain(tp, Math.min(this.catalog?.get(this.terrainId)?.maxZoom ?? 14, 14), cartos);
-    return Float64Array.from(res, c => (c && Number.isFinite(c.height) ? c.height : NaN));
+    return Float64Array.from(res, (c, k) => (under(points[k]) && c && Number.isFinite(c.height) ? c.height : NaN));
   }
 
   tilesLoaded() {

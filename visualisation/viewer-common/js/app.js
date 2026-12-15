@@ -56,7 +56,7 @@ import { urlFileName, resolveRunUrl } from './local/rangefile.js';
 import { parseSelection, heightSource } from './basemaps.js';
 import { loadBasemaps, basemapMenus, fillBasemapMenus, usableSelection } from './basemap-ui.js';
 import { FlowController } from './flowctl.js';
-import { offsetDiagnostics, diagnosticsLines, samplesCsv } from './offset.js';
+import { offsetDiagnostics, diagnosticsLines, samplesCsv, finestSamples } from './offset.js';
 
 /** Largest plausible vertical offset (m): geoid heights are about −107 to +86 m worldwide. */
 const MAX_OFFSET = 120;
@@ -586,16 +586,21 @@ export function startViewer(engine) {
       // Buildings and trees only raise photogrammetry above the bare-earth DEM:
       // a lower quantile is a better ground estimate than the median.
       const q = engine.photoreal(basemap) ? 0.3 : 0.5;
-      const est = finiteQuantile(d, q);
+      // on 3D tiles, the finest ones hit (coarse tiles sag or bulge by metres)
+      const fine = finestSamples(samples);
+      const est = finiteQuantile(fine.samples.map(s => s.h - s.bed), q);
+      const onFine = Number.isFinite(fine.maxDetail) ? `, on tiles ≤ ${fine.maxDetail} m: ${fine.samples.length} of them` : '';
       const dg = offsetDiagnostics(samples, { q });
-      status.calibration = { n: d.length, of: cells.length, q, estimate: est, p10: finiteQuantile(d, 0.1),
+      status.calibration = { n: d.length, of: cells.length, q, estimate: est, maxDetail: fine.maxDetail, nFine: fine.samples.length,
+                             p10: finiteQuantile(d, 0.1),
                              p50: finiteQuantile(d, 0.5), p90: finiteQuantile(d, 0.9),
                              view, cameraHeight: h.cameraHeight ?? null, diagnostics: dg };
       app.offsetSamples = { samples, meta: { basemap, scope: view ? 'cells in view' : bb ? 'cells under the 3D tileset' : 'whole mesh',
                                              camera_height_m: Number.isFinite(h.cameraHeight) ? h.cameraHeight.toFixed(0) : 'unknown',
-                                             quantile: q, estimate_m: est.toFixed(2) } };
+                                             quantile: q, estimate_m: est.toFixed(2),
+                                             estimate_tiles: Number.isFinite(fine.maxDetail) ? `geometric error ≤ ${fine.maxDetail} m` : 'all' } };
       $('offset-csv').disabled = false;
-      log(`Offset ≈ ${est.toFixed(2)} m from ${d.length} cells${scope} ` +
+      log(`Offset ≈ ${est.toFixed(2)} m from ${d.length} cells${scope}${onFine} ` +
           `(basemap − bed: p10 ${status.calibration.p10.toFixed(1)}, p50 ${status.calibration.p50.toFixed(1)}, ` +
           `p90 ${status.calibration.p90.toFixed(1)} m` +
           (Number.isFinite(h.cameraHeight) ? `; tiles as loaded from ${(h.cameraHeight / 1000).toFixed(1)} km up)` : ')'));

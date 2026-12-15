@@ -721,6 +721,20 @@ json_(port, path) = JSON3.read(String(get_(port, path).body))
         @test b["attribution"] == "Buildings: ACT Luxembourg, CC BY 4.0"
         @test VS.validate_basemap(b)[2] === nothing
         @test VS.tileset_basemap("x", empty_dir)["attribution"] == "3D tiles: x"
+        # a "Licence:" line is not the attribution
+        lic = mktempdir(); write(joinpath(lic, "ATTRIBUTION.md"), "# Attribution\n\n## src\n\n- Licence: CC0-1.0\n- LiDAR 2024 © ACT, CC0\n")
+        @test VS.tileset_basemap("l", lic)["attribution"] == "- LiDAR 2024 © ACT, CC0"
+        # attribution.json (3DGeo-Tiles): products grouped by holder, a text that only starts another dropped
+        write(joinpath(lic, "attribution.json"), """{"sources": [
+            {"attribution": "LiDAR 2024 © ACT, Luxembourg, CC0"}, {"attribution": "Orthophoto 2025 © ACT, Luxembourg, CC0"},
+            {"attribution": "© OpenStreetMap contributors (ODbL)"}, {"attribution": "© OpenStreetMap contributors (ODbL). Esri (CC BY 4.0)."},
+            {"attribution": "© OpenStreetMap contributors (ODbL)"}, {"licence": "x"}]}""")
+        @test VS.tileset_basemap("l", lic)["attribution"] ==
+              "LiDAR 2024, Orthophoto 2025 © ACT, Luxembourg, CC0; © OpenStreetMap contributors (ODbL). Esri (CC BY 4.0)"
+        write(joinpath(lic, "attribution.json"), """{"sources": [{"attribution": "$(repeat("a", 400)) © A"}, {"attribution": "B © C"}]}""")
+        @test VS._tileset_attribution(joinpath(lic, "attribution.json")) == "B © C"        # the long one does not fit
+        write(joinpath(lic, "attribution.json"), "not json")
+        @test VS.tileset_basemap("l", lic)["attribution"] == "- LiDAR 2024 © ACT, CC0"
 
         # served at /tiles/<name>/, inside the folder only; offered in /api/basemaps
         viz = mktempdir(); common = joinpath(viz, "viewer-common"); mkpath(common)

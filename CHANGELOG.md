@@ -45,6 +45,13 @@ Globe viewers: local 3D tilesets as basemaps (branch `wpv-tiles`). Viewer only.
   under a tileset; not under the Google tiles). A local tileset's tiles get up to 2 GB
   (`?tilesmb=N`): 3d-tiles-renderer's default ~430 MB filled up over Luxembourg City and its
   textured buildings never loaded (only the grey coarse level).
+- The offset estimate on 3D tiles uses the finest tiles hit (`finestSamples` in `offset.js`): coarse
+  tiles sag or bulge by metres (Alzette, 3DGeo-Tiles: all tiles 45.2 m, tiles ≤ 4 m 47.8 m, the
+  pipeline's anchor 47.9 m).
+- A local tileset's attribution comes from its `attribution.json` (3DGeo-Tiles: products grouped by
+  holder), else the first line of `ATTRIBUTION.md` that is not a heading or a "Licence:" line.
+- CesiumJS: `basemapBounds` for local tilesets, and its height samples only under the tileset (outside
+  it `scene.sampleHeight` hit the globe).
 - `web_replay.jl --tiles NAME=FOLDER` (repeatable; `FLOODA5_VIS_TILES` for any server): the folder
   served at `/tiles/NAME/` (inside the folder only) and offered as `tiles-NAME` under *Local 3D
   tiles*, its attribution from the folder's `ATTRIBUTION.md`. `test/test_vis_server.jl`,

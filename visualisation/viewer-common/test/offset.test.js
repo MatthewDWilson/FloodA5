@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { localXY, quantile, fitPlane, planeAt, blockQuantiles, offsetDiagnostics, diagnosticsLines, samplesCsv }
+import { localXY, quantile, fitPlane, planeAt, blockQuantiles, offsetDiagnostics, diagnosticsLines, samplesCsv, finestSamples }
   from '../js/offset.js';
 
 const near = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg ?? ''} ${a} vs ${b}`);
@@ -82,4 +82,19 @@ test('samplesCsv', () => {
   assert.equal(L[0], '# basemap: google3d');
   assert.equal(L[1], 'cell,lon,lat,bed_m,basemap_m,basemap_minus_bed_m,tile_geometric_error_m');
   assert.equal(L[2], '7,6.1000000,49.6000000,250.00,298.25,48.25,');
+});
+
+test('finestSamples: the finest tile classes with enough samples; all without details', () => {
+  const mk = (detail, n, d) => Array.from({ length: n }, (_, i) => ({ lon: 6 + i * 1e-4, lat: 49.5, bed: 300, h: 300 + d, detail }));
+  const s = [...mk(2, 40, 47.9), ...mk(8, 100, 46), ...mk(100, 10, 40)];
+  let f = finestSamples(s);
+  assert.equal(f.maxDetail, 4); assert.equal(f.samples.length, 40);
+  f = finestSamples([...mk(2, 10, 47.9), ...mk(8, 100, 46)]);      // too few fine ones: add the next class
+  assert.equal(f.maxDetail, 16); assert.equal(f.samples.length, 110);
+  f = finestSamples([...mk(2, 8, 47.9), ...mk(100, 6, 40)]);        // small sets: half of them is enough
+  assert.equal(f.maxDetail, 4); assert.equal(f.samples.length, 8);
+  f = finestSamples(mk(NaN, 20, 47));                               // terrain: no tile detail
+  assert.equal(f.maxDetail, Infinity); assert.equal(f.samples.length, 20);
+  f = finestSamples([...mk(2, 5, 47.9), { lon: 6, lat: 49, bed: 300, h: NaN, detail: 2 }]);
+  assert.equal(f.samples.length, 5);                                // misses dropped
 });

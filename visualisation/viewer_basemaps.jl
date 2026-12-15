@@ -289,18 +289,22 @@ end
 
 The basemap entry of a local tileset the server serves (`local_tilesets`):
 id `tiles-<name>`, kind 3dtiles, url `/tiles/<name>/tileset.json`, heights
-ellipsoid, group "Local 3D tiles". Its attribution is the first line of text
-of the folder's ATTRIBUTION.md (or README.md) that is not a heading, else
-"3D tiles: <name>". For another label, attribution or base imagery, add an
+ellipsoid, group "Local 3D tiles". Its attribution comes from the folder's
+attribution.json (`{"sources": [{"attribution": …}, …]}`, as 3DGeo-Tiles
+writes it; `_tileset_attribution`), else the first line of text of its
+ATTRIBUTION.md (or README.md) that is not a heading or a "Licence:" line,
+else "3D tiles: <name>". For another label, attribution or base imagery, add an
 entry with the same url to basemaps.local.json: it replaces this one.
 """
 function tileset_basemap(name::AbstractString, folder::AbstractString)
-    attribution = "3D tiles: $name"
+    attribution = something(_tileset_attribution(joinpath(folder, "attribution.json")), "3D tiles: $name")
     for f in ("ATTRIBUTION.md", "README.md")
+        attribution == "3D tiles: $name" || break
         p = joinpath(folder, f)
         isfile(p) || continue
         lines = try readlines(p) catch; String[] end
-        i = findfirst(l -> (s = strip(l); !isempty(s) && !startswith(s, "#") && !startswith(s, "---")), lines)
+        i = findfirst(l -> (s = strip(l); !isempty(s) && !startswith(s, "#") && !startswith(s, "---") &&
+                            !occursin(r"^[-*]?\s*licen[cs]e\s*:"i, s)), lines)
         i === nothing && continue
         # Markdown links → their text; emphasis and code marks dropped
         line = replace(strip(lines[i]), r"\[([^\]]*)\]\([^)]*\)" => s"\1", r"[*_`]" => "")
@@ -310,6 +314,47 @@ function tileset_basemap(name::AbstractString, folder::AbstractString)
     return Dict{String,Any}("id" => "tiles-$name", "label" => first(String(name), BASEMAP_LIMITS.max_label),
                             "kind" => "3dtiles", "url" => "/tiles/$name/tileset.json", "attribution" => attribution,
                             "heights" => "ellipsoid", "group" => "Local 3D tiles")
+end
+
+"""
+    _tileset_attribution(path) → String or nothing
+
+One line from an attribution.json's `sources[].attribution` texts: sources
+of one holder joined ("A, B © Holder"), a text that only starts another
+dropped, "; " between them, within the 400-character
+limit (one that does not fit is left out). Nothing if the file is missing or has none.
+"""
+function _tileset_attribution(path::AbstractString)
+    isfile(path) && filesize(path) <= 1 << 20 || return nothing
+    texts = try
+        j = JSON3.read(read(path, String))
+        src = j isa JSON3.Object ? get(j, :sources, nothing) : nothing
+        src isa AbstractVector || return nothing
+        String[strip(string(s[:attribution])) for s in src if s isa JSON3.Object && get(s, :attribution, nothing) isa AbstractString]
+    catch e
+        e isa InterruptException && rethrow()
+        return nothing
+    end
+    texts = unique(filter(!isempty, texts))
+    isempty(texts) && return nothing
+    # "Product © Holder" → products grouped under their holder, in first-seen order
+    holders = String[]; products = Dict{String,Vector{String}}()
+    for t in texts
+        k = findfirst('©', t)
+        prod, holder = k === nothing || k == firstindex(t) ? ("", t) : (strip(t[1:prevind(t, k)]), strip(t[k:end]))
+        haskey(products, holder) || (push!(holders, holder); products[holder] = String[])
+        isempty(prod) || push!(products[holder], prod)
+    end
+    # a holder text that only starts a longer one says nothing more
+    keep = [h for h in holders if isempty(products[h]) ? !any(o -> o != h && startswith(o, rstrip(h, ['.', ';', ' '])), holders) : true]
+    parts = [rstrip(isempty(products[h]) ? h : join(products[h], ", ") * " " * h, ['.', ';', ' ']) for h in keep]
+    out = ""
+    for p in parts
+        cand = isempty(out) ? p : out * "; " * p
+        length(cand) <= BASEMAP_LIMITS.max_attribution || continue
+        out = cand
+    end
+    return _bm_text(isempty(out) ? first(parts[1], BASEMAP_LIMITS.max_attribution) : out, BASEMAP_LIMITS.max_attribution)
 end
 
 "Read and check one basemap file → (entries, error or nothing); a missing file has none."

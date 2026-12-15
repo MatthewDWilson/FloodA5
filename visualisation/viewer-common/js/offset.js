@@ -82,6 +82,26 @@ export function blockQuantiles(pts, { nb = 4, q = 0.3, minN = 5 } = {}) {
 /** Tile-detail classes (geometric error, m) for grouping samples. */
 export const DETAIL_BINS = [4, 16, 64];
 
+/**
+ * The samples on the finest 3D tiles hit, for the estimate: coarse tiles sag or
+ * bulge by metres (Alzette, 3DGeo-Tiles: ≤ 4 m tiles 47.8 m, 4–16 m 46.0 m, all
+ * 45.2 m against the pipeline's 47.9 m). Detail classes are added from the finest
+ * until at least min(minN, half the samples with a known detail) are in; samples
+ * without a detail (terrain, not 3D tiles) are all kept. Returns
+ * {samples, maxDetail} (maxDetail: the coarsest class taken, Infinity = all).
+ */
+export function finestSamples(samples, { minN = 30 } = {}) {
+  const good = samples.filter(s => Number.isFinite(s.h) && Number.isFinite(s.bed));
+  const known = good.filter(s => Number.isFinite(s.detail));
+  if (known.length < good.length || !known.length) return { samples: good, maxDetail: Infinity };
+  const need = Math.min(minN, Math.ceil(known.length / 2));
+  for (const b of DETAIL_BINS) {
+    const sel = known.filter(s => s.detail <= b);
+    if (sel.length >= need) return { samples: sel, maxDetail: b };
+  }
+  return { samples: good, maxDetail: Infinity };
+}
+
 function detailLabel(k) {
   const b = DETAIL_BINS;
   return k === 0 ? `≤ ${b[0]} m` : k === b.length ? `> ${b[b.length - 1]} m` : `${b[k - 1]}–${b[k]} m`;
