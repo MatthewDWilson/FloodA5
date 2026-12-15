@@ -424,9 +424,12 @@ export class Giro3DEngine {
         await this._waitTiles(60000);
       }
       out.cameraHeight = this._toLonLat(cam.position).h;
-      const group = this.tiles.tiles.group, rc = new THREE.Raycaster();
+      if (!this.tiles?.tiles) return out;            // the basemap changed meanwhile: no heights (the estimate is dropped)
+      const rc = new THREE.Raycaster();
       rc.firstHitOnly = true;
       const cast = () => {
+        const group = this.tiles?.tiles?.group;
+        if (!group) return -1;                        // the basemap changed meanwhile
         const tileOf = this._tileIndex();
         // a tileset with a bare-earth layer (3DGeo-Tiles: layers/terrain/): that layer alone,
         // as the bed is bare earth too (buildings and trees would only raise it, and their
