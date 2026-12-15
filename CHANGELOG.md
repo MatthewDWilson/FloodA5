@@ -33,6 +33,8 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+## [0.19.3] — 2026-12-16
+
 Globe viewers: static layers — Manning's n as a map. Viewer only; results unchanged.
 
 ### Added
