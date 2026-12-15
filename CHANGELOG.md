@@ -33,7 +33,9 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
-Globe viewers: local 3D tilesets as basemaps (branch `wpv-tiles`). Viewer only.
+## [0.19.2] — 2026-12-15
+
+Globe viewers: local 3D tilesets as basemaps. Viewer only.
 
 ### Added
 - Basemap kind `3dtiles` (`basemaps.json` / `basemaps.local.json`; DATA_FORMATS.md §6): an OGC 3D
@@ -62,8 +64,6 @@ Globe viewers: local 3D tilesets as basemaps (branch `wpv-tiles`). Viewer only.
   served at `/tiles/NAME/` (inside the folder only) and offered as `tiles-NAME` under *Local 3D
   tiles*, its attribution from the folder's `ATTRIBUTION.md`. `test/test_vis_server.jl`,
   `viewer-common/test/basemaps.test.js`.
-
-Globe viewers: vertical-offset diagnostics (branch `wpv-offset`). Viewer only.
 
 ## [0.19.1] — 2026-12-15
 
