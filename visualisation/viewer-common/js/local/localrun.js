@@ -28,6 +28,22 @@ export const PROTOCOL = 2;
 /** The frame variables the viewer serves (web_replay.jl _WEB_REPLAY_VARS), in that order. */
 export const WEB_VARS = ['water_depth', 'velocity', 'vel_u', 'vel_v', 'saturation'];
 
+/** /mesh datasets that are not per-cell variables (FloodA5Output._MESH_NOT_VARS). */
+const MESH_NOT_VARS = ['cell_ids', 'polygon_offsets', 'polygon_lon', 'polygon_lat', 'neighbours', 'edge_cells', 'source'];
+
+/**
+ * /mesh variables that are no static layer (VisualisationServer.STATIC_SKIP):
+ * the centres, the bed, the cells' geometry; also every `sgs_*` column.
+ */
+export const STATIC_SKIP = ['center_lons', 'center_lats', 'elevations', 'cell_area', 'cell_size_m', 'dem_registration'];
+
+/** Julia's string order (by code point; the same as by code unit for such names). */
+const byCodeUnits = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
+/** static_layer_names: per-cell /mesh variables without those that are no static layer, sorted. */
+export const staticLayerNames = names =>
+  names.map(String).filter(v => !STATIC_SKIP.includes(v) && !v.startsWith('sgs_')).sort(byCodeUnits);
+
 
 const FRAME_CACHE = 48;          // frames × variables kept (as the server's cache_size)…
 export const FRAME_CACHE_BYTES = 512 * 2 ** 20;     // …within this many bytes (the 2 most recent always kept)
@@ -90,6 +106,10 @@ export function sortedQuantile(a, q) {
   const lo = Math.floor(h), hi = Math.min(lo + 1, a.length);
   return a[lo - 1] + (h - lo) * (a[hi - 1] - a[lo - 1]);
 }
+
+/** _range_entry: a variable's /api/ranges entry from its sorted values. */
+const rangeEntry = a => ({ p02: fl(sortedQuantile(a, 0.02)), p98: fl(sortedQuantile(a, 0.98)),
+                           min: a.length ? fl(a[0]) : null, max: a.length ? fl(a[a.length - 1]) : null, n: a.length });
 
 /** JSON-safe plain data as FO._plain: non-finite numbers → "Inf" / "-Inf" / "NaN". */
 function plain(x) {
@@ -259,6 +279,62 @@ export class LocalRun {
       }
       this.fileStats = { stats: st, attrs: r.attrs('/statistics') };
     }
+    // static layers (Manning's n, the mesh's own columns): listed now, read when first asked for
+    this.staticNames = staticLayerNames(this.meshVars());
+    this.staticFields = new Map();
+    this.staticRangeMap = new Map();
+  }
+
+  /** FO.mesh_vars: the per-cell numeric datasets of /mesh (one value per cell). */
+  meshVars() {
+    const r = this.r, n = this.nCells, out = [];
+    if (!r.has('/mesh')) return out;
+    for (const k of r.keys('/mesh')) {
+      const p = `/mesh/${k}`;
+      if (MESH_NOT_VARS.includes(k) || !r.isDataset(p)) continue;
+      const sh = r.shape(p);
+      if (sh.length !== 1 || sh[0] !== n) continue;
+      const x = r.slice(p, 0, 1)[0];                      // (numbers, not text)
+      if (typeof x === 'number' || typeof x === 'bigint') out.push(k);
+    }
+    return out.sort(byCodeUnits);
+  }
+
+  /** static_data: static layer `name` as Float32 (read once and kept), or null. */
+  staticData(name) {
+    if (!this.staticNames.includes(name)) return null;
+    let v = this.staticFields.get(name);
+    if (!v) {
+      v = toF32(this.r.read(`/mesh/${name}`));
+      if (v.length !== this.nCells) return null;
+      this.staticFields.set(name, v);
+    }
+    return v;
+  }
+
+  /** static_value: layer `name` at cell i (0-based), from the field if kept, else read alone. */
+  staticValue(name, i) {
+    const v = this.staticFields.get(name);
+    if (v) return v[i];
+    return Math.fround(Number(this.r.slice(`/mesh/${name}`, i, i + 1)[0]));
+  }
+
+  /** static_ranges: each static layer's range over its finite values on every cell (computed once). */
+  staticRanges(maxValues = 4_000_000) {
+    const out = {};
+    for (const name of this.staticNames) {
+      let e = this.staticRangeMap.get(name);
+      if (!e) {
+        const v = this.staticData(name);
+        if (!v) continue;
+        const stride = Math.max(1, Math.ceil(v.length / maxValues)), list = [];
+        for (let i = 0; i < v.length; i += stride) if (Number.isFinite(v[i])) list.push(v[i]);
+        e = rangeEntry(Float32Array.from(list).sort());
+        this.staticRangeMap.set(name, e);
+      }
+      out[name] = e;
+    }
+    return out;
   }
 
   /** The /api/mesh payload, encoded from the file's polygons read in slices. */
@@ -340,7 +416,8 @@ export class LocalRun {
       label: this.name, flow_model: this.flowModel, source: this.source, id_scheme: this.idScheme,
       flooda5_version: String(this.rootAttrs.flooda5_version ?? ''), viewer: this.viewer,
       protocol: PROTOCOL, mode: 'replay', complete: true, frames: this.t.length, vars: this.vars.slice(),
-      derived: this.derivedNames(), stats: this.statNames(), mesh_ready: true, n_cells: this.nCells,
+      derived: this.derivedNames(), stats: this.statNames(), static: this.staticNames.slice(),
+      mesh_ready: true, n_cells: this.nCells,
       local: true,
     };
   }
@@ -378,11 +455,8 @@ export class LocalRun {
       for (const i of idx) { const y = Math.fround(base[i] + d[i]); if (Number.isFinite(y)) vals.level.push(y); }
     }
     const out = {};
-    for (const [v, list] of Object.entries(vals)) {
-      const a = Float32Array.from(list).sort();
-      out[v] = { p02: fl(sortedQuantile(a, 0.02)), p98: fl(sortedQuantile(a, 0.98)),
-                 min: a.length ? fl(a[0]) : null, max: a.length ? fl(a[a.length - 1]) : null, n: a.length };
-    }
+    for (const [v, list] of Object.entries(vals)) out[v] = rangeEntry(Float32Array.from(list).sort());
+    Object.assign(out, this.staticRanges(maxValues));       // (static layers: every cell, no wet threshold)
     const r = { wet, frames: picks.length, of: n, complete: true, vars: out };
     this.ranges.set(key, r);
     return r;
@@ -404,6 +478,7 @@ export class LocalRun {
   cell(i, q) {
     if (!(Number.isInteger(i) && i >= 0 && i < this.nCells)) return null;
     const vals = {};
+    for (const v of this.staticNames) vals[v] = fl32(this.staticValue(v, i));
     const fid = parseIntStrict(q.frame);
     if (fid !== null) {
       for (const v of this.vars) {
@@ -504,6 +579,10 @@ export class LocalRun {
       const p = hazardParams(q);
       const v = this.fileStat(name, p) || this.runStats(p)[name];
       return v ? bin(v) : text(404, `No statistic ${name} for this run`);
+    }
+    if (a === 'static' && parts.length === 3) {
+      const v = this.staticData(parts[2]);
+      return v ? bin(v) : text(404, `No static layer ${parts[2]}`);
     }
     if (a === 'cell' && parts.length === 3) {
       const c = this.cell(parseIntStrict(parts[2]), q);

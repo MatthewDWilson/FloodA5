@@ -33,6 +33,33 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+## [0.19.3] — 2026-12-16
+
+Globe viewers: static layers — Manning's n as a map. Viewer only; results unchanged.
+
+### Added
+- Static per-cell layers in both globe viewers: values without time that the run used, under a new
+  *Inputs* group of the layer menu (layer kind `static`). A replay offers every per-cell `/mesh`
+  variable of the file except the centres, the bed, the cell geometry and the `sgs_*` columns
+  (`VisualisationServer.static_layer_names`): `manning_n` (0.12.0 files) and the mesh's own columns
+  (`friction`, land cover, …), each read once when first shown; a live run serves its `manning_n`
+  (`FloodModel.jl`: one `set_static!` call). Protocol (DATA_FORMATS.md §6): `GET /api/static/{name}`
+  (Float32, mesh order), `static` in `/api/info`, their ranges in `/api/ranges` (every cell, no
+  wet threshold) and values in `/api/cell` (always, with or without a frame); the browser-only
+  reader (`js/local/localrun.js`) answers the same, checked against the server by
+  `test/test_vis_local.jl` (fixture regenerated: a `manning_n` with a NaN, an integer column).
+  The layer is drawn on every cell with a value, just above the bed (the wet threshold + 5 cm);
+  slider, playback and particles are off; the plot keeps a variable with a time series; the
+  read-out shows the value. Manning's n: palette *viridis* by default, classes by typical land
+  cover (`classes.js` `manning_n`, YlGn: 0.025 / 0.035 / 0.05 / 0.075 / 0.1 / 0.15, after Chow
+  1959). Labels and units from `io/variables.toml` (`manning_n` gains a viewer note and Chow
+  1959; new `friction` entry; `about.json` regenerated). `test/test_vis_server.jl`,
+  `viewer-common/test/{local,classes}.test.js`; USER_GUIDE.md §6.2 *Inputs*.
+
+### Changed
+- `app.js`: the statistics' layer kind is now `stat` (was `static`); menu groups come from a
+  layer's `group` (default: its kind), so other input layers can join *Inputs*.
+
 ## [0.19.2] — 2026-12-15
 
 Globe viewers: local 3D tilesets as basemaps. Viewer only.

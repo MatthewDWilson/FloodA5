@@ -1265,7 +1265,7 @@ crosses a fortieth of the domain in a second; the slider scales it,
 *Flow* left on, it is on again for the next run that has velocities. It works when
 paused, during playback, while following a running model and with local
 files. The box is disabled (the tooltip says why) when the run has no
-velocities or a statistic over the run is shown. The streaks are drawn
+velocities or a statistic over the run or an input is shown. The streaks are drawn
 into a texture laid over the domain (4096 texels along its longer side),
 so close up they are blurred. The particles are moved on the CPU: at the
 default density (19 000 particles on the 30 000-cell A5 Carlisle run at
@@ -1385,6 +1385,22 @@ changes the file). In Julia: `FA.statistics_maps(run; params)`
 cell's lowest part, so depth-based hazards describe the deepest part of a
 cell.
 
+**Inputs.** The layer menu's *Inputs* group holds per-cell values the run
+used that have no time: *Manning's n* (the n each cell used, from
+`--friction`, the mesh's friction column or `--manning-n`; files since
+0.12.0, and live runs), and the mesh's own columns written to the output
+(*Manning's n from the friction raster*, land cover, …; DATA_FORMATS.md
+§6). Every cell with a value is drawn just above the bed (the wet threshold
+plus 5 cm), whether wet or not; the time slider and playback are off, the
+plot keeps its own variable (an input has no time series) and hovering
+shows the cell's value. Colours span the 2nd–98th percentiles of the
+layer over all cells (a sequential palette, *viridis*; any other from the
+palette menu); *Classes* groups n by typical land covers — 0.025 / 0.035 /
+0.05 / 0.075 / 0.1 / 0.15 (after Chow 1959: paved, channels and short
+grass, tall grass and crops, scattered brush, dense brush, woodland, dense
+woodland and buildings), breaks you can edit. A layer is fetched once
+(4 bytes a cell).
+
 **Run and About.** The panel's *Run* tab shows what the run records: the
 FloodA5 version and commit, flow model, backend, the command line (*copy*
 puts it on the clipboard), the mesh, frames, input files, all options and
@@ -1399,7 +1415,7 @@ to plot*. A plot opens at the bottom of the window (⇆ docks it on the
 right instead); each further cell adds a line, up to eight, with a numbered
 marker of the same colour on the map. The plot has its own variable (depth,
 water level — drawn only where the cell is wet —, speed, wetted fraction,
-or a hazard variable, with the hazard parameters; not the statistics)
+or a hazard variable, with the hazard parameters; not the statistics or the inputs)
 and shows the whole run, with a dashed line at the frame on the map; click
 the plot to go to that time. ✕ in the legend removes a line; *CSV*
 downloads the lines (time in seconds, one column per cell). In a live run
@@ -1518,7 +1534,7 @@ or a run that has finished, opens at the first frame. The pointer's latitude and
 longitude show at the bottom-right edge of the map, and the top bar gives the
 viewer's FloodA5 version.
 
-**Boat mode** (Giro3D only, since 0.9.4; boat v2, unreleased: the rescue
+**Boat mode** (Giro3D only, since 0.9.4; boat v2 since 0.13.2: the rescue
 RIB). *Boat* (beside *Home view*; shown only by engines that offer it) puts
 a 5.5 m rescue RIB on the water of the frame shown — at the wet cell with at
 least 0.5 m of water nearest the centre of the view — and a camera behind

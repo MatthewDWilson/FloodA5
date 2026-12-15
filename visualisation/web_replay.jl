@@ -79,6 +79,10 @@ function web_replay_server(h5::AbstractString; port::Integer = 8080, viewer::Abs
     readseries = (v, c) -> lock(() -> Float32.(FO.read_series(f, v, c)), iolock)
     filestats = lock(() -> FO.read_statistics(f), iolock)    # the model's /statistics (0.8.13), or nothing
     VS.set_replay!(vis, run.t, vars, readvar; series = readseries, stats = filestats)
+    # static layers (Manning's n, the mesh's own columns: /mesh), read when first asked for
+    statics = lock(() -> FO.format_version(f) >= 2 ? VS.static_layer_names(FO.mesh_vars(f)) : String[], iolock)
+    VS.set_static!(vis, statics, v -> lock(() -> Float32.(FO.read_mesh_var(f, v)), iolock);
+                   cell = (v, k) -> lock(() -> f["mesh"][v][k], iolock))
     rec = lock(() -> FO.run_record(f), iolock)
     rec["file"] = abspath(h5)
     rec["label"] = run.label

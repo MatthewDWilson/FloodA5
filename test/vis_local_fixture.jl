@@ -40,8 +40,10 @@ function _sgs_run(path)
     clon = [sum(p[k][1] for k in 1:3) / 3 for p in polys]; clat = [sum(p[k][2] for k in 1:3) / 3 for p in polys]
     elev = [10.0, 10.5, 11.25, 9.75, NaN, 12.0]
     cells = (ids = ["c$i" for i in 1:n], center_lons = clon, center_lats = clat, elevations = elev,
-             static_vars = Dict("sgs_z_min" => [9.5, 10.0, NaN, 9.0, 11.0, 11.5], "friction" => fill(0.035, n)),
+             static_vars = Dict("sgs_z_min" => [9.5, 10.0, NaN, 9.0, 11.0, 11.5], "friction" => fill(0.035, n),
+                                "landcover" => [1, 2, 3, 2, 4, 1]),          # (an integer column: a static layer too)
              id_scheme = "polygon", cell_area = [8000.0, 8000.0, 4000.0, 4000.0, NaN, 8000.0], polygons = polys,
+             manning_n = [0.03, 0.035, 0.1, 0.05, NaN, 0.012],              # (0.12.0; NaN: not drawn, null in /api/cell)
              mesh_meta = Dict{String,Any}("mesh_family" => "fixture", "dggs_equal_area" => true, "target_dx_m" => 90.0))
     run = Dict{String,Any}("argv" => ["--flow-model", "sgs", "--output", "x.h5"],
                            "options" => Dict{String,Any}("flow_model" => "sgs", "courant" => 0.5, "t_end" => Inf,
@@ -111,6 +113,8 @@ function _sgs_requests()
         push!(r, "/api/stats/$s"); push!(r, "/api/stats/$s?$_HZ")
     end
     push!(r, "/api/stats/nonesuch")
+    append!(r, ["/api/static/manning_n", "/api/static/friction", "/api/static/landcover", "/api/static/sgs_z_min",
+                "/api/static/elevations", "/api/static/cell_area", "/api/static/nonesuch", "/api/static"])
     for i in 0:5
         push!(r, "/api/cell/$i?frame=4&$_HZ")
     end
@@ -118,7 +122,8 @@ function _sgs_requests()
     for i in (0, 2, 4), v in ("water_depth", "velocity", "saturation", _HAZ...)
         push!(r, "/api/series/$i?var=$v&$_HZ")
     end
-    append!(r, ["/api/series/3", "/api/series/1?var=volume", "/api/series/6", "/api/nonesuch"])
+    append!(r, ["/api/series/3", "/api/series/1?var=volume", "/api/series/6", "/api/series/1?var=manning_n",
+                "/api/nonesuch"])
     return r
 end
 
@@ -127,7 +132,7 @@ _depth_requests() = ["/api/info", "/api/frames", "/api/mesh", "/api/run", "/api/
                      "/api/stats/max_water_depth", "/api/stats/max_velocity", "/api/stats/time_first_flooded",
                      "/api/stats/time_max_water_depth",
                      "/api/stats/flood_duration?flood_depth=0.05", "/api/cell/3?frame=2", "/api/series/3",
-                     "/api/series/1?var=depth_velocity"]
+                     "/api/series/1?var=depth_velocity", "/api/static/manning_n", "/api/static/sgs_z_min"]
 
 # ---------------------------------------------------------------------------
 # Recording

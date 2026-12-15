@@ -10,6 +10,8 @@ const RAMPS = {
   ylorrd: [[255, 237, 160], [254, 178, 76], [253, 141, 60], [240, 59, 32], [189, 0, 38]],
   hazard4: [[255, 237, 160], [254, 178, 76], [240, 59, 32], [128, 0, 38]],
   arr: [[26, 152, 80], [166, 217, 106], [255, 255, 153], [254, 174, 97], [215, 48, 39], [128, 0, 38]],
+  // ColorBrewer YlGn (7 classes): smooth surfaces pale, woodland dark green
+  ylgn: [[255, 255, 204], [217, 240, 163], [173, 221, 142], [120, 198, 121], [65, 171, 93], [35, 132, 67], [0, 90, 50]],
 };
 
 /**
@@ -37,6 +39,14 @@ export const CLASS_SETS = {
     breaks: [1.5, 2.5, 3.5, 4.5, 5.5],
     labels: ['H1 generally safe', 'H2 unsafe for small vehicles', 'H3 unsafe for vehicles, children, elderly',
              'H4 unsafe for vehicles and people', 'H5 + buildings: structural damage', 'H6 + buildings: failure'],
+  },
+  // Manning's n (a static layer): breaks between typical values of land covers on floodplains
+  // (after Chow 1959, table 5-6; buildings as roughness in 2-D models up to ~0.2)
+  manning_n: {
+    title: "Manning's n by typical land cover", unit: '', ramp: 'ylgn', editable: true,
+    breaks: [0.025, 0.035, 0.05, 0.075, 0.1, 0.15],
+    labels: ['Paved, smooth', 'Channels, short grass', 'Tall grass, crops', 'Scattered brush',
+             'Dense brush, light trees', 'Woodland', 'Dense woodland, buildings'],
   },
 };
 
