@@ -424,25 +424,33 @@ export class Giro3DEngine {
       out.cameraHeight = this._toLonLat(cam.position).h;
       const group = this.tiles.tiles.group, rc = new THREE.Raycaster();
       rc.firstHitOnly = true;
-      const tileOf = this._tileIndex();
-      // a tileset with a bare-earth layer (3DGeo-Tiles: layers/terrain/): that layer alone,
-      // as the bed is bare earth too (buildings and trees would only raise it, and their
-      // tiles are fine at every level, so the finest tiles hit would be roofs)
-      const ground = [];
-      for (const [scene, t] of tileOf) if (TERRAIN_LAYER.test(t.internal?.basePath ?? '')) ground.push(scene);
-      out.layer = ground.length ? 'terrain' : null;
-      points.forEach((p, k) => {
-        const { up: u } = this._enu(p.lon, p.lat);
-        rc.set(ELL.toCartesian(p.lat, p.lon, 3000), u.clone().negate());
-        rc.far = 6000;
-        const hit = (ground.length ? rc.intersectObjects(ground, true) : rc.intersectObject(group, true))[0];
-        if (!hit) return;
-        out[k] = this._toLonLat(hit.point).h;
-        for (let o = hit.object; o; o = o.parent) {
-          const t = tileOf.get(o);
-          if (t) { out.detail[k] = Number.isFinite(t.geometricError) ? t.geometricError : NaN; break; }
-        }
-      });
+      const cast = () => {
+        const tileOf = this._tileIndex();
+        // a tileset with a bare-earth layer (3DGeo-Tiles: layers/terrain/): that layer alone,
+        // as the bed is bare earth too (buildings and trees would only raise it, and their
+        // tiles are fine at every level, so the finest tiles hit would be roofs)
+        const ground = [];
+        for (const [scene, t] of tileOf) if (TERRAIN_LAYER.test(t.internal?.basePath ?? '')) ground.push(scene);
+        out.layer = ground.length ? 'terrain' : null;
+        let hits = 0;
+        points.forEach((p, k) => {
+          const { up: u } = this._enu(p.lon, p.lat);
+          rc.set(ELL.toCartesian(p.lat, p.lon, 3000), u.clone().negate());
+          rc.far = 6000;
+          const hit = (ground.length ? rc.intersectObjects(ground, true) : rc.intersectObject(group, true))[0];
+          if (!hit) return;
+          hits++;
+          out[k] = this._toLonLat(hit.point).h;
+          for (let o = hit.object; o; o = o.parent) {
+            const t = tileOf.get(o);
+            if (t) { out.detail[k] = Number.isFinite(t.geometricError) ? t.geometricError : NaN; break; }
+          }
+        });
+        return hits;
+      };
+      // nothing hit: the tiles had not started loading when the wait ended (a tileset just
+      // shown) — wait again, a few times
+      for (let k = 0; cast() === 0 && k < 3; k++) await this._waitTiles(view ? 20000 : 60000);
     } finally {
       if (errorTarget !== null && this.tiles?.tiles) this.tiles.tiles.errorTarget = errorTarget;
       if (!view) {
