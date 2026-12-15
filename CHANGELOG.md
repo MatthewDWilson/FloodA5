@@ -33,6 +33,21 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+## [0.19.7] — 2026-12-16
+
+Globe viewers: the layers of a local 3D tileset switched on and off. Viewer only.
+
+### Added
+- Globe viewers, both engines: the layers of a local 3D tileset switched on and off — a tileset whose
+  root's children are layers of their own (3DGeo-Tiles: barriers, buildings, terrain, transport,
+  vegetation, water; each child's `extras.layer`, else its folder) gets a *Layers* row of checkboxes
+  in the Basemap box; the hidden ones are kept in this browser per basemap. A tile belongs to the
+  layer of the root's child above it (`viewer-common/js/tilelayers.js`, pure; `test/tilelayers.test.js`).
+  Giro3D hides the layer's tile scenes (and its rays for the offset estimate pass through them; the
+  bare-earth layer is sampled whether shown or not), CesiumJS its tiles' features. Engines declare
+  `capabilities.tileLayers` and provide `tilesetLayers()` / `setTilesetLayers(hidden)`. Hidden
+  layers' tiles still load. USER_GUIDE.md §6.2.
+
 ## [0.19.6] — 2026-12-16
 
 The inputs as the model applied them, in the output (`/inputs`; results bit-identical), and an inputs view in the globe viewers.

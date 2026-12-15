@@ -17,6 +17,8 @@
 //   photoreal(name) → bool                 basemap heights include buildings/trees
 //   allowsTerrain?(name) → bool            terrain can be chosen under it (default: !photoreal)
 //   basemapBounds?() → [w,s,e,n] | null    async: a local 3D tileset's area (the offset from the cells under it)
+//   with tileLayers: tilesetLayers() → [{id, label}] (async; [] unless a local tileset of layers),
+//     setTilesetLayers(hidden: Set of ids)   switch the layers of a local 3D tileset (tilelayers.js)
 //   heightDatum(name) → 'ellipsoid' | 'geoid' | 'flat'   what the basemap's heights are
 //   createSurface(mesh, {role, h0}) → surface {setDepth, setColorValues,
 //                                      setStyle, show, destroy}
@@ -60,6 +62,7 @@ import { DEFAULT_HAZARD, LAND_USES, PERSON_PRESETS, normalizeHazard, hazardQuery
 import { LocalSource, ABOUT_URL, DEFAULTS_URL } from './local/source.js';
 import { urlFileName, resolveRunUrl } from './local/rangefile.js';
 import { parseSelection, heightSource } from './basemaps.js';
+import { loadHidden, saveHidden } from './tilelayers.js';
 import { loadBasemaps, basemapMenus, fillBasemapMenus, usableSelection } from './basemap-ui.js';
 import { FlowController } from './flowctl.js';
 import { BuildingsController } from './buildingsctl.js';
@@ -384,6 +387,7 @@ export function startViewer(engine) {
     if (got !== asked && asked !== 'terrain') log(`${asked} is not available — using ${got}.`, 'warn');
     app.basemap = got; status.basemap = got;
     buildings?.setTileset(buildingsTileset(got));
+    updateTileLayers(got);
     const sel = parseSelection(got);
     $('basemap').value = sel.imagery;
     // the Google tiles bring their own heights everywhere; a 3D tileset of
@@ -398,6 +402,40 @@ export function startViewer(engine) {
     log(`Basemap: ${$('basemap').selectedOptions[0]?.textContent || sel.imagery}` +
         (ownTerrain || sel.terrain === 'flat' ? '' : `, terrain: ${$('terrain').selectedOptions[0]?.textContent || sel.terrain}`));
     updateCredits();
+  }
+
+  /**
+   * The Basemap box's layer checkboxes for a local 3D tileset of layers (3DGeo-Tiles:
+   * buildings, terrain, vegetation, …): the hidden ones kept in this browser per basemap.
+   */
+  async function updateTileLayers(name) {
+    const row = $('tile-layers-row'), box = $('tile-layers');
+    const job = app.tileLayersJob = (app.tileLayersJob ?? 0) + 1;
+    row.hidden = true; box.textContent = '';
+    status.tileLayers = null;
+    if (!engine.capabilities?.tileLayers) return;
+    const layers = await engine.tilesetLayers().catch(() => []);
+    if (job !== app.tileLayersJob || !layers.length) return;
+    const id = parseSelection(name).imagery;
+    const hidden = loadHidden(window.localStorage, id);
+    for (const h of [...hidden]) if (!layers.some(l => l.id === h)) hidden.delete(h);
+    const apply = () => {
+      engine.setTilesetLayers(hidden);
+      status.tileLayers = { basemap: id, layers: layers.map(l => l.id), hidden: [...hidden] };
+    };
+    for (const l of layers) {
+      const label = document.createElement('label'), cb = document.createElement('input');
+      cb.type = 'checkbox'; cb.checked = !hidden.has(l.id); cb.dataset.layer = l.id;
+      cb.onchange = () => {
+        if (cb.checked) hidden.delete(l.id); else hidden.add(l.id);
+        saveHidden(window.localStorage, id, hidden);
+        apply();
+      };
+      label.append(cb, l.label);
+      box.append(label);
+    }
+    apply();
+    row.hidden = false;
   }
 
   /** The depth bias's distances for basemap `name` (surface.js DEPTH_BIAS_RANGE): terrain from nearer. */

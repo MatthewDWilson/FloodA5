@@ -227,6 +227,13 @@ body.plot-right #log { display: none; }
 .bldg-legend { display: flex; flex-wrap: wrap; gap: 2px 8px; margin: 4px 0; font: 11px var(--mono); color: var(--text); }
 .bldg-legend .chip { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .bldg-legend .chip i { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+/* the layers of a local 3D tileset (Basemap box; tilelayers.js) */
+.row.tile-layers { align-items: flex-start; }
+.row.tile-layers .lbl { flex: 0 0 auto; font-size: 12px; color: var(--dim); padding-top: 2px; }
+.tile-layer-checks { flex: 1; display: flex; flex-wrap: wrap; gap: 2px 10px; }
+.tile-layer-checks label { display: flex; align-items: center; gap: 4px; font-size: 12px; cursor: pointer; color: var(--text); }
+.tile-layer-checks input { margin: 0; }
+
 /* the Inputs box (inputsctl.js): its checkboxes, the source symbols and the side colours */
 .row label.check { flex: 1 1 auto; display: flex; align-items: center; gap: 6px; cursor: pointer; color: var(--text); }
 .row label.check input { margin: 0; }

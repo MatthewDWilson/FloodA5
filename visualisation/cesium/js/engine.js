@@ -7,6 +7,7 @@ import { FlowLayer } from './flowlayer.js';
 import { InputOverlay } from './inputs.js';
 import { imageryProvider, terrainProvider } from './layers.js';
 import { parseSelection, selectionName, selectionDatum, isImagery, isTileset, attributionHtml } from '../../viewer-common/js/basemaps.js';
+import { tilesetLayers, layerOfTile } from '../../viewer-common/js/tilelayers.js';
 
 // memory for a local 3D tileset's tiles, MB (?tilesmb=): a textured city tileset needs
 // well over the libraries' defaults (3d-tiles-renderer ~430 MB, then it loads nothing
@@ -41,7 +42,7 @@ export class CesiumEngine {
     this.cfg = null;
     this.webgl2 = null;
     // flow tracing (./flowlayer.js); flooded buildings; the inputs' markers and sides (./inputs.js)
-    this.capabilities = { flow: true, buildings: true, inputs: true };
+    this.capabilities = { flow: true, buildings: true, inputs: true, tileLayers: true };
     this.inputs = null;
   }
 
@@ -171,7 +172,7 @@ export class CesiumEngine {
           { enableCollision: true, cacheBytes: 0.75 * TILESET_CACHE_MB * 1e6, maximumCacheOverflowBytes: 0.25 * TILESET_CACHE_MB * 1e6 })
           .then(t => {
             t.show = false; scene.primitives.add(t);
-            t.tileVisible.addEventListener(tile => this._colourTile(tile));   // flooded buildings
+            t.tileVisible.addEventListener(tile => this._colourTile(tile));   // flooded buildings, layers shown
             return t;
           });
         this._tilesets.set(imagery, p.catch(e => { this._tilesets.delete(imagery); throw e; }));
@@ -235,11 +236,45 @@ export class CesiumEngine {
     this.viewer.scene.requestRender();
   }
 
+  /**
+   * The layers of the local 3D tileset shown ([{id, label}], tilelayers.js); [] for
+   * other basemaps or a tileset of one piece.
+   */
+  async tilesetLayers() {
+    const t = this.localTileset;
+    if (!t?.root) return [];
+    return tilesetLayers((t.root.children || []).map(c => ({ extras: c.extras, uri: c._header?.content?.uri })));
+  }
+
+  /**
+   * Hide the local tileset's layers in `hidden` (a Set of ids), show the others: the
+   * features of each tile as it is drawn next (tileVisible), once per change.
+   */
+  setTilesetLayers(hidden) {
+    this._hiddenLayers = new Set(hidden || []);
+    this._layersVersion = (this._layersVersion ?? 0) + 1;
+    this.viewer.scene.requestRender();
+  }
+
   _colourTile(tile) {
     const c = tile.content;
-    if (!c || c._flooda5Version === (this._buildingVersion ?? 0)) return;
-    c._flooda5Version = this._buildingVersion ?? 0;
-    this._colourContent(c);
+    if (!c) return;
+    const bv = this._buildingVersion ?? 0, lv = this._layersVersion ?? 0;
+    if (c._flooda5Version !== bv) { c._flooda5Version = bv; this._colourContent(c); }
+    if (c._flooda5Layers !== lv) {
+      c._flooda5Layers = lv;
+      const layer = layerOfTile(tile, tile.tileset?.root, t => ({ extras: t.extras, uri: t._header?.content?.uri }));
+      this._showContent(c, !(layer && this._hiddenLayers?.has(layer)));
+    }
+  }
+
+  // a content's features (and a composite's inner contents') shown or hidden
+  _showContent(c, show) {
+    for (const inner of c.innerContents ?? []) this._showContent(inner, show);
+    if ((c._flooda5Shown ?? true) === show) return;
+    c._flooda5Shown = show;
+    const n = c.featuresLength ?? 0;
+    for (let f = 0; f < n; f++) c.getFeature(f).show = show;
   }
 
   // one content (and a composite's inner contents): its features' ids once, then their colours

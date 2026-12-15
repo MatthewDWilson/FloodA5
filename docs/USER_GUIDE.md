@@ -1698,7 +1698,11 @@ or imagery around it (`base`), add a `3dtiles` entry with
 `"url": "/tiles/NAME/tileset.json"` to `basemaps.local.json`. A textured
 city tileset needs memory: the page keeps up to 2 GB of its tiles
 (`?tilesmb=N`); with less, the finest levels (textured walls and roofs)
-stop loading once it is full and the coarse ones stay.
+stop loading once it is full and the coarse ones stay. A tileset made of
+layers (its root's children each a tileset of one kind, as 3DGeo-Tiles
+writes them: barriers, buildings, terrain, transport, vegetation, water)
+gets a *Layers* row in the Basemap box: untick one to hide it, for example
+the trees over a flooded street (kept in this browser, per basemap).
 
 **Flooded buildings.** A local 3D tileset whose folder has a buildings
 table, `metadata/features.parquet` (GeoParquet with `feature_id`,
