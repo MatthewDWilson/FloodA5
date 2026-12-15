@@ -23,6 +23,7 @@ import { InputOverlay } from './inputs.js';
 import { parseSelection, selectionName, selectionDatum, attributionHtml, isImagery, isTileset } from '../../viewer-common/js/basemaps.js';
 import { ecefToGeodetic, WGS84_A, WGS84_B } from '../../viewer-common/js/geometry.js';
 import { sunVectorENU, daylight } from '../../viewer-common/js/sun.js';
+import { tilesetLayers, layerOfTile } from '../../viewer-common/js/tilelayers.js';
 
 /** The official Google Maps logo with a dark outline (Google's attribution assets: viewer-common/img). */
 const GOOGLE_LOGO = new URL('../../viewer-common/img/GoogleMaps_Logo_WithDarkOutline.svg', import.meta.url).href;
@@ -35,6 +36,9 @@ const ELL = Ellipsoid.WGS84;
 const DEG = Math.PI / 180;
 /** A 3D tileset's bare-earth layer: an external tileset in a folder named terrain (3DGeo-Tiles). */
 const TERRAIN_LAYER = /(^|\/)terrain\/?$/i;
+
+/** Whether an object and all its parents are visible (a hidden tileset layer: not). */
+const shownInScene = o => { for (; o; o = o.parent) if (!o.visible) return false; return true; };
 /**
  * A building mesh's material mixes in a per-vertex colour (attribute floodColor,
  * RGBA, alpha = how much) after its own colour and texture: flooded buildings.
@@ -80,7 +84,7 @@ export class Giro3DEngine {
     this.basemap = null;
     this.webgl2 = null;
     // boat mode (0.9.4, ./boat.js): Giro3D only; flow tracing (./flowlayer.js); the inputs' markers and sides (./inputs.js)
-    this.capabilities = { boat: true, flow: true, buildings: true, inputs: true };
+    this.capabilities = { boat: true, flow: true, buildings: true, inputs: true, tileLayers: true };
     this.inputs = null;
     this.boat = null;
   }
@@ -204,6 +208,7 @@ export class Giro3DEngine {
     if (imagery !== 'google3d' && imagery !== 'none' && !entry(imagery)) imagery = entry('osm') ? 'osm' : 'none';
     if (imagery === 'google3d' || (terrain !== 'flat' && !entry(terrain))) terrain = 'flat';
     if (this.tiles) { inst.remove(this.tiles); this.tiles = null; this.tilesKind = null; }
+    this._hiddenLayers = new Set();
     for (const l of this.layers) this.globe.removeLayer(l, { disposeLayer: true });
     this.layers = [];
     this.globe.visible = imagery !== 'google3d';
@@ -228,7 +233,10 @@ export class Giro3DEngine {
         if (cache) { cache.maxBytesSize = TILESET_CACHE_MB * 1e6; cache.minBytesSize = 0.75 * cache.maxBytesSize; }
         this.tiles = tiles; this.tilesKind = '3dtiles';
         // flooded buildings: colour each tile's buildings as it loads
-        tiles.tiles?.addEventListener?.('load-model', ({ scene }) => this._colourScene(scene));
+        tiles.tiles?.addEventListener?.('load-model', ({ scene, tile }) => {
+          this._colourScene(scene);
+          if (this._hiddenLayers?.size) scene.visible = !this._hiddenLayers.has(this._layerOf(tile));
+        });
         // a loaded tile out of view is out of the scene: coloured when it comes back
         tiles.tiles?.addEventListener?.('tile-visibility-change', ({ scene, visible }) => { if (visible && scene) this._colourScene(scene); });
       } else if (imagery !== 'none') await this._addLayer(colorLayer(entry(imagery)));
@@ -433,6 +441,31 @@ export class Giro3DEngine {
   }
 
   /**
+   * The layers of a local 3D tileset ([{id, label}], tilelayers.js) once its root has
+   * loaded; [] for other basemaps or a tileset of one piece.
+   */
+  async tilesetLayers() {
+    if (this.tilesKind !== '3dtiles') return [];
+    const r = this.tiles?.tiles;
+    for (let t = 0; t < 15000 && r && !r.root?.children; t += 250) await new Promise(ok => setTimeout(ok, 250));
+    if (!r?.root || this.tiles?.tiles !== r) return [];
+    return tilesetLayers((r.root.children || []).map(c => ({ extras: c.extras, uri: c.content?.uri })));
+  }
+
+  /** Hide the local tileset's layers in `hidden` (a Set of ids), show the others. */
+  setTilesetLayers(hidden) {
+    this._hiddenLayers = new Set(hidden || []);
+    const r = this.tilesKind === '3dtiles' ? this.tiles?.tiles : null;
+    r?.forEachLoadedModel?.((scene, tile) => { scene.visible = !this._hiddenLayers.has(this._layerOf(tile)); });
+    this.instance.notifyChange(this.tiles);
+  }
+
+  _layerOf(tile) {
+    const r = this.tiles?.tiles;
+    return layerOfTile(tile, r?.root, t => ({ extras: t.extras, uri: t.content?.uri }));
+  }
+
+  /**
    * Flooded buildings (buildings.js): `fn(featureId)` → [r, g, b, a] (0–255) or null for
    * each feature of the local tileset's meshes (EXT_mesh_features + EXT_structural_metadata
    * `feature_id`, as 3d-tiles-renderer reads them), mixed over their own colours; null
@@ -583,7 +616,8 @@ export class Giro3DEngine {
           const { up: u } = this._enu(p.lon, p.lat);
           rc.set(ELL.toCartesian(p.lat, p.lon, 3000), u.clone().negate());
           rc.far = 6000;
-          const hit = (ground.length ? rc.intersectObjects(ground, true) : rc.intersectObject(group, true))[0];
+          const hit = ground.length ? rc.intersectObjects(ground, true)[0]
+            : rc.intersectObject(group, true).find(h => shownInScene(h.object));
           if (!hit) return;
           hits++;
           out[k] = this._toLonLat(hit.point).h;
