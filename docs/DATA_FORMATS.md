@@ -387,7 +387,8 @@ QFIX/QVAR) is one row per cell it enters through.
 Attributes: `kind` — `none`, `constant` (`--rainfall`), `series`
 (`--rainfall-series`) or `grid` (`--rainfall-grid`); `constant_rate_m_s`
 (the `--rainfall` rate, 0 if none; it adds to a series or grid); `area_m2`
-(Σ cell areas, what uniform rain falls on); `interp` (`constant`, `linear`:
+(Σ cell areas, what uniform rain falls on: inert cells — a NaN bed — not
+counted, since 0.20.0); `interp` (`constant`, `linear`:
 linear between the knots, the end rates held; `step`: `rate[k]` over
 [t_k, t_k+1), none before the first, the last held — §3.6);
 `quantity` (`rate` or `depth_per_interval`: what the file held; the rates
@@ -1504,6 +1505,7 @@ sees nothing new until it opens the WebSocket.
 | 0.19.4 | `/api/buildings/{tileset}`, `buildings` in `/api/info` | — |
 | 0.19.5 | `start_time` in `/api/info` | — |
 | 0.19.6 | `/api/inputs` (the server and the browser's local reader) | — |
+| 0.20.0 | `no_bed_cells` in `/api/info`; a replay reads cells without a bed elevation as dry (depth and velocities 0, statistics NaN) | — |
 
 ---
 

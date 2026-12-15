@@ -62,9 +62,7 @@ function apply_start_depth!(state::FlowState, mesh::AnyMesh, method::FlowMethod,
     vol_dropped = 0.0; n_dropped = 0
     for i in 1:n
         V[i] > 0 || continue
-        inert = isnan(state.elevation[i]) || !(state.cell_area[i] > 0) ||
-                (method isa SGSFlow && isnan(state.sgs_tables[i].z_min))
-        if inert
+        if cell_inert(state, i, method isa SGSFlow)       # (boundaryinputs/rainfall.jl)
             vol_dropped += V[i]; n_dropped += 1; V[i] = 0.0
         end
     end

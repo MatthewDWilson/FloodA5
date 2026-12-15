@@ -18,7 +18,7 @@
 #   - domain volume Σ `volume` and wet cells (depth > 1e-4 m, as the live
 #     viewer): computed from the file for every frame.
 #   - input volume: reconstructed from the run record (format 2): uniform
-#     rainfall × t × Σ area (cells ≥ 1 m²), point sources, and the embedded
+#     rainfall × t × Σ area (cells ≥ 1 m², not inert since 0.20.0), point sources, and the embedded
 #     hydrograph / BCI / BDY files, integrated as the model's mass-balance
 #     logger (`total_cumulative_input`). It is checked against the recorded
 #     `/summary` total at the last frame and dropped (NaN, with a note) if it
@@ -145,7 +145,7 @@ The run's water inputs as the model's mass-balance logger integrates them
 (`total_cumulative_input`, boundaryinputs/sources.jl): a constant rate
 (injection points, rain points, BCI QFIX), hydrographs (inflow points, BCI
 QVAR; trapezoidal, flat beyond the knots) and uniform rainfall over the
-cells of area ≥ 1 m².
+cells of area ≥ 1 m² (since 0.20.0 not on inert cells: a NaN bed).
 """
 struct InputModel
     const_rate  :: Float64
@@ -232,7 +232,11 @@ function input_model(r::FA.Run)
     area = 0.0
     if rain > 0.0
         isempty(g.area) && return nothing, "rainfall needs cell areas"
-        area = sum(a for a in g.area if a >= 1.0; init = 0.0)
+        # since 0.20.0 no rain on inert cells (a NaN bed; rain_cell_area)
+        dry = _version_at_least(get(r.info, "flooda5_version", ""), v"0.20.0") &&
+              length(g.elevation) == length(g.area)
+        area = sum((g.area[i] for i in eachindex(g.area) if g.area[i] >= 1.0 && !(dry && isnan(g.elevation[i])));
+                   init = 0.0)
     end
     dir = mktempdir()
     try
@@ -274,6 +278,11 @@ function input_model(r::FA.Run)
         rm(dir; recursive = true, force = true)
     end
     return InputModel(rate, hyd, rain, area), "inputs rebuilt from the run record"
+end
+
+function _version_at_least(s, v::VersionNumber)
+    x = tryparse(VersionNumber, string(s))
+    return x !== nothing && x >= v
 end
 
 """

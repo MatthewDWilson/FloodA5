@@ -19,7 +19,7 @@
 # Float32 (standard flow and SWE) the device arrays are Float32 copies, the
 # volume and the outflow totals Float64; the host FlowState stays Float64.
 
-struct DeviceRun{K, B<:ComputeBackend, AT, VI, VF}
+struct DeviceRun{K, B<:ComputeBackend, AT, VI, VF, VA}
     be         :: B
     a          :: AT                      # the solver's arrays on the device
     src_cell   :: VI                      # point sources: cell index (0 = nothing this step)
@@ -28,15 +28,20 @@ struct DeviceRun{K, B<:ComputeBackend, AT, VI, VF}
     src_inc_h  :: Vector{Float64}
     removed    :: Base.RefValue{Float64}  # SWE: boundary outflow so far (state.vol_removed)
     glptr      :: Vector{Int}             # standard/SGS: Phase D level bounds (host)
+    rain_A     :: VA                      # the areas rain falls on (rain_cell_area): the solver's
+                                          # own cell areas unless the mesh has inert cells
 end
 
 """
-    DeviceRun(state, method, backend, sources) → DeviceRun
+    DeviceRun(state, method, backend, sources; rain_area = state.cell_area) → DeviceRun
 
 Copy the solver's arrays to the device. `SWEFlow`, `StandardFlow` (edge
-momentum, local CFL) and `SGSFlow` (local CFL) are supported.
+momentum, local CFL) and `SGSFlow` (local CFL) are supported. `rain_area`
+(`rain_cell_area`): the areas rain falls on; a copy goes to the device only
+when it is not `state.cell_area` itself (a mesh with inert cells).
 """
-function DeviceRun(state::FlowState, method::FlowMethod, be::ComputeBackend, sources)
+function DeviceRun(state::FlowState, method::FlowMethod, be::ComputeBackend, sources;
+                   rain_area::AbstractVector{Float64} = state.cell_area)
     for s in sources
         s isa Union{InflowPoint, InjectionPoint, RainPoint} ||
             throw(ArgumentError("source type $(typeof(s)) is not supported on a device backend"))
@@ -44,13 +49,18 @@ function DeviceRun(state::FlowState, method::FlowMethod, be::ComputeBackend, sou
     ns = length(sources)
     T = _precision(be); lev = _levels(be)
     prep(a) = to_device(be, _to_precision(T, a))
-    stage(K, a) = DeviceRun{K, typeof(be), typeof(a), typeof(to_device(be, zeros(Int, 0))),
-                            typeof(to_device(be, zeros(0)))}(
-        be, a, to_device(be, zeros(Int, ns)), to_device(be, zeros(ns)),
-        zeros(Int, ns), zeros(ns), Ref(state.vol_removed),
-        method isa SWEFlow ? Int[1] :
-        _ghost_schedule([g.cell_index for g in state.ghost_edges],
-                        [g.interior_nb_idx for g in state.ghost_edges], state.ghost_cell_bc)[2])
+    function stage(K, a)
+        rA = rain_area === state.cell_area ? (K === :swe ? a.A : a.cell_area) :
+             to_device(be, K === :sgs ? rain_area : _to_precision(T, rain_area))
+        return DeviceRun{K, typeof(be), typeof(a), typeof(to_device(be, zeros(Int, 0))),
+                         typeof(to_device(be, zeros(0))), typeof(rA)}(
+            be, a, to_device(be, zeros(Int, ns)), to_device(be, zeros(ns)),
+            zeros(Int, ns), zeros(ns), Ref(state.vol_removed),
+            method isa SWEFlow ? Int[1] :
+            _ghost_schedule([g.cell_index for g in state.ghost_edges],
+                            [g.interior_nb_idx for g in state.ghost_edges], state.ghost_cell_bc)[2],
+            rA)
+    end
     if method isa SWEFlow
         sw = state.swe
         @inbounds for k in eachindex(sw.gbc); sw.gbc[k] = _swe_bc_code(state.ghost_cell_bc[k]); end
@@ -76,6 +86,7 @@ _dev_V(dev::DeviceRun{:swe}) = dev.a.V
 _dev_V(dev::DeviceRun) = dev.a.volume
 _dev_A(dev::DeviceRun{:swe}) = dev.a.A
 _dev_A(dev::DeviceRun) = dev.a.cell_area
+_dev_rain_A(dev::DeviceRun) = dev.rain_A        # the areas rain falls on (0.20.0: 0 on inert cells)
 
 @inline function _rain_k!(i, V, A, r)
     @inbounds V[i] += r * A[i]
@@ -94,7 +105,7 @@ end
 # the step's depth (the exact integral of its rate) times the area, as --rainfall.
 function _device_rain!(dev::DeviceRun, r::RainfallSeries, t::Float64, dt::Float64)
     d = rain_depth(r, t, t + dt)
-    d > 0.0 && foreach_index!(dev.be, length(_dev_V(dev)), _rain_k!, _dev_V(dev), _dev_A(dev), d)
+    d > 0.0 && foreach_index!(dev.be, length(_dev_V(dev)), _rain_k!, _dev_V(dev), _dev_rain_A(dev), d)
     return nothing
 end
 
@@ -124,17 +135,17 @@ function _device_rain!(dev::DeviceRun, r::RainfallGrid, t::Float64, dt::Float64)
     V = _dev_V(dev)
     if r.interp === :step
         _foreach_interval(r, t, t + dt) do k, s
-            foreach_index!(dev.be, length(V), _rain_field_k!, V, _dev_A(dev), _dev_rain_layer!(dev, r, k, 0), s)
+            foreach_index!(dev.be, length(V), _rain_field_k!, V, _dev_rain_A(dev), _dev_rain_layer!(dev, r, k, 0), s)
         end
         return nothing
     end
     _foreach_linear(r.starts, t, t + dt) do k, sa, k2, sb
         ra = _dev_rain_layer!(dev, r, k, k2)
         if k2 == 0
-            foreach_index!(dev.be, length(V), _rain_field_k!, V, _dev_A(dev), ra, sa)
+            foreach_index!(dev.be, length(V), _rain_field_k!, V, _dev_rain_A(dev), ra, sa)
         else
             rb = _dev_rain_layer!(dev, r, k2, k)
-            foreach_index!(dev.be, length(V), _rain_field2_k!, V, _dev_A(dev), ra, sa, rb, sb)
+            foreach_index!(dev.be, length(V), _rain_field2_k!, V, _dev_rain_A(dev), ra, sa, rb, sb)
         end
     end
     return nothing
@@ -148,7 +159,7 @@ _src_volume(s::Union{InjectionPoint, RainPoint}, t, dt) = s.rate_m3s * dt
 function _device_sources!(dev::DeviceRun, rainfall_rate::Float64, sources, t::Float64, dt::Float64;
                           rainfall = nothing)
     V = _dev_V(dev)
-    rainfall_rate > 0.0 && foreach_index!(dev.be, length(V), _rain_k!, V, _dev_A(dev), rainfall_rate * dt)
+    rainfall_rate > 0.0 && foreach_index!(dev.be, length(V), _rain_k!, V, _dev_rain_A(dev), rainfall_rate * dt)
     rainfall === nothing || _device_rain!(dev, rainfall, t, dt)
     isempty(sources) && return nothing
     for (k, s) in enumerate(sources)

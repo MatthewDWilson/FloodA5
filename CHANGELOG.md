@@ -33,12 +33,46 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+## [0.20.0] — 2026-12-16
+
+⚠ No rain on inert cells (MINOR: results change on meshes with NaN-bed cells — DGGS meshes beyond the DEM,
+`--keep-nodata` — when it rains; bit-identical on every other mesh). The globe viewers show such cells dry
+(outputs before 0.20.0 rained on them).
+
 ### Added
 - Globe viewers, both engines: cells without a bed elevation are shown dry in a replay — depth and
   velocities 0, their per-cell statistics NaN (`web_replay.jl` `no_bed_mask!`; the browser-only
   reader the same, `js/local/localrun.js` `row`), `no_bed_cells` in `/api/info` and a note in the log.
   Outputs before 0.20.0 have rain on them that never left (Alzette, 10.6M cells: 5.97M nodata cells
   at 60 mm after 24 h). `test/test_vis_local.jl` (fixture regenerated: its NaN-bed cell now reads 0).
+
+### Fixed
+- ⚠ **Rain on inert cells.** Cells with a NaN bed (a raster's nodata pixels kept as cells — `--keep-nodata`,
+  and every raster-aligned Cartesian mesh built before 0.11.0 — and DGGS cells beyond the DEM) carry no flux
+  on any face, but uniform rain (`--rainfall`), rain series (`--rainfall-series`) and gridded rain
+  (`--rainfall-grid`) were still added to them, on the CPU and the device paths: their depth grew without
+  end and their rain was counted as input (vol_added, `/inputs`, checkpoints). On a 10.6M-cell Alzette run
+  (2.5 mm/h for 24 h) 5 965 836 NaN-bed cells each held 60 mm at the end, and about 3.6e7 m³ of the 6.4e7 m³
+  reported as rain fell outside the domain. Now every kind of rain falls on `rain_cell_area(state, sgs)`
+  (`boundaryinputs/rainfall.jl`): the cell areas, 0 on a cell that is inert by `cell_inert` — a NaN bed, no
+  positive area, or (SGS) a table without DEM pixels, the criterion `--start-depth` already used
+  (`apply_start_depth!` now calls it). The accounting counts the same areas: `total_cumulative_input`, the
+  step's `vol_applied`, the `/inputs/applied` rain and the `/inputs/rainfall` `area_m2`, the checkpoint's
+  `vol_added` and `/sources`, the restart input offset (`_restart_input_offset`), and the replay's rebuilt
+  input for files from 0.20.0. A gridded rain built on the plain cell areas is masked at the start of a run
+  (`rain_mask!`: the inert cells' rates set to 0 and the layer inputs `Q` recomputed); `run_flood_model`
+  builds it on the masked areas. On a mesh without inert cells `rain_cell_area` is `state.cell_area` itself
+  and the device keeps its own cell-area array (`DeviceRun.rain_A`), so those runs are bit-identical (the
+  determinism fingerprints at 1 and 4 threads and 14 runs with every kind of rain — standard, SWE, SGS, CPU,
+  ka-cpu Float64/Float32, continued from checkpoints — match 0.19.2 bit for bit). A point source (inflow,
+  injection, rain point, `.bci` entry) on an inert cell keeps its behaviour, with a warning at set-up.
+  Cases: only `carlisle` has rain on a mesh with inert cells (A5 res 18: 33 NaN-bed cells, 16 256 m²,
+  which took 975 m³ of the 6 h test rain); its A5 runs are re-recorded (old values in
+  `cases/expected/v0.19.2/`, with the details): storage at 6 h `a5_swe` −3.7e-4 and `a5_sgs` −1.6e-4 (the
+  inert cells' water only — every other cell bit-identical; SGS also 694 m³ less boundary outflow), `a5_li`
+  −1.8e-4 (the inert cells' depth had entered the CFL step: the step sequence drifts from t ≈ 1 750 s and the
+  A5 standard solver amplifies it, rms Δh 2.8 cm). Every physical check passes; the Cartesian and no-rain
+  runs do not move. TEST_CASES §3 table updated. `test/test_rain_inert.jl` (in `ci/run_tests.sh`).
 
 ## [0.19.8] — 2026-12-16
 
