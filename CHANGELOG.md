@@ -52,6 +52,12 @@ Globe viewers: local 3D tilesets as basemaps (branch `wpv-tiles`). Viewer only.
   holder), else the first line of `ATTRIBUTION.md` that is not a heading or a "Licence:" line.
 - CesiumJS: `basemapBounds` for local tilesets, and its height samples only under the tileset (outside
   it `scene.sampleHeight` hit the globe).
+- Giro3D offset estimate on a local tileset: a tileset with a bare-earth layer (an external tileset in
+  a folder named `terrain`, as 3DGeo-Tiles writes) is sampled on that layer alone, with the median
+  (the finest tiles hit were otherwise roofs: buildings have small geometric errors at every level);
+  finer tiles are loaded while sampling (error target 1 px); samplings run one at a time (an estimate
+  still running when the basemap changed moved the camera under the next one). Alzette: 47.5 m
+  automatic, 47.9–48.0 m *From view* close up, the pipeline's anchor 47.9 m (was 45.2 m).
 - `web_replay.jl --tiles NAME=FOLDER` (repeatable; `FLOODA5_VIS_TILES` for any server): the folder
   served at `/tiles/NAME/` (inside the folder only) and offered as `tiles-NAME` under *Local 3D
   tiles*, its attribution from the folder's `ATTRIBUTION.md`. `test/test_vis_server.jl`,

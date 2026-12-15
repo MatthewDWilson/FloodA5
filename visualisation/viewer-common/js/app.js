@@ -585,11 +585,13 @@ export function startViewer(engine) {
       }
       // Buildings and trees only raise photogrammetry above the bare-earth DEM:
       // a lower quantile is a better ground estimate than the median.
-      const q = engine.photoreal(basemap) ? 0.3 : 0.5;
+      // (a tileset's bare-earth layer alone, h.layer = 'terrain': the median)
+      const q = engine.photoreal(basemap) && h.layer !== 'terrain' ? 0.3 : 0.5;
       // on 3D tiles, the finest ones hit (coarse tiles sag or bulge by metres)
       const fine = finestSamples(samples);
       const est = finiteQuantile(fine.samples.map(s => s.h - s.bed), q);
-      const onFine = Number.isFinite(fine.maxDetail) ? `, on tiles ≤ ${fine.maxDetail} m: ${fine.samples.length} of them` : '';
+      const onFine = (h.layer ? ` (its ${h.layer} layer)` : '') +
+                     (Number.isFinite(fine.maxDetail) ? `, on tiles ≤ ${fine.maxDetail} m: ${fine.samples.length} of them` : '');
       const dg = offsetDiagnostics(samples, { q });
       status.calibration = { n: d.length, of: cells.length, q, estimate: est, maxDetail: fine.maxDetail, nFine: fine.samples.length,
                              p10: finiteQuantile(d, 0.1),
@@ -597,7 +599,7 @@ export function startViewer(engine) {
                              view, cameraHeight: h.cameraHeight ?? null, diagnostics: dg };
       app.offsetSamples = { samples, meta: { basemap, scope: view ? 'cells in view' : bb ? 'cells under the 3D tileset' : 'whole mesh',
                                              camera_height_m: Number.isFinite(h.cameraHeight) ? h.cameraHeight.toFixed(0) : 'unknown',
-                                             quantile: q, estimate_m: est.toFixed(2),
+                                             quantile: q, estimate_m: est.toFixed(2), layer: h.layer ?? 'all',
                                              estimate_tiles: Number.isFinite(fine.maxDetail) ? `geometric error ≤ ${fine.maxDetail} m` : 'all' } };
       $('offset-csv').disabled = false;
       log(`Offset ≈ ${est.toFixed(2)} m from ${d.length} cells${scope}${onFine} ` +
