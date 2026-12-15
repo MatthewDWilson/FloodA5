@@ -247,7 +247,13 @@ export class Giro3DEngine {
     return { east, north, up };
   }
 
-  _place(pos, target, up) {
+  /**
+   * Put the camera at pos looking at target. While a height sampling holds the camera
+   * (_sampleHeights), a move asked for meanwhile (flyTo, the home view) is kept and made
+   * when it ends, in place of putting the old view back.
+   */
+  _place(pos, target, up, { sampling = false } = {}) {
+    if (this._holding && !sampling) { this._wanted = [pos.clone(), target.clone(), up.clone()]; return; }
     const cam = this.instance.view.camera;
     cam.position.copy(pos);
     cam.up.copy(up);
@@ -397,7 +403,8 @@ export class Giro3DEngine {
       const span = Math.max((e - w) * DEG * 6371000 * Math.cos(lat * DEG), (n - s) * DEG * 6371000);
       const { north, up } = this._enu(lon, lat);
       const target = ELL.toCartesian(lat, lon, 0);
-      place = () => this._place(target.clone().addScaledVector(up, Math.max(span * 1.1, 1500)), target, north);
+      place = () => this._place(target.clone().addScaledVector(up, Math.max(span * 1.1, 1500)), target, north, { sampling: true });
+      this._holding = true; this._wanted = null;
       place();
       // a local tileset: finer tiles than the view would load (its coarse levels sag or
       // bulge by metres: Alzette 3DGeo-Tiles terrain, 4–16 m tiles 45.9 m, ≤ 4 m 47.9 m)
@@ -439,10 +446,15 @@ export class Giro3DEngine {
     } finally {
       if (errorTarget !== null && this.tiles?.tiles) this.tiles.tiles.errorTarget = errorTarget;
       if (!view) {
-        cam.position.copy(saved.pos); cam.quaternion.copy(saved.quat); cam.up.copy(saved.up);
-        cam.updateMatrixWorld(true);
-        this.controls.resetState?.();
-        this.instance.notifyChange(cam);
+        const wanted = this._wanted;
+        this._holding = false; this._wanted = null;
+        if (wanted) this._place(...wanted);            // a move asked for meanwhile
+        else {
+          cam.position.copy(saved.pos); cam.quaternion.copy(saved.quat); cam.up.copy(saved.up);
+          cam.updateMatrixWorld(true);
+          this.controls.resetState?.();
+          this.instance.notifyChange(cam);
+        }
       }
     }
     return out;

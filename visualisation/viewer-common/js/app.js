@@ -494,6 +494,10 @@ export function startViewer(engine) {
 
   function setOffset(v, { save = true, source = 'set by hand' } = {}) {
     if (!Number.isFinite(v)) return;
+    if (source === 'set by hand') {                     // an estimate running now is superseded
+      app.offsetJob = (app.offsetJob ?? 0) + 1;
+      $('calibrate').disabled = false; $('calibrate-view').disabled = false;
+    }
     app.offset = v; status.offset = v; status.offsetSource = source;
     $('offset').value = Math.round(v * 100) / 100;
     $('offset-source').textContent = `Now: ${source}.`;

@@ -58,7 +58,9 @@ Globe viewers: local 3D tilesets as basemaps. Viewer only.
   a folder named `terrain`, as 3DGeo-Tiles writes) is sampled on that layer alone, with the median
   (the finest tiles hit were otherwise roofs: buildings have small geometric errors at every level);
   finer tiles are loaded while sampling (error target 1 px); samplings run one at a time (an estimate
-  still running when the basemap changed moved the camera under the next one). Alzette: 47.5 m
+  still running when the basemap changed moved the camera under the next one); a camera move asked
+  for during a sampling (*Home view*, a fly-to) is made when it ends instead of the old view coming
+  back, and an offset typed meanwhile stays (the estimate is dropped). Alzette: 47.5 m
   automatic, 47.9–48.0 m *From view* close up, the pipeline's anchor 47.9 m (was 45.2 m).
 - `web_replay.jl --tiles NAME=FOLDER` (repeatable; `FLOODA5_VIS_TILES` for any server): the folder
   served at `/tiles/NAME/` (inside the folder only) and offered as `tiles-NAME` under *Local 3D
