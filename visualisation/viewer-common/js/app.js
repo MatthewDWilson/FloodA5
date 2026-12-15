@@ -56,6 +56,7 @@ import { urlFileName, resolveRunUrl } from './local/rangefile.js';
 import { parseSelection, heightSource } from './basemaps.js';
 import { loadBasemaps, basemapMenus, fillBasemapMenus, usableSelection } from './basemap-ui.js';
 import { FlowController } from './flowctl.js';
+import { BuildingsController } from './buildingsctl.js';
 import { offsetDiagnostics, diagnosticsLines, samplesCsv, finestSamples } from './offset.js';
 
 /** Largest plausible vertical offset (m): geoid heights are about −107 to +86 m worldwide. */
@@ -367,6 +368,7 @@ export function startViewer(engine) {
     if (!got) return;
     if (got !== asked && asked !== 'terrain') log(`${asked} is not available — using ${got}.`, 'warn');
     app.basemap = got; status.basemap = got;
+    buildings?.setTileset(buildingsTileset(got));
     const sel = parseSelection(got);
     $('basemap').value = sel.imagery;
     // the Google tiles bring their own heights everywhere; a 3D tileset of
@@ -1436,6 +1438,15 @@ export function startViewer(engine) {
     populateVars();
     if (!$('plot').hidden) populatePlotVars();
     flow?.refresh();                                     // (has the run vel_u, vel_v?)
+    buildings?.reset();                                  // (the run's depths at them)
+  }
+
+  /** The local tileset (its name under /tiles/) of basemap selection `name` if it has a buildings layer, else null. */
+  function buildingsTileset(name = app.basemap) {
+    const id = name ? parseSelection(name).imagery : null;
+    const e = app.basemapEntries?.find(x => x.id === id);
+    const m = e && e.kind === '3dtiles' && /^\/tiles\/([^/]+)\//.exec(e.url || '');
+    return m && (app.info?.buildings || []).includes(m[1]) ? m[1] : null;
   }
 
   // -------------------------------------------------------------------------
@@ -2251,6 +2262,7 @@ export function startViewer(engine) {
     } },
   });
   let flow = null;          // (created at boot, after the controls)
+  let buildings = null;                  // flooded buildings (buildingsctl.js), after init
 
   async function setBoat(on) {
     on = !!on && !!engine.capabilities?.boat;
@@ -2389,6 +2401,9 @@ export function startViewer(engine) {
       status.webgl2 = engine.webgl2;
       $('boat-btn').hidden = !engine.capabilities?.boat;
       flow = new FlowController(engine, flowView, { log, store });
+      buildings = new BuildingsController({ engine, $, log, fetchJson, loadChart, goToTime,
+                                            frameIndex: () => (app.target >= 0 ? app.target : app.current),
+                                            tileset: () => buildingsTileset() });
       status.engine = engine.name;          // with its version, once loaded
       $('engine-label').textContent = engine.name;
       log(engine.name);

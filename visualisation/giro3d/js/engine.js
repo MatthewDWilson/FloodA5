@@ -33,6 +33,32 @@ const ELL = Ellipsoid.WGS84;
 const DEG = Math.PI / 180;
 /** A 3D tileset's bare-earth layer: an external tileset in a folder named terrain (3DGeo-Tiles). */
 const TERRAIN_LAYER = /(^|\/)terrain\/?$/i;
+/**
+ * A building mesh's material mixes in a per-vertex colour (attribute floodColor,
+ * RGBA, alpha = how much) after its own colour and texture: flooded buildings.
+ * Each tile has its own materials; patched once (the shader then reads the attribute).
+ */
+function patchFloodMaterial(mesh) {
+  const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+  for (const m of mats) {
+    if (!m || m.userData.floodPatched) continue;
+    m.userData.floodPatched = true;
+    const prev = m.onBeforeCompile;
+    m.onBeforeCompile = (sh, r) => {
+      prev?.call(m, sh, r);
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', '#include <common>\nattribute vec4 floodColor;\nvarying vec4 vFlood;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFlood = floodColor;');
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying vec4 vFlood;')
+        .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb = mix(diffuseColor.rgb, vFlood.rgb, vFlood.a);');
+    };
+    const key = m.customProgramCacheKey?.bind(m);
+    m.customProgramCacheKey = () => (key ? key() : '') + '|flood';
+    m.needsUpdate = true;
+  }
+}
+
 /** 3d-tiles-renderer's error target (px; default 8) while sampling a local tileset's heights. */
 const SAMPLE_ERROR_TARGET = 1;
 /** Sampling stops waiting for finer tiles once the median tile hit is this fine (geometric error, m). */
@@ -51,7 +77,7 @@ export class Giro3DEngine {
     this.layers = [];
     this.basemap = null;
     this.webgl2 = null;
-    this.capabilities = { boat: true, flow: true };   // boat mode (0.9.4, ./boat.js): Giro3D only; flow tracing (./flowlayer.js)
+    this.capabilities = { boat: true, flow: true, buildings: true };   // boat mode (0.9.4, ./boat.js): Giro3D only; flow tracing (./flowlayer.js)
     this.boat = null;
   }
 
@@ -197,6 +223,8 @@ export class Giro3DEngine {
         const cache = tiles.tiles?.lruCache;
         if (cache) { cache.maxBytesSize = TILESET_CACHE_MB * 1e6; cache.minBytesSize = 0.75 * cache.maxBytesSize; }
         this.tiles = tiles; this.tilesKind = '3dtiles';
+        // flooded buildings: colour each tile's buildings as it loads
+        tiles.tiles?.addEventListener?.('load-model', ({ scene }) => this._colourScene(scene));
       } else if (imagery !== 'none') await this._addLayer(colorLayer(entry(imagery)));
     }
     this._tilesetLights(this.tilesKind === '3dtiles');
@@ -357,6 +385,57 @@ export class Giro3DEngine {
     sp.applyMatrix4(r.group.matrixWorld);
     const c = this._toLonLat(sp.center), dlat = sp.radius / 6371000 / DEG, dlon = dlat / Math.cos(c.lat * DEG);
     return [c.lon - dlon, c.lat - dlat, c.lon + dlon, c.lat + dlat];
+  }
+
+  /**
+   * Flooded buildings (buildings.js): `fn(featureId)` → [r, g, b] (0–255) or null for
+   * each feature of the local tileset's meshes (EXT_mesh_features + EXT_structural_metadata
+   * `feature_id`, as 3d-tiles-renderer reads them), mixed over their own colours; null
+   * `fn`: their own colours again. Applied to the tiles loaded now and to each tile as it loads.
+   */
+  setBuildingColours(fn) {
+    this._buildingFn = fn || null;
+    this.tiles?.tiles?.group?.traverse(o => { if (o.isMesh) this._colourMesh(o); });
+    this.instance.notifyChange(this.tiles);
+  }
+
+  _colourScene(scene) {
+    if (!this._buildingFn) return;
+    scene.traverse(o => { if (o.isMesh) this._colourMesh(o); });
+  }
+
+  // one mesh: its features' ids once (userData.flood), then a per-vertex colour attribute
+  _colourMesh(mesh) {
+    const g = mesh.geometry, fn = this._buildingFn;
+    let u = mesh.userData.flood;
+    if (u === undefined) {
+      u = mesh.userData.flood = null;
+      const fid = g?.getAttribute?.('_feature_id_0'), sm = mesh.userData.structuralMetadata;
+      const info = mesh.userData.meshFeatures?.getFeatureInfo?.()?.[0];
+      if (!fid || !sm || !info || info.propertyTable == null) return;
+      const nf = info.featureCount ?? 0, ids = new Array(nf);
+      try {
+        for (let f = 0; f < nf; f++) ids[f] = sm.getPropertyTableData(info.propertyTable, f)?.feature_id ?? null;
+      } catch { return; }
+      if (!ids.some(id => typeof id === 'string' && id.startsWith('bldg'))) return;   // buildings only
+      u = mesh.userData.flood = { ids, fid };
+    }
+    if (u === null) return;
+    if (!fn && !g.getAttribute('floodColor')) return;
+    let attr = g.getAttribute('floodColor');
+    if (!attr) {
+      attr = new THREE.BufferAttribute(new Uint8Array(u.fid.count * 4), 4, true);
+      g.setAttribute('floodColor', attr);
+      patchFloodMaterial(mesh);
+    }
+    const per = u.ids.map(id => (fn && id ? fn(id) : null));
+    const a = attr.array, fid = u.fid;
+    for (let v = 0; v < fid.count; v++) {
+      const c = per[fid.getX(v)];
+      if (c) { a[4 * v] = c[0]; a[4 * v + 1] = c[1]; a[4 * v + 2] = c[2]; a[4 * v + 3] = 230; }
+      else a[4 * v + 3] = 0;
+    }
+    attr.needsUpdate = true;
   }
 
   /** Canvas pixels of (lon, lat, h), or null when behind the globe or the camera. */

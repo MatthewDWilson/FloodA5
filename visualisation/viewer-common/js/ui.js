@@ -211,6 +211,23 @@ export const UI_HTML = `
       <p id="offset-source" class="help"></p>
     </section>
 
+    <section id="bldg-section" hidden>
+      <h2><label class="h2-check" title="Colour the buildings of the 3D tileset by the water depth at each (the deepest over the cells under it), at the time shown"><input id="bldg-on" type="checkbox"> Flooded buildings</label></h2>
+      <div id="bldg-controls" hidden>
+      <div class="row">
+        <label for="bldg-thr" title="A building counts as flooded when the depth at it is at least this">Flooded if ≥</label>
+        <input id="bldg-thr" type="number" min="0" step="0.05" value="0.1" aria-label="Flood threshold at a building in metres">
+        <span class="val short">m</span>
+      </div>
+      <div id="bldg-legend" class="bldg-legend"></div>
+      <div class="row">
+        <button id="bldg-plots" class="btn" type="button" title="Buildings flooded over time, and by depth at the time shown">Plots</button>
+        <button id="bldg-csv" class="btn" type="button" title="Each building: id, name, class, height, ground level, cells, depth now, maximum depth">CSV</button>
+      </div>
+      </div>
+      <p id="bldg-status" class="help"></p>
+    </section>
+
     <section class="buttons">
       <button id="home" class="btn">Home view</button>
       <button id="boat-btn" class="btn" type="button" aria-pressed="false" hidden
@@ -259,6 +276,17 @@ export const UI_HTML = `
   </div>
   <div class="plot-body"><canvas id="plot-canvas"></canvas></div>
   <p class="help plot-help">Right-click the map to add a cell; click the plot to go to that time.</p>
+</section>
+<section id="bplot" aria-label="Flooded buildings" hidden>
+  <div class="plot-head">
+    <span class="bplot-title">Flooded buildings</span>
+    <button id="bplot-close" class="icon-btn" type="button" title="Close">✕</button>
+  </div>
+  <div class="bplot-body">
+    <div class="bplot-cell"><canvas id="bplot-count"></canvas></div>
+    <div class="bplot-cell"><canvas id="bplot-hist"></canvas></div>
+  </div>
+  <p class="help plot-help">Click the left plot to go to that time.</p>
 </section>
 <div id="markers" aria-hidden="true"></div>
 <div id="ctx-menu" class="ctx-menu" role="menu" hidden>
