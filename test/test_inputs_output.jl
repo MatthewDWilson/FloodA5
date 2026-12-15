@@ -19,6 +19,9 @@
 #   I5  files without /inputs: derived from the options (points, rates,
 #       uniform rain; a note); a format-1 file: nothing
 #   I6  the replay server's /api/inputs = FO.inputs_json
+#   I7  a checkpoint as 0.14.3–0.19.0 wrote it (no /output/inputs, its own
+#       state_id): it reads and verifies; a continuation and a branch from it
+#       run, their rows from t0 (`rows_from = t0`), mass consistent with /summary
 #
 #   FLOODA5_NO_VIS=1 julia --project=. test/test_inputs_output.jl
 
@@ -249,4 +252,64 @@ end
     finally
         VisualisationServer.stop(vis); close(f)
     end
+end
+
+# the state_id of a checkpoint's datasets as they are in the file (those with a
+# CRC32c under /state, /output/stats and /output/inputs, as read_checkpoint reads them)
+function _ckpt_state_id(f)
+    entries = Tuple{String,String,Int,UInt32}[]
+    for g in ("state", "output/stats", "output/inputs")
+        haskey(f, g) || continue
+        for k in keys(f[g])
+            d = f[g][k]
+            d isa HDF5.Dataset && haskey(attributes(d), "crc32c") || continue
+            push!(entries, (lstrip(HDF5.name(d), '/'), string(eltype(d)), length(d),
+                            UInt32(read(attributes(d)["crc32c"]))))
+        end
+    end
+    a = attributes(f)
+    return FO._state_id(entries, Float64(read(a["t"])), Int(read(a["step"])),
+                        Float64(read(attributes(f["accounting"])["vol_applied"])),
+                        Float64(read(attributes(f["state"])["vol_removed"])))
+end
+
+@testset "I7 — a checkpoint without the ledger (0.14.3–0.19.0)" begin
+    old = joinpath(DIR, "old.ckpt.h5"); cp(CK, old; force = true)
+    h5open(old, "r") do f
+        @test haskey(f, "output/inputs") && _ckpt_state_id(f) == read(attributes(f)["state_id"])
+    end
+    h5open(old, "r+") do f; delete_object(f, "output/inputs"); end
+    @test_throws FO.CheckpointError FO.read_checkpoint(old)          # an edited file is refused …
+    h5open(old, "r+") do f                                           # … one written so is not
+        sid = _ckpt_state_id(f)
+        delete_attribute(f, "state_id"); attributes(f)["state_id"] = sid
+    end
+    snap = FO.read_checkpoint(old)
+    @test snap.output !== nothing && snap.output.inputs === nothing
+    info = FO.checkpoint_info(old)
+    @test info["state_id"] != FO.checkpoint_info(CK)["state_id"] && info["t"] == FO.checkpoint_info(CK)["t"]
+    t0 = info["t"]
+    # a continuation: the run after t0 as from the full checkpoint; the rows from t0
+    o = joinpath(DIR, "cont_old.h5")
+    _run(["--restart", old, "--output", o])
+    oc = joinpath(DIR, "cont.h5")                                     # (I3)
+    @test FO.frame_times(o) == FO.frame_times(oc)
+    @test all(v -> isequal(FO.read_var(o, v), FO.read_var(oc, v)), FO.frame_vars(oc))
+    a, ac = FO.read_inputs_applied(o), FO.read_inputs_applied(oc)
+    at = a["attrs"]
+    @test at["rows_from"] == "t0" && at["t_before"] == t0 && a["t_start"][1] == t0
+    @test at["other_before_m3"] == snap.vol_applied && at["rain_before_m3"] == 0.0 &&
+          all(==(0.0), a["sources_before_m3"])
+    @test at["boundary_out_before_m3"] == snap.vol_removed && all(==(0.0), a["other_m3"])
+    @test isequal(a["rain_m3"][2:end], ac["rain_m3"][2:end]) && isequal(a["sources_m3"][:, 2:end], ac["sources_m3"][:, 2:end])
+    @test a["domain_m3"] == ac["domain_m3"]
+    @test _mass_ok(o)
+    # a branch with other sources: also from t0, everything before it in other_before_m3
+    b = joinpath(DIR, "branch_old.h5")
+    _run(["--restart", old, "--restart-mode", "branch", "--injection-point", "0.0020,0.0020,0.6", "--output", b])
+    ab = FO.read_inputs_applied(b)
+    @test ab["attrs"]["rows_from"] == "t0" && ab["attrs"]["other_before_m3"] == snap.vol_applied
+    @test all(==(0.0), ab["other_m3"]) && ab["t_start"][1] == t0
+    @test FO.read_inputs(b)["sources"]["series"][1].q == [0.6]
+    @test _mass_ok(b)
 end
