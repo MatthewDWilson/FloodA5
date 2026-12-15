@@ -225,6 +225,8 @@ export class Giro3DEngine {
         this.tiles = tiles; this.tilesKind = '3dtiles';
         // flooded buildings: colour each tile's buildings as it loads
         tiles.tiles?.addEventListener?.('load-model', ({ scene }) => this._colourScene(scene));
+        // a loaded tile out of view is out of the scene: coloured when it comes back
+        tiles.tiles?.addEventListener?.('tile-visibility-change', ({ scene, visible }) => { if (visible && scene) this._colourScene(scene); });
       } else if (imagery !== 'none') await this._addLayer(colorLayer(entry(imagery)));
     }
     this._tilesetLights(this.tilesKind === '3dtiles');
@@ -391,17 +393,28 @@ export class Giro3DEngine {
    * Flooded buildings (buildings.js): `fn(featureId)` → [r, g, b, a] (0–255) or null for
    * each feature of the local tileset's meshes (EXT_mesh_features + EXT_structural_metadata
    * `feature_id`, as 3d-tiles-renderer reads them), mixed over their own colours; null
-   * `fn`: their own colours again. Applied to the tiles loaded now and to each tile as it loads.
+   * `fn`: their own colours again. Applied to the tiles shown now, and to each tile as it loads
+   * or comes back into view (3d-tiles-renderer keeps loaded tiles out of the scene while they
+   * are not shown: e.g. the fine tiles the height estimate loaded); each colouring has a
+   * version, and a mesh is coloured once per version.
    */
   setBuildingColours(fn) {
     this._buildingFn = fn || null;
-    this.tiles?.tiles?.group?.traverse(o => { if (o.isMesh) this._colourMesh(o); });
+    this._floodVersion = (this._floodVersion ?? 0) + 1;
+    const g = this.tiles?.tiles?.group;
+    if (g) this._colourScene(g);
     this.instance.notifyChange(this.tiles);
   }
 
+  // the meshes of a scene not yet coloured by the current colouring (without one: only those
+  // an earlier colouring reached, to clear them)
   _colourScene(scene) {
-    if (!this._buildingFn) return;
-    scene.traverse(o => { if (o.isMesh) this._colourMesh(o); });
+    const v = this._floodVersion ?? 0, fn = this._buildingFn;
+    scene.traverse(o => {
+      if (!o.isMesh || o.userData.floodVersion === v) return;
+      if (fn || o.geometry?.getAttribute?.('floodColor')) this._colourMesh(o);
+      o.userData.floodVersion = v;
+    });
   }
 
   // one mesh: its features' ids once (userData.flood), then a per-vertex colour attribute
