@@ -33,7 +33,9 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
-Globe viewers: vertical-offset diagnostics (branch `wpv-offset`). Viewer only.
+## [0.19.1] — 2026-12-15
+
+Globe viewers: vertical-offset diagnostics. Viewer only.
 
 ### Added
 - *From view* beside *Estimate*: the offset estimated from the cells on screen and
