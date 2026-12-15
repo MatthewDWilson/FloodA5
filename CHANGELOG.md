@@ -33,28 +33,8 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
-## [0.19.4] — 2026-12-16
-
-Globe viewers: flooded buildings on a local 3D tileset. Viewer only; results unchanged.
-
-### Added
-- Flooded buildings in both globe viewers: a local 3D tileset (`--tiles`) with a buildings table
-  (`metadata/features.parquet`, 3DGeo-Tiles) gets a *Flooded buildings* box — its buildings coloured
-  by the depth at each at the time shown (classes 0.3 / 0.6 / 1 / 2 m, ColorBrewer RdPu; threshold
-  default 0.1 m; dry ones on the mesh lighter, optional), the number flooded now and over the run, two
-  plots (buildings flooded over time, buildings by depth class now) and a CSV. The server matches
-  buildings to cells (`visualisation/viewer_buildings.jl`; footprints read by
-  `visualisation/buildings_io.py` with the model's Python) and answers `GET /api/buildings/{tileset}`
-  (DATA_FORMATS.md §6); Alzette, 10.6M cells × 97 frames, 2982 buildings: 23 s, 1.9 MB. Giro3D mixes
-  the colours in the tiles' materials (a per-vertex attribute from EXT_mesh_features), CesiumJS sets
-  feature colours (MIX). `viewer-common/js/buildings.js`, `buildingsctl.js`;
-  `test/test_vis_buildings.jl`, `viewer-common/test/buildings.test.js`; USER_GUIDE.md §6.2. The box
-  and the guide note the limitation: the model has no urban drainage yet, so rain ponded around a
-  building counts (README roadmap: urban drainage).
-
-## [0.19.3] — 2026-12-16
-
-Globe viewers: static layers — Manning's n as a map. Viewer only; results unchanged.
+Globe viewers: static layers (Manning's n as a map), flooded buildings, and the simulation's date and the sun
+for it — with a model option, `--start-time`, that changes no results.
 
 ### Added
 - Static per-cell layers in both globe viewers: values without time that the run used, under a new
@@ -74,6 +54,45 @@ Globe viewers: static layers — Manning's n as a map. Viewer only; results unch
   1959). Labels and units from `io/variables.toml` (`manning_n` gains a viewer note and Chow
   1959; new `friction` entry; `about.json` regenerated). `test/test_vis_server.jl`,
   `viewer-common/test/{local,classes}.test.js`; USER_GUIDE.md §6.2 *Inputs*.
+
+- Flooded buildings in both globe viewers: a local 3D tileset (`--tiles`) with a buildings table
+  (`metadata/features.parquet`, 3DGeo-Tiles) gets a *Flooded buildings* box — its buildings coloured
+  by the depth at each at the time shown (classes 0.3 / 0.6 / 1 / 2 m, ColorBrewer RdPu; threshold
+  default 0.1 m; dry ones on the mesh lighter, optional), the number flooded now and over the run, two
+  plots (buildings flooded over time, buildings by depth class now) and a CSV. The server matches
+  buildings to cells (`visualisation/viewer_buildings.jl`; footprints read by
+  `visualisation/buildings_io.py` with the model's Python) and answers `GET /api/buildings/{tileset}`
+  (DATA_FORMATS.md §6); Alzette, 10.6M cells × 97 frames, 2982 buildings: 23 s, 1.9 MB. Giro3D mixes
+  the colours in the tiles' materials (a per-vertex attribute from EXT_mesh_features), CesiumJS sets
+  feature colours (MIX). `viewer-common/js/buildings.js`, `buildingsctl.js`;
+  `test/test_vis_buildings.jl`, `viewer-common/test/buildings.test.js`; USER_GUIDE.md §6.2. The box
+  and the guide note the limitation: the model has no urban drainage yet, so rain ponded around a
+  building counts (README roadmap: urban drainage).
+
+- `--start-time T` (ISO 8601 with its zone: `2005-01-07T00:00Z`, `2005-01-07T01:00+01:00`; a date
+  alone is midnight UTC; a time without a zone is refused): the date and time of t = 0, stored in
+  UTC as the `/run` attribute `start_time` and the option `start_time` (DATA_FORMATS §2; `FO.start_time`
+  → `DateTime` or `nothing`, `FO.parse_start_time`, `FO.format_start_time`), in the run record (the
+  *Run* tab). Results do not change (bit for bit); `--rerun` keeps it. Restarts: a new option class
+  `:clock` that no restart mode may change (a continuation or branch keeps the checkpoint run's start;
+  the same instant in another zone is no change), and a checkpoint from before the option reads as
+  none. `test/test_start_time.jl` (in `ci/run_tests.sh`).
+- Globe viewers, both engines: `/api/info` gives the run's `start_time` (the replay server and the
+  in-browser reader, `js/local/localrun.js`; the fixture has one); the timeline shows the frame's
+  date and time, the *Run* tab the start and the frames' dates. A *Date and sun* box (Layers):
+  *Start, UTC* sets or corrects the start for a file (kept per file in this browser; `?start=` in
+  the address), dates in UTC or the local time at the domain's centre (IANA zone from the tz-lookup
+  module, loaded when first chosen — `tzlookup_url`, `FLOODA5_TZLOOKUP_URL`; without it the
+  longitude's offset), and the *Sun*: *at the simulation time* (default; it moves as the run
+  plays, at most 4 times a second), *at a fixed date and time*, or the *default light* (kept in
+  this browser). Solar azimuth and elevation from NOAA's solar calculator formulas in a pure module
+  (`viewer-common/js/sun.js`; `test/sun.test.js` against Meeus's and the NREL SPA's published
+  positions), dates in `js/simtime.js` (`test/simtime.test.js`). Engines may provide
+  `setSunPosition({date, lon, lat, azimuth, elevation} | null)`: CesiumJS sets the scene clock to
+  the date and lights the globe by it at every distance (its sky and 3D tilesets follow); Giro3D
+  points `setSun` (the atmosphere, a local 3D tileset's light, faded out at night) at the sun and
+  darkens its sky dome through twilight. `__flooda5api.calendar`, `__flooda5api.sun`,
+  `status.calendar`, `status.sun`.
 
 ### Changed
 - `app.js`: the statistics' layer kind is now `stat` (was `static`); menu groups come from a

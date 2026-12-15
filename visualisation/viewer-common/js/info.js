@@ -46,6 +46,15 @@ function value(v) {
   return String(v);
 }
 
+/** The simulation's start (t = 0) for the Run tab: as the page uses it, else the run's (UTC). */
+function simStart(rec, dates) {
+  const own = rec.start_time ? `${String(rec.start_time)} (--start-time)` : 'not set (--start-time)';
+  if (!dates || dates.source === 'run') return dates?.start ? `${dates.start}${dates.start !== dates.utc ? ` (${dates.utc})` : ''}` : own;
+  if (dates.source === 'none') return own;
+  const where = dates.source === 'address' ? 'from the page address' : 'set in this browser';
+  return `${dates.start}${dates.start !== dates.utc ? ` (${dates.utc})` : ''}, ${where}; the run: ${rec.start_time || 'none'}`;
+}
+
 function dl(rows) {
   const r = rows.filter(([, v]) => v !== undefined && v !== null && v !== '');
   if (!r.length) return '';
@@ -58,8 +67,14 @@ const MESH_LABELS = {
   dggs_interior_valence: 'Interior valence', target_dx_m: 'Target spacing (m)',
 };
 
-/** The Run tab. `rec`: /api/run ({} when the server has none). */
-export function renderRun(rec) {
+/**
+ * The Run tab. `rec`: /api/run ({} when the server has none). `dates`
+ * (app.js): the simulation's start as the page uses it — `start` (text in
+ * the zone shown), `utc`, `source` ('run' | 'browser' | 'address' | 'none')
+ * and `at(t)` (the date of simulation time t, or null) — for the start row
+ * and the frames' dates; without it, the run's start_time as stored.
+ */
+export function renderRun(rec, dates = null) {
   if (!rec || !Object.keys(rec).length) return '<p class="muted">The server has no run record (yet).</p>';
   const out = [];
   const commit = rec.git_commit && rec.git_commit !== 'unknown' ? rec.git_commit.slice(0, 10) : rec.git_commit;
@@ -71,6 +86,7 @@ export function renderRun(rec) {
     ['Flow model', rec.flow_model],
     ['Backend', [rec.backend, rec.precision, rec.threads && `${rec.threads} threads`].filter(Boolean).join(' · ')],
     ['Cell order', rec.cell_order],
+    ['Simulation start', simStart(rec, dates)],
     ['Started', rec.started_utc],
     ['Finished', rec.summary?.finished_utc],
     ['Host', rec.hostname],
@@ -91,7 +107,11 @@ export function renderRun(rec) {
   if (ms.original_path) meshRows.push(['Mesh file', ms.original_path + (ms.embedded ? ` (${ms.embedded} in the output)` : '')]);
   out.push('<h3>Mesh</h3>', dl(meshRows));
   const f = rec.frames;
-  if (f) out.push('<h3>Frames</h3>', dl([['Frames', f.n], ['Time', f.n ? `${duration(f.t_first)} – ${duration(f.t_last)}` : '–']]));
+  if (f) {
+    const d0 = f.n ? dates?.at?.(f.t_first) : null, d1 = f.n ? dates?.at?.(f.t_last) : null;
+    out.push('<h3>Frames</h3>', dl([['Frames', f.n], ['Time', f.n ? `${duration(f.t_first)} – ${duration(f.t_last)}` : '–'],
+                                   ['Dates', d0 && d1 ? `${d0} – ${d1}` : null]]));
+  }
   const st = rec.statistics;              // the model's statistics over the run (0.8.13)
   if (st) {
     const how = st.cadence === 'step' ? 'every time step' : st.cadence === 'output' ? 'at the output frames'

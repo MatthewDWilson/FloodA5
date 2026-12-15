@@ -69,3 +69,18 @@ test('About tab: variables in order, notes, topics', () => {
   assert.match(html, /FloodA5 globe viewer · CesiumJS 1\.147/);
   assert.match(renderAbout(null), /No descriptions/);
 });
+
+test('renderRun: the simulation start (--start-time) and the frames\' dates', () => {
+  const rec = { label: 'x', start_time: '2005-01-07T00:00:00Z', frames: { n: 3, t_first: 0, t_last: 7200 } };
+  assert.match(renderRun(rec), /Simulation start<\/dt><dd>2005-01-07T00:00:00Z \(--start-time\)/);
+  assert.match(renderRun({ label: 'x' }), /Simulation start<\/dt><dd>not set \(--start-time\)/);
+  const at = t => `D${t}`;
+  const h = renderRun(rec, { start: '2005-01-07 00:00:00 GMT', utc: '2005-01-07 00:00:00 UTC', source: 'run', at });
+  assert.match(h, /Simulation start<\/dt><dd>2005-01-07 00:00:00 GMT \(2005-01-07 00:00:00 UTC\)/);
+  assert.match(h, /Dates<\/dt><dd>D0 – D7200/);
+  const b = renderRun({ label: 'x', frames: rec.frames },
+                      { start: '2005-01-08 00:00:00 UTC', utc: '2005-01-08 00:00:00 UTC', source: 'browser', at });
+  assert.match(b, /2005-01-08 00:00:00 UTC, set in this browser; the run: none/);
+  const n = renderRun({ label: 'x', frames: rec.frames }, { start: null, utc: null, source: 'none', at: () => null });
+  assert.doesNotMatch(n, /Dates<\/dt>/);
+});

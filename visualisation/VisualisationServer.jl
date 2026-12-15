@@ -1137,8 +1137,9 @@ route to the Google tiles) — from the environment or a key file
 (`io/FloodA5Keys.jl`: keys.json in the repository root or
 ~/.flooda5/keys.json), then `FLOODA5_CESIUM_URL` (base URL of a CesiumJS
 build, e.g. a local copy for offline use), `FLOODA5_CHARTJS_URL` (the
-Chart.js ES module) and `FLOODA5_H5WASM_URL` (the h5wasm ES module, for
-local files) from the environment. The defaults are viewer-common/defaults.json.
+Chart.js ES module), `FLOODA5_H5WASM_URL` (the h5wasm ES module, for
+local files) and `FLOODA5_TZLOOKUP_URL` (the tz-lookup ES module, for local
+time at the run) from the environment. The defaults are viewer-common/defaults.json.
 """
 function viewer_config(s::VisServer)
     c = merge(Dict{String,Any}(_DEFAULTS), Dict{String,Any}("protocol" => PROTOCOL, "ion_token" => "", "google_key" => "",
@@ -1164,6 +1165,8 @@ function viewer_config(s::VisServer)
     isempty(v) || (c["chartjs_url"] = v)
     v = get(ENV, "FLOODA5_H5WASM_URL", "")
     isempty(v) || (c["h5wasm_url"] = v)
+    v = get(ENV, "FLOODA5_TZLOOKUP_URL", "")
+    isempty(v) || (c["tzlookup_url"] = v)
     occursin("YOUR_", string(c["ion_token"])) && (c["ion_token"] = "")
     endswith(string(c["cesium_url"]), "/") || (c["cesium_url"] = string(c["cesium_url"], "/"))
     return c

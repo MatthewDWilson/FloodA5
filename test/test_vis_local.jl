@@ -106,6 +106,7 @@ free_port_() = (s = HTTP.Sockets.listen(HTTP.Sockets.IPv4("127.0.0.1"), 0);
         @test VS.DEFAULT_CHARTJS_URL == d["chartjs_url"]
         @test VS.DEFAULT_H5WASM_URL == d["h5wasm_url"]
         @test occursin("h5wasm@", d["h5wasm_url"]) && endswith(d["h5wasm_url"], ".js")
+        @test occursin("tz-lookup@", d["tzlookup_url"])             # local time at the run (B2)
     end
 
     @testset "web_replay without a file; h5wasm_url" begin
