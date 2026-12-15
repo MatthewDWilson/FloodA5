@@ -62,8 +62,12 @@ Globe viewers: local 3D tilesets as basemaps. Viewer only.
   for during a sampling (*Home view*, a fly-to) is made when it ends instead of the old view coming
   back, and an offset typed meanwhile stays (the estimate is dropped); the sampling waits again
   while nothing is hit (a tileset just shown) and while the tiles hit still get finer (the wait could
-  end between levels). Alzette: 48.0 m automatic (on ≤ 4 m tiles, about 2 min), 47.9–48.0 m *From
-  view* close up, the pipeline's anchor 47.9 m (was 45.2 m).
+  end between levels); a sampling for a basemap no longer shown stops at once with no heights (it
+  went on over the new tileset, and the new basemap's estimate waited behind it: choosing the
+  Alzette tileset during the start-up estimate gave 45.9 m on 4–16 m tiles), and the finer error
+  target takes effect before the wait. Alzette: 48.0 m automatic (on ≤ 4 m tiles, about 2 min;
+  also when the tileset is chosen during the start-up estimate), 47.9–48.0 m *From view* close
+  up, the pipeline's anchor 47.9 m (was 45.2 m).
 - CesiumJS: a local tileset's attribution in its credits while it is shown.
 - `web_replay.jl --tiles NAME=FOLDER` (repeatable; `FLOODA5_VIS_TILES` for any server): the folder
   served at `/tiles/NAME/` (inside the folder only) and offered as `tiles-NAME` under *Local 3D
