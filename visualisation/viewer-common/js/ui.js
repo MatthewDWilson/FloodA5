@@ -230,6 +230,8 @@ export const UI_HTML = `
       </div>
       </div>
       <p id="bldg-status" class="help"></p>
+      <p class="help">Rain ponded around a building counts too: the model has no urban drainage yet
+        <span class="info" tabindex="0" title="FloodA5 does not represent sewers, gullies or other urban drainage (nor infiltration): in a heavy-rain run all the rain stays on the surface, so water ponds in streets and yards where drains would take much of it, and more buildings count as flooded than would be. Raise 'Flooded if ≥' to look past shallow ponding.">ⓘ</span></p>
     </section>
 
     <section class="buttons">

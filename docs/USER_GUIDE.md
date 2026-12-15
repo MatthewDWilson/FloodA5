@@ -1662,6 +1662,12 @@ saves one row per building (id, name, class, height, ground level, cells,
 depth now, maximum depth). Reading the table needs Python with pyarrow,
 shapely and pyproj (the model's own; `FLOODA5_PYTHON` for another); the
 result is kept beside it as `metadata/.flooda5-buildings.json`.
+*Limitation:* the model has no urban drainage (sewers, gullies) and no
+infiltration yet, so in a run driven by heavy rain every drop stays on the
+surface: water ponds in streets and yards where drains would take much of
+it, and that ponding counts at the buildings beside it. Such a run's count of
+flooded buildings is an upper bound; a higher *Flooded if ≥* looks past
+shallow ponding. The box says so under its count.
 
 and the value in your key file (`"FLOODA5_MAPTILER_KEY": "…"` in
 `~/.flooda5/keys.json`, below) or the environment. The server reads both

@@ -277,7 +277,10 @@ The next developments, roughly in order (not a commitment):
   vertical offset.
 - **Longer term**: adaptive multi-resolution meshes; water-level (tidal)
   boundaries (the `.bci` `HFIX`/`HVAR` codes are parsed but not yet applied);
-  spatially distributed rainfall, infiltration and evaporation; NetCDF/UGRID
+  urban drainage (sewers and gullies, e.g. coupled to a 1-D pipe network:
+  without it, rain-driven urban runs keep all the rain on the surface, which
+  overstates ponding and the buildings it reaches); infiltration and
+  evaporation; NetCDF/UGRID
   output; ensemble and calibration tooling.
 
 What has been done, version by version, is in [CHANGELOG.md](CHANGELOG.md).

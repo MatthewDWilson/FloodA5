@@ -64,7 +64,9 @@ Globe viewers: static layers — Manning's n as a map — and flooded buildings.
   (DATA_FORMATS.md §6); Alzette, 10.6M cells × 97 frames, 2982 buildings: 23 s, 1.9 MB. Giro3D mixes
   the colours in the tiles' materials (a per-vertex attribute from EXT_mesh_features), CesiumJS sets
   feature colours (MIX). `viewer-common/js/buildings.js`, `buildingsctl.js`;
-  `test/test_vis_buildings.jl`, `viewer-common/test/buildings.test.js`; USER_GUIDE.md §6.2.
+  `test/test_vis_buildings.jl`, `viewer-common/test/buildings.test.js`; USER_GUIDE.md §6.2. The box
+  and the guide note the limitation: the model has no urban drainage yet, so rain ponded around a
+  building counts (README roadmap: urban drainage).
 
 ### Changed
 - `app.js`: the statistics' layer kind is now `stat` (was `static`); menu groups come from a
