@@ -832,7 +832,7 @@ Each step $`[t, t + \Delta t]`$ adds the exact integral of $`r`$ over the
 step (with linear rates the trapezoid between times, split at the times),
 so the volume the steps add equals the analytic input of the mass balance.
 The default series (mm/h, linear) is as before; grids of rates were applied
-as `step` before `--rainfall-interp` (0.11.2, unreleased).
+as `step` before `--rainfall-interp` (0.11.2).
 
 **Check the unit before a run.** The same values read as 6-hour depths
 (mm) or as rates (mm/h) give totals that differ by a factor of 3 to 6. For
@@ -1314,7 +1314,8 @@ sees nothing new until it opens the WebSocket.
 | 0.8.15 | `?file=URL` (range requests); `palettes.json` in the repository (before: git-ignored, template `palettes.example.json`) | — |
 | 0.9.5 | Basemap files (`basemaps.json`, `basemaps.local.json`), `/api/basemaps`; configuration `default_terrain`, `basemap_keys`, and `default_basemap` as `imagery+terrain` | — |
 | 0.15.1 | Live: frames only while a WebSocket client is connected, paced by their cost; `frame_interval` in `/api/info`; on meshes above 1M cells `water_depth` and `velocity` only | — |
-| Unreleased | Static layers: `/api/static/{name}`, `static` in `/api/info`, their ranges in `/api/ranges` and values in `/api/cell`; `/api/buildings/{tileset}`, `buildings` in `/api/info` | — |
+| 0.19.3 | Static layers: `/api/static/{name}`, `static` in `/api/info`, their ranges in `/api/ranges` and values in `/api/cell` | — |
+| 0.19.4 | `/api/buildings/{tileset}`, `buildings` in `/api/info` | — |
 
 ---
 

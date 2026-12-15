@@ -33,7 +33,28 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
-Globe viewers: static layers — Manning's n as a map — and flooded buildings. Viewer only; results unchanged.
+## [0.19.4] — 2026-12-16
+
+Globe viewers: flooded buildings on a local 3D tileset. Viewer only; results unchanged.
+
+### Added
+- Flooded buildings in both globe viewers: a local 3D tileset (`--tiles`) with a buildings table
+  (`metadata/features.parquet`, 3DGeo-Tiles) gets a *Flooded buildings* box — its buildings coloured
+  by the depth at each at the time shown (classes 0.3 / 0.6 / 1 / 2 m, ColorBrewer RdPu; threshold
+  default 0.1 m; dry ones on the mesh lighter, optional), the number flooded now and over the run, two
+  plots (buildings flooded over time, buildings by depth class now) and a CSV. The server matches
+  buildings to cells (`visualisation/viewer_buildings.jl`; footprints read by
+  `visualisation/buildings_io.py` with the model's Python) and answers `GET /api/buildings/{tileset}`
+  (DATA_FORMATS.md §6); Alzette, 10.6M cells × 97 frames, 2982 buildings: 23 s, 1.9 MB. Giro3D mixes
+  the colours in the tiles' materials (a per-vertex attribute from EXT_mesh_features), CesiumJS sets
+  feature colours (MIX). `viewer-common/js/buildings.js`, `buildingsctl.js`;
+  `test/test_vis_buildings.jl`, `viewer-common/test/buildings.test.js`; USER_GUIDE.md §6.2. The box
+  and the guide note the limitation: the model has no urban drainage yet, so rain ponded around a
+  building counts (README roadmap: urban drainage).
+
+## [0.19.3] — 2026-12-16
+
+Globe viewers: static layers — Manning's n as a map. Viewer only; results unchanged.
 
 ### Added
 - Static per-cell layers in both globe viewers: values without time that the run used, under a new
@@ -53,20 +74,6 @@ Globe viewers: static layers — Manning's n as a map — and flooded buildings.
   1959). Labels and units from `io/variables.toml` (`manning_n` gains a viewer note and Chow
   1959; new `friction` entry; `about.json` regenerated). `test/test_vis_server.jl`,
   `viewer-common/test/{local,classes}.test.js`; USER_GUIDE.md §6.2 *Inputs*.
-
-- Flooded buildings in both globe viewers: a local 3D tileset (`--tiles`) with a buildings table
-  (`metadata/features.parquet`, 3DGeo-Tiles) gets a *Flooded buildings* box — its buildings coloured
-  by the depth at each at the time shown (classes 0.3 / 0.6 / 1 / 2 m, ColorBrewer RdPu; threshold
-  default 0.1 m; dry ones on the mesh lighter, optional), the number flooded now and over the run, two
-  plots (buildings flooded over time, buildings by depth class now) and a CSV. The server matches
-  buildings to cells (`visualisation/viewer_buildings.jl`; footprints read by
-  `visualisation/buildings_io.py` with the model's Python) and answers `GET /api/buildings/{tileset}`
-  (DATA_FORMATS.md §6); Alzette, 10.6M cells × 97 frames, 2982 buildings: 23 s, 1.9 MB. Giro3D mixes
-  the colours in the tiles' materials (a per-vertex attribute from EXT_mesh_features), CesiumJS sets
-  feature colours (MIX). `viewer-common/js/buildings.js`, `buildingsctl.js`;
-  `test/test_vis_buildings.jl`, `viewer-common/test/buildings.test.js`; USER_GUIDE.md §6.2. The box
-  and the guide note the limitation: the model has no urban drainage yet, so rain ponded around a
-  building counts (README roadmap: urban drainage).
 
 ### Changed
 - `app.js`: the statistics' layer kind is now `stat` (was `static`); menu groups come from a
