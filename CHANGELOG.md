@@ -108,6 +108,25 @@ for it — with a model option, `--start-time`, that changes no results; the inp
   `FA.stitch_restart_applied` joins a restarted run's rows to its parent's. Plan item D1
   (`FloodA5_GlobeViewer_Plan_Stage2_2026-11.md`).
 - The replay server's `/api/inputs` (DATA_FORMATS §6); a live run serves its set-up's inputs.
+- The inputs in both globe viewers (plan item D2): an *Inputs* box (Layers) draws the point sources as
+  symbols by kind (inflow ▼, injection ■, rain point ●) and the boundary sides as lines by condition (open,
+  critical, closed; a side a `.bci` edge inflow enters through in the inflow's colour) — the sides on by
+  default up to 20 000 of them, off above (large meshes). Hovering one shows its label, kind, origin, cell
+  and discharge now (a side: its condition, cell, length and edge inflow); clicking a source (or its edge
+  side) plots its q(t) in the plot panel. The plot's variable menu gains *Inputs*: source discharge
+  (m³/s), the rain rate (mm/h, the domain mean, as interpolated — linear, step or constant — plus a
+  `--rainfall` rate that adds to a series or grid) and, where the run has `applied`, cumulative volumes
+  on one m³ axis (rain, sources, out through the boundary, in the domain, and start + in − out: a
+  mass-balance view); the frame shown marked, CSV as for cells. The *Run* tab sums the inputs up (sources
+  by kind, the rain and its total, the sides by condition; input files now under *Input files*).
+  Engines declare `capabilities.inputs` and draw `setInputMarkers` / `setBoundaryLines`
+  (`giro3d/js/inputs.js`: points and LineSegments2; `cesium/js/inputs.js`: billboards and polylines);
+  the data in `viewer-common/js/inputs.js` (pure), the box in `inputsctl.js`. The browser-only reader
+  (`js/local/localrun.js`) answers `/api/inputs` from the file, the derived record included;
+  `test/vis_local_fixture.jl` gains an `/inputs` record (sources, a stepped rain series, sides, applied
+  rows) and a run whose record is derived, both checked against the server by `test/test_vis_local.jl`;
+  `test/test_vis_server.jl` (`/api/inputs`), `viewer-common/test/inputs.test.js`; USER_GUIDE.md §6.2
+  *Inputs*.
 - Checkpoints carry the `/inputs/applied` ledger (`/output/inputs`; its arrays are in `state_id`): a
   continued run writes the uninterrupted run's rows; a branch that replaces the sources counts their
   volume before t0 as `other`. Results unchanged, bit-identical (output only).

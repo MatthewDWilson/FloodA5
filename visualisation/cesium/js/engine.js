@@ -4,6 +4,7 @@
 
 import { SurfaceLayer } from './water.js';
 import { FlowLayer } from './flowlayer.js';
+import { InputOverlay } from './inputs.js';
 import { imageryProvider, terrainProvider } from './layers.js';
 import { parseSelection, selectionName, selectionDatum, isImagery, isTileset, attributionHtml } from '../../viewer-common/js/basemaps.js';
 
@@ -39,7 +40,9 @@ export class CesiumEngine {
     this.tileset = null;
     this.cfg = null;
     this.webgl2 = null;
-    this.capabilities = { flow: true, buildings: true };   // flow tracing (./flowlayer.js); flooded buildings
+    // flow tracing (./flowlayer.js); flooded buildings; the inputs' markers and sides (./inputs.js)
+    this.capabilities = { flow: true, buildings: true, inputs: true };
+    this.inputs = null;
   }
 
   async init(container, cfg, log) {
@@ -268,6 +271,12 @@ export class CesiumEngine {
 
   /** Flow tracing: the trail texture drawn on `water` (flowlayer.js; opts {width, height, maxSegments}). */
   createFlowLayer(water, opts) { return new FlowLayer(this, water, opts); }
+
+  /** The point sources ([{lon, lat, h, kind}] or null: none; ./inputs.js). */
+  setInputMarkers(list) { (this.inputs ??= new InputOverlay(this.viewer)).setMarkers(list); }
+
+  /** The boundary sides ({n, lonA, latA, lonB, latB, h, code, colors} or null: none; ./inputs.js). */
+  setBoundaryLines(seg) { (this.inputs ??= new InputOverlay(this.viewer)).setLines(seg); }
 
   maxTextureSize() { return this.viewer.scene.context._gl.getParameter(this.viewer.scene.context._gl.MAX_TEXTURE_SIZE); }
 

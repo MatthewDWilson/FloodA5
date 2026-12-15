@@ -186,6 +186,23 @@ export const UI_HTML = `
       </div>
     </section>
 
+    <section id="inputs-section" hidden>
+      <h2 title="The run's inputs as the model applied them (/inputs in the output file): point sources, rain, the boundary sides. Maps of inputs without time (Manning's n) are in the layer menu, group Inputs.">Inputs</h2>
+      <div class="row">
+        <label class="check" title="The point sources at their points: hover for what each is; click one to plot its discharge over time"><input id="in-sources" type="checkbox" checked> Point sources <span id="in-sources-n"></span></label>
+      </div>
+      <div id="in-kinds" class="bldg-legend"></div>
+      <div class="row">
+        <label class="check" title="The boundary sides on the domain's outline, coloured by their condition; a side an edge inflow enters through links to its source (hover, click)"><input id="in-sides" type="checkbox"> Boundary sides <span id="in-sides-n"></span></label>
+      </div>
+      <div id="in-side-legend" class="bldg-legend" hidden></div>
+      <div class="row">
+        <button id="in-rain" class="btn" type="button" title="The rain rate over the run (the domain mean, mm/h)">Rainfall</button>
+        <button id="in-volume" class="btn" type="button" title="Cumulative volumes: rain, sources, out through the boundary, and the water in the domain (a mass-balance view)">Volumes</button>
+      </div>
+      <p id="in-note" class="help"></p>
+    </section>
+
     <section>
       <h2><label class="h2-check"><input id="show-bed" type="checkbox"> Bed surface</label></h2>
       <div id="bed-controls">
@@ -313,7 +330,7 @@ export const UI_HTML = `
     <button id="plot-close" class="icon-btn" type="button" title="Close the plot (removes every line)">✕</button>
   </div>
   <div class="plot-body"><canvas id="plot-canvas"></canvas></div>
-  <p class="help plot-help">Right-click the map to add a cell; click the plot to go to that time.</p>
+  <p class="help plot-help">Right-click the map to add a cell, click a source (Inputs) to add it; click the plot to go to that time.</p>
 </section>
 <section id="bplot" aria-label="Flooded buildings" hidden>
   <div class="plot-head">

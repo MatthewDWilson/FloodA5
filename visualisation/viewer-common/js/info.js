@@ -73,8 +73,9 @@ const MESH_LABELS = {
  * the zone shown), `utc`, `source` ('run' | 'browser' | 'address' | 'none')
  * and `at(t)` (the date of simulation time t, or null) — for the start row
  * and the frames' dates; without it, the run's start_time as stored.
+ * `inputs`: the inputs summary, [[label, text]] (inputs.js inputsSummary).
  */
-export function renderRun(rec, dates = null) {
+export function renderRun(rec, dates = null, inputs = []) {
   if (!rec || !Object.keys(rec).length) return '<p class="muted">The server has no run record (yet).</p>';
   const out = [];
   const commit = rec.git_commit && rec.git_commit !== 'unknown' ? rec.git_commit.slice(0, 10) : rec.git_commit;
@@ -119,9 +120,10 @@ export function renderRun(rec, dates = null) {
     out.push('<h3>Statistics over the run</h3>', dl([['Gathered', `by the model, ${how} (${Number(st.n_states).toLocaleString()} states)`],
                                                    ['Flooded if', `depth ≥ ${st.flood_depth} m`]]));
   }
-  const inputs = rec.inputs || [];
-  if (inputs.length) {
-    out.push('<h3>Inputs</h3>', dl(inputs.map(i => [i.role || i.flag, [
+  if (inputs?.length) out.push('<h3>Inputs</h3>', dl(inputs));
+  const files = rec.inputs || [];
+  if (files.length) {
+    out.push('<h3>Input files</h3>', dl(files.map(i => [i.role || i.flag, [
       i.original_path || i.argv_value,
       Number.isFinite(i.size) && i.size >= 0 ? bytes(i.size) : null,
       i.sha256 ? `sha256 ${String(i.sha256).slice(0, 12)}…` : null,

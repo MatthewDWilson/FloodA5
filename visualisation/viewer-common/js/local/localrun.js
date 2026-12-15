@@ -124,6 +124,60 @@ function plain(x) {
   return x;
 }
 
+/** FO._json_safe: plain data with non-finite numbers null, integers as numbers. */
+function jsonSafe(x) {
+  if (typeof x === 'number') return Number.isFinite(x) ? x : null;
+  if (typeof x === 'bigint') return Number(x);
+  if (Array.isArray(x) || ArrayBuffer.isView(x)) return Array.from(x, jsonSafe);
+  if (x && typeof x === 'object') {
+    const o = {};
+    for (const [k, v] of Object.entries(x)) o[k] = jsonSafe(v);
+    return o;
+  }
+  return x;
+}
+
+/** FO._optnum: an option's number (a string as Julia's tryparse(Float64, …) reads it; none: NaN). */
+function optNum(x) {
+  if (x === null || x === undefined) return NaN;
+  if (typeof x === 'number') return x;
+  if (typeof x === 'bigint') return Number(x);
+  if (typeof x === 'boolean') return x ? 1 : 0;
+  const s = String(x).trim();
+  if (/^[+-]?(inf|infinity)$/i.test(s)) return s[0] === '-' ? -Infinity : Infinity;
+  if (/^[+-]?nan$/i.test(s)) return NaN;
+  return s !== '' && /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(s) ? Number(s) : NaN;
+}
+
+/** FO._DERIVED_NOTE (io/FloodA5Inputs.jl): what a record derived from the options holds. */
+export const DERIVED_NOTE =
+  'derived from the run\'s options: this file was written before /inputs existed (FloodA5 ≤ 0.19.0). ' +
+  'It gives the points (--injection-point, --rainpoint, --inflow-point), their constant rates and uniform ' +
+  'rainfall (--rainfall); not the hydrographs, .bci entries, time-varying or gridded rain values, the ' +
+  'boundary sides or the volumes applied. Cells are the nearest cell centres to the points (as the model ' +
+  'finds them, in the file\'s cell order).';
+
+/** /inputs' groups as inputs_raw reads them (FO.INPUT_GROUPS and applied). */
+const INPUT_GROUPS = ['sources', 'rainfall', 'boundaries', 'applied'];
+
+/** FO._nearest_cell0: the nearest cell centre in degrees (0-based; −1 without a point or centres). */
+function nearestCell0(lon, lat, clon, clat) {
+  if (!(Number.isFinite(lon) && Number.isFinite(lat) && clon.length)) return -1;
+  let best = 0, bd = Infinity;
+  for (let i = 0; i < clon.length; i++) {
+    const dx = clon[i] - lon, dy = clat[i] - lat, d = Math.sqrt(dx * dx + dy * dy);
+    if (d < bd) { bd = d; best = i; }
+  }
+  return best;
+}
+
+/** Julia's splitext(basename(p))[1] (a leading dot is no extension). */
+function stem(p) {
+  const b = String(p).split(/[\\/]/).pop();
+  const i = b.lastIndexOf('.');
+  return i > 0 ? b.slice(0, i) : b;
+}
+
 const toF32 = a => (a instanceof Float32Array ? a : Float32Array.from(a));
 const toNum = a => (ArrayBuffer.isView(a) && !(a instanceof BigInt64Array) && !(a instanceof BigUint64Array)
   ? a : Array.from(a, Number));
@@ -499,6 +553,100 @@ export class LocalRun {
              base: fl32(this.base[i]), frame: fid, values: vals };
   }
 
+  /**
+   * FO.inputs_json(f): /inputs as plain data (every group's attributes and
+   * datasets; applied.sources_m3 one array per frame; non-finite numbers
+   * null); a file written before /inputs: what its options give (derived).
+   */
+  inputs() {
+    const r = this.r;
+    if (this.formatVersion < 2) return { available: false, derived: false, note: 'a format-1 file (FloodA5 ≤ 0.3.x): no inputs record' };
+    if (!r.has('/inputs')) return this.inputsDerived();
+    const out = { available: true, derived: false, note: '', attrs: jsonSafe(r.attrs('/inputs')) };
+    for (const name of INPUT_GROUPS) {
+      const p = `/inputs/${name}`;
+      if (!r.has(p)) continue;
+      const g = { attrs: jsonSafe(r.attrs(p)) };
+      for (const k of r.keys(p)) {
+        const q = `${p}/${k}`;
+        if (r.isDataset(q)) g[k] = this.inputSet(q);
+      }
+      out[name] = g;
+    }
+    return out;
+  }
+
+  /** One /inputs dataset as JSON: a vector as an array, an (n_frames, n) matrix as one array per frame. */
+  inputSet(q) {
+    const r = this.r, sh = r.shape(q);
+    if (!sh.length) return jsonSafe(r.read(q));
+    if (sh.length === 2) {
+      const [nf, n] = sh;
+      if (!nf) return [];
+      if (!n) return Array.from({ length: nf }, () => []);
+      const d = r.read(q);
+      return Array.from({ length: nf }, (_, k) => jsonSafe(Array.from(d.slice(k * n, (k + 1) * n))));
+    }
+    if (sh.some(x => x === 0)) return [];
+    return jsonSafe(Array.from(r.read(q)));
+  }
+
+  /** FO._inputs_derived: the points, constant rates and uniform rain the run's options give. */
+  inputsDerived() {
+    const r = this.r;
+    const opts = r.has('/run/options') ? parseJsonInf(r.read('/run/options')) : {};
+    const opt = k => opts[k] ?? null;
+    const clon = r.has('/mesh/center_lons') ? Array.from(r.read('/mesh/center_lons'), Number) : [];
+    const clat = r.has('/mesh/center_lats') ? Array.from(r.read('/mesh/center_lats'), Number) : [];
+    const area = r.has('/mesh/cell_area') ? Array.from(r.read('/mesh/cell_area'), Number) : [];
+    const S = { kind: [], origin: [], label: [], cell: [], cell_id: [], lon: [], lat: [], width_m: [], interp: [] };
+    const offs = [0], st = [], sq = [];
+    const add = (kind, origin, label, lon, lat, interp, t, q) => {
+      const c = nearestCell0(lon, lat, clon, clat);
+      S.kind.push(kind); S.origin.push(origin);
+      S.label.push(label === null ? (c >= 0 ? `${kind} @ ${this.cellId(c)}` : kind) : label);
+      S.cell.push(c); S.cell_id.push(c >= 0 ? this.cellId(c) : '');
+      S.lon.push(lon); S.lat.push(lat); S.width_m.push(NaN); S.interp.push(interp);
+      st.push(...t); sq.push(...q); offs.push(st.length);
+    };
+    for (const p of opt('injection_points') || []) {
+      const lon = optNum(p[0]), lat = optNum(p[1]), q = optNum(p[2]);
+      const c = nearestCell0(lon, lat, clon, clat);
+      add('injection', 'injection-point', c >= 0 ? `injection @ ${this.cellId(c)}` : null, lon, lat, 'constant', [0], [q]);
+    }
+    for (const p of opt('rainpoints') || []) {
+      const lon = optNum(p[0]), lat = optNum(p[1]), mmh = optNum(p[2]);
+      const c = nearestCell0(lon, lat, clon, clat);
+      const q = c >= 0 && area.length ? (mmh / 3600000) * area[c] : NaN;
+      add('rain_point', 'rainpoint', c >= 0 ? `rainpoint @ ${this.cellId(c)}` : null, lon, lat, 'constant', [0], [q]);
+    }
+    const projected = opt('bc_epsg') !== null;
+    for (const p of opt('inflow_points') || []) {
+      let lat = optNum(p[0]), lon = optNum(p[1]);
+      if (projected) { lat = NaN; lon = NaN; }            // (projected coordinates: not converted here)
+      const label = p.length >= 4 ? String(p[3]) : stem(p[2]);
+      add('inflow', 'inflow-point', label, lon, lat, 'linear', [], []);
+    }
+    const sources = { ...S, series_offsets: offs, series_t: st, series_q: sq,
+                      attrs: { n: offs.length - 1,
+                               note: `${projected ? '--bc-epsg: the inflow points\' coordinates are projected and not converted here; ' : ''}hydrograph series not available` } };
+    let rate = optNum(opt('rainfall_rate_m_per_s'));
+    if (!Number.isFinite(rate)) rate = 0;
+    const aTot = area.length ? area.reduce((s, x) => (Number.isFinite(x) ? s + x : s), 0) : NaN;
+    const kind = opt('rainfall_grid') !== null ? 'grid' : opt('rainfall_series') !== null ? 'series' : rate > 0 ? 'constant' : 'none';
+    const rain = {
+      attrs: { kind, constant_rate_m_s: rate, area_m2: aTot,
+               interp: kind === 'constant' ? 'constant' : opt('rainfall_interp') ?? '',
+               path: opt('rainfall_grid') ?? opt('rainfall_series') ?? '' },
+      t: kind === 'constant' ? [0] : [], rate_m_s: kind === 'constant' ? [rate] : [],
+      volume_rate_m3_s: kind === 'constant' ? [rate * aTot] : [],
+    };
+    if (kind === 'series' || kind === 'grid') rain.attrs.note = 'the rain\'s values are not available (derived)';
+    return jsonSafe({ available: true, derived: true, note: DERIVED_NOTE,
+                      attrs: { layout_version: 0, manning_n: r.has('/mesh/manning_n') ? '/mesh/manning_n' : '' },
+                      sources, rainfall: rain });
+  }
+
   /** FO.run_record(f) plus the file and label (web_replay.jl). */
   runRecord() {
     const r = this.r;
@@ -560,6 +708,7 @@ export class LocalRun {
     const a = parts[1];
     if (a === 'info' && parts.length === 2) return json(this.info());
     if (a === 'run' && parts.length === 2) return json(this.runRecord());
+    if (a === 'inputs' && parts.length === 2) return json(this.inputs());
     if (a === 'mesh' && parts.length === 2) return { status: 200, bytes: this.takeMesh() };
     if (a === 'frames') {
       if (parts.length === 2) return json(this.frameList());

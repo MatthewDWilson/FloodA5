@@ -1408,6 +1408,36 @@ grass, tall grass and crops, scattered brush, dense brush, woodland, dense
 woodland and buildings), breaks you can edit. A layer is fetched once
 (4 bytes a cell).
 
+The *Inputs* box (Layers) shows the run's inputs as the model applied
+them (`/inputs` in the output, DATA_FORMATS.md §2; `/api/inputs`):
+
+- *Point sources*: a symbol at each point by kind — inflow ▼ (green; a
+  hydrograph, a `.bci` point or edge entry), injection ■ (amber), rain
+  point ● (blue) — drawn over the surfaces. Hovering one shows its label,
+  kind, where it comes from (`--inflow-point`, a `.bci` entry, …), its
+  cell and the discharge at the time shown; clicking it adds its q(t) to
+  the plot (up to eight sources, each in its own colour).
+- *Boundary sides*: the sides on the domain's outline coloured by their
+  condition — open (free outflow), critical, closed — and, in the inflow's
+  green, the sides a `.bci` edge inflow enters through (hover: the
+  condition, the cell, the length, the inflow; click: its discharge). On by
+  default up to 20 000 sides, off above that (a large mesh's outline has
+  many: tick it to draw them).
+- *Rainfall* plots the rain rate over the run (mm/h, the domain mean: as
+  interpolated between the series' times — linear, step or constant — and
+  with a `--rainfall` rate that adds to a series or grid); *Volumes*
+  plots cumulative volumes in m³ on one axis — rain, sources, out through
+  the boundary, the water in the domain, and *start + in − out*, which lies
+  on the domain line when the books balance (a mass-balance view; files
+  with `applied`, not a live run).
+
+The plot's variable menu lists these under *Inputs (not per cell)*:
+choosing a cell variable again brings the cells' lines back. The *Run*
+tab sums the inputs up (sources by kind, the rain and its total, the sides
+by condition). A file written before `/inputs` gives what its options
+say (the points, constant rates and uniform rain; no sides or volumes),
+and the box says so. Local files are read the same way in the browser.
+
 **Run and About.** The panel's *Run* tab shows what the run records: the
 FloodA5 version and commit, flow model, backend, the command line (*copy*
 puts it on the clipboard), the mesh, frames, input files, all options and

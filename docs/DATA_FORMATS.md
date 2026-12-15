@@ -1268,7 +1268,8 @@ constant rates as one knot at 0, hydrographs with no knots) and `rainfall`
 file: `{available: false, derived: false, note}`. A live run serves its
 sources, rainfall and boundaries from its set-up, with cells in the live
 mesh's (simulation) order and `attrs.cell_order = "simulation"`, no
-`applied` (it is in the output file).
+`applied` (it is in the output file). The browser's own reader of a file
+(below) gives the same answer, the derived record included.
 
 ### The same API in the browser
 
@@ -1277,9 +1278,9 @@ A viewer page can open an output file from the user's computer itself
 worker reads the file through Emscripten's WORKERFS — in place, a frame or a
 cell's series at a time, never uploaded — and `localrun.js` answers
 `/api/info`, `/api/mesh`, `/api/frames`, `/api/ranges`, `/api/stats`,
-`/api/static`, `/api/cell`, `/api/series` and `/api/run` as the replay server does for
-the same file (a JavaScript port of `web_replay.jl`, `encode_mesh`,
-`run_ranges`, `run_record` and `analysis/hazard.jl`; `/api/info` adds
+`/api/static`, `/api/cell`, `/api/series`, `/api/run` and `/api/inputs` as the replay
+server does for the same file (a JavaScript port of `web_replay.jl`, `encode_mesh`,
+`run_ranges`, `run_record`, `inputs_json` and `analysis/hazard.jl`; `/api/info` adds
 `local: true`, and `label`, `source` and the run record's `file` are the
 file's name). Change the two together: `test/test_vis_local.jl` and
 `viewer-common/test/local.test.js` check them against each other on the
@@ -1499,7 +1500,7 @@ sees nothing new until it opens the WebSocket.
 | 0.8.15 | `?file=URL` (range requests); `palettes.json` in the repository (before: git-ignored, template `palettes.example.json`) | — |
 | 0.9.5 | Basemap files (`basemaps.json`, `basemaps.local.json`), `/api/basemaps`; configuration `default_terrain`, `basemap_keys`, and `default_basemap` as `imagery+terrain` | — |
 | 0.15.1 | Live: frames only while a WebSocket client is connected, paced by their cost; `frame_interval` in `/api/info`; on meshes above 1M cells `water_depth` and `velocity` only | — |
-| Unreleased | Static layers: `/api/static/{name}`, `static` in `/api/info`, their ranges in `/api/ranges` and values in `/api/cell`; `/api/buildings/{tileset}`, `buildings` in `/api/info`; `/api/inputs` (the server; the browser's local reader does not answer it yet) | — |
+| Unreleased | Static layers: `/api/static/{name}`, `static` in `/api/info`, their ranges in `/api/ranges` and values in `/api/cell`; `/api/buildings/{tileset}`, `buildings` in `/api/info`; `/api/inputs` (the server and the browser's local reader) | — |
 
 ---
 

@@ -34,6 +34,10 @@
 //     startBoat(view), stopBoat(), boatState()   boat mode (giro3d/js/boat.js; view: boatView below)
 //   with flow: createFlowLayer(water, {width, height, maxSegments}) → {draw, clear, destroy}
 //     flow tracing (*/js/flowlayer.js, flowctl.js); the surfaces then have setFlow({…})
+//   with inputs: setInputMarkers([{lon, lat, h, kind}] | null)   the point sources (inputsctl.js; kind:
+//     inputs.js KIND_STYLES, symbols from markerCanvas), drawn over the surfaces;
+//     setBoundaryLines({n, lonA, latA, lonB, latB, h (per side), code (Uint8Array), colors} | null)
+//     the boundary sides as segments, coloured colors[code[k]] (inputs.js SIDE_TYPES)
 //   setSunPosition?(sun)                  the sun for a date (sun.js): {date: Date, lon, lat, azimuth,
 //     elevation} (degrees; apparent elevation, at the domain's centre), or null: the engine's default light
 //
@@ -59,6 +63,8 @@ import { parseSelection, heightSource } from './basemaps.js';
 import { loadBasemaps, basemapMenus, fillBasemapMenus, usableSelection } from './basemap-ui.js';
 import { FlowController } from './flowctl.js';
 import { BuildingsController } from './buildingsctl.js';
+import { InputsController } from './inputsctl.js';
+import { INPUT_PLOTS, isInputPlot, inputsSummary } from './inputs.js';
 import { offsetDiagnostics, diagnosticsLines, samplesCsv, finestSamples } from './offset.js';
 import { sunPosition, compassPoint } from './sun.js';
 import { parseStartTime, isoUtc, inputValueUtc, formatDate, longitudeOffset, offsetLabel, validZone,
@@ -191,7 +197,7 @@ export function startViewer(engine) {
     varName: 'depth', range: { mode: 'run', min: 0, max: 1 }, runRanges: null, rangesAt: -Infinity,
     offset: 0, offsetJob: 0, bedRange: { mode: 'auto', min: 0, max: 1 }, tab: 'layers', about: null, run: null,
     depth: null, cvals: null, render: { busy: false, next: null, promise: null }, cellIds: new Map(),
-    plot: { series: [], varName: null, dock: 'bottom', chart: null, timer: null, ctxCell: -1 }, chartLib: null,
+    plot: { series: [], sources: [], varName: null, dock: 'bottom', chart: null, timer: null, ctxCell: -1 }, chartLib: null,
     hazard: loadHazard(), stats: new Map(), statsAt: -Infinity, classBuf: null, statics: new Map(),
     source: null, ws: null, standalone: false, gen: 0,   // local file (LocalSource); no server; run generation
     smooth: { water: false, bed: false }, corners: null,                                  // smooth surface (0.8.14)
@@ -1147,7 +1153,7 @@ export function startViewer(engine) {
     app.stats.clear();
     if (['derived', 'stat'].includes(VARS[app.varName].kind)) { refreshRanges(true); rerender(); }
     else app.runRanges && refreshRanges(true);
-    if (app.plot.series.length && VARS[plotVar()].kind === 'derived') reloadSeries();
+    if (app.plot.series.length && VARS[plotVar()]?.kind === 'derived') reloadSeries();
   }
 
   /** The palette of variable `name` (chosen in the palette menu, else its default). */
@@ -1234,7 +1240,7 @@ export function startViewer(engine) {
       if (name === 'run') {
         const rec = await fetchJson('/api/run');
         app.run = rec; status.run = rec;
-        $('tab-run').innerHTML = renderRun(rec, runDates());
+        $('tab-run').innerHTML = renderRun(rec, runDates(), inputRows());
       } else if (name === 'about') {
         app.about ??= await fetchJson('/api/about');
         $('tab-about').innerHTML = renderAbout(app.about, { engine: engine.name });
@@ -1243,6 +1249,13 @@ export function startViewer(engine) {
       $(`tab-${name}`).innerHTML = '<p class="muted">Not available from this server.</p>';
       log(`${name}: ${e.message || e}`, 'warn');
     }
+  }
+
+  /** The Run tab's inputs summary (inputs.js inputsSummary; [] before /api/inputs answered). */
+  function inputRows() {
+    if (!inputs?.inp) return [];
+    const [t0, t1] = inputs.range();
+    return inputsSummary(inputs.inp, { t0, t1 });
   }
 
   async function copyArgv() {
@@ -1415,6 +1428,7 @@ export function startViewer(engine) {
           if (!isTimeless(app.varName) && app.live && app.mesh) showFrame(app.frames.length - 1);
           refreshRanges();
           schedulePlotRefresh();
+          inputs?.maybeReload();                         // (a live run records its inputs as its steps start)
         }
         break;
       case 'reindex':
@@ -1456,6 +1470,7 @@ export function startViewer(engine) {
     if (!$('plot').hidden) populatePlotVars();
     flow?.refresh();                                     // (has the run vel_u, vel_v?)
     buildings?.reset();                                  // (the run's depths at them)
+    inputs?.reset();                                     // (the run's sources, rain, boundary sides)
   }
 
   /** The local tileset (its name under /tiles/) of basemap selection `name` if it has a buildings layer, else null. */
@@ -1646,6 +1661,7 @@ export function startViewer(engine) {
       playTick(dt);
     }
     if (app.plot.series.length) updateMarkers();
+    inputs?.tick();
     flow?.tick(now);
     requestAnimationFrame(tick);
   }
@@ -1782,6 +1798,17 @@ export function startViewer(engine) {
       pick(ev.clientX - r.left, ev.clientY - r.top, ev.clientX, ev.clientY);
     });
     canvas.addEventListener('mouseleave', () => { $('tooltip').hidden = true; $('cursor-pos').textContent = ''; });
+    // a left *click* (not a drag, which moves the view) on a source or an edge-inflow side: plot its discharge
+    const map = $('viewer');
+    let down = null;
+    map.addEventListener('pointerdown', e => { down = e.button === 0 ? { x: e.clientX, y: e.clientY, t: performance.now() } : null; }, true);
+    map.addEventListener('pointerup', e => {
+      if (e.button !== 0 || !isClick(down, { x: e.clientX, y: e.clientY, t: performance.now() })) return;
+      down = null;
+      const r = canvas.getBoundingClientRect();
+      const h = inputs?.hit(e.clientX - r.left, e.clientY - r.top);
+      if (h?.source) plotInput('source', h.source.index);
+    }, true);
   }
 
   /** "54.89123° N  2.93124° W" (0.9.1: the readout at the bottom-right edge). */
@@ -1798,6 +1825,16 @@ export function startViewer(engine) {
     $('cursor-pos').textContent = formatLonLat(ll);
     status.cursor = ll;
     if (!app.mesh || !$('ctx-menu').hidden) { tip.hidden = true; return; }
+    const hit = inputs?.hit(x, y);
+    if (hit) {
+      const rows = inputs.tooltipRows(hit, app.frames.at(app.current)?.t ?? NaN);
+      tip.innerHTML = rows.map(([k, val]) => `<div>${k ? `<span class="k">${esc(k)}</span> ` : ''}${esc(val)}</div>`).join('');
+      tip.style.left = `${cx + 14}px`; tip.style.top = `${cy + 10}px`;
+      tip.hidden = false;
+      status.inputHover = hit.type === 'source' ? { source: hit.source.index } : { side: hit.k };
+      return;
+    }
+    status.inputHover = null;
     const i = ll ? app.locator.find(ll.lon, ll.lat) : -1;
     if (i < 0) { tip.hidden = true; return; }
     const m = app.mesh, d = app.depth ? app.depth[i] : NaN;
@@ -1844,7 +1881,14 @@ export function startViewer(engine) {
 
   function plotVar() {
     const v = app.plot.varName || app.varName;
+    if (isInputPlot(v)) return v;                  // (the inputs' own series: inputsctl.js)
     return isTimeless(v) ? 'depth' : v;            // statistics and static layers have no time series
+  }
+
+  /** The input plots this run has: a source's discharge, the rain rate, cumulative volumes. */
+  function inputPlotVars() {
+    if (!inputs?.inp) return [];
+    return [inputs.sources.length && 'input_q', inputs.rainLine() && 'input_rain', inputs.vol && 'input_volume'].filter(Boolean);
   }
 
   /** The plot's variables: those with a value per frame (frame and hazard variables, not statistics or static layers). */
@@ -1864,7 +1908,18 @@ export function startViewer(engine) {
       }
       sel.appendChild(g);
     }
-    sel.value = avail.includes(cur) ? cur : 'depth';
+    const ins = inputPlotVars();
+    if (ins.length) {
+      const g = document.createElement('optgroup');
+      g.label = 'Inputs (not per cell)';
+      for (const k of ins) {
+        const o = document.createElement('option');
+        o.value = k; o.textContent = `${INPUT_PLOTS[k].label} (${INPUT_PLOTS[k].unit})`;
+        g.appendChild(o);
+      }
+      sel.appendChild(g);
+    }
+    sel.value = avail.includes(cur) || ins.includes(cur) ? cur : 'depth';
     app.plot.varName = sel.value;
   }
 
@@ -1886,8 +1941,11 @@ export function startViewer(engine) {
     if (slot < 0) { log(`At most ${MAX_SERIES} cells in the plot: remove one first.`, 'warn'); return false; }
     const s = { cell: i, slot, id: null, t: [], raw: [], source: null };
     p.series.push(s);
+    const wasInput = isInputPlot(plotVar());
+    if (wasInput) p.varName = null;                // (a cell: back to the cells' variable)
     renderMarkers();
     await openPlot();
+    if (wasInput) populatePlotVars();
     try {
       await loadSeries(s);
     } catch (e) {
@@ -1900,8 +1958,40 @@ export function startViewer(engine) {
   function removeFromPlot(i) {
     const p = app.plot;
     p.series = p.series.filter(s => s.cell !== i);
-    if (!p.series.length) return closePlot();
+    if (!p.series.length && !p.sources.length) return closePlot();
+    if (!p.series.length && !isInputPlot(plotVar())) { p.varName = 'input_q'; populatePlotVars(); }
     drawPlot();
+  }
+
+  /**
+   * An input's series in the plot (the Inputs box, a click on a source):
+   * kind 'source' (adds source k to the discharge plot), 'rain' or 'volume'.
+   */
+  async function plotInput(kind, k) {
+    const p = app.plot;
+    if (!inputs?.inp) return false;
+    if (kind === 'source') {
+      if (!inputs.sources[k]) return false;
+      if (!p.sources.some(s => s.index === k)) {
+        const slot = freeSlot(p.sources.map(s => s.slot));
+        if (slot < 0) log(`At most ${MAX_SERIES} sources in the plot: remove one first.`, 'warn');
+        else p.sources.push({ index: k, slot });
+      }
+    }
+    p.varName = kind === 'source' ? 'input_q' : kind === 'rain' ? 'input_rain' : 'input_volume';
+    await openPlot();
+    populatePlotVars();
+    updateParams();
+    drawPlot();
+    return true;
+  }
+
+  function removeSource(k) {
+    const p = app.plot;
+    p.sources = p.sources.filter(s => s.index !== k);
+    if (p.sources.length) return drawPlot();
+    if (!p.series.length) return closePlot();
+    p.varName = null; populatePlotVars(); reloadSeries();
   }
 
   function setPlotDock(dock) {
@@ -1930,7 +2020,7 @@ export function startViewer(engine) {
 
   function closePlot() {
     const p = app.plot;
-    p.series = [];
+    p.series = []; p.sources = [];
     clearTimeout(p.timer); p.timer = null;
     $('plot').hidden = true;
     setPlotDock(p.dock);
@@ -1955,6 +2045,7 @@ export function startViewer(engine) {
   }
 
   async function reloadSeries() {
+    if (isInputPlot(plotVar())) return drawPlot();           // (from /api/inputs: nothing to fetch)
     await Promise.all(app.plot.series.map(s => loadSeries(s).catch(e => log(`Series of cell ${s.cell}: ${e.message || e}`, 'warn'))));
     drawPlot();
   }
@@ -1962,7 +2053,7 @@ export function startViewer(engine) {
   /** Re-read the plotted series (live frames arrive, frames reindexed): at most every 2 s. */
   function schedulePlotRefresh(ms = 2000) {
     const p = app.plot;
-    if (!p.series.length || p.timer) return;
+    if ((!p.series.length && !isInputPlot(plotVar())) || $('plot').hidden || p.timer) return;
     p.timer = setTimeout(() => { p.timer = null; reloadSeries(); }, ms);
   }
 
@@ -1974,7 +2065,49 @@ export function startViewer(engine) {
     }));
   }
 
+  /** The lines of an input plot: [{key, label, color, t, y, dash?}]. */
+  function inputPlotLines(name) {
+    if (!inputs?.inp) return [];
+    if (name === 'input_q') {
+      return app.plot.sources.map(s => ({ key: `s${s.index}`, label: `${s.slot + 1} ${inputs.sources[s.index]?.label || `source ${s.index}`}`,
+                                          color: SERIES_COLORS[s.slot], ...inputs.sourceLine(s.index) }));
+    }
+    if (name === 'input_rain') {
+      const r = inputs.rainLine();
+      return r ? [{ key: 'rain', label: 'Rain', color: SERIES_COLORS[0], t: r.t, y: r.y }] : [];
+    }
+    return inputs.volumeLines().map(l => ({ ...l, color: VOLUME_COLORS[l.key] || '#d2e3ec', dash: l.key === 'balance' ? [6, 4] : null }));
+  }
+
+  function drawInputPlot(name) {
+    const p = app.plot, v = INPUT_PLOTS[name], lines = inputPlotLines(name);
+    p.chart?.setSeries(lines, { label: v.label, unit: v.unit });
+    const f = app.frames.at(app.current);
+    p.chart?.setCursor(f ? f.t : null);
+    const leg = $('plot-legend');
+    leg.innerHTML = '';
+    for (const l of lines) {
+      const e = document.createElement('span');
+      e.className = 'entry';
+      const line = document.createElement('span'); line.className = 'line'; line.style.background = l.color;
+      if (l.dash) line.style.background = `repeating-linear-gradient(90deg, ${l.color} 0 4px, transparent 4px 7px)`;
+      const lab = document.createElement('span'); lab.textContent = l.label;
+      e.append(line, lab);
+      if (name === 'input_q') {
+        const k = +l.key.slice(1), x = document.createElement('button');
+        x.type = 'button'; x.textContent = '✕'; x.title = `Remove ${l.label}`; x.dataset.source = String(k);
+        if (!l.t.length) lab.textContent += ' (series not in the record)';
+        e.append(x);
+      }
+      leg.appendChild(e);
+    }
+    renderMarkers();
+    status.plot = { cells: p.series.map(s => s.cell), sources: p.sources.map(s => s.index), var: name, dock: p.dock,
+                    points: lines.reduce((n, l) => n + l.y.filter(y => y !== null && Number.isFinite(y)).length, 0) };
+  }
+
   function drawPlot() {
+    if (isInputPlot(plotVar())) return drawInputPlot(plotVar());
     const p = app.plot, name = plotVar(), v = VARS[name], lines = plotLines();
     p.chart?.setSeries(lines, { label: v.label, unit: v.unit });
     const f = app.frames.at(app.current);
@@ -1998,13 +2131,18 @@ export function startViewer(engine) {
   }
 
   function plotCsv() {
+    const name = plotVar();
+    if (isInputPlot(name)) {
+      return seriesCsv(inputPlotLines(name).map(l => ({ label: l.label, t: l.t, y: l.y })),
+                       { variable: name, unit: INPUT_PLOTS[name].unit });
+    }
     const lines = plotLines();
     return seriesCsv(lines.map((l, k) => ({ label: seriesLabel(app.plot.series[k]), t: l.t, y: l.y })),
                      { variable: plotVar(), unit: VARS[plotVar()].unit });
   }
 
   function downloadCsv() {
-    if (!app.plot.series.length) return;
+    if (!app.plot.series.length && !isInputPlot(plotVar())) return;
     const name = `${(app.info?.label || 'flooda5').replace(/[^\w.-]+/g, '_')}_${plotVar()}.csv`;
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([plotCsv()], { type: 'text/csv' }));
@@ -2017,6 +2155,7 @@ export function startViewer(engine) {
   function renderMarkers() {
     const box = $('markers');
     box.innerHTML = '';
+    if (isInputPlot(plotVar()) && !$('plot').hidden) return;       // (cells' markers: with the cells' plot)
     for (const s of app.plot.series) {
       const m = document.createElement('div');
       m.className = 'marker'; m.textContent = String(s.slot + 1);
@@ -2162,6 +2301,8 @@ export function startViewer(engine) {
     $('plot-legend').addEventListener('click', e => {
       const b = e.target.closest('button[data-cell]');
       if (b) removeFromPlot(+b.dataset.cell);
+      const bs = e.target.closest('button[data-source]');
+      if (bs) removeSource(+bs.dataset.source);
     });
     $('show-bed').onchange = () => setBed($('show-bed').checked);
     $('bed-legend').onclick = () => ($('bed-palette-menu').hidden ? openPaletteMenu('bed') : closePaletteMenu('bed'));
@@ -2280,6 +2421,10 @@ export function startViewer(engine) {
   });
   let flow = null;          // (created at boot, after the controls)
   let buildings = null;                  // flooded buildings (buildingsctl.js), after init
+  let inputs = null;                     // the run's inputs (inputsctl.js), after init
+  /** Colours of the cumulative volume lines (the dataviz categorical steps of plot.js SERIES_COLORS). */
+  const VOLUME_COLORS = { rain: '#3987e5', sources: '#199e70', boundary: '#d95926', other: '#9085e9', clamp: '#e66767',
+                          domain: '#c98500', balance: '#d2e3ec' };
 
   async function setBoat(on) {
     on = !!on && !!engine.capabilities?.boat;
@@ -2401,7 +2546,7 @@ export function startViewer(engine) {
   }
 
   function refreshRunTab() {
-    if (app.tab === 'run' && app.run) $('tab-run').innerHTML = renderRun(app.run, runDates());
+    if (app.tab === 'run' && app.run) $('tab-run').innerHTML = renderRun(app.run, runDates(), inputRows());
   }
 
   /** The Run tab's dates (info.js renderRun). */
@@ -2540,6 +2685,13 @@ export function startViewer(engine) {
     setPlotDock: dock => setPlotDock(dock),
     plotCsv: () => plotCsv(),
     plotPick: t => goToTime(t),
+    inputs: {                  // the run's inputs (inputsctl.js): the record, the markers on screen, a hit, plots
+      record: () => inputs?.inp ?? null,
+      markers: () => (inputs?.markers || []).map(m => ({ index: m.index, kind: m.kind, at: engine.project(m.lon, m.lat, m.h) })),
+      hit: (x, y) => { const h = inputs?.hit(x, y); return h ? { type: h.type, source: h.source?.index ?? null, side: h.k ?? null } : null; },
+      plot: (kind, k) => plotInput(kind, k),
+      showSides: on => { $('in-sides').checked = !!on; return $('in-sides').onchange(); },
+    },
     markers: () => Array.from($('markers').children, el => ({ cell: +el.dataset.cell, shown: !el.hidden,
                                                                x: parseFloat(el.style.left), y: parseFloat(el.style.top) })),
     rightClick: (x, y) => { const r = engine.canvas.getBoundingClientRect(); openCtxMenu(r.left + x, r.top + y, x, y); },
@@ -2635,6 +2787,15 @@ export function startViewer(engine) {
       buildings = new BuildingsController({ engine, $, log, fetchJson, loadChart, goToTime,
                                             frameIndex: () => (app.target >= 0 ? app.target : app.current),
                                             tileset: () => buildingsTileset() });
+      inputs = new InputsController({ engine, $, log, fetchJson, store,
+        view: { mesh: () => app.mesh, centres: () => app.centres, offset: () => app.offset,
+                times: () => app.frames.frames.map(f => f.t), live: () => app.mode !== 'replay' && !app.complete },
+        onPlot: (kind, k) => plotInput(kind, k),
+        onChange: () => {
+          if (!$('plot').hidden) { populatePlotVars(); drawPlot(); }
+          if (app.tab === 'run' && app.run) $('tab-run').innerHTML = renderRun(app.run, runDates(), inputRows());
+        } });
+      Object.defineProperty(status, 'inputs', { get: () => inputs?.status ?? null, enumerable: true });
       status.engine = engine.name;          // with its version, once loaded
       $('engine-label').textContent = engine.name;
       log(engine.name);
