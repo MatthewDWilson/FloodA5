@@ -64,6 +64,9 @@ const _CKPT_STATE = (:volume, :water_depth, :qvec_u, :qvec_v, :ghost_flux_prev, 
                      :flux, :flux_Q, :face_A, :clamp_vol)
 const _CKPT_MODEL = Dict(:standard => (:flux,), :sgs => (:flux_Q, :face_A), :swe => (:clamp_vol,))
 const _CKPT_STATS_F32 = (:md, :tmax, :tfirst, :dur, :mv, :mdv, :mar, :mhr, :mhd)
+# the /inputs/applied ledger's scalars (FloodModel.jl `_ledger_raw`), attributes of /output/inputs
+const _CKPT_LEDGER_SCALARS = (:rain, :other, :cum_rain, :cum_other, :t_last, :removed_last, :domain_last,
+                              :clamp_last, :input_last)
 
 _exact_f32(v::AbstractVector{<:Real}) = all(x -> isequal(Float64(Float32(x)), Float64(x)), v)
 
@@ -245,6 +248,16 @@ function write_checkpoint(path::AbstractString, snap::NamedTuple;
                     _ckpt_dataset!(gst, entries, "output/stats/", name, getfield(st, name), Float32)
                 end
             end
+            # the ledger of the output's /inputs/applied (FloodModel.jl `_ledger_raw`)
+            li = get(o, :inputs, nothing)
+            if li !== nothing
+                gl = create_group(go, "inputs")
+                _set_attrs!(gl, Dict(String(k) => Float64(getfield(li, k)) for k in _CKPT_LEDGER_SCALARS))
+                attributes(gl)["n_sources"] = length(li.sources)
+                isempty(li.keys) || (gl["keys"] = Vector{String}(li.keys))
+                _ckpt_dataset!(gl, entries, "output/inputs/", :sources, li.sources, Float64)
+                _ckpt_dataset!(gl, entries, "output/inputs/", :cum_sources, li.cum_sources, Float64)
+            end
         end
         # /sources: information only
         gq = create_group(f, "sources")
@@ -322,7 +335,8 @@ FloodModel.jl's `_snapshot_state` — ready for `_restore_state!`: `t`,
 are widened exactly), `ghost_is_Q` (Vector{Bool}), per flow model `flux` |
 `flux_Q`, `face_A` | `clamp_vol`, and `output` (`nothing`, or the output
 position with `stats` = `nothing` or the raw accumulator, `pending` a
-BitVector, the rest Float32 in file order).
+BitVector, the rest Float32 in file order; and `inputs` = `nothing` or the
+ledger of the output's `/inputs/applied`, `/output/inputs`: since 0.19.x).
 
 Refuses (`CheckpointError`) another format or format version, a file whose
 write did not finish (`complete ≠ 1`), a damaged dataset (CRC32c) and a
@@ -367,11 +381,23 @@ function read_checkpoint(path::AbstractString)
                          dur = v[:dur], have_v = read(as["have_v"]) != 0, mv = v[:mv], mdv = v[:mdv],
                          mar = v[:mar], mhr = v[:mhr], mhd = v[:mhd])
             end
+            # the /inputs/applied ledger (none in checkpoints before it: the rows start at t0)
+            inp = nothing
+            if haskey(go, "inputs")
+                gl = go["inputs"]; al = attributes(gl)
+                sc = Dict(k => Float64(read(al[String(k)])) for k in _CKPT_LEDGER_SCALARS)
+                inp = (keys = haskey(gl, "keys") ? Vector{String}(read(gl["keys"])) : String[],
+                       rain = sc[:rain], sources = _f64(_ckpt_read_dataset(gl["sources"], path, entries)),
+                       other = sc[:other], cum_rain = sc[:cum_rain],
+                       cum_sources = _f64(_ckpt_read_dataset(gl["cum_sources"], path, entries)),
+                       cum_other = sc[:cum_other], t_last = sc[:t_last], removed_last = sc[:removed_last],
+                       domain_last = sc[:domain_last], clamp_last = sc[:clamp_last], input_last = sc[:input_last])
+            end
             out = (frame_count = Int(read(ao["frame_count"])), last_write_t = Float64(read(ao["last_write_t"])),
                    edge_series = read(ao["edge_series"]) != 0, last_stats_t = Float64(read(ao["last_stats_t"])),
                    output_interval = Float64(read(ao["output_interval"])),
                    stats_interval = Float64(read(ao["stats_interval"])),
-                   flood_depth = Float64(read(ao["flood_depth"])), stats = stats)
+                   flood_depth = Float64(read(ao["flood_depth"])), stats = stats, inputs = inp)
         end
         sid = _state_id(entries, t, step, vol_applied, vol_removed)
         sid == read(a["state_id"]) ||

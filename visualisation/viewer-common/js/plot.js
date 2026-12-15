@@ -163,11 +163,12 @@ export class TimePlot {
     });
   }
 
-  /** Replace the lines: [{key, label, color, t, y}] (y null: gap). */
+  /** Replace the lines: [{key, label, color, t, y, dash?}] (y null: gap; dash: a dash pattern, px). */
   setSeries(series, { label = '', unit = '' } = {}) {
     const c = this.chart;
     c.data.datasets = series.map(s => ({
       label: s.label, borderColor: s.color, backgroundColor: s.color,
+      borderDash: s.dash || [],
       data: s.t.map((t, k) => ({ x: t, y: s.y[k] })),
     }));
     c.options.scales.y.title.text = unit ? `${label} (${unit})` : label;

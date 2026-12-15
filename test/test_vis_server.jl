@@ -412,6 +412,31 @@ json_(port, path) = JSON3.read(String(get_(port, path).body))
         end
     end
 
+    @testset "inputs (/api/inputs): none until set, then as given; a copy each time" begin
+        port = free_port()
+        vis = VS.start(; port)
+        try
+            a = json_(port, "/api/inputs")
+            @test a["available"] == false && occursin("no inputs record", a["note"])
+            rec = Dict{String,Any}("available" => true, "derived" => false, "note" => "",
+                                   "attrs" => Dict{String,Any}("layout_version" => 1, "cell_order" => "simulation"),
+                                   "sources" => Dict{String,Any}("kind" => ["inflow"], "cell" => [2], "lon" => [172.0015],
+                                                                 "lat" => [-42.9995], "series_offsets" => [0, 2],
+                                                                 "series_t" => [0.0, 60.0], "series_q" => [1.0, nothing],
+                                                                 "attrs" => Dict{String,Any}("n" => 1)))
+            VS.set_inputs!(vis, rec)
+            b = json_(port, "/api/inputs")
+            @test b["available"] == true && b["attrs"]["cell_order"] == "simulation"
+            @test b["sources"]["kind"] == ["inflow"] && b["sources"]["series_q"][2] === nothing
+            @test !haskey(b, :applied)                                   # (a live run: no volumes per frame)
+            rec["note"] = "changed after"                                # (the server keeps its own copy)
+            @test json_(port, "/api/inputs")["note"] == ""
+            @test get_(port, "/api/inputs/x").status == 404
+        finally
+            VS.stop(vis)
+        end
+    end
+
     @testset "replay cache: bounded in bytes" begin
         port = free_port()
         vis = VS.start(; port, cache_budget_mb = 3 * 1000 * 4 / 2^20)      # three frames of 1000 cells

@@ -198,6 +198,7 @@ Files of FloodA5 ≤ 0.3.x (format 1) are read by the same functions
 /statistics       statistics over the run (since 0.8.13)
 /initial          the initial state, when the run does not start dry (--start-depth),
                   or a restarted run's state at its start (--restart)
+/inputs           the inputs as the model applies them, and what it applied per frame
 /summary          attrs written when the run ends (absent if it did not finish)
 ```
 
@@ -335,6 +336,140 @@ parent's output has it, or the state just before). Attrs: `source`
 (the volume at $`t_0`$), `n_wet_cells`. The water at $`t = 0`$ of the event
 is `/summary` `vol_initial_m3`.
 
+### `/inputs`
+
+The inputs as the model applies them — taken from the objects it applies
+them from, after units, interpolation, nearest cells and the `.bci` edge
+selection are resolved — and, with every frame, the volumes it applied over
+the interval that ends at the frame, so the mass balance can be checked
+frame by frame. Written when the run starts (layout 1); a restarted run
+(`--restart`, a continuation or a branch) writes its own, from its own
+set-up. Read with `FO.read_inputs(f)` (below); the web viewers read it as
+`/api/inputs` (§6). Manning's n is not repeated: it is `/mesh/manning_n`
+(the attribute `manning_n` names it).
+
+```
+/inputs          attrs: layout_version = 1, flooda5_version, t_start (s: 0, or a
+                        restarted run's t0), manning_n = "/mesh/manning_n",
+                        cell_order = "file"
+  sources/       the point inputs, in the order the model applies them (n_sources)
+  rainfall/      the rain over the domain
+  boundaries/    the boundary sides (n_sides)
+  applied/       per output frame (n_frames): the volumes applied, the water in the domain
+```
+
+Indices (`cell`, `source`, `series_offsets`) are 0-based (attribute
+`start_index = 0`), cells in the mesh file's order, as everywhere in the
+output. Strings are variable-length UTF-8; numbers float64 or int64. Every
+dataset of a group is present, possibly empty (0 sources, no rain knots).
+
+#### `/inputs/sources`
+
+One row per point input (attr `n` = n_sources). A `.bci` edge entry (N/E/S/W
+QFIX/QVAR) is one row per cell it enters through.
+
+| Dataset | Shape | dtype | Description |
+|---|---|---|---|
+| `kind` | (n_sources,) | string | `inflow` (a hydrograph), `injection` (a constant discharge), `rain_point` (`--rainpoint`: a constant discharge, mm/h × the cell's area) |
+| `origin` | (n_sources,) | string | Where it comes from: `injection-point`, `rainpoint`, `inflow-point`, `bci-point` (a `.bci` P QFIX/QVAR entry), `bci-edge` (a `.bci` N/E/S/W QFIX/QVAR entry); empty if not known (a direct call of `run_simulation!`) |
+| `label` | (n_sources,) | string | The name in the log and the checkpoint's `/sources`: the hydrograph's label or `.bdy` series name; `injection @ ID`, `rainpoint @ ID` |
+| `cell` | (n_sources,) | int64 | The cell it enters (0-based, file order) |
+| `cell_id` | (n_sources,) | string | That cell's ID |
+| `lon`, `lat` | (n_sources,) | float64 | The point as given (degrees; `--bc-epsg` coordinates converted); a `bci-edge` row: its cell's centre |
+| `width_m` | (n_sources,) | float64 | `bci-edge`: the width (m) its q per unit width (m²/s) is multiplied by — the length of the cell's sides along the entry's axis inside its range; NaN otherwise |
+| `interp` | (n_sources,) | string | How the series is read: `linear` (linear between the knots, the first and last value held before and after them; a negative value adds nothing) or `constant` (one value for the whole run) |
+| `series_offsets` | (n_sources+1,) | int64 | Source *k*'s series is `series_t/series_q[offsets[k]:offsets[k+1]]` (CSR) |
+| `series_t` | (n_knots,) | float64 | Knot times (s from the start of the run, the event's clock; `constant`: one knot at 0) |
+| `series_q` | (n_knots,) | float64 | Discharge (m³/s) at the knots, as applied (a `bci-edge` row: q × `width_m`) |
+
+#### `/inputs/rainfall`
+
+Attributes: `kind` — `none`, `constant` (`--rainfall`), `series`
+(`--rainfall-series`) or `grid` (`--rainfall-grid`); `constant_rate_m_s`
+(the `--rainfall` rate, 0 if none; it adds to a series or grid); `area_m2`
+(Σ cell areas, what uniform rain falls on); `interp` (`constant`, `linear`:
+linear between the knots, the end rates held; `step`: `rate[k]` over
+[t_k, t_k+1), none before the first, the last held — §3.6);
+`quantity` (`rate` or `depth_per_interval`: what the file held; the rates
+here are rates either way); `path`, `name` (series) or `variable`,
+`units_file`, `n_dry_cells` (grid: cells the raster does not cover);
+`units_given` (`--rainfall-units`, empty if not given); `input_flag` and
+`input` — the `/run/inputs/NN` entry holding the file (a grid larger than
+64 MB is referenced there, not embedded).
+
+| Dataset | Shape | dtype | Description |
+|---|---|---|---|
+| `t` | (n_knots,) | float64 | Knot times (s): a series' times, a grid's layer starts, `[0]` for `constant`; empty for `none` |
+| `rate_m_s` | (n_knots,) | float64 | The rain rate (m/s) at the knots; a grid: the domain mean, `volume_rate_m3_s / area_m2` |
+| `volume_rate_m3_s` | (n_knots,) | float64 | The rate into the whole domain (m³/s): rate × `area_m2`; a grid: $`\sum_i r_{ik} A_i`$ over the cells |
+
+A grid's field per cell is not stored: it is the netCDF file (`input`)
+through the raster → cell weights (`mesh/RasterCells.jl`). The rain the
+steps added, interval by interval, is `applied/rain_m3`.
+
+#### `/inputs/boundaries`
+
+The boundary sides (the cells' polygon sides on the domain's outline, the
+model's ghost edges; attr `n` = n_sides), with the condition the run uses
+on each — after `--closed-boundaries`, the `.bci` FREE and edge entries and
+`--bc-file`, in that order. Attributes: `n_open` (sides not closed),
+`default_type` (`closed` with `--closed-boundaries`, else `open`), `levels`
+(`none`: fixed or varying water levels, HFIX/HVAR, are not implemented).
+
+| Dataset | Shape | dtype | Description |
+|---|---|---|---|
+| `cell` | (n_sides,) | int64 | The boundary cell (0-based, file order) |
+| `type` | (n_sides,) | string | `closed`, `open` (free outflow, normal depth or the water-surface slope: `--open-boundary`), `critical`; `fixed_level`, `fixed_q` (not implemented) |
+| `source` | (n_sides,) | int64 | The `/inputs/sources` row of the `.bci` edge inflow (QFIX/QVAR) that enters through this side's cell, −1 for none. Such sides are `closed`: the inflow is a source in the cell |
+| `width_m` | (n_sides,) | float64 | The side's length (m) |
+| `lon_a`, `lat_a`, `lon_b`, `lat_b` | (n_sides,) | float64 | The side's end points (degrees; the cell polygon's vertices) |
+
+#### `/inputs/applied`
+
+One row per output frame, in step with `/results/t`: the interval
+(`t_start`, `t`] from the previous frame to this one. The first row starts
+at the run's start, or — a restarted run — at the parent output's last
+frame before t0 (`attrs` `t_before`): its first row covers the parent's
+steps up to t0 and its own after them, so the parent's rows up to t0
+followed by the child's are the uninterrupted run's (`FA.stitch_restart_applied`).
+Extendible datasets (chunks of 256 rows; `sources_m3` 16).
+
+| Dataset | Shape (C order) | dtype | Description |
+|---|---|---|---|
+| `t` | (n_frames,) | float64 | The frame's time (s), the end of the interval |
+| `t_start` | (n_frames,) | float64 | The start of the interval (s) |
+| `rain_m3` | (n_frames,) | float64 | Rain the steps added (m³: uniform, series and grid) |
+| `sources_m3` | (n_frames, n_sources) | float64 | Each source's volume (m³), as the steps added it (rate at the step's start × Δt) |
+| `other_m3` | (n_frames,) | float64 | Volume added by sources this file does not list (m³): a branch that replaced the sources (`--restart-mode branch`), their part before t0 in its first row; 0 otherwise |
+| `boundary_out_m3` | (n_frames,) | float64 | Net volume out through the open boundary sides (m³; negative: in) |
+| `clamp_m3` | (n_frames,) | float64 | SWE: volume added by clamping negative depths (m³); 0 for the other flow models |
+| `domain_m3` | (n_frames,) | float64 | The water in the domain at `t` (m³; Σ of the cells' volumes) |
+| `exact_input_m3` | (n_frames,) | float64 | The exact time integral of the inputs over the interval (m³; `/summary` `vol_added_m3` is their total) |
+| `sources_before_m3` | (n_sources,) | float64 | Each source's volume before the first row (0 in a run from t = 0) |
+
+Attributes (the totals before the first row; all 0, `domain_before_m3` the
+water at the start, in a run from t = 0): `t_before`, `rows_from` (`start`;
+`checkpoint`: a continued run whose rows go on from its checkpoint's;
+`checkpoint, sources replaced`: a branch with other sources — their totals
+are in `other_before_m3`; `t0`: a restart from a checkpoint that holds no
+record of them — rows from t0, everything applied before it in
+`other_before_m3`), `rain_before_m3`, `other_before_m3`,
+`boundary_out_before_m3`, `clamp_before_m3`, `input_before_m3` (the exact
+input), `domain_before_m3`.
+
+Mass checks (`FO.inputs_mass_check(f)`):
+
+- frame by frame, to round-off: with $`D_0`$ = `domain_before_m3`,
+  $`D_k - D_{k-1} = R_k + \sum_s S_{sk} + O_k - B_k + C_k`$ (rain, sources,
+  other, boundary out, clamp of row *k*);
+- in total: the totals before the first row plus the rows' sums are the
+  run's `/summary` — `vol_applied_m3` (rain + sources + other),
+  `vol_removed_m3` (boundary out), `vol_added_m3` (exact input) — and
+  `domain_m3` at the last frame is `vol_domain_m3`. Rain is integrated
+  exactly over each step, so `rain_m3` is its exact integral too; a
+  hydrograph's applied volume differs from its exact integral by the
+  first-order time stepping (`/summary`).
+
 ### `/summary`
 
 Attrs `completed`, `n_frames`, `n_steps`, `wall_simulation_s`,
@@ -383,6 +518,9 @@ info  = FO.run_info("sim.h5")                              # argv, options, git,
 st    = FO.read_statistics("sim.h5")                       # (stats, attrs) or nothing
 v0    = FO.read_initial("sim.h5", "volume")                # initial state (--start-depth) or nothing
 n     = FO.manning_n("sim.h5")                             # Manning's n per cell (0.12.0) or nothing
+inp   = FO.read_inputs("sim.h5")                           # /inputs: sources, rainfall, boundaries, applied
+ap    = FO.read_inputs_applied("sim.h5")                   # per frame: rain_m3, sources_m3, domain_m3, …
+mc    = FO.inputs_mass_check("sim.h5")                     # frame-by-frame residuals, totals vs /summary
 FO.mesh_vars("sim.h5")                                     # static per-cell /mesh variables
 z     = FO.read_mesh_var("sim.h5", "elevations")           # one of them; read_var(…, "manning_n")
                                                            #   gives it as n_cells × 1
@@ -460,6 +598,7 @@ with h5py.File("sim.h5") as f:
 | 0.16.1 | `--restart`: `/run/restart`, `/run` attr `argv_effective`, the input attr `state_id`, `/initial` with `source = restart`, `/summary` attrs `restart_t0`, `n_steps_segment` | — |
 | 0.16.2 | Scenario branches (`--restart-mode branch`): `/run/restart` `mode = branch`, dataset `changes`, attrs `changed_classes`, `physics_changed`, `groups_replaced`, `groups_cleared`, `restart_stats`, `statistics_reason`, `vol_added_offset_m3`, `ghost_bc_changed`, `ghost_momentum_zeroed`; checkpoints: `/boundaries/ghost_bc`, `/mesh_ref` `prepared_mesh_id` written | — |
 | 0.17.0 | `options` include `crs_eval` (`julia` or `proj`) and `dem_perturb` (`[E, SEED]` or null); `sgs_path` is `face`, `cell` or `off` (was true/false; true was `cell`) | §G4, §H15.17 |
+| 0.19.6 | `/inputs` (layout 1): the resolved sources, rainfall and boundaries, and per frame the volumes applied (`/inputs/applied`). Files before it: `FO.read_inputs` derives the points, constant rates and uniform rain from `options` (`derived`, with a note) | — |
 
 ---
 
@@ -502,6 +641,12 @@ and `/sources` the volume each source label has given by t (rain as
   stats/     the raw statistics accumulator — attrs n, hazards, flood_depth,
              nf, t1, t2, have_v; datasets pending (uint8), md, tmax, tfirst,
              dur, mv, mdv, mar, mhr, mhd (float32, file order)
+  inputs/    the ledger of the output's /inputs/applied (§2) — attrs rain, other
+             (m³ since the last frame), cum_rain, cum_other (up to it), t_last,
+             removed_last, domain_last, clamp_last, input_last (at it), n_sources;
+             datasets sources, cum_sources (float64, per source; in state_id),
+             keys (string: the sources' identities — a branch with other
+             sources moves their volumes to `other`)
 /sources     attrs (information only): per source, its cumulative volume at t
 /boundaries  dataset ghost_bc (uint8, simulation order; attr crc32c): the ghost
              edges' boundary conditions (attr codes: 0 Closed, 1 ZeroGradient,
@@ -518,7 +663,9 @@ and `/sources` the volume each source label has given by t (rain as
   kind, the outflow and SWE clamping totals, t (the exact sum of the steps),
   the step count, the applied source volume and the output's position
   (`frame_count`, `last_write_t`: the next frame is due `output_interval`
-  after it). The statistics are saved raw: the latest frame's duration
+  after it), and the volumes applied since the last frame with the totals up
+  to it (`/output/inputs`, for the rows of `/inputs/applied`: a continued
+  run writes the uninterrupted run's rows). The statistics are saved raw: the latest frame's duration
   weight is not known yet, so `/statistics` of the output cannot rebuild
   them. `initial_volume` is the water at t = 0 (a start depth), for the
   mass balance of a restarted run. Non-finite values (`last_write_t = −Inf`
@@ -578,6 +725,7 @@ FO.checkpoint_info("run.ckpt.h5")              # attrs, /run, /mesh_ref, /accoun
 | Version | Change | LEGACY.md |
 |---|---|---|
 | 0.14.3 | Checkpoint format version 1 | — |
+| 0.19.6 | `/output/inputs`, the `/inputs/applied` ledger: its arrays (`sources`, `cum_sources`, with CRC32c) are in `state_id`, its scalars (attributes) and `keys` are not, as the statistics' scalars. Checkpoints without it restart with rows from t0 (`rows_from = t0`) | — |
 
 ---
 
@@ -1004,6 +1152,7 @@ refuses requests whose `Host` header is not `localhost`, `127.0.0.1` or
 | `GET /api/series/{i}?var=V` | JSON | Cell `i` (0-based) over the frames kept (`var` default `water_depth`; hazard variables with the hazard parameters in the query, as for frames; not the statistics or the static layers): `{index, id, var, frames: [id], t: [s], values: [v or null]}`; 404 if the cell or variable is absent |
 | `GET /api/buildings/{tileset}` | JSON | The buildings of local 3D tileset `tileset` (`/api/info` `buildings`) and the depth at each in every frame; `{status: "computing"}` while it is worked out, `{status: "failed", error}`; 404 if the tileset has no buildings table — below |
 | `GET /api/run` | JSON | The run record (`{}` until set) — below |
+| `GET /api/inputs` | JSON | The run's resolved inputs (`/inputs`, §2) — below; `{available: false, note}` until set or for a file without them |
 | `GET /api/about` | JSON | Variable descriptions: `io/variables.toml` as JSON, `{variables: {name: {label, unit, definition, notes?, viewer?, references?}}, topics: {name: {title, text}}}` |
 | `GET /api/palettes` | JSON | A group's shared palettes: `viewer-common/palettes.json` after the checks below, `{flooda5_palettes: 1, palettes: [...], error?}`; `palettes` is empty when the file is absent or fails (then `error` says why) |
 | `GET /api/basemaps` | JSON | Basemaps and terrain: the entries of `viewer-common/basemaps.json` and `basemaps.local.json` after the checks below, keys put in, `{flooda5_basemaps: 1, basemaps: [...], error?}` — basemap files, below |
@@ -1086,6 +1235,42 @@ numbers are strings (`"Inf"`). A replay adds `file` and `label`; a live run
 builds it from the record its output file gets (`output`: that file's path;
 inputs without checksums).
 
+`/api/inputs` (`VisualisationServer.set_inputs!`, `FloodA5Output.inputs_json`):
+`/inputs` (§2) as plain JSON, one object per group, so that a reader of the
+file in the browser can build the same answer:
+
+```
+{available: true, derived: false, note: "",
+ attrs:      {layout_version: 1, t_start, manning_n: "/mesh/manning_n", cell_order, flooda5_version},
+ sources:    {attrs: {n}, kind: [..], origin: [..], label: [..], cell: [..], cell_id: [..],
+              lon: [..], lat: [..], width_m: [..], interp: [..],
+              series_offsets: [..], series_t: [..], series_q: [..]},
+ rainfall:   {attrs: {kind, interp, quantity, constant_rate_m_s, area_m2, path, input, …},
+              t: [..], rate_m_s: [..], volume_rate_m3_s: [..]},
+ boundaries: {attrs: {n, n_open, default_type, levels}, cell: [..], type: [..], source: [..],
+              width_m: [..], lon_a: [..], lat_a: [..], lon_b: [..], lat_b: [..]},
+ applied:    {attrs: {rows_from, t_before, rain_before_m3, …}, t: [..], t_start: [..],
+              rain_m3: [..], sources_m3: [[per source] per frame], other_m3: [..],
+              boundary_out_m3: [..], clamp_m3: [..], domain_m3: [..], exact_input_m3: [..],
+              sources_before_m3: [..]}}
+```
+
+Every attribute and dataset of the group, under its name; indices 0-based
+as stored; `sources_m3` one array per frame (the dataset's C-order rows);
+non-finite numbers `null` (`width_m` is NaN except for `.bci` edge rows).
+Groups the file lacks are absent. A file written before `/inputs` (format
+2): `derived: true`, a `note`, and what the options give — `sources` (the
+`--injection-point`, `--rainpoint` and `--inflow-point` points, the nearest
+cell centre by Euclidean distance in degrees as the model finds them;
+constant rates as one knot at 0, hydrographs with no knots) and `rainfall`
+(`constant` with its rate; `series`/`grid` with no knots), `attrs`
+`{layout_version: 0, manning_n}`; no `boundaries` or `applied`. A format-1
+file: `{available: false, derived: false, note}`. A live run serves its
+sources, rainfall and boundaries from its set-up, with cells in the live
+mesh's (simulation) order and `attrs.cell_order = "simulation"`, no
+`applied` (it is in the output file). The browser's own reader of a file
+(below) gives the same answer, the derived record included.
+
 ### The same API in the browser
 
 A viewer page can open an output file from the user's computer itself
@@ -1093,9 +1278,9 @@ A viewer page can open an output file from the user's computer itself
 worker reads the file through Emscripten's WORKERFS — in place, a frame or a
 cell's series at a time, never uploaded — and `localrun.js` answers
 `/api/info`, `/api/mesh`, `/api/frames`, `/api/ranges`, `/api/stats`,
-`/api/static`, `/api/cell`, `/api/series` and `/api/run` as the replay server does for
-the same file (a JavaScript port of `web_replay.jl`, `encode_mesh`,
-`run_ranges`, `run_record` and `analysis/hazard.jl`; `/api/info` adds
+`/api/static`, `/api/cell`, `/api/series`, `/api/run` and `/api/inputs` as the replay
+server does for the same file (a JavaScript port of `web_replay.jl`, `encode_mesh`,
+`run_ranges`, `run_record`, `inputs_json` and `analysis/hazard.jl`; `/api/info` adds
 `local: true`, and `label`, `source` and the run record's `file` are the
 file's name). Change the two together: `test/test_vis_local.jl` and
 `viewer-common/test/local.test.js` check them against each other on the
@@ -1318,6 +1503,7 @@ sees nothing new until it opens the WebSocket.
 | 0.19.3 | Static layers: `/api/static/{name}`, `static` in `/api/info`, their ranges in `/api/ranges` and values in `/api/cell` | — |
 | 0.19.4 | `/api/buildings/{tileset}`, `buildings` in `/api/info` | — |
 | 0.19.5 | `start_time` in `/api/info` | — |
+| 0.19.6 | `/api/inputs` (the server and the browser's local reader) | — |
 
 ---
 

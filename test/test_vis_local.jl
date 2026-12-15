@@ -81,6 +81,35 @@ free_port_() = (s = HTTP.Sockets.listen(HTTP.Sockets.IPv4("127.0.0.1"), 0);
         end
     end
 
+    @testset "the inputs record (/api/inputs): stored and derived, as the server answers them" begin
+        ans(run) = only(q for q in run["requests"] if q["path"] == "/api/inputs")["json"]
+        sgs, dep = fresh["runs"][1], fresh["runs"][2]
+        a = ans(sgs)
+        @test a["available"] == true && a["derived"] == false
+        @test a["sources"]["kind"] == ["inflow", "injection", "inflow"] && a["sources"]["series_offsets"] == [0, 3, 4, 6]
+        @test a["sources"]["width_m"][1] === nothing && a["sources"]["width_m"][3] == 12.5      # NaN → null
+        @test a["rainfall"]["attrs"]["interp"] == "step" && a["rainfall"]["attrs"]["missing"] === nothing
+        @test a["boundaries"]["source"] == [-1, -1, -1, 2]
+        ap = a["applied"]
+        @test length(ap["t"]) == 7 && length(ap["sources_m3"]) == 7 && all(length(r) == 3 for r in ap["sources_m3"])
+        @test ap["sources_m3"][2] == [30.0, 15.0, 6.0]                          # one array per frame
+        @test ap["exact_input_m3"][4] === nothing
+        @test _canon(a) == _canon(FloodA5Output.inputs_json(joinpath(dir, "sgs_fixture.h5")))
+        d = ans(dep)
+        @test d["derived"] == true && d["attrs"]["layout_version"] == 0 && !haskey(d, :boundaries) && !haskey(d, :applied)
+        @test d["sources"]["kind"] == ["injection", "rain_point", "inflow", "inflow", "inflow"]
+        @test d["sources"]["label"][3:5] == ["hydro", "north", "y"] && d["sources"]["cell"][5] == -1
+        @test d["rainfall"]["attrs"]["kind"] == "constant" && d["rainfall"]["volume_rate_m3_s"][1] ≈ 2.0e-6 * 24000
+        # the JavaScript side draws and plots from these answers (viewer-common/test/inputs.test.js)
+        node = Sys.which("node")
+        if node !== nothing
+            fx = joinpath(dir, "local_run.json")
+            isfile(fx) || write(fx, JSON3.write(fresh))
+            cmd = Cmd(`$node --test test/inputs.test.js`; dir = VC)
+            @test success(pipeline(addenv(cmd, "FLOODA5_LOCAL_FIXTURE" => fx); stdout = devnull, stderr = devnull))
+        end
+    end
+
     @testset "mesh payload of output files: the encoder before 0.10.2's bytes" begin
         large = write_vis_large(joinpath(dir, "vis_large_20000.h5"), 20_000; frames = 2)
         for p in (joinpath(dir, "sgs_fixture.h5"), joinpath(dir, "depth_fixture.h5"), large)
