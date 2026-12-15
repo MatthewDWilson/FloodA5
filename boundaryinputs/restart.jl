@@ -154,6 +154,9 @@ run's options are all classified — a new option goes in here.
   the input files' SHA-256, not their paths.
 - `:statistics` — the statistics' interval and flooded depth.
 - `:initial` — the start depth: the checkpoint's state replaces it.
+- `:clock` — the date and time of t = 0 (`--start-time`): the event's
+  clock, kept by any restart (refused if changed, as `:scheme`). A
+  checkpoint from before the option has none (`_restart_option_value`).
 - `:free` — end time, output, frame interval, backend (exact between
   Float64 CPU and `ka_cpu`), log, diagnostics, checkpoints, mesh embedding.
 """
@@ -173,6 +176,7 @@ const RESTART_OPTION_CLASSES = Dict{Symbol,Vector{String}}(
                   "closed_boundaries", "bc_epsg"],
     :statistics => ["stats_interval", "flood_depth"],
     :initial => ["start_depth", "start_depth_epsg"],
+    :clock => ["start_time"],
     :free => ["sim_duration", "output_interval", "backend", "limiter_stats", "info_steps",
               "checkpoint_every_s", "checkpoint_at_s", "checkpoint_path", "embed_mesh"])
 
@@ -215,6 +219,8 @@ function _restart_option_value(key::AbstractString, v)
     key == "sgs_path" && v isa Bool && return v ? "cell" : "off"
     # and crs_eval not recorded: PROJ evaluated the operations
     key == "crs_eval" && v === nothing && return "proj"
+    # and start_time not recorded (before --start-time): no start time
+    key == "start_time" && (v === nothing || v == "") && return nothing
     if key == "inflow_points" && v isa AbstractVector
         return [[x for (k, x) in enumerate(p) if k != 3] for p in v]
     end
