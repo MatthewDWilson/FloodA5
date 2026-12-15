@@ -5,7 +5,7 @@
 import { SurfaceLayer } from './water.js';
 import { FlowLayer } from './flowlayer.js';
 import { imageryProvider, terrainProvider } from './layers.js';
-import { parseSelection, selectionName, selectionDatum, isImagery, isTileset } from '../../viewer-common/js/basemaps.js';
+import { parseSelection, selectionName, selectionDatum, isImagery, isTileset, attributionHtml } from '../../viewer-common/js/basemaps.js';
 
 // memory for a local 3D tileset's tiles, MB (?tilesmb=): a textured city tileset needs
 // well over the libraries' defaults (3d-tiles-renderer ~430 MB, then it loads nothing
@@ -165,6 +165,11 @@ export class CesiumEngine {
     for (const [id, p] of this._tilesets) p.then(t => { t.show = id === imagery; }).catch(() => {});
     this.tileset = tileset;
     this.localTileset = local ? tileset : null;
+    // a local tileset's attribution (basemaps.json, or its attribution.json / ATTRIBUTION.md):
+    // a credit on screen while it is shown (its glTF copyrights, if any, CesiumJS adds itself)
+    const cd = viewer.creditDisplay;
+    if (this._localCredit) { cd.removeStaticCredit(this._localCredit); this._localCredit = null; }
+    if (local?.attribution) { this._localCredit = new C.Credit(attributionHtml(local), true); cd.addStaticCredit(this._localCredit); }
     this.terrainId = imagery === 'google3d' ? 'flat' : terrain;
     return selectionName({ imagery, terrain: this.terrainId });
   }

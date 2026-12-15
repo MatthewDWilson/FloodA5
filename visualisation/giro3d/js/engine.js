@@ -35,6 +35,8 @@ const DEG = Math.PI / 180;
 const TERRAIN_LAYER = /(^|\/)terrain\/?$/i;
 /** 3d-tiles-renderer's error target (px; default 8) while sampling a local tileset's heights. */
 const SAMPLE_ERROR_TARGET = 1;
+/** Sampling stops waiting for finer tiles once the median tile hit is this fine (geometric error, m). */
+const SAMPLE_FINE_ENOUGH = 1;
 // memory for a local 3D tileset's tiles, MB (?tilesmb=): a textured city tileset needs
 // well over the libraries' defaults (3d-tiles-renderer ~430 MB, then it loads nothing
 // finer, e.g. the buildings' textured walls and roofs; CesiumJS 512 + 512 MB)
@@ -432,6 +434,7 @@ export class Giro3DEngine {
         const ground = [];
         for (const [scene, t] of tileOf) if (TERRAIN_LAYER.test(t.internal?.basePath ?? '')) ground.push(scene);
         out.layer = ground.length ? 'terrain' : null;
+        out.fill(NaN); out.detail.fill(NaN);
         let hits = 0;
         points.forEach((p, k) => {
           const { up: u } = this._enu(p.lon, p.lat);
@@ -451,6 +454,19 @@ export class Giro3DEngine {
       // nothing hit: the tiles had not started loading when the wait ended (a tileset just
       // shown) — wait again, a few times
       for (let k = 0; cast() === 0 && k < 3; k++) await this._waitTiles(view ? 20000 : 60000);
+      // the wait can end between levels (the queue empty for a moment): while the tiles hit
+      // still get finer, wait and cast again (Alzette: 4–16 m tiles at 45.9 m, ≤ 4 m at 48.0 m)
+      const detail = () => {
+        const d = Array.from(out.detail).filter(Number.isFinite).sort((a, b) => a - b);
+        return d.length ? d[Math.floor(d.length / 2)] : Infinity;
+      };
+      for (let k = 0; !view && k < 4; k++) {
+        const before = detail(), n = out.filter(Number.isFinite).length;
+        if (before <= SAMPLE_FINE_ENOUGH) break;
+        await this._waitTiles(60000);
+        cast();
+        if (!(detail() < before) && out.filter(Number.isFinite).length <= n) break;
+      }
     } finally {
       if (errorTarget !== null && this.tiles?.tiles) this.tiles.tiles.errorTarget = errorTarget;
       if (!view) {
