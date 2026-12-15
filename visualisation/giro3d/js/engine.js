@@ -291,39 +291,68 @@ export class Giro3DEngine {
    * tiles: vertical rays onto the loaded tiles — so first look straight down
    * over the points and wait until the tiles for that view have loaded (coarse
    * tiles sag below the surface: a 70 km tile by about 90 m), then put the
-   * camera back.
+   * camera back. With `view`, the tiles of the current view as they are (the
+   * camera does not move). The result has `detail`: the geometric error (m) of
+   * the 3D tile each ray hit (NaN: unknown), and `cameraHeight` (m).
    */
-  async sampleBasemapHeights(points) {
+  async sampleBasemapHeights(points, surfaces, { view = false } = {}) {
     if (this.shown?.terrain) return sampleTerrainTiles(points, this.shown.terrain);
     const out = new Float64Array(points.length).fill(NaN);
+    out.detail = new Float64Array(points.length).fill(NaN);
     if (!this.tiles || !points.length) return out;
     const cam = this.instance.view.camera;
     const saved = { pos: cam.position.clone(), quat: cam.quaternion.clone(), up: cam.up.clone() };
-    let w = Infinity, e = -Infinity, s = Infinity, n = -Infinity;
-    for (const p of points) { w = Math.min(w, p.lon); e = Math.max(e, p.lon); s = Math.min(s, p.lat); n = Math.max(n, p.lat); }
-    const lon = (w + e) / 2, lat = (s + n) / 2;
-    const span = Math.max((e - w) * DEG * 6371000 * Math.cos(lat * DEG), (n - s) * DEG * 6371000);
-    const { north, up } = this._enu(lon, lat);
-    const target = ELL.toCartesian(lat, lon, 0);
-    this._place(target.clone().addScaledVector(up, Math.max(span * 1.1, 1500)), target, north);
+    if (!view) {
+      let w = Infinity, e = -Infinity, s = Infinity, n = -Infinity;
+      for (const p of points) { w = Math.min(w, p.lon); e = Math.max(e, p.lon); s = Math.min(s, p.lat); n = Math.max(n, p.lat); }
+      const lon = (w + e) / 2, lat = (s + n) / 2;
+      const span = Math.max((e - w) * DEG * 6371000 * Math.cos(lat * DEG), (n - s) * DEG * 6371000);
+      const { north, up } = this._enu(lon, lat);
+      const target = ELL.toCartesian(lat, lon, 0);
+      this._place(target.clone().addScaledVector(up, Math.max(span * 1.1, 1500)), target, north);
+    }
     try {
-      await this._waitTiles(60000);
+      await this._waitTiles(view ? 20000 : 60000);
+      out.cameraHeight = this._toLonLat(cam.position).h;
       const group = this.tiles.tiles.group, rc = new THREE.Raycaster();
       rc.firstHitOnly = true;
+      const tileOf = this._tileIndex();
       points.forEach((p, k) => {
         const { up: u } = this._enu(p.lon, p.lat);
         rc.set(ELL.toCartesian(p.lat, p.lon, 3000), u.clone().negate());
         rc.far = 6000;
         const hit = rc.intersectObject(group, true)[0];
-        if (hit) out[k] = this._toLonLat(hit.point).h;
+        if (!hit) return;
+        out[k] = this._toLonLat(hit.point).h;
+        for (let o = hit.object; o; o = o.parent) {
+          const t = tileOf.get(o);
+          if (t) { out.detail[k] = Number.isFinite(t.geometricError) ? t.geometricError : NaN; break; }
+        }
       });
     } finally {
-      cam.position.copy(saved.pos); cam.quaternion.copy(saved.quat); cam.up.copy(saved.up);
-      cam.updateMatrixWorld(true);
-      this.controls.resetState?.();
-      this.instance.notifyChange(cam);
+      if (!view) {
+        cam.position.copy(saved.pos); cam.quaternion.copy(saved.quat); cam.up.copy(saved.up);
+        cam.updateMatrixWorld(true);
+        this.controls.resetState?.();
+        this.instance.notifyChange(cam);
+      }
     }
     return out;
+  }
+
+  /** The loaded 3D tiles by their scene object (3d-tiles-renderer; empty if its internals differ). */
+  _tileIndex() {
+    const m = new Map(), r = this.tiles?.tiles;
+    try {
+      for (const set of [r?.activeTiles, r?.visibleTiles]) {
+        if (!set) continue;
+        for (const t of set) {
+          const scene = t?.engineData?.scene ?? t?.cached?.scene;      // (cached: before 0.4.x renamed it)
+          if (scene) m.set(scene, t);
+        }
+      }
+    } catch { /* not available: details unknown */ }
+    return m;
   }
 
   /** Resolve when the basemap has stopped loading (at least 1.5 s, at most ms). */

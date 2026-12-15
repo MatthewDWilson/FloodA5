@@ -201,7 +201,12 @@ export const UI_HTML = `
           title="Vertical offset (m), added to the model's heights to give the basemap's. For a DEM on a mean-sea-level datum and a basemap with ellipsoidal heights (3D tiles) it is the geoid height there: between about −107 and +86 m worldwide. Each basemap keeps its own; it is estimated from the basemap when not given (--offset). Estimate redoes it.">ⓘ</span></label>
         <input id="offset" type="number" step="0.1" value="0" aria-label="Vertical offset in metres">
         <span class="val short">m</span>
-        <button id="calibrate" class="btn" title="Estimate from the basemap's heights under the mesh">Estimate</button>
+        <button id="calibrate" class="btn" title="Estimate from the basemap's heights under the whole mesh (the camera looks down on the domain while the tiles load, then comes back)">Estimate</button>
+      </div>
+      <div class="row">
+        <span class="short"></span>
+        <button id="calibrate-view" class="btn" title="Estimate from the cells in view, on the basemap's tiles as loaded for this view (the camera does not move): zoom in on the area that matters">From view</button>
+        <button id="offset-csv" class="btn" disabled title="Save the last estimate's samples (cell, lon, lat, bed, basemap height, difference, tile detail) as CSV; the diagnostics are in the log">Samples CSV</button>
       </div>
       <p id="offset-source" class="help"></p>
     </section>
