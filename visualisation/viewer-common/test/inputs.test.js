@@ -126,7 +126,7 @@ test('inputsSummary: counts by kind, the rain and its total, the sides; a derive
   assert.deepEqual(inputsSummary({ available: false }), []);
   // in the Run tab, before the input files
   const html = renderRun({ label: 'x', inputs: [{ role: 'rain', original_path: 'r.csv' }] }, null, inputsSummary(STORED, { t0: 0, t1: 1800 }));
-  assert.match(html, /<h3>Inputs<\/h3>\n<dl><dt>Point sources<\/dt><dd>3 \(2 inflows, 1 injection\)/);
+  assert.match(html, /<h3>Inputs<\/h3><\/summary><dl><dt>Point sources<\/dt><dd>3 \(2 inflows, 1 injection\)/);
   assert.ok(html.indexOf('<h3>Inputs</h3>') < html.indexOf('<h3>Input files</h3>'));
   assert.ok(!renderRun({ label: 'x' }).includes('<h3>Inputs</h3>'));
 });

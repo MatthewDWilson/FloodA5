@@ -1,6 +1,10 @@
 // info.js — the side panel's Run and About tabs: HTML from the run record
 // (/api/run, FloodA5Output.run_record) and the variable descriptions
 // (/api/about, io/variables.toml). Pure: no DOM access, testable in node.
+// Each section is collapsible (fold.js; open state kept in the browser as
+// flooda5.fold.run.* and flooda5.fold.about.*).
+
+import { foldHtml } from './fold.js';
 
 /** HTML-escape a value (records hold paths and command lines). */
 export function esc(x) {
@@ -80,7 +84,7 @@ export function renderRun(rec, dates = null, inputs = []) {
   const out = [];
   const commit = rec.git_commit && rec.git_commit !== 'unknown' ? rec.git_commit.slice(0, 10) : rec.git_commit;
   const dirty = rec.git_dirty ? ` + uncommitted changes${rec.git_diff_lines ? ` (${rec.git_diff_lines} diff lines)` : ''}` : '';
-  out.push('<h3>Run</h3>', dl([
+  out.push(foldHtml('run.run', 'Run', dl([
     ['Label', rec.label],
     ['File', rec.file || rec.output],
     ['FloodA5', [rec.flooda5_version, commit && `git ${commit}${dirty}`].filter(Boolean).join(' · ')],
@@ -93,10 +97,11 @@ export function renderRun(rec, dates = null, inputs = []) {
     ['Host', rec.hostname],
     ['Julia', rec.julia_version],
     ['Output format', rec.format_version],
-  ]));
+  ]), { open: true }));
   if (rec.argv && rec.argv.length) {
-    out.push('<h3>Command line <button class="btn copy" type="button" data-copy="argv" title="Copy to the clipboard">copy</button></h3>',
-             `<pre id="run-argv">julia FloodModel.jl ${esc(shellLine(rec.argv))}</pre>`);
+    out.push(foldHtml('run.argv', 'Command line',
+      '<div class="copy-row"><button class="btn copy" type="button" data-copy="argv" title="Copy to the clipboard">copy</button></div>' +
+      `<pre id="run-argv">julia FloodModel.jl ${esc(shellLine(rec.argv))}</pre>`, { open: true }));
   }
   const m = rec.mesh || {};
   const meshRows = [['Cells', Number.isFinite(m.n_cells) ? m.n_cells.toLocaleString() : undefined]];
@@ -106,38 +111,40 @@ export function renderRun(rec, dates = null, inputs = []) {
   }
   const ms = rec.mesh_source || {};
   if (ms.original_path) meshRows.push(['Mesh file', ms.original_path + (ms.embedded ? ` (${ms.embedded} in the output)` : '')]);
-  out.push('<h3>Mesh</h3>', dl(meshRows));
+  const meshDl = dl(meshRows);
+  if (meshDl) out.push(foldHtml('run.mesh', 'Mesh', meshDl));
   const f = rec.frames;
   if (f) {
     const d0 = f.n ? dates?.at?.(f.t_first) : null, d1 = f.n ? dates?.at?.(f.t_last) : null;
-    out.push('<h3>Frames</h3>', dl([['Frames', f.n], ['Time', f.n ? `${duration(f.t_first)} – ${duration(f.t_last)}` : '–'],
-                                   ['Dates', d0 && d1 ? `${d0} – ${d1}` : null]]));
+    out.push(foldHtml('run.frames', 'Frames', dl([['Frames', f.n], ['Time', f.n ? `${duration(f.t_first)} – ${duration(f.t_last)}` : '–'],
+                                                 ['Dates', d0 && d1 ? `${d0} – ${d1}` : null]])));
   }
   const st = rec.statistics;              // the model's statistics over the run (0.8.13)
   if (st) {
     const how = st.cadence === 'step' ? 'every time step' : st.cadence === 'output' ? 'at the output frames'
       : `every ${duration(st.interval_s)}`;
-    out.push('<h3>Statistics over the run</h3>', dl([['Gathered', `by the model, ${how} (${Number(st.n_states).toLocaleString()} states)`],
-                                                   ['Flooded if', `depth ≥ ${st.flood_depth} m`]]));
+    out.push(foldHtml('run.statistics', 'Statistics over the run',
+                      dl([['Gathered', `by the model, ${how} (${Number(st.n_states).toLocaleString()} states)`],
+                          ['Flooded if', `depth ≥ ${st.flood_depth} m`]])));
   }
-  if (inputs?.length) out.push('<h3>Inputs</h3>', dl(inputs));
+  if (inputs?.length) out.push(foldHtml('run.inputs', 'Inputs', dl(inputs)));
   const files = rec.inputs || [];
   if (files.length) {
-    out.push('<h3>Input files</h3>', dl(files.map(i => [i.role || i.flag, [
+    out.push(foldHtml('run.files', 'Input files', dl(files.map(i => [i.role || i.flag, [
       i.original_path || i.argv_value,
       Number.isFinite(i.size) && i.size >= 0 ? bytes(i.size) : null,
       i.sha256 ? `sha256 ${String(i.sha256).slice(0, 12)}…` : null,
       i.embedded ? 'embedded' : null,
-    ].filter(Boolean).join(' · ')])));
+    ].filter(Boolean).join(' · ')]))));
   }
   const o = rec.options || {};
   const keys = Object.keys(o).filter(k => !(o[k] === null || (Array.isArray(o[k]) && !o[k].length))).sort();
   if (keys.length) {
-    out.push(`<details><summary>Options (${keys.length})</summary>${dl(keys.map(k => [k, value(o[k])]))}</details>`);
+    out.push(foldHtml('run.options', `Options (${keys.length})`, dl(keys.map(k => [k, value(o[k])]))));
   }
   const sm = rec.summary || {};
   if (Object.keys(sm).length) {
-    out.push(`<details><summary>Summary at the end of the run</summary>${dl(Object.keys(sm).sort().map(k => [k, value(sm[k])]))}</details>`);
+    out.push(foldHtml('run.summary', 'Summary at the end of the run', dl(Object.keys(sm).sort().map(k => [k, value(sm[k])]))));
   }
   return out.join('\n');
 }
@@ -156,19 +163,20 @@ export function renderAbout(docs, ctx = {}) {
   out.push(`<p>FloodA5 globe viewer${ctx.engine ? ` · ${esc(ctx.engine)}` : ''}.</p>`);
   const vars = docs?.variables || {};
   const names = [...ABOUT_ORDER.filter(k => vars[k]), ...Object.keys(vars).filter(k => !ABOUT_ORDER.includes(k)).sort()];
-  if (names.length) out.push('<h3>Variables</h3>');
+  const vs = [];
   for (const k of names) {
     const v = vars[k];
-    out.push(`<div class="var"><b>${esc(v.label || k)}</b>${v.unit ? ` <span class="unit">(${esc(v.unit)})</span>` : ''}`,
-             `<p>${esc(v.definition)}</p>`);
+    vs.push(`<div class="var"><b>${esc(v.label || k)}</b>${v.unit ? ` <span class="unit">(${esc(v.unit)})</span>` : ''}`,
+            `<p>${esc(v.definition)}</p>`);
     const notes = [...(v.notes || []), ...(v.viewer ? [v.viewer] : [])];
-    if (notes.length) out.push(`<ul>${notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>`);
-    if (v.references?.length) out.push(`<ul>${v.references.map(r => `<li>${esc(r)}</li>`).join('')}</ul>`);
-    out.push('</div>');
+    if (notes.length) vs.push(`<ul>${notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>`);
+    if (v.references?.length) vs.push(`<ul>${v.references.map(r => `<li>${esc(r)}</li>`).join('')}</ul>`);
+    vs.push('</div>');
   }
+  if (names.length) out.push(foldHtml('about.variables', `Variables (${names.length})`, vs.join('\n')));
   const topics = docs?.topics || {};
   const tnames = [...TOPIC_ORDER.filter(k => topics[k]), ...Object.keys(topics).filter(k => !TOPIC_ORDER.includes(k)).sort()];
-  for (const t of tnames.map(k => topics[k])) out.push(`<h3>${esc(t.title)}</h3><p>${esc(t.text)}</p>`);
+  for (const k of tnames) out.push(foldHtml(`about.${k}`, esc(topics[k].title), `<p>${esc(topics[k].text)}</p>`));
   if (!names.length && !Object.keys(topics).length) out.push('<p class="muted">No descriptions from the server.</p>');
   return out.join('\n');
 }

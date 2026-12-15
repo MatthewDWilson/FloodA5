@@ -7,6 +7,7 @@
 
 import { Buildings, DEPTH_CLASSES, DRY, classLabels } from './buildings.js';
 import { formatTime } from './protocol.js';
+import { setFoldStatus } from './fold.js';
 
 const TEXT = '#d2e3ec', DIM = '#6b8293', GRID = '#1f2d39', LINE = '#3987e5';
 const THRESHOLD_KEY = 'flooda5.buildings.threshold', DRY_KEY = 'flooda5.buildings.lightenDry';
@@ -49,6 +50,7 @@ export class BuildingsController {
     this.engine.setBuildingColours?.(null);
     this.shown = { k: -1, thr: NaN, on: false };
     $('bldg-section').hidden = !name || !this.engine.setBuildingColours;
+    setFoldStatus($('bldg-fold-status'), '');
     $('bplot').hidden = true;
     if (!name || !this.engine.setBuildingColours) return;
     $('bldg-status').textContent = 'Matching the buildings to the mesh and reading their depths…';
@@ -92,6 +94,7 @@ export class BuildingsController {
     $('bldg-status').textContent = k < 0 ? '' :
       `${now} of ${d.onMesh()} buildings on the mesh flooded at ${formatTime(d.t[k])} (≥ ${thr} m); ` +
       `${this.ever} at some time in the run.`;
+    setFoldStatus($('bldg-fold-status'), k < 0 ? '' : `${now} flooded`);   // (the closed section's title)
     if (thrChanged || !$('bldg-legend').childElementCount) this.legend();
     if (!$('bplot').hidden) this.drawPlots();
   }

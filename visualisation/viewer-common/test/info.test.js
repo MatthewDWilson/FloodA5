@@ -41,7 +41,12 @@ test('Run tab: the record, escaped; empty record', () => {
   assert.match(html, /30\.0 m² mean \(28\.0 m² – 33\.0 m²\)/);
   assert.match(html, /0 s – 10 min/);
   assert.match(html, /2\.0 kB · sha256 abcdef012345… · embedded/);
-  assert.match(html, /Options \(2\)/);                       // empty list and null left out
+  assert.match(html, /Options \(2\)/);
+  // collapsible sections (fold.js): Run and Command line open, the rest closed; the copy button outside the summary
+  assert.match(html, /<details class="fold" data-fold="run\.run" open><summary><h3>Run<\/h3>/);
+  assert.match(html, /<details class="fold" data-fold="run\.argv" open><summary><h3>Command line<\/h3><\/summary><div class="copy-row"><button/);
+  assert.match(html, /<details class="fold" data-fold="run\.mesh"><summary>/);
+  assert.match(html, /<details class="fold" data-fold="run\.options"><summary><h3>Options \(2\)<\/h3>/);                       // empty list and null left out
   assert.match(html, /manning_n<\/dt><dd>0\.035/);
   assert.match(html, /n_steps<\/dt><dd>1234/);
   assert.ok(!html.includes('Statistics over the run'));
@@ -65,7 +70,8 @@ test('About tab: variables in order, notes, topics', () => {
   assert.ok(html.indexOf('Water depth') < html.indexOf('Speed') && html.indexOf('Speed') < html.indexOf('Zeta'));
   assert.match(html, /Depth &lt;above&gt; datum\./);
   assert.match(html, /<li>Not drawn when dry\.<\/li>/);
-  assert.match(html, /<h3>Colour range<\/h3><p>2nd to 98th percentiles\.<\/p>/);
+  assert.match(html, /<details class="fold" data-fold="about\.colour_range"><summary><h3>Colour range<\/h3><\/summary><p>2nd to 98th percentiles\.<\/p><\/details>/);
+  assert.match(html, /<summary><h3>Variables \(3\)<\/h3><\/summary>/);             // (collapsible, closed)
   assert.match(html, /FloodA5 globe viewer · CesiumJS 1\.147/);
   assert.match(renderAbout(null), /No descriptions/);
 });
