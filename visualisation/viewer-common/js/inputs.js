@@ -45,8 +45,12 @@ export const hasInputs = inp => !!(inp && inp.available && (inp.sources || inp.r
 
 /**
  * The point sources: [{index, kind, origin, label, cell, cellId, lon, lat,
- * width, interp, t, q}] (cell −1: none; lon/lat NaN when unknown).
+ * width, interp, t, q, recordedKind}] (cell −1: none; lon/lat NaN when unknown).
+ * `kind` is what the source is to a user: a `.bci` entry (origin bci-point or
+ * bci-edge) is an inflow whatever the model applies it as (/inputs records
+ * QFIX/QVAR edge rows as injections); `recordedKind` is the record's.
  */
+export const displayKind = (kind, origin) => (/^bci-/.test(origin) ? 'inflow' : kind);
 export function sourceList(inp) {
   const s = inp?.sources;
   if (!s) return [];
@@ -54,7 +58,8 @@ export function sourceList(inp) {
   return kind.map((k, i) => {
     const a = offs.length > i + 1 ? num(offs[i]) : 0, b = offs.length > i + 1 ? num(offs[i + 1]) : 0;
     return {
-      index: i, kind: String(k), origin: String(arr(s, 'origin')[i] ?? ''), label: String(arr(s, 'label')[i] ?? ''),
+      index: i, kind: displayKind(String(k), String(arr(s, 'origin')[i] ?? '')), recordedKind: String(k),
+      origin: String(arr(s, 'origin')[i] ?? ''), label: String(arr(s, 'label')[i] ?? ''),
       cell: Number.isFinite(num(arr(s, 'cell')[i])) ? num(arr(s, 'cell')[i]) : -1,
       cellId: String(arr(s, 'cell_id')[i] ?? ''), lon: num(arr(s, 'lon')[i]), lat: num(arr(s, 'lat')[i]),
       width: num(arr(s, 'width_m')[i]), interp: String(arr(s, 'interp')[i] ?? 'linear'),

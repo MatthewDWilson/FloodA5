@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  hasInputs, sourceList, kindCounts, kindStyle, sideCode, boundarySegments, SIDE_TYPES, seriesAt, seriesCurve,
+  displayKind, hasInputs, sourceList, kindCounts, kindStyle, sideCode, boundarySegments, SIDE_TYPES, seriesAt, seriesCurve,
   curveIntegral, rainCurve, cumulativeVolumes, volumeLines, rainTotal, inputsSummary, segmentDist2, fmtVolume,
   isInputPlot, INPUT_PLOTS,
 } from '../js/inputs.js';
@@ -140,4 +140,11 @@ test('helpers: segment distance, volumes as text, the input plots', () => {
   assert.equal(fmtVolume(NaN), '–');
   assert.ok(isInputPlot('input_q') && !isInputPlot('depth') && !isInputPlot('toString'));
   assert.equal(INPUT_PLOTS.input_rain.unit, 'mm/h');
+});
+
+test('displayKind: .bci entries are inflows', () => {
+  assert.equal(displayKind('injection', 'bci-edge'), 'inflow');
+  assert.equal(displayKind('inflow', 'bci-point'), 'inflow');
+  assert.equal(displayKind('injection', 'injection-point'), 'injection');
+  assert.equal(displayKind('rain_point', 'rainpoint'), 'rain_point');
 });
