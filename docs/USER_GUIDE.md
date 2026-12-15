@@ -1708,7 +1708,13 @@ or imagery around it (`base`), add a `3dtiles` entry with
 `"url": "/tiles/NAME/tileset.json"` to `basemaps.local.json`. A textured
 city tileset needs memory: the page keeps up to 2 GB of its tiles
 (`?tilesmb=N`); with less, the finest levels (textured walls and roofs)
-stop loading once it is full and the coarse ones stay. A tileset made of
+stop loading once it is full and the coarse ones stay.
+
+*Cells without a bed elevation* (a raster's nodata kept as cells, or cells
+outside the DEM) are outside the domain: a replay shows them dry (depth and
+velocity 0, no statistics) and says how many there are in the log. Runs
+before 0.20.0 rained on them, and the rain stayed (a depth rising steadily
+outside the catchment); the files are unchanged, only their display. A tileset made of
 layers (its root's children each a tileset of one kind, as 3DGeo-Tiles
 writes them: barriers, buildings, terrain, transport, vegetation, water)
 gets a *Layers* row in the Basemap box: untick one to hide it, for example

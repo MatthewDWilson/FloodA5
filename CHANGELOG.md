@@ -33,6 +33,13 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+### Added
+- Globe viewers, both engines: cells without a bed elevation are shown dry in a replay — depth and
+  velocities 0, their per-cell statistics NaN (`web_replay.jl` `no_bed_mask!`; the browser-only
+  reader the same, `js/local/localrun.js` `row`), `no_bed_cells` in `/api/info` and a note in the log.
+  Outputs before 0.20.0 have rain on them that never left (Alzette, 10.6M cells: 5.97M nodata cells
+  at 60 mm after 24 h). `test/test_vis_local.jl` (fixture regenerated: its NaN-bed cell now reads 0).
+
 ## [0.19.8] — 2026-12-16
 
 Globe viewers: collapsible panel sections. Viewer only.

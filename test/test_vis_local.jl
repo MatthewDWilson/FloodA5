@@ -19,7 +19,7 @@
 #   before 0.10.2 (test/vis_encode_ref.jl).
 
 ENV["FLOODA5_NO_VIS"] = "1"
-using Test, HTTP, JSON3, Logging
+using Test, HTTP, JSON3, Logging, Base64
 import TOML
 include(joinpath(@__DIR__, "vis_local_fixture.jl"))
 include(joinpath(@__DIR__, "vis_large_fixture.jl"))
@@ -65,6 +65,27 @@ free_port_() = (s = HTTP.Sockets.listen(HTTP.Sockets.IPv4("127.0.0.1"), 0);
                 @test ok
             end
         end
+    end
+
+    # cells without a bed elevation (cell 5 of the SGS fixture): outside the domain, shown dry
+    # (web_replay.jl no_bed_mask!): until 0.20.0 the model rained on them and they kept it
+    @testset "cells without a bed read dry" begin
+        run = fresh["runs"][1]
+        q(path) = run["requests"][findfirst(r -> r["path"] == path, run["requests"])]
+        @test q("/api/info")["json"]["no_bed_cells"] == 1
+        f32(r) = reinterpret(Float32, base64decode(r["base64"]))
+        others = false              # (the file's velocity at cell 5 is ≥ 1.9 in every frame)
+        for k in 1:7, v in ("water_depth", "velocity")
+            x = f32(q("/api/frames/$k/$v"))
+            @test x[5] == 0f0
+            others |= any(>(0), x[[1, 2, 3, 4]])
+        end
+        @test others
+        @test all(==(0), q("/api/series/4?var=velocity&$_HZ")["json"]["values"])     # (0-based)
+        x = Float32[1, 2, 3, 4]
+        @test no_bed_mask!(copy(x), "water_depth", [2, 4]) == Float32[1, 0, 3, 0]
+        @test no_bed_mask!(copy(x), "saturation", [2, 4]) == x
+        @test no_bed_mask!(copy(x), "velocity", Int[]) == x
     end
 
     @testset "the JavaScript port answers as the server (node)" begin
