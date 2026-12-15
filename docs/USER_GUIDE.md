@@ -1046,6 +1046,9 @@ julia --project=. --threads auto FloodModel.jl \
 
 The `mb_err` column of the log lines (m³) and the end-of-run mass-balance
 error (m³ and % of the volume added) should stay at round-off level.
+The output also records what each input applied between frames
+(`/inputs/applied`, DATA_FORMATS.md §2): `FO.inputs_mass_check("closed_test.h5")`
+checks the balance frame by frame and against `/summary`.
 
 ### 5.9 Custom friction raster
 
@@ -1859,7 +1862,17 @@ t     = FO.frame_times("sim.h5")
 h     = FO.read_var("sim.h5", "water_depth")      # n_cells × n_frames
 h_end = FO.read_frame("sim.h5", "water_depth")    # last frame
 FO.run_info("sim.h5")["argv"]                     # the command that produced it
+inp   = FO.read_inputs("sim.h5")                  # the inputs as applied: sources, rainfall, boundaries
+inp["applied"]["rain_m3"]                         # rain added between frames (m³), one value per frame
 ```
+
+The inputs (`/inputs`, DATA_FORMATS.md §2) are those the model applied,
+after units, interpolation and nearest cells are resolved: each point
+source with its cell and series (m³/s), the rain (m/s and m³/s over the
+domain), each boundary side with its condition, and per frame the volume
+each input added, what left through the boundaries and the water in the
+domain. For files written before them, `FO.read_inputs` gives what the
+run's options say (the points, constant rates and uniform rain; `derived`).
 
 For analysis, use `analysis/FloodA5Analysis.jl`. It loads a run together with
 its mesh geometry and computes the project's metrics, in pure Julia (no model,

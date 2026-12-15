@@ -43,6 +43,9 @@ Layout (format_version 2)
                           (--start-depth): volume, water_depth (n_cells) and attrs
                           (source, raster, vol_initial_m3, …); a restarted run's
                           state at t0 (source = restart, t)
+    /inputs               the resolved inputs (layout 1): sources/, rainfall/, boundaries/
+                          (written when the run starts) and applied/ (a row per frame:
+                          the volumes applied over the interval) — io/FloodA5Inputs.jl
     /summary              attrs, written when the run ends: completed, n_steps, …
 
 Chunks are one frame × up to 4096 cells (deflate 4, as format 1): a frame is a
@@ -293,10 +296,13 @@ Append one output time: `vars` and `edge_vars` are iterables of
 `name => vector` (per cell in file order, per edge). An edge variable
 (flux_Q) is created at its first appearance; earlier frames read as 0.
 `edge_cells` (n_edges × 2 file-order cells, 1-based) is written once, with
-the first edge variable.
+the first edge variable. `inputs_row`: the frame's row of `/inputs/applied`
+(io/FloodA5Inputs.jl; skipped if the file has none).
 """
-function append_frame!(path::AbstractString, t::Real, vars; edge_vars = (), edge_cells = nothing)
+function append_frame!(path::AbstractString, t::Real, vars; edge_vars = (), edge_cells = nothing,
+                       inputs_row = nothing)
     h5open(path, "r+") do f
+        inputs_row === nothing || _append_inputs_row!(f, inputs_row)
         r = f["results"]
         dt = r["t"]
         k = length(dt) + 1
@@ -1007,5 +1013,7 @@ end
 
 # Checkpoint files (format "FloodA5 checkpoint"; DATA_FORMATS §2b)
 include(joinpath(@__DIR__, "FloodA5Checkpoint.jl"))
+# The resolved inputs (/inputs; DATA_FORMATS §2)
+include(joinpath(@__DIR__, "FloodA5Inputs.jl"))
 
 end # module

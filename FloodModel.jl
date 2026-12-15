@@ -1225,6 +1225,32 @@ Dynamic outputs are stored separately from the mesh parquet because:
 Chunking and deflate (gzip level 4) compression are applied to all
 per-cell datasets. chunk_size = min(n_cells, 4096).
 """
+# `/inputs/applied` (boundaryinputs/inputs_record.jl): what the run applies,
+# summed from step to step and written as a row with each output frame — the
+# volumes since the last frame, the totals up to it and the values of the
+# state there. Carried state (in the snapshot: `_ledger_raw`), except the
+# set-up fields at the end (`src`, `rainfall_rate`, `rainfall`, `offset`),
+# which run_simulation! sets.
+mutable struct _InputLedger
+    keys          :: Vector{String}    # the sources, as `_source_keys` names them
+    rain          :: Float64           # applied since the last frame (m³): rainfall
+    sources       :: Vector{Float64}   # … per source
+    other         :: Float64           # … by sources a branch replaced (`_ledger_setup!`)
+    cum_rain      :: Float64           # applied up to the last frame (m³), since t = 0
+    cum_sources   :: Vector{Float64}
+    cum_other     :: Float64
+    t_last        :: Float64           # the last frame's time (the row's start)
+    removed_last  :: Float64           # state.vol_removed at it
+    domain_last   :: Float64           # the water in the domain at it
+    clamp_last    :: Float64           # SWE: Σ clamp_vol at it
+    input_last    :: Float64           # the exact input up to it (vol_added)
+    # set-up (not carried): what the exact input is computed from
+    src           :: Vector{AbstractSource}
+    rainfall_rate :: Float64
+    rainfall      :: Any
+    offset        :: Float64
+end
+
 mutable struct SimOutput
     path             :: String
     output_interval  :: Float64    # seconds of sim time between writes
@@ -1243,13 +1269,15 @@ mutable struct SimOutput
     flood_depth      :: Float64    # their flooded threshold (m)
     stats            :: Any        # HZ.StatsAccumulator, from the first state on
     last_stats_t     :: Float64    # sim time of the last state added
+    # /inputs/applied: the volumes applied since the last frame (run_simulation!)
+    ledger           :: Union{Nothing,_InputLedger}
 end
 
 SimOutput(; path="", interval=60.0, enabled=false, perm=Int[], stats_interval=NaN, flood_depth=0.1) =
     SimOutput(path, interval, -Inf, 0, enabled, perm, false, Float64(stats_interval), Float64(flood_depth),
-              nothing, -Inf)
+              nothing, -Inf, nothing)
 SimOutput(path, interval, last_t, count, enabled, perm = Int[]) =
-    SimOutput(path, interval, last_t, count, enabled, perm, false, NaN, 0.1, nothing, -Inf)
+    SimOutput(path, interval, last_t, count, enabled, perm, false, NaN, 0.1, nothing, -Inf, nothing)
 
 # Per-cell array in file order (identity when output.perm is empty).
 function _to_file_order(output::SimOutput, x::AbstractVector)
@@ -1489,6 +1517,8 @@ function _write_frame!(output::SimOutput, state::FlowState, t::Float64)
     # recorded (once) as file-order indices to keep flux_Q interpretable.
     ne = state.edges.n_edges
     output.edge_series |= ne > 0 && any(!=(0.0), view(state.edges.flux_Q, 1:ne))
+    # /inputs/applied: what the run applied since the last frame (boundaryinputs/inputs_record.jl)
+    row = output.ledger === nothing ? nothing : _ledger_row!(output.ledger, state, t)
     if output.edge_series
         ci = state.edges.cell_i[1:ne]; cj = state.edges.cell_j[1:ne]
         if !isempty(output.perm)
@@ -1496,9 +1526,9 @@ function _write_frame!(output::SimOutput, state::FlowState, t::Float64)
         end
         FO.append_frame!(output.path, t, vars;
                          edge_vars  = ("flux_Q" => state.edges.flux_Q[1:ne],),
-                         edge_cells = hcat(ci, cj))
+                         edge_cells = hcat(ci, cj), inputs_row = row)
     else
-        FO.append_frame!(output.path, t, vars)
+        FO.append_frame!(output.path, t, vars; inputs_row = row)
     end
     _write_statistics!(output)
     output.last_write_t = t
@@ -3338,6 +3368,7 @@ include(joinpath(@__DIR__, "surfacewater", "reference_init.jl"))   # frozen init
 include(joinpath(@__DIR__, "surfacewater", "std_device.jl"))
 include(joinpath(@__DIR__, "surfacewater", "sgs_device.jl"))
 include(joinpath(@__DIR__, "surfacewater", "device_run.jl"))
+include(joinpath(@__DIR__, "boundaryinputs", "inputs_record.jl"))   # /inputs (output only)
 
 # ---------------------------------------------------------------------------
 # Wetted-area saturation (for visualisation)
@@ -3565,7 +3596,10 @@ which is not always V/A: design §1.2), `qvec_u`, `qvec_v`, the ghost edges'
 and `output` (`nothing` without one): `frame_count`, `last_write_t` (frames
 are due `output_interval` after it), `edge_series`, `last_stats_t`,
 `output_interval`, `stats_interval`, `flood_depth` and `stats`, the raw
-statistics accumulator (`_stats_raw`; `nothing` before the first state).
+statistics accumulator (`_stats_raw`; `nothing` before the first state),
+and `inputs`, the `/inputs/applied` ledger (`_ledger_raw`: the volumes
+applied since the last frame and the totals up to it; `nothing` without
+one).
 
 Any new state that carries from step to step goes in here and in
 `_restore_state!` (test/test_checkpoint.jl checks the round trip).
@@ -3592,7 +3626,8 @@ function _snapshot_state(state::FlowState, dev, loop::NamedTuple, output::Union{
           (frame_count = output.frame_count, last_write_t = output.last_write_t,
            edge_series = output.edge_series, last_stats_t = output.last_stats_t,
            output_interval = output.output_interval, stats_interval = output.stats_interval,
-           flood_depth = output.flood_depth, stats = _stats_raw(output.stats))
+           flood_depth = output.flood_depth, stats = _stats_raw(output.stats),
+           inputs = _ledger_raw(output.ledger))
     return merge(common, model, (output = out,))
 end
 
@@ -3659,6 +3694,8 @@ function _restore_state!(state::FlowState, output::Union{SimOutput,Nothing}, sna
         output.edge_series  = o.edge_series
         output.last_stats_t = o.last_stats_t
         output.stats        = _stats_from_raw(o.stats, output.flood_depth)
+        # (a snapshot before /inputs/applied, 0.19.x: none — rows start at t0)
+        output.ledger       = _ledger_from_raw(get(o, :inputs, nothing))
     end
     return (t = snap.t, step = snap.step, vol_applied = snap.vol_applied)
 end
@@ -4126,7 +4163,8 @@ function run_simulation!(state            :: FlowState,
                          initial_frame    :: Bool    = false,
                          resume           :: Union{NamedTuple, Nothing} = nothing,
                          checkpoint                                 = nothing,
-                         clock                                      = time)
+                         clock                                      = time,
+                         inputs_meta                                = nothing)
     info_steps >= 1 || throw(ArgumentError("info_steps must be ≥ 1 (got $info_steps)"))
     t     = resume === nothing ? 0.0 : Float64(resume.t)
     step  = resume === nothing ? 0 : Int(resume.step)
@@ -4150,6 +4188,14 @@ function run_simulation!(state            :: FlowState,
         mkpath(dirname(abspath(output.path)))
         _write_mesh_metadata!(output, mesh; state)
     end
+
+    # The resolved inputs (/inputs; boundaryinputs/inputs_record.jl): the
+    # ledger of what is applied (restored with the state, or new), and the
+    # record of the sources, rain and boundaries, written once per output file
+    # (output only: nothing here changes the state)
+    _inputs_start!(output, state, mesh, vis, vis_mode, merged_sources, rainfall_rate, rainfall,
+                   vol_added_offset, t, resume, inputs_meta)
+    ledger = output.ledger                       # (nothing without an output)
 
     # --start-depth: the initial state is the first output frame (t = 0), so
     # cells wet from the start have their first flooding at t = 0
@@ -4230,12 +4276,22 @@ function run_simulation!(state            :: FlowState,
                 _device_sources!(dev, rainfall_rate, merged_sources, t, dt; rainfall)
             end
         end
-        # accounting only: the volume the sources just added (as applied above)
-        vol_applied += rainfall_rate * dt * area_total
-        rainfall === nothing || (vol_applied += rain_step_volume(rainfall, t, dt, area_total))
-        for src in merged_sources
+        # accounting only: the volume the sources just added (as applied above);
+        # the ledger of /inputs/applied takes the same values, per kind
+        v_rain = rainfall_rate * dt * area_total
+        vol_applied += v_rain
+        if rainfall !== nothing
+            v_grid = rain_step_volume(rainfall, t, dt, area_total)
+            vol_applied += v_grid
+            v_rain += v_grid
+        end
+        ledger === nothing || (ledger.rain += v_rain)
+        for (k, src) in enumerate(merged_sources)
             v = _src_volume(src, t, dt)
-            v === nothing || (vol_applied += v)
+            if v !== nothing
+                vol_applied += v
+                ledger === nothing || (ledger.sources[k] += v)
+            end
         end
 
         # ── Debug: post-source volume check (first 5 steps + every info_steps) ──
@@ -5463,6 +5519,7 @@ function run_flood_model(;
         @info "Injection point: ($(round(lon,digits=5)), $(round(lat,digits=5))) → cell $cid  (dist=$(round(dist_m,digits=0))m)  rate=$(round(rate,digits=4)) m³/s"
     end
 
+    n_src_inj = length(all_sources)      # (/inputs: where each source came from, below)
     # Resolve rainpoint specs (lon, lat, mm_hr) → RainPoint structs.
     for (lon, lat, mm_hr) in rainpoint_specs
         idx, cid, dist_m = _find_nearest_cell(mesh, lon, lat)
@@ -5477,6 +5534,7 @@ function run_flood_model(;
               "isnan(area)=$(isnan(area_m2))  isnan(rate)=$(isnan(rate_m3s))"
     end
 
+    n_src_rp = length(all_sources)
     # Resolve inflow point specs (lat, lon, path[, label]) → InflowPoint structs
     for spec in inflow_specs
         length(spec) < 3 &&
@@ -5515,6 +5573,10 @@ function run_flood_model(;
               "peak=$(round(maximum(Q_m3s),sigdigits=3)) m³/s"
     end
 
+    n_src_ip = length(all_sources)
+    n_src_bp = n_src_ip                 # .bci P entries: up to here
+    src_width = Dict{Int,Float64}()     # .bci edge inflows: source → the width its q is per
+    side_source = zeros(Int, length(flow_state.ghost_edges))   # boundary side → its .bci edge inflow
     # --closed-boundaries: every ghost edge starts Closed (instead of the default
     # ZeroGradient). Applied before the .bci and --bc-file entries (0.18.0), so
     # their FREE / open entries open sides of a closed domain, as in LISFLOOD-FP
@@ -5569,6 +5631,7 @@ function run_flood_model(;
                       "This will be available in a future session."
             end
         end
+        n_src_bp = length(all_sources)
         # N/E/S/W entries: the boundary sides facing that way within the range,
         # on the domain's outer edge (apply_bci_edge_entries!, boundaryinputs/
         # boundary_conditions.jl). FREE opens them, CLOSED/QFIX/QVAR close them;
@@ -5579,6 +5642,13 @@ function run_flood_model(;
                                                 mesh.cells, bci_entries; crs = bci_crs,
                                                 series = bci_series)
             cs, ws = bci_edge_cell_widths(flow_state.ghost_edges, sel)
+            # (/inputs: the sources below are cs's, in order; the sides through which they enter)
+            for (j, w) in enumerate(ws)
+                src_width[length(all_sources) + j] = w
+            end
+            for k in sel.sides
+                side_source[k] = length(all_sources) + searchsortedfirst(cs, flow_state.ghost_edges[k].cell_index)
+            end
             tag = "BCI $(e.boundary_type) $(join(bci_edge_range(e), "–")) $(e.bc_code)"
             if e.bc_code == "QVAR"
                 t_s, q_m2s = bci_series[e.bc_value]
@@ -5620,6 +5690,14 @@ function run_flood_model(;
             closed_boundaries ? Closed : ZeroGradient)
     end
 
+    # /inputs (boundaryinputs/inputs_record.jl): where each source came from
+    inputs_meta = (origin = String[k <= n_src_inj ? "injection-point" : k <= n_src_rp ? "rainpoint" :
+                                   k <= n_src_ip ? "inflow-point" : k <= n_src_bp ? "bci-point" : "bci-edge"
+                                   for k in eachindex(all_sources)],
+                   width = Float64[get(src_width, k, NaN) for k in eachindex(all_sources)],
+                   side_source = side_source,
+                   default_bc = closed_boundaries ? "closed" : "open",
+                   rain_units = rainfall_units === nothing ? nothing : string(rainfall_units))
     # For Makie source_indices include inflow points
     inflow_points_resolved  = filter(s -> s isa InflowPoint,    all_sources)
     injection_points_compat = filter(s -> s isa InjectionPoint, all_sources)
@@ -5854,7 +5932,8 @@ function run_flood_model(;
                       initial_frame = start !== nothing,
                       resume        = resume,
                       checkpoint    = ckpt_plan,
-                      clock         = checkpoint_clock)
+                      clock         = checkpoint_clock,
+                      inputs_meta   = inputs_meta)
     tl.simulation = time() - t0
     ckpt_plan === nothing ||
         @info "Checkpoints: $(ckpt_plan.n_writes) written" *

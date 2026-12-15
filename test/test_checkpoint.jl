@@ -126,13 +126,15 @@ _cells(s) = (volume = s.volume, water_depth = s.water_depth, velocity = s.veloci
 _acct(tl) = (n_steps = tl.n_steps, vol_added = tl.vol_added, vol_removed = tl.vol_removed,
              vol_domain = tl.vol_domain, mb_err = tl.mb_err, vol_applied = tl.vol_applied,
              vol_initial = tl.vol_initial)
-# an output file's frames and statistics
+# an output file's frames, statistics and the rows of /inputs/applied (the
+# ledger carried in the snapshot: a restored run writes the same rows)
 function _file(p)
     st = FO.read_statistics(p)
     return (t = FO.frame_times(p),
             vars = Dict(v => FO.read_var(p, v) for v in FO.frame_vars(p)),
             stats = st === nothing ? nothing : st[1],
-            n_states = st === nothing ? nothing : (st[2]["n_states"], st[2]["t_last"]))
+            n_states = st === nothing ? nothing : (st[2]["n_states"], st[2]["t_last"]),
+            applied = FO.read_inputs_applied(p))
 end
 
 _out(path, T; stats_interval = NaN) =                   # ten frames (not at the snapshot)
@@ -216,6 +218,10 @@ _want("C1") && @testset "C1 — continuation = the uninterrupted run ($lab, $nam
         @test snap.vol_removed > 0.0                        # the open boundaries are in use
         @test snap.output.stats !== nothing && snap.output.frame_count >= 4
         @test any(snap.output.stats.pending)                # a frame weight still to come
+        # the /inputs/applied ledger: volumes since the last frame and totals, in the snapshot
+        li = snap.output.inputs
+        @test li !== nothing && li.t_last == snap.output.last_write_t && sum(li.cum_sources) > 0.0
+        @test length(li.sources) == length(li.keys) && li.input_last > 0.0
         if be isa CPUThreads && !(method isa SWEFlow)
             @test seen.n_act > 0                            # active-edge list mode at the snapshot
         end

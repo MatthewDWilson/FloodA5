@@ -68,6 +68,7 @@ TESTS=(
   test/test_warm_mesh.jl
   test/test_mesh_io.jl
   test/test_output_format.jl
+  test/test_inputs_output.jl
   test/test_start_depth.jl
   test/test_friction.jl
   test/test_analysis.jl

@@ -90,6 +90,7 @@ function web_replay_server(h5::AbstractString; port::Integer = 8080, viewer::Abs
     rec["file"] = abspath(h5)
     rec["label"] = run.label
     VS.set_run!(vis, rec)
+    VS.set_inputs!(vis, lock(() -> FO.inputs_json(f), iolock))     # /api/inputs (/inputs, or derived)
     return vis, f
 end
 

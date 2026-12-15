@@ -35,6 +35,8 @@
 #                                    static layers' always; the frame's with frame=)
 #   GET /api/series/{i}?var=V      → one cell's values of V over the frames kept (`series_data`)
 #   GET /api/run                   → the run record (`set_run!`; {} until set)
+#   GET /api/inputs                → the run's resolved inputs (`set_inputs!`: FloodA5Output.inputs_json —
+#                                    sources, rainfall, boundaries, applied; {"available": false} until set)
 #   GET /api/about                 → variable descriptions (io/variables.toml)
 #   GET /api/palettes              → a group's shared palettes: viewer-common/palettes.json
 #                                    if present, validated (`shared_palettes`)
@@ -398,6 +400,7 @@ mutable struct VisServer
     tiles         :: Dict{String,String}    # local 3D tilesets: name → folder, served at /tiles/<name>/ (`local_tilesets`)
     static        :: StaticLayers           # static per-cell layers (`set_static!`)
     buildings     :: Dict{Any,Any}          # run_buildings: (tileset, frames pushed) → Task
+    inputs        :: Dict{String,Any}       # /api/inputs (`set_inputs!`)
 end
 
 _envnum(name, default) = something(tryparse(Float64, get(ENV, name, "")), default)
@@ -503,7 +506,8 @@ function start(; port::Int = 8080, host::AbstractString = "127.0.0.1",
                   nothing, nothing, Base.Event(), Dict{Any,Any}(),
                   Dict{String,Any}(), Dict{Any,Any}(), round(Int, cache_budget_mb * 2^20), 0,
                   0, false, Float64(min_interval), Float64(max_overhead), 0.0, NaN, -Inf, String(policy),
-                  Dict{String,String}(String(k) => String(v) for (k, v) in tiles), StaticLayers(), Dict{Any,Any}())
+                  Dict{String,String}(String(k) => String(v) for (k, v) in tiles), StaticLayers(), Dict{Any,Any}(),
+                  Dict{String,Any}("available" => false, "note" => "no inputs record for this run (yet)"))
     _port_free(s.host, port) ||
         error("VisServer: port $port is already in use. Stop the other process or use --vis-port.")
     listen && listen!(s)
@@ -609,6 +613,21 @@ progress. Plain JSON-able data (`run_record` makes it so).
 function set_run!(s::VisServer, record::AbstractDict)
     lock(s.lock) do
         s.run = Dict{String,Any}(String(k) => v for (k, v) in record)
+    end
+    return s
+end
+
+"""
+    set_inputs!(s, inputs) → s
+
+The run's resolved inputs `/api/inputs` serves: `FloodA5Output.inputs_json`
+of the output file (replay; DATA_FORMATS §2 "/inputs", §6) or of the run in
+progress (its sources, rainfall and boundaries, in the live mesh's cell
+order; no `applied`). Plain JSON-able data.
+"""
+function set_inputs!(s::VisServer, inputs::AbstractDict)
+    lock(s.lock) do
+        s.inputs = Dict{String,Any}(String(k) => v for (k, v) in inputs)
     end
     return s
 end
@@ -1378,6 +1397,7 @@ function _route(s::VisServer, req::HTTP.Request)
         a == "config" && length(parts) == 2 && return _json(viewer_config(s))
         a == "info"   && length(parts) == 2 && return _json(_info(s))
         a == "run"    && length(parts) == 2 && return _json(lock(() -> copy(s.run), s.lock))
+        a == "inputs" && length(parts) == 2 && return _json(lock(() -> copy(s.inputs), s.lock))
         a == "about"  && length(parts) == 2 && return _json(about())
         a == "palettes" && length(parts) == 2 && return _json(shared_palettes(s))
         a == "basemaps" && length(parts) == 2 && return _json(shared_basemaps(s))

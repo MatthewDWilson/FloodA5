@@ -214,6 +214,9 @@ _restart_option_class(key::AbstractString) = get(_RESTART_CLASS_OF, String(key),
 # an option's value as compared: through JSON (as the run record stores it); a
 # file-valued one only by whether it is given, an inflow point without its file
 function _restart_option_value(key::AbstractString, v)
+    # a .bdy found next to the .bci is an input of the run but not the option;
+    # restart_argv names it (--inflow-bdy): compared by its content only (the inputs)
+    key == "inflow_bdy" && return nothing
     key in RESTART_BY_CONTENT && return v !== nothing
     # sgs_path was true/false before 0.17.0: true is the "cell" geometry
     key == "sgs_path" && v isa Bool && return v ? "cell" : "off"

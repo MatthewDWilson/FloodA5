@@ -5,7 +5,7 @@
 # output holds those up to t0 (`/run/restart` frame_count0 of them, on the same
 # schedule). Together they are the uninterrupted run's series.
 
-export restart_frames, stitch_restart
+export restart_frames, stitch_restart, stitch_restart_applied
 
 """
     restart_frames(t_parent, t_child, t0; frame_count0 = nothing) → (parent, child)
@@ -45,4 +45,37 @@ function stitch_restart(parent::AbstractString, child::AbstractString, var::Abst
     fr = restart_frames(tp, tc, rs["t0"]; frame_count0 = rs["frame_count0"])
     return (t = vcat(tp[fr.parent], tc),
             values = hcat(FO.read_var(parent, var)[:, fr.parent], FO.read_var(child, var)))
+end
+
+"""
+    stitch_restart_applied(parent, child) → Dict or nothing
+
+`/inputs/applied` (DATA_FORMATS §2) of a run and its continuation from a
+checkpoint, joined as `stitch_restart` joins the frames: the parent's rows
+up to t0, then the child's. The child's first row covers the interval from
+the parent's last frame up to its own first frame (the parent's steps up to
+t0 and its own after), so the joined rows are the uninterrupted run's (a
+continuation) and the domain's water changes by what they apply, row by row.
+Gives the per-frame series of `FO.read_inputs_applied` (`t`, `t_start`,
+`rain_m3`, `other_m3`, `boundary_out_m3`, `clamp_m3`, `domain_m3`,
+`exact_input_m3`), `sources_total_m3` (the sources' sum per row: a branch may
+have other sources than its parent), `sources_m3` (n_sources × n_frames) when
+both files have the same sources, and `attrs`, the parent's totals before its
+first row. `nothing` if either file has no `/inputs/applied`.
+"""
+function stitch_restart_applied(parent::AbstractString, child::AbstractString)
+    rs = FO.restart_info(child)
+    isempty(rs) && throw(ArgumentError("$child is not a restarted run's output (no /run/restart)"))
+    ap = FO.read_inputs_applied(parent); ac = FO.read_inputs_applied(child)
+    (ap === nothing || ac === nothing) && return nothing
+    fr = restart_frames(ap["t"], ac["t"], rs["t0"]; frame_count0 = rs["frame_count0"])
+    out = Dict{String,Any}("attrs" => ap["attrs"])
+    for k in FO.APPLIED_SERIES
+        out[k] = vcat(ap[k][fr.parent], ac[k])
+    end
+    tot(a, r) = size(a["sources_m3"], 1) == 0 ? zeros(length(r)) : vec(sum(a["sources_m3"][:, r]; dims = 1))
+    out["sources_total_m3"] = vcat(tot(ap, fr.parent), tot(ac, fr.child))
+    size(ap["sources_m3"], 1) == size(ac["sources_m3"], 1) &&
+        (out["sources_m3"] = hcat(ap["sources_m3"][:, fr.parent], ac["sources_m3"]))
+    return out
 end
