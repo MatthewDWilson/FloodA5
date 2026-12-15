@@ -395,6 +395,10 @@ export class Giro3DEngine {
     const out = new Float64Array(points.length).fill(NaN);
     out.detail = new Float64Array(points.length).fill(NaN);
     if (!this.tiles || !points.length) return out;
+    // the basemap changed since this sampling started (it waits in a queue, and for tiles):
+    // stop, with no heights — the estimate is dropped, and the new basemap's own sampling,
+    // queued behind this one, must not wait for it
+    const tiles0 = this.tiles, stale = () => this.tiles !== tiles0;
     const cam = this.instance.view.camera;
     const saved = { pos: cam.position.clone(), quat: cam.quaternion.clone(), up: cam.up.clone() };
     let place = null, errorTarget = null;
@@ -412,24 +416,25 @@ export class Giro3DEngine {
       // bulge by metres: Alzette 3DGeo-Tiles terrain, 4–16 m tiles 45.9 m, ≤ 4 m 47.9 m)
       const r = this.tilesKind === '3dtiles' ? this.tiles?.tiles : null;
       if (r && Number.isFinite(r.errorTarget)) { errorTarget = r.errorTarget; r.errorTarget = SAMPLE_ERROR_TARGET; }
+      this.instance.notifyChange(this.tiles);        // (an update now: the finer tiles are asked for before the wait)
     }
     try {
       await this._waitTiles(view ? 20000 : 60000);
       // something else moved the camera meanwhile (the page's own camera moves at start-up):
       // back over the points, and wait again, or the tiles are those of the other view
-      for (let k = 0; place && k < 3; k++) {
+      for (let k = 0; place && k < 3 && !stale(); k++) {
         const placed = cam.position.clone();
         place();
         if (cam.position.distanceTo(placed) < 1) break;
         await this._waitTiles(60000);
       }
       out.cameraHeight = this._toLonLat(cam.position).h;
-      if (!this.tiles?.tiles) return out;            // the basemap changed meanwhile: no heights (the estimate is dropped)
+      if (stale() || !this.tiles?.tiles) return out;  // the basemap changed meanwhile: no heights (the estimate is dropped)
       const rc = new THREE.Raycaster();
       rc.firstHitOnly = true;
       const cast = () => {
         const group = this.tiles?.tiles?.group;
-        if (!group) return -1;                        // the basemap changed meanwhile
+        if (!group || stale()) return -1;             // the basemap changed meanwhile
         const tileOf = this._tileIndex();
         // a tileset with a bare-earth layer (3DGeo-Tiles: layers/terrain/): that layer alone,
         // as the bed is bare earth too (buildings and trees would only raise it, and their
@@ -465,13 +470,14 @@ export class Giro3DEngine {
       };
       for (let k = 0; !view && k < 4; k++) {
         const before = detail(), n = out.filter(Number.isFinite).length;
-        if (before <= SAMPLE_FINE_ENOUGH) break;
+        if (before <= SAMPLE_FINE_ENOUGH || stale()) break;
+        this.instance.notifyChange(this.tiles);
         await this._waitTiles(60000);
-        cast();
+        if (cast() < 0) break;
         if (!(detail() < before) && out.filter(Number.isFinite).length <= n) break;
       }
     } finally {
-      if (errorTarget !== null && this.tiles?.tiles) this.tiles.tiles.errorTarget = errorTarget;
+      if (errorTarget !== null && !stale() && this.tiles?.tiles) this.tiles.tiles.errorTarget = errorTarget;
       if (!view) {
         const wanted = this._wanted;
         this._holding = false; this._wanted = null;
