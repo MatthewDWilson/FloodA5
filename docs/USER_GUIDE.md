@@ -1641,6 +1641,34 @@ city tileset needs memory: the page keeps up to 2 GB of its tiles
 (`?tilesmb=N`); with less, the finest levels (textured walls and roofs)
 stop loading once it is full and the coarse ones stay.
 
+**Flooded buildings.** A local 3D tileset whose folder has a buildings
+table, `metadata/features.parquet` (GeoParquet with `feature_id`,
+`feature_type` and footprints, as 3DGeo-Tiles writes it; the ids are those
+of the tiles' `feature_id` property), adds a *Flooded buildings* box when
+it is the basemap (both engines). The server matches each building to the
+cells under it once per run and tileset (Alzette, 10.6M cells, 97 frames,
+2982 buildings: 23 s): the cells whose centre is inside the footprint or
+within half a cell spacing of its outline (the median distance between
+neighbouring centres), or for a building smaller than that the cell
+nearest it. A building's depth in a frame is the deepest of those cells, so
+water in a street beside it counts. Ticked, buildings at or above *Flooded
+if ≥* (default 0.1 m) take the colour of their depth class — 0.3 / 0.6 / 1
+/ 2 m, pink to purple — over their own, at the time shown; *Lighten dry
+ones* draws the others on the mesh light grey (buildings off the mesh keep
+their own colours). The status line counts the buildings flooded now and
+at any time. *Plots* opens the number flooded over the run (click it to go
+to that time) and the buildings by depth class at the time shown; *CSV*
+saves one row per building (id, name, class, height, ground level, cells,
+depth now, maximum depth). Reading the table needs Python with pyarrow,
+shapely and pyproj (the model's own; `FLOODA5_PYTHON` for another); the
+result is kept beside it as `metadata/.flooda5-buildings.json`.
+*Limitation:* the model has no urban drainage (sewers, gullies) and no
+infiltration yet, so in a run driven by heavy rain every drop stays on the
+surface: water ponds in streets and yards where drains would take much of
+it, and that ponding counts at the buildings beside it. Such a run's count of
+flooded buildings is an upper bound; a higher *Flooded if ≥* looks past
+shallow ponding. The box says so under its count.
+
 and the value in your key file (`"FLOODA5_MAPTILER_KEY": "…"` in
 `~/.flooda5/keys.json`, below) or the environment. The server reads both
 files on each page load, puts the key in the url it gives the viewer, and

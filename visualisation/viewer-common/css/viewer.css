@@ -217,3 +217,14 @@ body.plot-right #log { display: none; }
 .ctx-menu button { display: block; width: 100%; text-align: left; background: none; border: none; color: var(--text);
   font: 12px var(--sans); padding: 5px 12px; cursor: pointer; }
 .ctx-menu button:hover, .ctx-menu button:focus-visible { background: rgba(52,198,244,.12); color: var(--accent); outline: none; }
+
+/* flooded buildings (buildingsctl.js): the legend chips and the plots (docked at the top right) */
+.bldg-legend { display: flex; flex-wrap: wrap; gap: 2px 8px; margin: 4px 0; font: 11px var(--mono); color: var(--text); }
+.bldg-legend .chip { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.bldg-legend .chip i { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+#bplot { position: absolute; z-index: 12; top: 54px; right: 12px; width: min(760px, calc(100% - 24px)); height: 270px;
+  display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--border); padding: 6px 10px; }
+#bplot[hidden] { display: none; }
+.bplot-title { flex: 1; font: 12px var(--mono); color: var(--text); }
+.bplot-body { flex: 1; min-height: 0; display: flex; gap: 12px; margin-top: 4px; }
+.bplot-cell { position: relative; flex: 1; min-width: 0; }

@@ -417,6 +417,7 @@ export class LocalRun {
       flooda5_version: String(this.rootAttrs.flooda5_version ?? ''), viewer: this.viewer,
       protocol: PROTOCOL, mode: 'replay', complete: true, frames: this.t.length, vars: this.vars.slice(),
       derived: this.derivedNames(), stats: this.statNames(), static: this.staticNames.slice(),
+      buildings: [],                    // (a local 3D tileset's buildings need the server)
       mesh_ready: true, n_cells: this.nCells,
       local: true,
     };

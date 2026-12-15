@@ -11,6 +11,12 @@ import { parseSelection, selectionName, selectionDatum, isImagery, isTileset, at
 // well over the libraries' defaults (3d-tiles-renderer ~430 MB, then it loads nothing
 // finer, e.g. the buildings' textured walls and roofs; CesiumJS 512 + 512 MB)
 const TILESET_CACHE_MB = Number(new URLSearchParams(location.search).get('tilesmb')) || 2048;
+/**
+ * Flooded buildings: how much of a building's colour (buildings.js) is mixed over its own
+ * (Cesium3DTileColorBlendMode.MIX; one amount for the whole tileset, so a colour's alpha
+ * is not used: a dry building's light grey is mixed as strongly as a flooded one's class).
+ */
+const FLOOD_MIX = 0.85;
 
 function loadCesium(base) {
   window.CESIUM_BASE_URL = base;
@@ -33,7 +39,7 @@ export class CesiumEngine {
     this.tileset = null;
     this.cfg = null;
     this.webgl2 = null;
-    this.capabilities = { flow: true };        // flow tracing (./flowlayer.js)
+    this.capabilities = { flow: true, buildings: true };   // flow tracing (./flowlayer.js); flooded buildings
   }
 
   async init(container, cfg, log) {
@@ -130,7 +136,11 @@ export class CesiumEngine {
       if (!this._tilesets.has(imagery)) {
         const p = C.Cesium3DTileset.fromUrl(new URL(local.url, location.href).href,
           { enableCollision: true, cacheBytes: 0.75 * TILESET_CACHE_MB * 1e6, maximumCacheOverflowBytes: 0.25 * TILESET_CACHE_MB * 1e6 })
-          .then(t => { t.show = false; scene.primitives.add(t); return t; });
+          .then(t => {
+            t.show = false; scene.primitives.add(t);
+            t.tileVisible.addEventListener(tile => this._colourTile(tile));   // flooded buildings
+            return t;
+          });
         this._tilesets.set(imagery, p.catch(e => { this._tilesets.delete(imagery); throw e; }));
       }
       tileset = await this._tilesets.get(imagery);
@@ -175,6 +185,54 @@ export class CesiumEngine {
   }
 
   credits() { return ''; }      // CesiumJS shows its own credits
+
+  /**
+   * Flooded buildings (buildings.js): `fn(featureId)` → [r, g, b, a] (0–255) or null for each
+   * feature of a local tileset (its property `feature_id`, EXT_structural_metadata), mixed
+   * over its own colours (FLOOD_MIX); null `fn`: their own colours again. Applied to each
+   * tile as it is drawn next (tileVisible), once per colouring.
+   */
+  setBuildingColours(fn) {
+    const C = window.Cesium;
+    this._buildingFn = fn || null;
+    this._buildingVersion = (this._buildingVersion ?? 0) + 1;
+    for (const p of this._tilesets?.values() ?? []) {
+      p.then(t => { t.colorBlendMode = C.Cesium3DTileColorBlendMode.MIX; t.colorBlendAmount = FLOOD_MIX; }).catch(() => {});
+    }
+    this.viewer.scene.requestRender();
+  }
+
+  _colourTile(tile) {
+    const c = tile.content;
+    if (!c || c._flooda5Version === (this._buildingVersion ?? 0)) return;
+    c._flooda5Version = this._buildingVersion ?? 0;
+    this._colourContent(c);
+  }
+
+  // one content (and a composite's inner contents): its features' ids once, then their colours
+  _colourContent(c) {
+    const C = window.Cesium, fn = this._buildingFn;
+    for (const inner of c.innerContents ?? []) this._colourContent(inner);
+    const n = c.featuresLength ?? 0;
+    if (!n) return;
+    if (c._flooda5Ids === undefined) {
+      const ids = new Array(n);
+      let any = false;
+      for (let f = 0; f < n; f++) {
+        let id = null;
+        try { id = c.getFeature(f).getProperty('feature_id'); } catch { id = null; }
+        ids[f] = typeof id === 'string' ? id : null;
+        any ||= ids[f] !== null && ids[f].startsWith('bldg');
+      }
+      c._flooda5Ids = any ? ids : null;                 // buildings only
+    }
+    const ids = c._flooda5Ids;
+    if (!ids) return;
+    for (let f = 0; f < n; f++) {
+      const rgba = fn && ids[f] ? fn(ids[f]) : null;
+      c.getFeature(f).color = rgba ? C.Color.fromBytes(rgba[0], rgba[1], rgba[2], 255) : C.Color.WHITE;
+    }
+  }
 
   createSurface(mesh, opts) { return SurfaceLayer.create(this.viewer, mesh, opts); }
 

@@ -1,5 +1,5 @@
 ![Status: In Development](https://img.shields.io/badge/Status-In_Development-green)
-![Version 0.19.3](https://img.shields.io/badge/Version-0.19.3-lightgrey)
+![Version 0.19.4](https://img.shields.io/badge/Version-0.19.4-lightgrey)
 ![Julia 1.12+](https://img.shields.io/badge/Julia-1.12%2B-blue)
 ![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue)
 
@@ -277,7 +277,10 @@ The next developments, roughly in order (not a commitment):
   vertical offset.
 - **Longer term**: adaptive multi-resolution meshes; water-level (tidal)
   boundaries (the `.bci` `HFIX`/`HVAR` codes are parsed but not yet applied);
-  spatially distributed rainfall, infiltration and evaporation; NetCDF/UGRID
+  urban drainage (sewers and gullies, e.g. coupled to a 1-D pipe network:
+  without it, rain-driven urban runs keep all the rain on the surface, which
+  overstates ponding and the buildings it reaches); infiltration and
+  evaporation; NetCDF/UGRID
   output; ensemble and calibration tooling.
 
 What has been done, version by version, is in [CHANGELOG.md](CHANGELOG.md).

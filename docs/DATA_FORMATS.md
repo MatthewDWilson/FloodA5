@@ -992,7 +992,7 @@ refuses requests whose `Host` header is not `localhost`, `127.0.0.1` or
 | `GET /viz/{dir}/{path}` | file | Viewer files; `dir` is `cesium`, `giro3d` or `viewer-common` (`..`, hidden files, `config.json`, `keys.json`, `palettes.json`, `basemaps.json` and `basemaps.local.json` refused) |
 | `GET /tiles/{name}/{path}` | file | A local 3D tileset (`web_replay.jl --tiles name=FOLDER`, `FLOODA5_VIS_TILES`): the files of its folder only (`..`, hidden files refused); cached for an hour |
 | `GET /api/config` | JSON | The viewer configuration — §7 |
-| `GET /api/info` | JSON | `{protocol, viewer, mode: "live"\|"replay", complete, frames, vars, derived, stats, static, mesh_ready, n_cells, label, flow_model, flooda5_version, …}` (`derived`, `stats`: the hazard variables and statistics the run supports; `static`: its static layers, below; a replay adds `source`, `id_scheme`; a live run `frame_interval`, the seconds between its frames now) |
+| `GET /api/info` | JSON | `{protocol, viewer, mode: "live"\|"replay", complete, frames, vars, derived, stats, static, mesh_ready, n_cells, label, flow_model, flooda5_version, …}` (`derived`, `stats`: the hazard variables and statistics the run supports; `static`: its static layers, below; `buildings`: the local 3D tilesets with a buildings table; a replay adds `source`, `id_scheme`; a live run `frame_interval`, the seconds between its frames now) |
 | `GET /api/mesh` | binary | The mesh (below); 204 until it is set |
 | `GET /api/frames` | JSON | `{complete, frames: [{id, t}, …]}` in time order |
 | `GET /api/frames/{id}/{var}` | binary | Float32 LE, `n_cells` values in mesh order; 404 if absent. `var` may be a hazard variable, with the hazard parameters in the query — below |
@@ -1001,6 +1001,7 @@ refuses requests whose `Host` header is not `localhost`, `127.0.0.1` or
 | `GET /api/static/{name}` | binary | A static layer (`/api/info` `static`), Float32 LE in mesh order (NaN where a cell has no value); 404 if the run has no such layer — below |
 | `GET /api/cell/{i}?frame={id}` | JSON | Cell `i` (0-based): `{index, id, lon, lat, elevation, base, frame, values: {var: v}}` (`values`: the static layers' values, and with `frame` the frame variables and the hazard variables at that frame, same query parameters) |
 | `GET /api/series/{i}?var=V` | JSON | Cell `i` (0-based) over the frames kept (`var` default `water_depth`; hazard variables with the hazard parameters in the query, as for frames; not the statistics or the static layers): `{index, id, var, frames: [id], t: [s], values: [v or null]}`; 404 if the cell or variable is absent |
+| `GET /api/buildings/{tileset}` | JSON | The buildings of local 3D tileset `tileset` (`/api/info` `buildings`) and the depth at each in every frame; `{status: "computing"}` while it is worked out, `{status: "failed", error}`; 404 if the tileset has no buildings table — below |
 | `GET /api/run` | JSON | The run record (`{}` until set) — below |
 | `GET /api/about` | JSON | Variable descriptions: `io/variables.toml` as JSON, `{variables: {name: {label, unit, definition, notes?, viewer?, references?}}, topics: {name: {title, text}}}` |
 | `GET /api/palettes` | JSON | A group's shared palettes: `viewer-common/palettes.json` after the checks below, `{flooda5_palettes: 1, palettes: [...], error?}`; `palettes` is empty when the file is absent or fails (then `error` says why) |
@@ -1055,6 +1056,24 @@ read from the file when first asked for and kept (one field, 4 bytes a
 cell); `/api/cell` reads one cell's value alone until then. A live run
 serves `manning_n`, the n each cell uses (in the simulation's cell order,
 as its mesh). Names sorted; values Float32, NaN where a cell has none.
+
+Buildings (`viewer_buildings.jl`): a local 3D tileset (`--tiles`) with
+`metadata/features.parquet` — GeoParquet, a row per feature with
+`feature_id` (as the tiles' EXT_structural_metadata property `feature_id`),
+`feature_type` (`building` rows are used), `name`, `class`, `height_m`,
+`ground_elev_m`, `area_m2` and a Polygon or MultiPolygon `geometry` in the
+CRS of its `geo` metadata. `visualisation/buildings_io.py` reads it
+(pyarrow, shapely, pyproj) into WGS 84 exterior rings, cached as
+`metadata/.flooda5-buildings.json` (or in the temporary folder). The
+answer, once `status` is `ready`: `n`, per building `feature_id`,
+`name`, `class`, `height_m`, `ground_elev_m`, `area_m2`, `lon`, `lat` (a
+point inside it), `n_cells` (its cells; 0: off the mesh); `t` (the frames'
+times, s) and `depth`, frame-major (`depth[k*n + b]`, m, rounded to mm,
+`null` where unknown): the deepest of the building's cells in frame k. Its
+cells: centre inside the footprint (even–odd) or within half the cell
+spacing (median nearest-neighbour distance of the centres) of its outline;
+none such — the centre nearest the point inside within 1.5 spacings. Worked
+out once per run and tileset, in a task (the first request starts it).
 
 `/api/run` (`VisualisationServer.set_run!`, the viewer's *Run* tab):
 `FloodA5Output.run_record` — `run_info` (§2: version, git, environment,
@@ -1296,6 +1315,7 @@ sees nothing new until it opens the WebSocket.
 | 0.9.5 | Basemap files (`basemaps.json`, `basemaps.local.json`), `/api/basemaps`; configuration `default_terrain`, `basemap_keys`, and `default_basemap` as `imagery+terrain` | — |
 | 0.15.1 | Live: frames only while a WebSocket client is connected, paced by their cost; `frame_interval` in `/api/info`; on meshes above 1M cells `water_depth` and `velocity` only | — |
 | 0.19.3 | Static layers: `/api/static/{name}`, `static` in `/api/info`, their ranges in `/api/ranges` and values in `/api/cell` | — |
+| 0.19.4 | `/api/buildings/{tileset}`, `buildings` in `/api/info` | — |
 
 ---
 

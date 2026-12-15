@@ -14,7 +14,7 @@ Physics plan of record: `projectinstructions/FloodA5_Review_and_ForwardPlan_2026
 and on pull requests, once per push; a branch without a PR runs on request,
 `gh workflow run ci.yml --ref BRANCH` — push a PR branch in few steps, a run is
 two jobs of ~80 min); every merged PR bumps the version and is tagged
-(`VERSIONING.md`). Status (2026-12-16): 0.19.3 — the default engine is
+(`VERSIONING.md`). Status (2026-12-16): 0.19.4 — the default engine is
 `--flow-model standard` (SGS opt-in; `swe` a full option). Before: WP0–WP5, the SWE engine, the
 Δt-consistent 0.3.0 scheme, CPU/GPU backends, the channel series, output
 format 2 (0.4.0). The **consolidation** phase
@@ -150,6 +150,7 @@ was smooth or checkerboarded by round-off until 0.17.0.)
 0.19.1: viewer offset diagnostics — *From view* (the offset from the cells on screen, camera unmoved), ground-trend plane and tile-detail groups in the log (`viewer-common/js/offset.js`), *Samples CSV*.
 0.19.2: local 3D tilesets as basemaps (kind `3dtiles`, `web_replay.jl --tiles NAME=FOLDER`, served at `/tiles/NAME/`; 2 GB tile cache, `?tilesmb=`); offset estimate on a tileset's bare-earth layer and finest tiles (3DGeo-Tiles Alzette: 48.0 m automatic on ≤ 4 m tiles, 47.9 m close up = the pipeline's anchor).
 0.19.3: static layers in the globe viewers — Manning's n and the mesh's other per-cell columns as maps under an *Inputs* group (`/api/static/{name}`, layer kind `static`).
+0.19.4: flooded buildings on a local 3D tileset with `metadata/features.parquet` — coloured by depth, counts and plots over the run, CSV (`/api/buildings/{tileset}`, `visualisation/viewer_buildings.jl`, `buildings_io.py`); the counts include rain ponded around buildings (no urban drainage in the model yet).
 Next and open findings: `projectinstructions/PROJECT_STATE.md`
 "Pending Work → Current plan". Physics results: `docs/HYDRAULICS.md` §15
 (§15.11 the 0.3.0 defaults, §15.12 channel series, §15.13–15.17 SGS). SGS meshes

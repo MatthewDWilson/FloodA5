@@ -25,6 +25,9 @@
 #                                    static layers over all their cells: `static_ranges`)
 #   GET /api/stats/{name}?…        → a statistic over the run (STAT_VARS: max_water_depth,
 #                                    time_first_flooded, …), Float32[n_cells] (`run_stats`)
+#   GET /api/buildings/{tileset}   → the buildings of a local tileset's companion layer and the
+#                                    depth at each over the run (viewer_buildings.jl; JSON,
+#                                    "computing" until ready; /api/info "buildings")
 #   GET /api/static/{name}         → a static per-cell layer, an input that has no time
 #                                    (manning_n, …: /api/info "static"), Float32[n_cells]
 #                                    (`set_static!`, `static_data`)
@@ -394,6 +397,7 @@ mutable struct VisServer
     vars_policy   :: String                 # "auto", "all", "hazard" (`live_vars`)
     tiles         :: Dict{String,String}    # local 3D tilesets: name → folder, served at /tiles/<name>/ (`local_tilesets`)
     static        :: StaticLayers           # static per-cell layers (`set_static!`)
+    buildings     :: Dict{Any,Any}          # run_buildings: (tileset, frames pushed) → Task
 end
 
 _envnum(name, default) = something(tryparse(Float64, get(ENV, name, "")), default)
@@ -499,7 +503,7 @@ function start(; port::Int = 8080, host::AbstractString = "127.0.0.1",
                   nothing, nothing, Base.Event(), Dict{Any,Any}(),
                   Dict{String,Any}(), Dict{Any,Any}(), round(Int, cache_budget_mb * 2^20), 0,
                   0, false, Float64(min_interval), Float64(max_overhead), 0.0, NaN, -Inf, String(policy),
-                  Dict{String,String}(String(k) => String(v) for (k, v) in tiles), StaticLayers())
+                  Dict{String,String}(String(k) => String(v) for (k, v) in tiles), StaticLayers(), Dict{Any,Any}())
     _port_free(s.host, port) ||
         error("VisServer: port $port is already in use. Stop the other process or use --vis-port.")
     listen && listen!(s)
@@ -623,7 +627,7 @@ end
 function set_mesh!(s::VisServer, m::MeshPayload)
     lock(s.lock) do
         s.mesh = m
-        empty!(s.ranges); empty!(s.stats); s.static = StaticLayers()
+        empty!(s.ranges); empty!(s.stats); s.static = StaticLayers(); empty!(s.buildings)
         s.info["n_cells"] = m.n_cells
         _broadcast!(s, (type = "mesh", n_cells = m.n_cells))
     end
@@ -643,7 +647,7 @@ function set_replay!(s::VisServer, times::AbstractVector, vars::AbstractVector, 
     lock(s.lock) do
         s.frames = ReplayFrames(Float64.(times), String.(vars), read, series, stats)
         s.complete = true
-        empty!(s.cache); empty!(s.cache_order); s.cache_bytes = 0; empty!(s.ranges); empty!(s.stats)
+        empty!(s.cache); empty!(s.cache_order); s.cache_bytes = 0; empty!(s.ranges); empty!(s.stats); empty!(s.buildings)
         _broadcast!(s, (type = "reindex",))
         _broadcast!(s, (type = "complete", frames = length(times)))
     end
@@ -1263,6 +1267,7 @@ end
 
 # Basemaps and terrain (0.9.5): validate_basemaps, shared_basemaps (/api/basemaps)
 include(joinpath(@__DIR__, "viewer_basemaps.jl"))
+include(joinpath(@__DIR__, "viewer_buildings.jl"))
 
 # ---------------------------------------------------------------------------
 # HTTP handling
@@ -1405,6 +1410,11 @@ function _route(s::VisServer, req::HTTP.Request)
             v === nothing && return _text(404, "No statistic $name for this run")
             return _binary(_le_bytes(v))
         end
+        if a == "buildings" && length(parts) == 3
+            r = run_buildings(s, String(parts[3]))
+            r === nothing && return _text(404, "No buildings for tileset $(parts[3])")
+            return _json(r)
+        end
         if a == "static" && length(parts) == 3
             name = String(parts[3])
             # (a layer is read from the file when first asked for: off the server's thread)
@@ -1433,6 +1443,8 @@ function _info(s::VisServer)
         d["vars"] = _vars(s)
         d["derived"] = _derived_names(s)
         d["stats"] = _stat_names(s)
+        # local tilesets with a buildings layer (`/api/buildings/{name}`)
+        d["buildings"] = sort!([k for (k, v) in s.tiles if isfile(joinpath(v, FEATURES_FILE))])
         d["static"] = copy(s.static.names)
         d["mesh_ready"] = s.mesh !== nothing
         s.mesh === nothing || (d["n_cells"] = s.mesh.n_cells)
