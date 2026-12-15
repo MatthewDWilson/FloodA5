@@ -388,7 +388,7 @@ export class Giro3DEngine {
   }
 
   /**
-   * Flooded buildings (buildings.js): `fn(featureId)` → [r, g, b] (0–255) or null for
+   * Flooded buildings (buildings.js): `fn(featureId)` → [r, g, b, a] (0–255) or null for
    * each feature of the local tileset's meshes (EXT_mesh_features + EXT_structural_metadata
    * `feature_id`, as 3d-tiles-renderer reads them), mixed over their own colours; null
    * `fn`: their own colours again. Applied to the tiles loaded now and to each tile as it loads.
@@ -432,7 +432,7 @@ export class Giro3DEngine {
     const a = attr.array, fid = u.fid;
     for (let v = 0; v < fid.count; v++) {
       const c = per[fid.getX(v)];
-      if (c) { a[4 * v] = c[0]; a[4 * v + 1] = c[1]; a[4 * v + 2] = c[2]; a[4 * v + 3] = 230; }
+      if (c) { a[4 * v] = c[0]; a[4 * v + 1] = c[1]; a[4 * v + 2] = c[2]; a[4 * v + 3] = c[3] ?? 230; }
       else a[4 * v + 3] = 0;
     }
     attr.needsUpdate = true;

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Buildings, DEPTH_CLASSES, depthClass, classLabels } from '../js/buildings.js';
+import { Buildings, DEPTH_CLASSES, DRY, FLOODED_ALPHA, depthClass, classLabels } from '../js/buildings.js';
 
 // 3 buildings × 3 frames (frame-major), as /api/buildings answers
 const answer = {
@@ -35,11 +35,12 @@ test('Buildings: counts, histogram, colouring', () => {
   assert.deepEqual(B.histogram(2, 0.5), [0, 1, 0, 1]);
   assert.equal(B.onMesh(), 2);
   const col = B.colouring(2, 0.1);
-  assert.deepEqual(col('a'), [0xfc, 0x8d, 0x59]);
-  assert.deepEqual(col('b'), [0xb3, 0x00, 0x00]);
+  assert.deepEqual(col('a'), [0xdd, 0x34, 0x97, FLOODED_ALPHA]);
+  assert.deepEqual(col('b'), [0x7a, 0x01, 0x77, FLOODED_ALPHA]);
   assert.equal(col('c'), null);                              // no depth
   assert.equal(col('zzz'), null);                            // not a building of this layer
-  assert.equal(B.colouring(0, 0.1)('a'), null);              // dry
-  assert.deepEqual(B.colouring(99, 0.1)('a'), [0xfc, 0x8d, 0x59]);   // clamped to the last frame
+  assert.deepEqual(B.colouring(0, 0.1)('a'), [0xe6, 0xe6, 0xe6, DRY.alpha]);   // dry: lighter
+  assert.equal(B.colouring(0, 0.1, { dry: false })('a'), null);               // dry: its own colours
+  assert.deepEqual(B.colouring(99, 0.1)('a'), [0xdd, 0x34, 0x97, FLOODED_ALPHA]);   // clamped to the last frame
   assert.throws(() => new Buildings({ ...answer, depth: [0] }));
 });

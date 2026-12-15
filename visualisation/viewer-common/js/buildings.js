@@ -5,17 +5,22 @@
 
 /**
  * Depth classes at a building (m; the flood threshold is their lower edge):
- * a sequential orange–red ramp (ColorBrewer OrRd), light to dark with depth,
- * distinct from the blue water. A building below the threshold keeps its own
- * colours (no class).
+ * a sequential pink–purple ramp (ColorBrewer RdPu, its darker steps), light to
+ * dark with depth — a hue neither the blue water nor roofs have (an orange ramp's
+ * light steps looked like tiled roofs). A building below the threshold is drawn
+ * lighter (DRY), one off the mesh keeps its own colours.
  */
 export const DEPTH_CLASSES = [
-  { upTo: 0.3, color: '#fdd49e' },
-  { upTo: 0.6, color: '#fdbb84' },
-  { upTo: 1.0, color: '#fc8d59' },
-  { upTo: 2.0, color: '#e34a33' },
-  { upTo: Infinity, color: '#b30000' },
+  { upTo: 0.3, color: '#fa9fb5' },
+  { upTo: 0.6, color: '#f768a1' },
+  { upTo: 1.0, color: '#dd3497' },
+  { upTo: 2.0, color: '#ae017e' },
+  { upTo: Infinity, color: '#7a0177' },
 ];
+/** A building on the mesh below the threshold: mixed half-way to light grey, so the flooded ones stand out. */
+export const DRY = { color: '#e6e6e6', alpha: 128 };
+/** How much of a depth class's colour is mixed over a flooded building's own (0–255). */
+export const FLOODED_ALPHA = 235;
 
 /** The class (0-based) of a depth at or above `threshold`; -1 below it or unknown. */
 export function depthClass(d, threshold) {
@@ -38,6 +43,7 @@ export function classLabels(threshold) {
 }
 
 const hexRgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+const DRY_RGBA = [...hexRgb(DRY.color), DRY.alpha];
 
 export class Buildings {
   /** @param a the /api/buildings answer (status "ready") */
@@ -52,7 +58,7 @@ export class Buildings {
     this.height = a.height_m; this.ground = a.ground_elev_m; this.area = a.area_m2;
     this.lon = a.lon; this.lat = a.lat; this.nCells = a.n_cells;
     this.index = new Map(a.feature_id.map((id, b) => [id, b]));
-    this.rgb = DEPTH_CLASSES.map(c => hexRgb(c.color));
+    this.rgba = DEPTH_CLASSES.map(c => [...hexRgb(c.color), FLOODED_ALPHA]);
   }
 
   /** Depth at building b (0-based) in frame k; NaN if unknown. */
@@ -102,16 +108,20 @@ export class Buildings {
   onMesh() { let c = 0; for (const v of this.nCells) if (v > 0) c++; return c; }
 
   /**
-   * A colouring for the engines: feature id → [r, g, b] (0–255) of its depth class
-   * in frame k, or null (not flooded, or not a building of this layer).
+   * A colouring for the engines: feature id → [r, g, b, a] (0–255; a = how much is
+   * mixed over the building's own colours) of its depth class in frame k, DRY below
+   * the threshold, or null (its own colours: off the mesh, depth unknown, or not a
+   * building of this layer). `dry = false`: dry buildings keep their own colours.
    */
-  colouring(k, threshold) {
+  colouring(k, threshold, { dry = true } = {}) {
     const kk = Math.max(0, Math.min(this.nFrames - 1, k));
     return id => {
       const b = this.index.get(id);
       if (b === undefined) return null;
-      const c = depthClass(this.depthAt(b, kk), threshold);
-      return c < 0 ? null : this.rgb[c];
+      const d = this.depthAt(b, kk);
+      if (!Number.isFinite(d)) return null;
+      const c = depthClass(d, threshold);
+      return c >= 0 ? this.rgba[c] : dry ? DRY_RGBA : null;
     };
   }
 }

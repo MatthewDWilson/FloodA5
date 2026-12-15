@@ -5,11 +5,11 @@
 // over time, and buildings by depth class at the time shown. The data are
 // buildings.js; Chart.js comes from the app (loaded when the plots open).
 
-import { Buildings, DEPTH_CLASSES, classLabels } from './buildings.js';
+import { Buildings, DEPTH_CLASSES, DRY, classLabels } from './buildings.js';
 import { formatTime } from './protocol.js';
 
 const TEXT = '#d2e3ec', DIM = '#6b8293', GRID = '#1f2d39', LINE = '#3987e5';
-const THRESHOLD_KEY = 'flooda5.buildings.threshold';
+const THRESHOLD_KEY = 'flooda5.buildings.threshold', DRY_KEY = 'flooda5.buildings.lightenDry';
 
 export class BuildingsController {
   /**
@@ -20,8 +20,14 @@ export class BuildingsController {
     Object.assign(this, o);
     this.name = null; this.data = null; this.on = false; this.shown = { k: -1, thr: NaN, on: false };
     this.threshold = Number(localStorage.getItem(THRESHOLD_KEY)) || 0.1;
+    this.dry = localStorage.getItem(DRY_KEY) !== '0';
     const $ = this.$;
     $('bldg-thr').value = String(this.threshold);
+    $('bldg-dry').checked = this.dry;
+    $('bldg-dry').onchange = () => {
+      this.dry = $('bldg-dry').checked; localStorage.setItem(DRY_KEY, this.dry ? '1' : '0');
+      this.legend(); this.tick(true);
+    };
     $('bldg-on').onchange = () => { this.on = $('bldg-on').checked; $('bldg-controls').hidden = !this.on; this.tick(true); };
     $('bldg-thr').onchange = () => {
       const v = Number($('bldg-thr').value);
@@ -81,7 +87,7 @@ export class BuildingsController {
     const thrChanged = thr !== this.shown.thr;
     this.shown = { k, thr, on };
     if (thrChanged || !this.counts) { this.counts = d.floodedCounts(thr); this.ever = d.everFlooded(thr); }
-    this.engine.setBuildingColours(on && k >= 0 ? d.colouring(k, thr) : null);
+    this.engine.setBuildingColours(on && k >= 0 ? d.colouring(k, thr, { dry: this.dry }) : null);
     const now = k >= 0 ? this.counts[k] : 0;
     $('bldg-status').textContent = k < 0 ? '' :
       `${now} of ${d.onMesh()} buildings on the mesh flooded at ${formatTime(d.t[k])} (≥ ${thr} m); ` +
@@ -93,7 +99,8 @@ export class BuildingsController {
   legend() {
     const labels = classLabels(this.threshold), first = DEPTH_CLASSES.length - labels.length;
     this.$('bldg-legend').innerHTML = labels.map((l, i) =>
-      `<span class="chip"><i style="background:${DEPTH_CLASSES[first + i].color}"></i>${l}</span>`).join('');
+      `<span class="chip"><i style="background:${DEPTH_CLASSES[first + i].color}"></i>${l}</span>`).join('') +
+      (this.dry ? `<span class="chip"><i style="background:${DRY.color}"></i>dry</span>` : '');
   }
 
   async openPlots() {

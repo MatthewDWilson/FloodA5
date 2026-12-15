@@ -219,6 +219,10 @@ export const UI_HTML = `
         <input id="bldg-thr" type="number" min="0" step="0.05" value="0.1" aria-label="Flood threshold at a building in metres">
         <span class="val short">m</span>
       </div>
+      <div class="row">
+        <label for="bldg-dry" title="Draw the buildings on the mesh that are not flooded lighter, so the flooded ones stand out; off: their own colours">Lighten dry ones</label>
+        <input id="bldg-dry" type="checkbox" checked>
+      </div>
       <div id="bldg-legend" class="bldg-legend"></div>
       <div class="row">
         <button id="bldg-plots" class="btn" type="button" title="Buildings flooded over time, and by depth at the time shown">Plots</button>
