@@ -211,7 +211,7 @@ Files of FloodA5 ≤ 0.3.x (format 1) are read by the same functions
 | `git_diff` | dataset, text | The uncommitted patch (only when `git_dirty`) |
 | `project`, `manifest` | datasets, text | `Project.toml` and `Manifest.toml` of the active environment (exact package versions) |
 | `julia_version`, `hostname`, `cwd`, `backend`, `precision` (since 0.6.0), `threads`, `cell_order`, `flow_model`, `started_utc` | attrs | Environment and run settings |
-| `start_time` | attr, text | The date and time of t = 0 (`--start-time`; unreleased), in UTC: `yyyy-mm-ddTHH:MM:SS[.sss]Z` (`FO.start_time` gives a `DateTime`, `nothing` without it). Absent when the run was given none; also in `options` (`null` there). Simulation time t is at `start_time` + t seconds. The globe viewers show dates and place the sun by it |
+| `start_time` | attr, text | The date and time of t = 0 (`--start-time`; since 0.19.5), in UTC: `yyyy-mm-ddTHH:MM:SS[.sss]Z` (`FO.start_time` gives a `DateTime`, `nothing` without it). Absent when the run was given none; also in `options` (`null` there). Simulation time t is at `start_time` + t seconds. The globe viewers show dates and place the sun by it |
 | `prep_status`, `prep_path`, `prep_variant`, `prep_reason`, `prep_seconds`, `prep_mesh_sha256`, `prep_builder_digest`, `prep_layout` | attrs | The prepared mesh (§8): `hit` (read from `prep_path`), `built` (prepared and written there), `memory` (prepared, not written: no GeoParquet file, or the file could not be written — `prep_reason`) or `off` (`--no-prep`); the cell order (`spatial` or `file`), why it was built, the time taken (s), and the file's key |
 | `crs_operations` | attr, JSON array | The coordinate operations the run used, one per CRS (since 0.13.0; the objects of the mesh metadata `crs_operations`, §1; `[]` for none or with `--crs-op per-point`). `--rerun` registers them before it loads the mesh; the mesh's own (in `/mesh`) are registered too |
 | `inputs/NN/` | groups | One per input file the run read (`--friction`, `--inflow-point` hydrographs, `--inflow-bci` and its `.bdy`, `--bc-file`, `--rainfall-series`, `--rainfall-grid`, `--start-depth`, `--restart`). Attrs `role`, `flag`, `argv_value` (as written in `argv`; empty for a `.bdy` found next to the `.bci`; the FILE part of a `FILE:NAME` argument), `original_path`, `sha256`, `size`, `embedded`; dataset `bytes` (the file) when `embedded`. Files over 64 MB are referenced by path and checksum only. A restart's checkpoint is never embedded; it has the attr `state_id` (`--rerun` refuses a checkpoint that holds another state). |
@@ -1317,6 +1317,7 @@ sees nothing new until it opens the WebSocket.
 | 0.15.1 | Live: frames only while a WebSocket client is connected, paced by their cost; `frame_interval` in `/api/info`; on meshes above 1M cells `water_depth` and `velocity` only | — |
 | 0.19.3 | Static layers: `/api/static/{name}`, `static` in `/api/info`, their ranges in `/api/ranges` and values in `/api/cell` | — |
 | 0.19.4 | `/api/buildings/{tileset}`, `buildings` in `/api/info` | — |
+| 0.19.5 | `start_time` in `/api/info` | — |
 
 ---
 

@@ -1538,7 +1538,7 @@ or a run that has finished, opens at the first frame. The pointer's latitude and
 longitude show at the bottom-right edge of the map, and the top bar gives the
 viewer's FloodA5 version.
 
-**Date and sun** (unreleased). A run with a start time (`--start-time`,
+**Date and sun** (since 0.19.5). A run with a start time (`--start-time`,
 §4.6) shows the date and time of the frame on the timeline (then `t`), the
 dates of the first and last frames in the *Run* tab, and the start there. The
 panel's *Date and sun* box sets or corrects the start for a run without one
@@ -1560,7 +1560,7 @@ atmosphere's sun and the light of a local 3D tileset, and darkens the sky
 through twilight. The water and bed surfaces keep their own shading (lit
 from the north-west). The choices are kept in this browser.
 
-**Boat mode** (Giro3D only, since 0.9.4; boat v2, unreleased: the rescue
+**Boat mode** (Giro3D only, since 0.9.4; boat v2 since 0.13.2: the rescue
 RIB). *Boat* (beside *Home view*; shown only by engines that offer it) puts
 a 5.5 m rescue RIB on the water of the frame shown — at the wet cell with at
 least 0.5 m of water nearest the centre of the view — and a camera behind
