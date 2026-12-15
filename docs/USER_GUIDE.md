@@ -1438,6 +1438,16 @@ by condition). A file written before `/inputs` gives what its options
 say (the points, constant rates and uniform rain; no sides or volumes),
 and the box says so. Local files are read the same way in the browser.
 
+**The panel's sections** open and close with a click on their title
+(▸ closed, ▾ open), so the panel takes only the room of the ones in use.
+On *Layers*, *Variable* and *Parameters* start open and the rest closed; a
+closed title shows a short status where there is one (the variable, the
+basemap, the date of the time shown, the buildings flooded now). For a
+title with a checkbox (*Flow*, *Bed surface*, *Flooded buildings*) the
+checkbox switches the feature and the title text opens or closes the
+section. The *Run* and *About* tabs' sections work the same way. The
+browser remembers which sections you opened or closed.
+
 **Run and About.** The panel's *Run* tab shows what the run records: the
 FloodA5 version and commit, flow model, backend, the command line (*copy*
 puts it on the clipboard), the mesh, frames, input files, all options and

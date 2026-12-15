@@ -72,6 +72,7 @@ import { offsetDiagnostics, diagnosticsLines, samplesCsv, finestSamples } from '
 import { sunPosition, compassPoint } from './sun.js';
 import { parseStartTime, isoUtc, inputValueUtc, formatDate, longitudeOffset, offsetLabel, validZone,
          dateAt } from './simtime.js';
+import { restoreFolds, trackFolds, setFoldStatus } from './fold.js';
 
 /** Largest plausible vertical offset (m): geoid heights are about −107 to +86 m worldwide. */
 const MAX_OFFSET = 120;
@@ -221,6 +222,10 @@ export function startViewer(engine) {
   }
 
   document.body.insertAdjacentHTML('beforeend', UI_HTML);
+  // collapsible sections (fold.js): opened or closed as kept in this browser; the Run and About
+  // tabs' sections are restored each time they are drawn (setPane)
+  restoreFolds($('panel'), store);
+  trackFolds($('panel'), store);
 
   // -------------------------------------------------------------------------
   // Logging and status
@@ -390,6 +395,7 @@ export function startViewer(engine) {
     updateTileLayers(got);
     const sel = parseSelection(got);
     $('basemap').value = sel.imagery;
+    setFoldStatus($('basemap-status'), $('basemap').selectedOptions[0]?.textContent || sel.imagery);
     // the Google tiles bring their own heights everywhere; a 3D tileset of
     // basemaps.json covers its area only, over the chosen terrain
     const ownTerrain = engine.allowsTerrain ? !engine.allowsTerrain(got) : engine.photoreal(got);
@@ -1090,6 +1096,7 @@ export function startViewer(engine) {
     const want = new Set(names.flatMap(n => VAR_PARAMS[n] || []));
     for (const g of ['landuse', 'person', 'flood']) $(`hz-g-${g}`).hidden = !want.has(g);
     $('hazard-section').hidden = want.size === 0;
+    setFoldStatus($('var-status'), $('var').selectedOptions[0]?.textContent || VARS[app.varName]?.label);
     $('hz-for').textContent = want.size ? `· ${[...new Set(names.filter(n => VAR_PARAMS[n]))].map(n => VARS[n].label).join(', ')}` : '';
     status.params = [...want];
   }
@@ -1278,15 +1285,22 @@ export function startViewer(engine) {
       if (name === 'run') {
         const rec = await fetchJson('/api/run');
         app.run = rec; status.run = rec;
-        $('tab-run').innerHTML = renderRun(rec, runDates(), inputRows());
+        setPane('tab-run', renderRun(rec, runDates(), inputRows()));
       } else if (name === 'about') {
         app.about ??= await fetchJson('/api/about');
-        $('tab-about').innerHTML = renderAbout(app.about, { engine: engine.name });
+        setPane('tab-about', renderAbout(app.about, { engine: engine.name }));
       }
     } catch (e) {
       $(`tab-${name}`).innerHTML = '<p class="muted">Not available from this server.</p>';
       log(`${name}: ${e.message || e}`, 'warn');
     }
+  }
+
+  /** Draw a Run or About tab (`id`) from `html`, its sections opened or closed as kept in this browser. */
+  function setPane(id, html) {
+    const el = $(id);
+    el.innerHTML = html;
+    restoreFolds(el, store);
   }
 
   /** The Run tab's inputs summary (inputs.js inputsSummary; [] before /api/inputs answered). */
@@ -2584,7 +2598,7 @@ export function startViewer(engine) {
   }
 
   function refreshRunTab() {
-    if (app.tab === 'run' && app.run) $('tab-run').innerHTML = renderRun(app.run, runDates(), inputRows());
+    if (app.tab === 'run' && app.run) setPane('tab-run', renderRun(app.run, runDates(), inputRows()));
   }
 
   /** The Run tab's dates (info.js renderRun). */
@@ -2642,6 +2656,9 @@ export function startViewer(engine) {
                      lon: c.centre.lon, lat: c.centre.lat };
     }
     $('sun-info').textContent = text;
+    // the closed section's title: the date of the time shown (or the start; none: said so)
+    setFoldStatus($('time-status'), c.start === null ? 'no start time'
+      : dateText(shownTime() ?? 0) ?? formatDate(c.start, c.zone));
   }
 
   /** The sun's mode ('sim' | 'fixed' | 'default') and fixed date (ms), kept in this browser. */
@@ -2831,7 +2848,7 @@ export function startViewer(engine) {
         onPlot: (kind, k) => plotInput(kind, k),
         onChange: () => {
           if (!$('plot').hidden) { populatePlotVars(); drawPlot(); }
-          if (app.tab === 'run' && app.run) $('tab-run').innerHTML = renderRun(app.run, runDates(), inputRows());
+          refreshRunTab();
         } });
       Object.defineProperty(status, 'inputs', { get: () => inputs?.status ?? null, enumerable: true });
       status.engine = engine.name;          // with its version, once loaded

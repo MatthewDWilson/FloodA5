@@ -33,6 +33,21 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+## [0.19.8] — 2026-12-16
+
+Globe viewers: collapsible panel sections. Viewer only.
+
+### Changed
+- Globe viewers, both engines: the side panel's sections open and close with a click on their title
+  (native `<details>`, marker ▸/▾), to save vertical space. *Layers*: *Variable* and *Parameters* open by
+  default, the rest closed; a closed title shows a short status where it is at hand (the variable, the
+  basemap, the date of the time shown or "no start time", buildings flooded now). A title's switch
+  (*Flow*, *Bed surface*, *Flooded buildings*) sits outside the `<summary>`, drawn on the title line: it
+  switches the feature only, the title text opens and closes the section (mouse and keyboard). The *Run*
+  tab's sections likewise (*Run* and *Command line* open; the copy button now above the command line)
+  and the *About* tab's (all closed). A choice that differs from the default is kept in the browser
+  (`flooda5.fold.NAME`). `viewer-common/js/fold.js`; `test/fold.test.js`; USER_GUIDE.md §6.2.
+
 ## [0.19.7] — 2026-12-16
 
 Globe viewers: the layers of a local 3D tileset switched on and off. Viewer only.

@@ -27,8 +27,9 @@ export const UI_HTML = `
       <button id="tab-btn-about" class="tab" role="tab" data-tab="about" aria-selected="false" aria-controls="tab-about">About</button>
     </nav>
     <div id="tab-layers" class="tab-pane" role="tabpanel" aria-labelledby="tab-btn-layers">
-    <section>
-      <h2>Variable</h2>
+    <section id="var-section">
+      <details class="fold" data-fold="variable" open>
+      <summary><h2>Variable</h2><span id="var-status" class="fold-status"></span></summary>
       <select id="var"></select>
       <button id="legend-bar" class="legend" type="button" title="Colour palette: click to change"
               aria-haspopup="listbox" aria-expanded="false"></button>
@@ -56,10 +57,12 @@ export const UI_HTML = `
         <span>to</span>
         <input id="range-max" type="number" step="any" aria-label="Range maximum">
       </div>
+      </details>
     </section>
 
     <section id="hazard-section" hidden>
-      <h2 title="The parameters of the layer shown (and of the plot's variable); kept in this browser. See About.">Parameters <span id="hz-for" class="for"></span></h2>
+      <details class="fold" data-fold="parameters" open>
+      <summary><h2 title="The parameters of the layer shown (and of the plot's variable); kept in this browser. See About.">Parameters <span id="hz-for" class="for"></span></h2></summary>
       <div id="hz-g-landuse">
         <div class="row">
           <label for="hz-landuse" title="Defra hazard rating: the debris factor's land use (one for the whole run)">Land use</label>
@@ -93,10 +96,12 @@ export const UI_HTML = `
           <input id="hz-flood_depth" type="number" min="0" step="0.01"><span class="val">m</span>
         </div>
       </div>
+      </details>
     </section>
 
-    <section>
-      <h2>Display</h2>
+    <section id="display-section">
+      <details class="fold" data-fold="display">
+      <summary><h2>Display</h2></summary>
       <div class="row">
         <label for="display-mode">Surface</label>
         <select id="display-mode">
@@ -131,10 +136,12 @@ export const UI_HTML = `
         <label for="shade-water" title="Shade the smooth surface by its slope (heights exaggerated for the shading only), lit from the north-west">Shading</label>
         <input id="shade-water" type="checkbox">
       </div>
+      </details>
     </section>
 
     <section id="time-section">
-      <h2 title="The simulation's calendar (the run's --start-time, UTC) and the sun it places: kept in this browser">Date and sun</h2>
+      <details class="fold" data-fold="time">
+      <summary><h2 title="The simulation's calendar (the run's --start-time, UTC) and the sun it places: kept in this browser">Date and sun</h2><span id="time-status" class="fold-status"></span></summary>
       <div class="row">
         <label for="start-time" class="short" title="The date and time of t = 0, in UTC: from the run (--start-time), or set here for this file (kept in this browser; ?start= in the address sets it too)">Start, UTC</label>
         <input id="start-time" type="datetime-local" aria-label="Simulation start, UTC">
@@ -163,10 +170,13 @@ export const UI_HTML = `
         <input id="sun-fixed" type="datetime-local" aria-label="Sun date and time, UTC">
       </div>
       <p id="sun-info" class="help"></p>
+      </details>
     </section>
 
-    <section id="flow-section">
-      <h2><label id="flow-label" class="h2-check"><input id="flow-on" type="checkbox"> Flow</label></h2>
+    <section id="flow-section" class="fold-check">
+      <span id="flow-label" class="h2-check"><input id="flow-on" type="checkbox" aria-label="Flow: particles on the water"></span>
+      <details class="fold" data-fold="flow">
+      <summary><h2>Flow</h2></summary>
       <div id="flow-controls" hidden>
       <div class="row">
         <label for="flow-density" title="How many particles: more where more is wet">Density</label>
@@ -184,10 +194,12 @@ export const UI_HTML = `
         <span id="flow-trail-val" class="val"></span>
       </div>
       </div>
+      </details>
     </section>
 
     <section id="inputs-section" hidden>
-      <h2 title="The run's inputs as the model applied them (/inputs in the output file): point sources, rain, the boundary sides. Maps of inputs without time (Manning's n) are in the layer menu, group Inputs.">Inputs</h2>
+      <details class="fold" data-fold="inputs">
+      <summary><h2 title="The run's inputs as the model applied them (/inputs in the output file): point sources, rain, the boundary sides. Maps of inputs without time (Manning's n) are in the layer menu, group Inputs.">Inputs</h2></summary>
       <div class="row">
         <label class="check" title="The point sources at their points: hover for what each is; click one to plot its discharge over time"><input id="in-sources" type="checkbox" checked> Point sources <span id="in-sources-n"></span></label>
       </div>
@@ -201,10 +213,13 @@ export const UI_HTML = `
         <button id="in-volume" class="btn" type="button" title="Cumulative volumes: rain, sources, out through the boundary, and the water in the domain (a mass-balance view)">Volumes</button>
       </div>
       <p id="in-note" class="help"></p>
+      </details>
     </section>
 
-    <section>
-      <h2><label class="h2-check"><input id="show-bed" type="checkbox"> Bed surface</label></h2>
+    <section id="bed-section" class="fold-check">
+      <span class="h2-check" title="Draw the bed surface (the model's bed elevations)"><input id="show-bed" type="checkbox" aria-label="Bed surface: show"></span>
+      <details class="fold" data-fold="bed">
+      <summary><h2>Bed surface</h2></summary>
       <div id="bed-controls">
       <button id="bed-legend" class="legend" type="button" title="Bed colour palette: click to change"
               aria-haspopup="listbox" aria-expanded="false"></button>
@@ -236,10 +251,12 @@ export const UI_HTML = `
         <input id="shade-bed" type="checkbox">
       </div>
       </div>
+      </details>
     </section>
 
-    <section>
-      <h2>Basemap</h2>
+    <section id="basemap-section">
+      <details class="fold" data-fold="basemap">
+      <summary><h2>Basemap</h2><span id="basemap-status" class="fold-status"></span></summary>
       <select id="basemap" aria-label="Basemap imagery"></select>
       <div class="row">
         <label for="terrain" class="short" title="Terrain under the basemap (basemaps.json; 3D tiles have their own)">Terrain</label>
@@ -262,10 +279,13 @@ export const UI_HTML = `
         <button id="offset-csv" class="btn" disabled title="Save the last estimate's samples (cell, lon, lat, bed, basemap height, difference, tile detail) as CSV; the diagnostics are in the log">Samples CSV</button>
       </div>
       <p id="offset-source" class="help"></p>
+      </details>
     </section>
 
-    <section id="bldg-section" hidden>
-      <h2><label class="h2-check" title="Colour the buildings of the 3D tileset by the water depth at each (the deepest over the cells under it), at the time shown"><input id="bldg-on" type="checkbox"> Flooded buildings</label></h2>
+    <section id="bldg-section" class="fold-check" hidden>
+      <span class="h2-check" title="Colour the buildings of the 3D tileset by the water depth at each (the deepest over the cells under it), at the time shown"><input id="bldg-on" type="checkbox" aria-label="Flooded buildings: colour by depth"></span>
+      <details class="fold" data-fold="buildings">
+      <summary><h2>Flooded buildings</h2><span id="bldg-fold-status" class="fold-status"></span></summary>
       <div id="bldg-controls" hidden>
       <div class="row">
         <label for="bldg-thr" title="A building counts as flooded when the depth at it is at least this">Flooded if ≥</label>
@@ -285,6 +305,7 @@ export const UI_HTML = `
       <p id="bldg-status" class="help"></p>
       <p class="help">Rain ponded around a building counts too: the model has no urban drainage yet
         <span class="info" tabindex="0" title="FloodA5 does not represent sewers, gullies or other urban drainage (nor infiltration): in a heavy-rain run all the rain stays on the surface, so water ponds in streets and yards where drains would take much of it, and more buildings count as flooded than would be. Raise 'Flooded if ≥' to look past shallow ponding.">ⓘ</span></p>
+      </details>
     </section>
 
     <section class="buttons">
