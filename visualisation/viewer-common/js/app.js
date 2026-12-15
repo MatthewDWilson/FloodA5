@@ -34,6 +34,8 @@
 //     startBoat(view), stopBoat(), boatState()   boat mode (giro3d/js/boat.js; view: boatView below)
 //   with flow: createFlowLayer(water, {width, height, maxSegments}) → {draw, clear, destroy}
 //     flow tracing (*/js/flowlayer.js, flowctl.js); the surfaces then have setFlow({…})
+//   setSunPosition?(sun)                  the sun for a date (sun.js): {date: Date, lon, lat, azimuth,
+//     elevation} (degrees; apparent elevation, at the domain's centre), or null: the engine's default light
 //
 // window.__flooda5 exposes the viewer's state and window.__flooda5api a small
 // scripting interface (viewer-common/tools/smoke.mjs, the browser console).
@@ -58,6 +60,9 @@ import { loadBasemaps, basemapMenus, fillBasemapMenus, usableSelection } from '.
 import { FlowController } from './flowctl.js';
 import { BuildingsController } from './buildingsctl.js';
 import { offsetDiagnostics, diagnosticsLines, samplesCsv, finestSamples } from './offset.js';
+import { sunPosition, compassPoint } from './sun.js';
+import { parseStartTime, isoUtc, inputValueUtc, formatDate, longitudeOffset, offsetLabel, validZone,
+         dateAt } from './simtime.js';
 
 /** Largest plausible vertical offset (m): geoid heights are about −107 to +86 m worldwide. */
 const MAX_OFFSET = 120;
@@ -195,6 +200,10 @@ export function startViewer(engine) {
     // (gen: bumped by every explicit render, so a style or variable change refills both slots)
     slots: [null, null], slotData: [null, null], slotGen: 0, cornerBuf: [null, null], gradBuf: [null, null],
     interp: { on: true, p: 0, i0: -1, w: 0, t: null, loading: null, drew: false }, pacer: new Pacer(),
+    // date and sun (B2, B3): start (ms, UTC) from ?start=, this browser or the run; the zone dates are shown in
+    cal: { fileStart: null, userStart: null, urlStart: null, start: null, source: 'none', zone: 'UTC',
+           centre: null, zoneJob: 0, tzLookup: null },
+    sun: { mode: 'sim', fixed: NaN, last: -Infinity, timer: null, applied: null },
   };
 
   /** The hazard parameters saved in this browser (defaults otherwise). */
@@ -459,6 +468,7 @@ export function startViewer(engine) {
     applyVar();
     log(`Mesh: ${mesh.nCells.toLocaleString()} cells (${((performance.now() - t0) / 1000).toFixed(1)} s)`);
     flyHome(0);
+    setCalendarCentre();                                 // (the sun and local time: at the domain's centre)
     applyOffset();
     // Let the browser render (and upload the new surfaces) before the next request: a
     // request made at the end of the long task that builds a large mesh's surfaces
@@ -1224,7 +1234,7 @@ export function startViewer(engine) {
       if (name === 'run') {
         const rec = await fetchJson('/api/run');
         app.run = rec; status.run = rec;
-        $('tab-run').innerHTML = renderRun(rec);
+        $('tab-run').innerHTML = renderRun(rec, runDates());
       } else if (name === 'about') {
         app.about ??= await fetchJson('/api/about');
         $('tab-about').innerHTML = renderAbout(app.about, { engine: engine.name });
@@ -1334,9 +1344,14 @@ export function startViewer(engine) {
     $('stat-frames').textContent = n.toLocaleString();
     const f = app.frames.at(app.current);
     const stat = isTimeless(app.varName);
+    // dates (B2): with a start time, the date in the zone chosen (UTC by default), then t
+    const dated = app.cal.start !== null;
+    const span = (a, b) => (dated ? `${dateText(a)} – ${dateText(b)}` : `${formatTime(a)} – ${formatTime(b)}`);
+    const ts = shownTime();
     $('time-label').textContent = isInput(app.varName) ? `${VARS[app.varName].label}: an input, the same at every time`
-      : stat ? `over the run: ${n} frames${n ? `, ${formatTime(app.frames.at(0).t)} – ${formatTime(app.frames.last().t)}` : ''}`
-      : f ? `t =${formatTime(app.playing && app.interp.clock != null ? app.interp.clock : app.interp.t ?? f.t)}   frame ${app.current + 1}${app.interp.t !== null && app.interp.w > 0 ? '+' : ''} / ${n}` : `${n} frames`;
+      : stat ? `over the run: ${n} frames${n ? `, ${span(app.frames.at(0).t, app.frames.last().t)}` : ''}`
+      : f ? `${dated ? `${dateText(ts)} · ` : ''}t = ${formatTime(ts)}   frame ${app.current + 1}${app.interp.t !== null && app.interp.w > 0 ? '+' : ''} / ${n}` : `${n} frames`;
+    $('stat-time').title = f && dated ? dateText(f.t, { seconds: true }) : '';
     const done = app.complete || app.mode === 'replay';
     // a statistic or a static layer has no time: no slider, no playback
     for (const id of ['timeline', 'btn-start', 'btn-back', 'btn-play', 'btn-fwd', 'btn-end', 'speed']) $(id).disabled = stat;
@@ -1344,6 +1359,7 @@ export function startViewer(engine) {
     $('btn-live').disabled = done || stat;
     $('btn-live').classList.toggle('active', app.live && !done);
     $('btn-live').textContent = done ? '■ END' : '● LIVE';
+    sunUpdate();                                         // (the sun follows the time shown, a few times a second)
   }
 
   // -------------------------------------------------------------------------
@@ -1436,6 +1452,7 @@ export function startViewer(engine) {
     $('run-label').title = i.label || '';
     await addStaticVars(i.static || []);
     populateVars();
+    refreshCalendar();                                   // (the run's start_time, or the one set here)
     if (!$('plot').hidden) populatePlotVars();
     flow?.refresh();                                     // (has the run vel_u, vel_v?)
     buildings?.reset();                                  // (the run's depths at them)
@@ -2281,6 +2298,210 @@ export function startViewer(engine) {
   }
 
   // -------------------------------------------------------------------------
+  // Date and sun (GlobeViewer plan B2, B3): the run's start date and time
+  // (--start-time, /api/info start_time, UTC) or one set here, dates in UTC or
+  // the local time at the run, and the sun placed for the time shown
+  // -------------------------------------------------------------------------
+
+  /** How often the sun may move while playing (ms of wall time): cheap enough at 4 Hz. */
+  const SUN_INTERVAL_MS = 250;
+
+  const calKey = () => `flooda5.start:${app.info?.source || app.info?.label || ''}`;
+
+  /** The start (ms) the page uses and where it comes from: ?start=, this browser, the run, or none. */
+  function refreshCalendar() {
+    const c = app.cal;
+    c.fileStart = parseStartTime(app.info?.start_time ?? '');
+    const saved = store.get(calKey());
+    c.userStart = saved ? parseStartTime(saved) : null;
+    c.start = c.urlStart ?? c.userStart ?? c.fileStart;
+    c.source = c.start === null ? 'none' : c.urlStart !== null ? 'address' : c.userStart !== null ? 'browser' : 'run';
+    status.calendar = { start: c.start === null ? null : isoUtc(c.start), source: c.source,
+                        run: app.info?.start_time ?? null, zone: zoneName() };
+    const inp = $('start-time');
+    if (document.activeElement !== inp) inp.value = c.start === null ? '' : inputValueUtc(c.start);
+    const el = $('start-source');
+    el.classList.toggle('unset', c.start === null);
+    el.textContent = {
+      none: 'The run has no start time: set one to show dates and place the sun.',
+      run: 'From the run (--start-time).',
+      browser: c.fileStart === null ? 'Set in this browser for this file.' : `Set in this browser (the run's: ${formatDate(c.fileStart)}).`,
+      address: 'From the page address (?start=).',
+    }[c.source];
+    $('start-reset').hidden = c.source !== 'browser' && c.source !== 'address';
+    updateTimeline();
+    refreshRunTab();
+    sunUpdate(true);
+  }
+
+  /** The start set in the input (UTC), kept for this file in this browser; empty: forget it. */
+  function setStart(text) {
+    const c = app.cal;
+    c.urlStart = null;                                   // (a choice here replaces ?start=)
+    const ms = text ? parseStartTime(text, { assumeUtc: true }) : null;
+    if (text && ms === null) { log(`Start: not a date and time (${text})`, 'warn'); refreshCalendar(); return false; }
+    store.set(calKey(), ms === null || ms === c.fileStart ? '' : isoUtc(ms));
+    refreshCalendar();
+    return true;
+  }
+
+  /** The domain's centre (the sun and the local time zone are worked out there). */
+  function setCalendarCentre() {
+    if (!app.mesh) return;
+    const [w, s, e, n] = meshBounds(app.mesh);
+    app.cal.centre = { lon: (w + e) / 2, lat: (s + n) / 2 };
+    app.sun.applied = null;                              // (another place: placed again)
+    resolveZone();
+    sunUpdate(true);
+  }
+
+  function zoneName() {
+    const z = app.cal.zone;
+    return z === 'UTC' ? 'UTC' : typeof z === 'object' ? z.label : z;
+  }
+
+  /**
+   * The time zone dates are shown in: UTC, or the local time at the domain's
+   * centre — its IANA zone (tz-lookup, loaded from cfg.tzlookup_url when first
+   * asked for) shown through Intl.DateTimeFormat; without the lookup, the
+   * longitude's offset (15° an hour, no daylight saving), said in the log.
+   */
+  async function resolveZone() {
+    const c = app.cal, mode = $('time-zone').value;
+    const job = ++c.zoneJob;
+    let zone = 'UTC';
+    if (mode === 'local' && c.centre) {
+      const { lon, lat } = c.centre;
+      try {
+        if (!app.cfg?.tzlookup_url) throw new Error('no tzlookup_url in the configuration');
+        c.tzLookup ??= import(app.cfg.tzlookup_url).then(m => m.default ?? m);
+        const name = (await c.tzLookup)(lat, lon);
+        if (!validZone(name)) throw new Error(`this browser does not know the zone ${name}`);
+        zone = name;
+      } catch (e) {
+        c.tzLookup = null;
+        const off = longitudeOffset(lon);
+        zone = { offset: off, label: offsetLabel(off, { short: true }) };
+        log(`Time zone lookup unavailable (${e.message || e}): local time is ${zone.label}, from the longitude`, 'warn');
+      }
+    }
+    if (job !== c.zoneJob) return;
+    c.zone = zone;
+    $('time-zone').title = `Dates shown in ${zoneName()}`;
+    if (status.calendar) status.calendar.zone = zoneName();
+    updateTimeline();
+    refreshRunTab();
+    sunUpdate(true);
+  }
+
+  /** Date of simulation time t (s) in the zone shown, or null without a start. */
+  function dateText(t, opts) {
+    const ms = dateAt(app.cal.start, t);
+    return ms === null ? null : formatDate(ms, app.cal.zone, opts);
+  }
+
+  function refreshRunTab() {
+    if (app.tab === 'run' && app.run) $('tab-run').innerHTML = renderRun(app.run, runDates());
+  }
+
+  /** The Run tab's dates (info.js renderRun). */
+  function runDates() {
+    const c = app.cal;
+    return { start: c.start === null ? null : formatDate(c.start, c.zone, { seconds: true }),
+             utc: c.start === null ? null : formatDate(c.start, 'UTC', { seconds: true }),
+             source: c.source, at: t => dateText(t) };
+  }
+
+  /** The simulation time shown (s): the play clock while playing, else the frame (or blend) shown. */
+  function shownTime() {
+    const f = app.frames.at(app.current);
+    if (!f) return null;
+    if (isTimeless(app.varName)) return f.t;
+    const it = app.interp;
+    return app.playing && it.clock != null ? it.clock : it.t ?? f.t;
+  }
+
+  /** The sun's date (ms) for the mode: the time shown, a fixed date, or null (default light). */
+  function sunDate() {
+    const m = app.sun.mode;
+    if (m === 'fixed') return Number.isFinite(app.sun.fixed) ? app.sun.fixed : null;
+    if (m === 'sim') return dateAt(app.cal.start, shownTime());
+    return null;
+  }
+
+  /** Place the sun (at most every SUN_INTERVAL_MS while the time moves; `force`: now). */
+  function sunUpdate(force = false) {
+    const s = app.sun, now = performance.now();
+    if (!force && now - s.last < SUN_INTERVAL_MS) {
+      s.timer ??= setTimeout(() => { s.timer = null; sunUpdate(true); }, SUN_INTERVAL_MS - (now - s.last));
+      return;
+    }
+    if (s.timer) { clearTimeout(s.timer); s.timer = null; }
+    s.last = now;
+    const c = app.cal, ms = sunDate();
+    let text;
+    if (!engine.setSunPosition) text = 'This engine has no sun to place.';
+    else if (!c.centre) text = '';                     // (no mesh yet: nothing to light, the engine may not be up)
+    else if (ms === null) {
+      if (s.applied !== 'default') { engine.setSunPosition(null); s.applied = 'default'; }
+      text = s.mode === 'sim' && c.start === null ? 'Default lighting (no start time).' : 'Default lighting.';
+      status.sun = { mode: s.mode, date: null };
+    } else {
+      const p = sunPosition(ms, c.centre.lon, c.centre.lat);
+      if (s.applied !== ms) {
+        engine.setSunPosition({ date: new Date(ms), lon: c.centre.lon, lat: c.centre.lat,
+                                azimuth: p.azimuth, elevation: p.elevation });
+        s.applied = ms;
+      }
+      text = `Sun ${p.elevation >= 0 ? `${p.elevation.toFixed(1)}° up` : `${(-p.elevation).toFixed(1)}° below the horizon`}, ` +
+             `${compassPoint(p.azimuth)} (${p.azimuth.toFixed(0)}°) — ${formatDate(ms, c.zone)}`;
+      status.sun = { mode: s.mode, date: isoUtc(ms), azimuth: p.azimuth, elevation: p.elevation,
+                     lon: c.centre.lon, lat: c.centre.lat };
+    }
+    $('sun-info').textContent = text;
+  }
+
+  /** The sun's mode ('sim' | 'fixed' | 'default') and fixed date (ms), kept in this browser. */
+  function setSunMode(mode, fixed) {
+    const s = app.sun;
+    if (!['sim', 'fixed', 'default'].includes(mode)) mode = 'sim';
+    if (fixed !== undefined && Number.isFinite(fixed)) s.fixed = fixed;
+    if (mode === 'fixed' && !Number.isFinite(s.fixed)) s.fixed = sunDate() ?? app.cal.start ?? Math.round(Date.now() / 60000) * 60000;
+    s.mode = mode;
+    $('sun-mode').value = mode;
+    $('sun-fixed-row').hidden = mode !== 'fixed';
+    if (Number.isFinite(s.fixed) && document.activeElement !== $('sun-fixed')) $('sun-fixed').value = inputValueUtc(s.fixed);
+    store.set('flooda5.sun', JSON.stringify({ mode, fixed: Number.isFinite(s.fixed) ? isoUtc(s.fixed) : null }));
+    sunUpdate(true);
+  }
+
+  function wireCalendar() {
+    const q = new URLSearchParams(location.search);
+    const qs = q.get('start');
+    if (qs) {
+      app.cal.urlStart = parseStartTime(qs, { assumeUtc: true });
+      if (app.cal.urlStart === null) log(`?start=: not a date and time (${qs})`, 'warn');
+    }
+    $('time-zone').value = store.get('flooda5.timezone') === 'local' ? 'local' : 'utc';
+    let saved = {};
+    try { saved = JSON.parse(store.get('flooda5.sun') || '{}') || {}; } catch { saved = {}; }
+    const fixed = parseStartTime(saved.fixed ?? '');
+    app.sun.fixed = fixed ?? NaN;
+    app.sun.mode = ['sim', 'fixed', 'default'].includes(saved.mode) ? saved.mode : 'sim';
+    $('sun-mode').value = app.sun.mode;
+    $('sun-fixed-row').hidden = app.sun.mode !== 'fixed';
+    if (fixed !== null) $('sun-fixed').value = inputValueUtc(fixed);
+    $('start-time').onchange = () => setStart($('start-time').value);
+    $('start-reset').onclick = () => { app.cal.urlStart = null; store.set(calKey(), ''); refreshCalendar(); };
+    $('time-zone').onchange = () => { store.set('flooda5.timezone', $('time-zone').value); resolveZone(); };
+    $('sun-mode').onchange = () => setSunMode($('sun-mode').value);
+    $('sun-fixed').onchange = () => {
+      const ms = parseStartTime($('sun-fixed').value, { assumeUtc: true });
+      if (ms !== null) setSunMode('fixed', ms);
+    };
+  }
+
+  // -------------------------------------------------------------------------
   // Scripting interface and boot
   // -------------------------------------------------------------------------
 
@@ -2354,6 +2575,15 @@ export function startViewer(engine) {
       camera: c => engine.boat?.setCamera(c || {}),      // {dist, pitch, yaw}
     },
     tilesLoaded: () => engine.tilesLoaded(),
+    calendar: {                // the start (ISO 8601; null: forget the one set here), the zone ('utc' | 'local')
+      setStart: iso => setStart(iso ?? ''),
+      setZone: z => { $('time-zone').value = z === 'local' ? 'local' : 'utc'; return $('time-zone').onchange(); },
+      state: () => ({ ...status.calendar, label: $('time-label').textContent }),
+    },
+    sun: {                     // set({mode: 'sim' | 'fixed' | 'default', at: ISO 8601}), state()
+      set: ({ mode, at } = {}) => setSunMode(mode ?? app.sun.mode, at ? parseStartTime(at, { assumeUtc: true }) ?? undefined : undefined),
+      state: () => ({ ...status.sun, text: $('sun-info').textContent }),
+    },
     wetCell: () => {           // the deepest cell, for pointing the camera
       if (!app.depth) return null;
       let best = -1, bd = -1;
@@ -2368,6 +2598,7 @@ export function startViewer(engine) {
 
   (async () => {
     wireControls();
+    wireCalendar();
     populateHazard();
     $('show-borders').checked = store.get('flooda5.borders') === '1';
     for (const t of ['water', 'bed']) {

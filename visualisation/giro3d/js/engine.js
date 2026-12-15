@@ -21,6 +21,7 @@ import { SurfaceMesh } from './water.js';
 import { FlowLayer } from './flowlayer.js';
 import { parseSelection, selectionName, selectionDatum, attributionHtml, isImagery, isTileset } from '../../viewer-common/js/basemaps.js';
 import { ecefToGeodetic, WGS84_A, WGS84_B } from '../../viewer-common/js/geometry.js';
+import { sunVectorENU, daylight } from '../../viewer-common/js/sun.js';
 
 /** The official Google Maps logo with a dark outline (Google's attribution assets: viewer-common/img). */
 const GOOGLE_LOGO = new URL('../../viewer-common/img/GoogleMaps_Logo_WithDarkOutline.svg', import.meta.url).href;
@@ -296,20 +297,52 @@ export class Giro3DEngine {
   }
 
   /**
-   * The sun of the sky and the atmosphere: over (lon, lat), 45° up in the
-   * south-west (north-west in the southern hemisphere) — the light of
-   * hill-shaded maps, not the sun of a date (that is on the wish list).
+   * The sun of the sky and the atmosphere over (lon, lat): by default 45° up
+   * in the south-west (north-west in the southern hemisphere) — the light of
+   * hill-shaded maps; with a sun for a date (`setSunPosition`), where that
+   * sun is. The light of a local 3D tileset follows it, and the sky dome
+   * darkens through twilight to night.
    */
   setSun(lon, lat) {
+    this._sunAt = [lon, lat];
     const { east, north, up } = this._enu(lon, lat);
-    const toward = north.clone().multiplyScalar(lat >= 0 ? -1 : 1);       // the equator side
-    const dir = up.clone().multiplyScalar(Math.SQRT1_2)
-      .addScaledVector(toward, 0.5).addScaledVector(east, -0.5).normalize();
+    const fix = this._sunFix;
+    let dir;
+    if (fix) {
+      const [e, n, u] = sunVectorENU(fix.azimuth, fix.elevation);
+      dir = east.clone().multiplyScalar(e).addScaledVector(north, n).addScaledVector(up, u).normalize();
+    } else {
+      const toward = north.clone().multiplyScalar(lat >= 0 ? -1 : 1);       // the equator side
+      dir = up.clone().multiplyScalar(Math.SQRT1_2)
+        .addScaledVector(toward, 0.5).addScaledVector(east, -0.5).normalize();
+    }
     const sun = ELL.toCartesian(lat, lon, 0).addScaledVector(dir, 1.5e11);
     this.atmosphere?.setSunPosition(sun);
     this._sunDir = dir.clone();
+    if (this.sky) this.sky.material.uniforms.uDay.value = fix ? daylight(fix.elevation) : 1;
     if (this._lights) this._lights.sun.position.copy(dir).multiplyScalar(1e7);
+    this._lightLevels();
     this.instance.notifyChange();
+  }
+
+  /**
+   * The sun for a date (app.js, viewer-common/js/sun.js): `{lon, lat,
+   * azimuth, elevation}` (degrees; at the domain's centre), or null for the
+   * default light. Cheap: a direction, two light levels and a uniform.
+   */
+  setSunPosition(sun) {
+    this._sunFix = sun ? { azimuth: sun.azimuth, elevation: sun.elevation } : null;
+    const [lon, lat] = sun ? [sun.lon, sun.lat] : this._sunAt ?? [0, 30];
+    this.setSun(lon, lat);
+  }
+
+  /** The tileset lights' levels: full by default; for a date, the sun fades out at sunset, the ambient to a quarter. */
+  _lightLevels() {
+    if (!this._lights) return;
+    const el = this._sunFix?.elevation;
+    const sunUp = el === undefined ? 1 : THREE.MathUtils.smoothstep(el, -1, 8);
+    this._lights.sun.intensity = 2.2 * sunUp;
+    this._lights.ambient.intensity = 1.1 * (el === undefined ? 1 : 0.25 + 0.75 * daylight(el));
   }
 
   /**
@@ -325,6 +358,7 @@ export class Giro3DEngine {
       sun.position.copy(this._sunDir ?? new THREE.Vector3(1, 0, 0)).multiplyScalar(1e7);
       sun.target.position.set(0, 0, 0);
       this._lights = { sun, ambient: new THREE.AmbientLight(0xffffff, 1.1) };
+      this._lightLevels();
     }
     if (!this._lights) return;
     for (const l of [this._lights.sun, this._lights.sun.target, this._lights.ambient]) {
@@ -645,7 +679,7 @@ function escapeHtml(s) {
 function skyGradient() {
   const mesh = new THREE.Mesh(new THREE.SphereGeometry(1e5, 32, 16), new THREE.ShaderMaterial({
     side: THREE.BackSide, depthTest: false, depthWrite: false,      // opaque: drawn first (renderOrder)
-    uniforms: { uUp: { value: new THREE.Vector3(0, 0, 1) }, uAlpha: { value: 1 } },
+    uniforms: { uUp: { value: new THREE.Vector3(0, 0, 1) }, uAlpha: { value: 1 }, uDay: { value: 1 } },
     vertexShader: `varying vec3 vDir;
 void main() {
   vDir = position;
@@ -653,10 +687,13 @@ void main() {
 }`,
     fragmentShader: `uniform vec3 uUp;
 uniform float uAlpha;
+uniform float uDay;                                       // daylight (sun.js daylight): 1 by day, 0 at night
 varying vec3 vDir;
 void main() {
   float e = dot(normalize(vDir), uUp);                    // sine of the elevation
-  vec3 horizon = vec3(0.74, 0.84, 0.93), zenith = vec3(0.20, 0.42, 0.74);
+  vec3 dusk = mix(vec3(0.05, 0.07, 0.12), vec3(0.86, 0.58, 0.44), smoothstep(0.0, 0.5, uDay));
+  vec3 horizon = mix(dusk, vec3(0.74, 0.84, 0.93), smoothstep(0.5, 1.0, uDay));
+  vec3 zenith = mix(vec3(0.01, 0.02, 0.05), vec3(0.20, 0.42, 0.74), smoothstep(0.1, 0.9, uDay));
   vec3 c = mix(horizon, zenith, pow(clamp(e, 0.0, 1.0), 0.5));
   gl_FragColor = vec4(mix(vec3(0.043, 0.067, 0.086), c, uAlpha), 1.0);   // (toward the background in space)
 }`,

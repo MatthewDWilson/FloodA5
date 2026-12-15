@@ -64,6 +64,36 @@ export class CesiumEngine {
     scene.debugShowFramesPerSecond = new URLSearchParams(location.search).has('fps');
     this.viewer = viewer;
     this.canvas = scene.canvas;
+    // the default light (setSunPosition(null)): the clock at the page's opening, the globe unlit
+    viewer.clock.shouldAnimate = false;
+    const g = scene.globe;
+    this._light0 = { time: C.JulianDate.clone(viewer.clock.currentTime), lighting: g.enableLighting,
+                     fadeOut: g.lightingFadeOutDistance, fadeIn: g.lightingFadeInDistance };
+  }
+
+  /**
+   * The sun for a date (app.js, viewer-common/js/sun.js): `{date, …}` or null
+   * (the default light). CesiumJS places the sun itself from the scene's
+   * clock (its sky, atmosphere and the light of 3D tilesets follow it): the
+   * clock is set to the date, and the globe lit by it — near the ground too
+   * (CesiumJS fades the globe's day/night shading out below 10 000 km by
+   * default): night is dimmer, daylight full once the sun is a few degrees up.
+   */
+  setSunPosition(sun) {
+    const C = window.Cesium, v = this.viewer;
+    if (!v) return;
+    const g = v.scene.globe, l0 = this._light0;
+    if (sun) {
+      v.clock.currentTime = C.JulianDate.fromDate(sun.date);
+      g.enableLighting = true;
+      g.lightingFadeOutDistance = 1; g.lightingFadeInDistance = 2;     // (shaded at every distance)
+    } else {
+      v.clock.currentTime = C.JulianDate.clone(l0.time);
+      g.enableLighting = l0.lighting;
+      g.lightingFadeOutDistance = l0.fadeOut; g.lightingFadeInDistance = l0.fadeIn;
+    }
+    v.clock.shouldAnimate = false;
+    v.scene.requestRender();
   }
 
   _google() { return !!(this.cfg.ion_token || this.cfg.google_key); }

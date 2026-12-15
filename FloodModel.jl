@@ -40,6 +40,9 @@ Output flags:
     --flood-depth M     Flooded threshold of those statistics (default: 0.1 m).
     --info-steps N      Steps between the progress lines in the log
                         (default: 1000).
+    --start-time T      Date and time of t = 0, ISO 8601 with its zone
+                        (2005-01-07T00:00Z, 2005-01-07T01:00+01:00);
+                        stored in UTC, for the viewers' dates and sun.
 """
 
 push!(LOAD_PATH, @__DIR__)
@@ -52,7 +55,7 @@ Bump PATCH for pure bug fixes with no behaviour/CLI change, MINOR for new
 features, flags, or intentional behaviour changes, and reserve 1.0.0 for
 the first release considered validated against real-world data.
 """
-const FLOODA5_VERSION = "0.19.4"
+const FLOODA5_VERSION = "0.19.5"
 
 # Guard against double-include when FloodModel.jl is included from a test
 # harness that has already loaded A5Grid or stubbed the vis modules.
@@ -4952,7 +4955,10 @@ function run_flood_model(;
     crs_eval          :: Union{String,Nothing} = nothing,
     # 0.17.0 (mesh generation): seeded uniform noise in [−ε, ε] (m) on every
     # valid pixel of the DEM as it is sampled; (ε, seed), nothing: none
-    dem_perturb       :: Union{Tuple{Float64,Int},Nothing} = nothing)
+    dem_perturb       :: Union{Tuple{Float64,Int},Nothing} = nothing,
+    # the date and time of t = 0 (--start-time; ISO 8601 text or a DateTime in UTC):
+    # recorded in the output (/run start_time, UTC) for the viewers' dates; no result changes
+    start_time        :: Union{AbstractString,DateTime,Nothing} = nothing)
 
     embed_mesh in (:full, :geometry) ||
         throw(ArgumentError("embed_mesh must be :full or :geometry (got :$embed_mesh)"))
@@ -4960,6 +4966,8 @@ function run_flood_model(;
         throw(ArgumentError("friction_sampling must be :harmonic or :centroid (got :$friction_sampling)"))
     friction_face in (:harmonic, :legacy) ||
         throw(ArgumentError("friction_face must be :harmonic or :legacy (got :$friction_face)"))
+    # --start-time: checked now, stored in UTC ("2005-01-07T00:00:00Z")
+    start_time_utc = start_time === nothing ? nothing : FO.format_start_time(FO.parse_start_time(start_time))
     # ── --restart: the checks before any work, and the checkpoint's state ──
     rs = restart isa AbstractString ? _restart_spec(restart; expand = false) : restart
     rs_snap = rs === nothing ? nothing :
@@ -5051,6 +5059,7 @@ function run_flood_model(;
                                                          basename(output_path),
                                               "flow_model" => string(flow_method),
                                               "sim_duration" => sim_duration,
+                                              "start_time" => start_time_utc,
                                               "flooda5_version" => FLOODA5_VERSION),
                                   listen = false)
     else
@@ -5696,7 +5705,8 @@ function run_flood_model(;
             "dem_method" => dem_method, "dem_samples" => dem_samples,
             "halton_seed" => halton_seed, "sgs_bins" => sgs_bins, "sgs_samples" => sgs_samples,
             "embed_mesh" => embed_mesh, "crs_op" => crs_op_mode(), "crs_eval" => crs_eval_mode(),
-            "dem_perturb" => dem_perturb === nothing ? nothing : collect(dem_perturb))
+            "dem_perturb" => dem_perturb === nothing ? nothing : collect(dem_perturb),
+            "start_time" => start_time_utc)
         # 0.13.0: the coordinate operations of this run (also in the mesh's
         # metadata, which the output's /mesh keeps: a rerun registers them)
         record_crs_ops!(mesh_file)
@@ -5708,6 +5718,8 @@ function run_flood_model(;
             "cell_order" => string(cell_order), "flow_model" => string(flow_method),
             "crs_operations" => crs_ops_json(),
             "started_utc" => FO._nowutc()))
+        # --start-time: the /run attribute start_time (FO.start_time; the viewers' dates)
+        start_time_utc === nothing || (run["start_time"] = start_time_utc)
         # a run that writes checkpoints: their run_uuid, in the output too
         ckpt_on && (run["run_uuid"] = _new_run_uuid())
         merge!(run, _prep_run_attrs(prep_rec))     # stage C: the prepared mesh (prep_*)
@@ -6529,6 +6541,12 @@ Output options:
                      wet cells, maximum depth, mass balance; default 1000).
                      Log only: results do not change. A GPU run copies its
                      state to the host for each line.
+  --start-time T     The date and time of t = 0 (ISO 8601 with its zone:
+                     2005-01-07T00:00Z, 2005-01-07T01:00+01:00; a date
+                     alone is midnight UTC). Stored in UTC in the output
+                     (/run start_time): the globe viewers show dates and
+                     place the sun by it. Results do not change; a restart
+                     keeps the checkpoint run's start time.
   --embed-mesh full|geometry
                      full (default): store a copy of the mesh file in the
                      output. geometry: store only the cell polygons and the
@@ -7396,6 +7414,16 @@ function main(args=String[])
     info_steps = something(tryparse(Int, something(info_val, info_alt, "1000")), 0)
     info_steps >= 1 ||
         (println("ERROR: --info-steps must be a whole number of steps ≥ 1\n"); print_help(1))
+    # --start-time T: the date and time of t = 0 (ISO 8601 with Z or an offset; stored in UTC)
+    start_time_val, args = _pop_flag(args, "--start-time")
+    if start_time_val !== nothing
+        try
+            FO.parse_start_time(start_time_val)
+        catch e
+            e isa ArgumentError || rethrow()
+            println("ERROR: ", e.msg, "\n"); print_help(1)
+        end
+    end
     # --checkpoint-every DUR / --checkpoint-at T1,T2,… / --checkpoint-path P
     # (USER_GUIDE §4.6a): parsed and checked by run_flood_model, before any work
     ckpt_every_val, args = _pop_flag(args, "--checkpoint-every")
@@ -7641,6 +7669,7 @@ function main(args=String[])
         stats_interval   = stats_interval,
         flood_depth      = flood_depth,
         info_steps       = info_steps,
+        start_time       = start_time_val,
         checkpoint_every = ckpt_every_val,
         checkpoint_at    = ckpt_at_val,
         checkpoint_path  = ckpt_path_val,

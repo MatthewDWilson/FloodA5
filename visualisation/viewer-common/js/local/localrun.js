@@ -252,6 +252,8 @@ export class LocalRun {
     let fm = runAttrs.flow_model;
     if (fm === undefined && r.has('/run/options')) fm = parseJsonInf(r.read('/run/options')).flow_model;
     this.flowModel = fm === undefined ? '' : String(fm);
+    // the date and time of t = 0 (--start-time, UTC), as stored (web_replay.jl: info start_time)
+    this.startTime = typeof runAttrs.start_time === 'string' && runAttrs.start_time.length ? runAttrs.start_time : null;
     // the per-cell static variables depth_datum reads (only SGS's sgs_z_min)
     const stat = {};
     const z = '/mesh/sgs_z_min';
@@ -419,7 +421,7 @@ export class LocalRun {
       derived: this.derivedNames(), stats: this.statNames(), static: this.staticNames.slice(),
       buildings: [],                    // (a local 3D tileset's buildings need the server)
       mesh_ready: true, n_cells: this.nCells,
-      local: true,
+      local: true, ...(this.startTime ? { start_time: this.startTime } : {}),
     };
   }
 

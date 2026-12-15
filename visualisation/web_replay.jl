@@ -68,6 +68,9 @@ function web_replay_server(h5::AbstractString; port::Integer = 8080, viewer::Abs
     info = Dict{String,Any}("label" => run.label, "flow_model" => run.flow_model,
                             "source" => abspath(h5), "id_scheme" => m.id_scheme,
                             "flooda5_version" => string(get(ri, "flooda5_version", "")))
+    # the date and time of t = 0 (--start-time, UTC), as stored: the viewer's dates and sun
+    st = get(ri, "start_time", nothing)
+    st isa AbstractString && !isempty(st) && (info["start_time"] = String(st))
     config = Dict{String,Any}("autoplay" => autoplay)
     offset === nothing || (config["vertical_offset"] = Float64(offset))
     vis = try

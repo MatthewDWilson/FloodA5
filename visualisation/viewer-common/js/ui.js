@@ -133,6 +133,38 @@ export const UI_HTML = `
       </div>
     </section>
 
+    <section id="time-section">
+      <h2 title="The simulation's calendar (the run's --start-time, UTC) and the sun it places: kept in this browser">Date and sun</h2>
+      <div class="row">
+        <label for="start-time" class="short" title="The date and time of t = 0, in UTC: from the run (--start-time), or set here for this file (kept in this browser; ?start= in the address sets it too)">Start, UTC</label>
+        <input id="start-time" type="datetime-local" aria-label="Simulation start, UTC">
+      </div>
+      <div class="row sub">
+        <span id="start-source" class="help"></span>
+        <button id="start-reset" class="btn" type="button" title="Forget the start set here: use the run's (or none)" hidden>Reset</button>
+      </div>
+      <div class="row">
+        <label for="time-zone" title="Dates on the timeline and in the Run tab: in UTC, or in the local time at the run's location (its time zone, from the domain's centre)">Show dates in</label>
+        <select id="time-zone">
+          <option value="utc">UTC</option>
+          <option value="local">local time at the run</option>
+        </select>
+      </div>
+      <div class="row">
+        <label for="sun-mode" title="Where the sun is: for the simulation time shown (it moves as the run plays), for a fixed date and time, or the viewer's default light">Sun</label>
+        <select id="sun-mode">
+          <option value="sim">at the simulation time</option>
+          <option value="fixed">at a fixed date and time</option>
+          <option value="default">default light</option>
+        </select>
+      </div>
+      <div class="row sub" id="sun-fixed-row" hidden>
+        <label for="sun-fixed" class="short">At, UTC</label>
+        <input id="sun-fixed" type="datetime-local" aria-label="Sun date and time, UTC">
+      </div>
+      <p id="sun-info" class="help"></p>
+    </section>
+
     <section id="flow-section">
       <h2><label id="flow-label" class="h2-check"><input id="flow-on" type="checkbox"> Flow</label></h2>
       <div id="flow-controls" hidden>

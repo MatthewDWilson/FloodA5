@@ -10,7 +10,8 @@ Layout (format_version 2)
 -------------------------
     /                     attrs: format, format_version, flooda5_version, created_utc
     /run                  attrs: git_commit, git_dirty, julia_version, hostname, cwd,
-                                 backend, threads, cell_order, flow_model, started_utc
+                                 backend, threads, cell_order, flow_model, started_utc,
+                                 start_time (--start-time: the date and time of t = 0, UTC)
       argv                JSON array: the command line (empty if not run from the CLI)
       options             JSON object: every option after the --scheme defaults
       git_diff            the uncommitted patch (only if the working tree was dirty)
@@ -667,6 +668,71 @@ function read_statistics(f::HDF5.File)
     return (stats, attrs_dict(g))
 end
 
+# ── The simulation's calendar start (--start-time; GlobeViewer plan B2) ─────
+
+const _START_TIME_RE = r"^\s*(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:[.,](\d{1,9}))?)?\s*(Z|z|UTC|[+-]\d{2}(?::?\d{2})?)?)?\s*$"
+
+"""
+    parse_start_time(s) → DateTime (UTC)
+
+The date and time of a `--start-time` argument (ISO 8601), in UTC: a date
+and time with its zone — `Z` (or `UTC`) or an offset (`+01:00`, `+0100`,
+`-05`) — or a date alone (midnight UTC). Seconds and their fraction are
+optional (to the millisecond). A time without a zone is refused
+(`ArgumentError`): model data is always UTC, and a local time would be
+ambiguous. `2005-01-07T01:00+01:00` is `2005-01-07T00:00:00Z`.
+"""
+function parse_start_time(s::AbstractString)
+    m = match(_START_TIME_RE, s)
+    bad(why) = throw(ArgumentError("--start-time: $why (got \"$s\"; e.g. 2005-01-07T00:00Z or 2005-01-07T01:00+01:00)"))
+    m === nothing && bad("not an ISO 8601 date and time")
+    y, mo, d = parse(Int, m[1]), parse(Int, m[2]), parse(Int, m[3])
+    hh = m[4] === nothing ? 0 : parse(Int, m[4])
+    mi = m[5] === nothing ? 0 : parse(Int, m[5])
+    ss = m[6] === nothing ? 0 : parse(Int, m[6])
+    ms = m[7] === nothing ? 0 : round(Int, parse(Float64, "0." * m[7]) * 1000)
+    m[4] !== nothing && m[8] === nothing && bad("give the time zone: Z for UTC, or an offset such as +01:00")
+    (1 <= mo <= 12 && 1 <= d <= Dates.daysinmonth(y, mo) && hh <= 23 && mi <= 59 && ss <= 59) ||
+        bad("no such date or time")
+    off = 0
+    z = m[8]
+    if z !== nothing && !(uppercase(z) in ("Z", "UTC"))
+        digits = replace(z[2:end], ":" => "")
+        oh = parse(Int, digits[1:2]); om = length(digits) >= 4 ? parse(Int, digits[3:4]) : 0
+        (oh <= 14 && om <= 59) || bad("no such offset from UTC")
+        off = (z[1] == '-' ? -1 : 1) * (60oh + om)
+    end
+    # (ms = 1000 from a fraction rounded up: DateTime carries it into the next second)
+    return DateTime(y, mo, d, hh, mi, ss) + Millisecond(ms) - Minute(off)
+end
+parse_start_time(t::DateTime) = t
+
+"The stored form of a start time: `yyyy-mm-ddTHH:MM:SS[.sss]Z` (UTC)."
+function format_start_time(t::DateTime)
+    ms = Dates.millisecond(t)
+    return Dates.format(t, "yyyy-mm-ddTHH:MM:SS") * (ms == 0 ? "" : "." * lpad(ms, 3, '0')) * "Z"
+end
+
+"""
+    start_time(f) → DateTime or nothing
+    start_time(info::AbstractDict) → DateTime or nothing
+
+The simulation's start date and time (UTC; `--start-time`): the `/run`
+attribute `start_time`, as a `DateTime` in UTC; `nothing` when the run was
+given none (and for files from before the flag). `info` is a `run_info` /
+`run_record` dictionary. Simulation time t (s) is then at
+`start_time + Millisecond(round(Int, 1000t))`.
+"""
+function start_time(info::AbstractDict)
+    v = get(info, "start_time", nothing)
+    return v isa AbstractString && !isempty(v) ? parse_start_time(v) : nothing
+end
+function start_time(f::HDF5.File)
+    (haskey(f, "run") && haskey(attributes(f["run"]), "start_time")) || return nothing
+    v = read(attributes(f["run"])["start_time"])
+    return v isa AbstractString && !isempty(v) ? parse_start_time(v) : nothing
+end
+
 """
     run_record(f) → Dict
     run_record(info; mesh = Dict(), n_cells = nothing, cell_area = nothing, times = nothing) → Dict
@@ -744,7 +810,8 @@ end
 for fn in (:format_version, :n_frames, :frame_times, :frame_at, :frame_vars, :has_var,
            :read_frame, :read_var, :read_series, :cell_table, :cell_area, :cell_polygons,
            :cell_neighbours, :run_info, :mesh_info, :run_record, :read_statistics,
-           :read_initial, :initial_info, :mesh_vars, :read_mesh_var, :manning_n, :restart_info)
+           :read_initial, :initial_info, :mesh_vars, :read_mesh_var, :manning_n, :restart_info,
+           :start_time)
     @eval $fn(path::AbstractString, args...) = _reader(f -> $fn(f, args...), path)
 end
 

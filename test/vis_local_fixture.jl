@@ -50,7 +50,8 @@ function _sgs_run(path)
                                                          "eta_filter" => NaN, "floor" => -Inf, "name" => "Infinity NaN"),
                            "flow_model" => "sgs", "git_commit" => "0123abc", "git_dirty" => true,
                            "git_diff" => "line 1\nline 2\n", "threads" => 4, "backend" => "cpu",
-                           "precision" => "float64", "project" => "[deps]\n")
+                           "precision" => "float64", "project" => "[deps]\n",
+                           "start_time" => "2005-01-07T00:00:00Z")      # --start-time (the depth run has none)
     FO.create_output(path; flooda5_version = "0.8.10-fixture", cells, run)
     ts = [0.0, 60.0, 120.0, 300.0, 600.0, 900.0, 1800.0]
     for (k, t) in enumerate(ts)

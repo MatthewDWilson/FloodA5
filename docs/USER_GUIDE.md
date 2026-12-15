@@ -618,6 +618,7 @@ rates in mm/h.
 | `--stats-interval S` | (the snapshots) | Statistics over the run in the output (`/statistics`): maximum depth and its time, maximum speed and $`D \cdot V`$, the ARR hazard class, time of first flooding and duration of flooding, gathered every S seconds of simulation time (0 = every step). By default at the output snapshots, at no extra cost; a shorter interval catches peaks between snapshots, at the cost of computing cell speeds (and, on a GPU, copying the state to the host) that often. The globe viewers read them instead of deriving them from the frames. |
 | `--flood-depth M` | 0.1 | Flooded threshold (m) of the time of first flooding and the duration in `/statistics`. |
 | `--info-steps N` | 1000 | Steps between the progress lines in the log (time, Δt, wet cells, maximum depth, mass balance) and the source check. Log only: results do not change; a GPU run copies its state to the host for each line, so fewer lines are also faster. `--infosteps` is accepted too. |
+| `--start-time T` | — | The date and time of t = 0, ISO 8601 with its zone: `2005-01-07T00:00Z`, `2005-01-07T01:00+01:00`, `2005-01-06T19:00-05` (a date alone is midnight UTC; a time without a zone is refused). Stored in UTC in the output (`/run` attribute `start_time`, read with `FO.start_time`) and shown in the *Run* tab; the globe viewers show dates and place the sun by it (§6.2). Results do not change. A restart keeps the checkpoint run's start time (another is refused, in a branch too). |
 | `--embed-mesh full\|geometry` | `full` | `full`: store a copy of the mesh file (GeoParquet) in the output. `geometry`: store only the cell polygons, neighbours and the mesh file's checksum — for sweeps on one large SGS mesh, whose tables would otherwise dominate every output (Carlisle res-18 SGS: 179 MB). `--rerun` then needs the original mesh file, unchanged. |
 | `--rerun FILE.h5` | — | Run again exactly the simulation recorded in `FILE.h5`, from its embedded mesh and input files (output `FILE_rerun.h5` unless `--output` is given). Any other flag given with it replaces the recorded one, e.g. `--rerun a.h5 --backend gpu`. With the same code and backend the frames are bit-identical; a warning is printed if the code differs from the recorded commit. |
 
@@ -748,6 +749,9 @@ julia --project=. --threads auto FloodModel.jl --restart run_t021600s.ckpt.h5 --
   is refused, all differences listed (one table of option classes,
   `RESTART_OPTION_CLASSES` in `boundaryinputs/restart.jl`), with a pointer
   to `--restart-mode branch` when a branch would allow them (below).
+  The start time (`--start-time`) is the event's clock: a restart keeps
+  it (the same instant in another zone is no change; another is refused,
+  in a branch too); a checkpoint from before the option has none.
 - **Checks.** Before any work: the checkpoint's format version, that its
   write finished, the CRC32c of every dataset and its `state_id`
   (`FO.CheckpointError` otherwise); the output, end time, flow model, cell
@@ -1533,6 +1537,28 @@ the time shown ticks like a clock; *LIVE* follows the newest frame while the run
 or a run that has finished, opens at the first frame. The pointer's latitude and
 longitude show at the bottom-right edge of the map, and the top bar gives the
 viewer's FloodA5 version.
+
+**Date and sun** (since 0.19.5). A run with a start time (`--start-time`,
+§4.6) shows the date and time of the frame on the timeline (then `t`), the
+dates of the first and last frames in the *Run* tab, and the start there. The
+panel's *Date and sun* box sets or corrects the start for a run without one
+(*Start, UTC*): it is kept for that file in this browser (*Reset* forgets
+it), and `?start=2005-01-07T00:00Z` in the page address sets it too (UTC
+unless it gives an offset). Dates are in UTC by default; *Show dates in →
+local time at the run* shows them in the time zone at the domain's centre
+(its IANA zone, from the free tz-lookup module loaded when first chosen,
+with daylight saving; `FLOODA5_TZLOOKUP_URL` for a local copy — without it,
+the offset of the longitude, 15° an hour, said in the log). *Sun*: *at the
+simulation time* (the default: the sun moves as the run plays, a few
+times a second at most), *at a fixed date and time* (UTC), or *default
+light* (as before: CesiumJS's sun at the time the page opened, the globe
+unlit; Giro3D's 45° up in the south-west). The position (NOAA's solar
+calculator formulas, about 0.01°) is worked out at the domain's centre and
+shown under the box. CesiumJS lights the globe, the sky and 3D tilesets by
+it (night is dimmer; the Google tiles are unlit); Giro3D moves the
+atmosphere's sun and the light of a local 3D tileset, and darkens the sky
+through twilight. The water and bed surfaces keep their own shading (lit
+from the north-west). The choices are kept in this browser.
 
 **Boat mode** (Giro3D only, since 0.9.4; boat v2 since 0.13.2: the rescue
 RIB). *Boat* (beside *Home view*; shown only by engines that offer it) puts

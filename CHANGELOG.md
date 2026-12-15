@@ -33,6 +33,36 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+## [0.19.5] — 2026-12-16
+
+The simulation's date and time, `--start-time` (results unchanged), and the sun for it in the globe viewers.
+
+### Added
+- `--start-time T` (ISO 8601 with its zone: `2005-01-07T00:00Z`, `2005-01-07T01:00+01:00`; a date
+  alone is midnight UTC; a time without a zone is refused): the date and time of t = 0, stored in
+  UTC as the `/run` attribute `start_time` and the option `start_time` (DATA_FORMATS §2; `FO.start_time`
+  → `DateTime` or `nothing`, `FO.parse_start_time`, `FO.format_start_time`), in the run record (the
+  *Run* tab). Results do not change (bit for bit); `--rerun` keeps it. Restarts: a new option class
+  `:clock` that no restart mode may change (a continuation or branch keeps the checkpoint run's start;
+  the same instant in another zone is no change), and a checkpoint from before the option reads as
+  none. `test/test_start_time.jl` (in `ci/run_tests.sh`).
+- Globe viewers, both engines: `/api/info` gives the run's `start_time` (the replay server and the
+  in-browser reader, `js/local/localrun.js`; the fixture has one); the timeline shows the frame's
+  date and time, the *Run* tab the start and the frames' dates. A *Date and sun* box (Layers):
+  *Start, UTC* sets or corrects the start for a file (kept per file in this browser; `?start=` in
+  the address), dates in UTC or the local time at the domain's centre (IANA zone from the tz-lookup
+  module, loaded when first chosen — `tzlookup_url`, `FLOODA5_TZLOOKUP_URL`; without it the
+  longitude's offset), and the *Sun*: *at the simulation time* (default; it moves as the run
+  plays, at most 4 times a second), *at a fixed date and time*, or the *default light* (kept in
+  this browser). Solar azimuth and elevation from NOAA's solar calculator formulas in a pure module
+  (`viewer-common/js/sun.js`; `test/sun.test.js` against Meeus's and the NREL SPA's published
+  positions), dates in `js/simtime.js` (`test/simtime.test.js`). Engines may provide
+  `setSunPosition({date, lon, lat, azimuth, elevation} | null)`: CesiumJS sets the scene clock to
+  the date and lights the globe by it at every distance (its sky and 3D tilesets follow); Giro3D
+  points `setSun` (the atmosphere, a local 3D tileset's light, faded out at night) at the sun and
+  darkens its sky dome through twilight. `__flooda5api.calendar`, `__flooda5api.sun`,
+  `status.calendar`, `status.sun`.
+
 ## [0.19.4] — 2026-12-16
 
 Globe viewers: flooded buildings on a local 3D tileset. Viewer only; results unchanged.
