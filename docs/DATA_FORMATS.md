@@ -1544,7 +1544,7 @@ sees nothing new until it opens the WebSocket.
 | 0.19.5 | `start_time` in `/api/info` | — |
 | 0.19.6 | `/api/inputs` (the server and the browser's local reader) | — |
 | 0.20.0 | `no_bed_cells` in `/api/info`; a replay reads cells without a bed elevation as dry (depth and velocities 0, statistics NaN) | — |
-| unreleased | `/api/osm-buildings` (OpenStreetMap buildings on request), `osm_buildings` in `/api/info`; configuration `overpass_url` | — |
+| 0.20.2 | `/api/osm-buildings` (OpenStreetMap buildings on request), `osm_buildings` in `/api/info`; configuration `overpass_url` | — |
 
 ---
 
@@ -1568,8 +1568,8 @@ settings (e.g. `web_replay.jl --offset`, `--autoplay`), then the keys
 | `cesium_url` | `FLOODA5_CESIUM_URL` | the CesiumJS 1.147 release on cesium.com | Base URL of a CesiumJS build (`…/Build/Cesium/`; a local copy for offline use) |
 | `chartjs_url` | `FLOODA5_CHARTJS_URL` | Chart.js 4.5.1 from jsDelivr (`…/chart.js@4.5.1/+esm`) | The Chart.js ES module for the time-series plots (an ES module or the UMD build, e.g. a local copy for offline use) |
 | `h5wasm_url` | `FLOODA5_H5WASM_URL` | h5wasm 0.10.3 from jsDelivr (`…/h5wasm@0.10.3/dist/esm/hdf5_hl.js`) | The h5wasm ES module the viewer reads local files with (`hdf5_util.js` must sit beside it — for offline use, a copy in `viewer-common/vendor/`, git-ignored, as `/viz/viewer-common/vendor/hdf5_hl.js`) |
-| `tzlookup_url` | `FLOODA5_TZLOOKUP_URL` | tz-lookup 6.1.25 from jsDelivr (`…/tz-lookup@6.1.25/+esm`, CC0) | The ES module that gives the IANA time zone at a longitude and latitude (default export `(lat, lon) → zone`), loaded when *Show dates in → local time at the run* is first chosen; without it the viewer uses the longitude's offset (unreleased) |
-| `overpass_url` | `FLOODA5_OVERPASS_URL` | `https://overpass-api.de/api/interpreter` | The Overpass API interpreter the server asks for OpenStreetMap buildings (`/api/osm-buildings`, §6; used by the server, not the browser, which shows its host). Another public instance, or your own for heavy use (unreleased) |
+| `tzlookup_url` | `FLOODA5_TZLOOKUP_URL` | tz-lookup 6.1.25 from jsDelivr (`…/tz-lookup@6.1.25/+esm`, CC0) | The ES module that gives the IANA time zone at a longitude and latitude (default export `(lat, lon) → zone`), loaded when *Show dates in → local time at the run* is first chosen; without it the viewer uses the longitude's offset (0.19.5) |
+| `overpass_url` | `FLOODA5_OVERPASS_URL` | `https://overpass-api.de/api/interpreter` | The Overpass API interpreter the server asks for OpenStreetMap buildings (`/api/osm-buildings`, §6; used by the server, not the browser, which shows its host). Another public instance, or your own for heavy use (0.20.2) |
 | `no_data` | — | `false` | The server has no run: the viewer opens with a prompt to open a file (`web_replay.jl` without a file) |
 | `default_basemap` | — | `google3d` with a token or key, else `osm` | `google3d`, `none` or an imagery id of basemaps.json, optionally with `+terrain` (`osm+mapterhorn`); `terrain` (terrain + OpenStreetMap, the form before 0.9.5) still works (the page's `?basemap=` overrides) |
 | `default_terrain` | — | `flat` | A terrain id (`flat`, `cesium-world-terrain`, or one of basemaps.json) under the default basemap (the page's `?terrain=` overrides) |

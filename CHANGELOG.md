@@ -33,6 +33,10 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+## [0.20.2] — 2026-12-16
+
+Globe viewers: OpenStreetMap buildings for *Flooded buildings* (experimental). Viewer only.
+
 ### Added
 - Globe viewers, both engines (experimental): **OpenStreetMap buildings** for the *Flooded buildings*
   box when the basemap has no buildings of its own (the Google 3D tiles, imagery on terrain, flat
