@@ -246,6 +246,23 @@ body.plot-right #log { display: none; }
   font: 12px var(--sans); padding: 5px 12px; cursor: pointer; }
 .ctx-menu button:hover, .ctx-menu button:focus-visible { background: rgba(52,198,244,.12); color: var(--accent); outline: none; }
 
+/* a clicked feature's properties (featurepopup.js), beside the pointer */
+.feature-popup { position: absolute; z-index: 55; background: rgba(13,19,24,.97); border: 1px solid var(--border);
+  padding: 6px 10px 8px; width: max-content; min-width: 200px; max-width: min(380px, calc(100% - 8px));
+  max-height: min(460px, calc(100% - 8px)); display: flex; flex-direction: column; font: 11px/1.5 var(--mono); }
+.feature-popup .fi-head { display: flex; align-items: flex-start; gap: 8px; }
+.feature-popup .fi-title { flex: 1; font: 600 12px/1.4 var(--sans); color: var(--text); overflow-wrap: anywhere; }
+.feature-popup .fi-close { padding: 0 2px; line-height: 1; }
+.feature-popup .fi-sub { color: var(--dim); margin-bottom: 4px; }
+.feature-popup .fi-body { overflow-y: auto; min-height: 0; }
+.feature-popup .fi-props { border-collapse: collapse; width: 100%; }
+.feature-popup .fi-props th { color: var(--dim); font-weight: normal; text-align: left; padding: 1px 10px 1px 0;
+  vertical-align: top; white-space: nowrap; }
+.feature-popup .fi-props td { color: var(--text); padding: 1px 0; overflow-wrap: anywhere; }
+.feature-popup .fi-props tr.flooded td { color: #f768a1; }
+.feature-popup .fi-flood-title { color: var(--accent); margin-top: 6px; }
+.feature-popup .fi-foot { margin-top: 6px; text-align: right; }
+
 /* flooded buildings (buildingsctl.js): the legend chips and the plots (docked at the top right) */
 .bldg-legend { display: flex; flex-wrap: wrap; gap: 2px 8px; margin: 4px 0; font: 11px var(--mono); color: var(--text); }
 .bldg-legend .chip { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }

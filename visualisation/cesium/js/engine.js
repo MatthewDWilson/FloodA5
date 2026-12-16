@@ -42,7 +42,7 @@ export class CesiumEngine {
     this.cfg = null;
     this.webgl2 = null;
     // flow tracing (./flowlayer.js); flooded buildings; the inputs' markers and sides (./inputs.js)
-    this.capabilities = { flow: true, buildings: true, inputs: true, tileLayers: true };
+    this.capabilities = { flow: true, buildings: true, inputs: true, tileLayers: true, featureInfo: true };
     this.inputs = null;
   }
 
@@ -266,6 +266,34 @@ export class CesiumEngine {
       const layer = layerOfTile(tile, tile.tileset?.root, t => ({ extras: t.extras, uri: t._header?.content?.uri }));
       this._showContent(c, !(layer && this._hiddenLayers?.has(layer)));
     }
+  }
+
+  /**
+   * The feature of the local 3D tileset under canvas pixel (x, y) and its metadata
+   * (featureinfo.js), or null: `scene.pick` (the surfaces are not pickable) → a
+   * Cesium3DTileFeature of that tileset, shown (a hidden layer's are not), its properties
+   * (EXT_structural_metadata or a batch table), its layer from its tile, the schema's
+   * descriptions. Not Google's photorealistic tiles (no useful metadata).
+   */
+  pickFeature(x, y) {
+    const C = window.Cesium, t = this.localTileset;
+    if (!t?.show) return null;
+    let f;
+    try { f = this.viewer.scene.pick(new C.Cartesian2(x, y)); } catch { return null; }
+    if (!(f instanceof C.Cesium3DTileFeature) || (f.tileset ?? f.primitive) !== t || f.show === false) return null;
+    const properties = {};
+    for (const id of f.getPropertyIds?.() ?? []) {
+      try { properties[id] = f.getProperty(id); } catch { /* unreadable: left out */ }
+    }
+    const descriptions = {};
+    for (const cls of Object.values(t.schema?.classes ?? {})) {
+      for (const [key, p] of Object.entries(cls?.properties ?? {})) {
+        if (p?.description && !(key in descriptions) && key in properties) descriptions[key] = p.description;
+      }
+    }
+    const tile = f.content?.tile;
+    const layer = tile ? layerOfTile(tile, t.root, u => ({ extras: u.extras, uri: u._header?.content?.uri })) : null;
+    return { source: '3D Tiles', layer, index: f.featureId, properties, descriptions };
   }
 
   // a content's features (and a composite's inner contents') shown or hidden
