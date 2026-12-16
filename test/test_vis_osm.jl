@@ -1,0 +1,271 @@
+# test/test_vis_osm.jl — OpenStreetMap buildings for the globe viewers
+# (visualisation/viewer_osm.jl, /api/osm-buildings): parsing Overpass answers,
+# the area's tiles and queries, the cache, retries, the answer and the route.
+# No network: the Overpass answers are fixtures (test/fixtures/overpass_carlisle_sample.json,
+# a few buildings of Carlisle, © OpenStreetMap contributors, ODbL) or made here.
+#
+#   FLOODA5_NO_VIS=1 julia --project=. test/test_vis_osm.jl
+
+using Test, JSON3, HTTP, Dates
+include(joinpath(@__DIR__, "..", "visualisation", "VisualisationServer.jl"))
+const VS = VisualisationServer
+
+const KY = 6_371_000.0 * π / 180
+
+# an Overpass element: a way with a closed rectangle (metres from lon0, lat0)
+function way_rect(id, lon0, lat0, x1, y1, x2, y2; tags = Dict("building" => "yes"), close = true)
+    kx = KY * cosd(lat0)
+    pts = [(x1, y1), (x2, y1), (x2, y2), (x1, y2)]
+    close && push!(pts, (x1, y1))
+    Dict("type" => "way", "id" => id, "tags" => tags,
+         "geometry" => [Dict("lat" => lat0 + y / KY, "lon" => lon0 + x / kx) for (x, y) in pts])
+end
+geom(lon0, lat0, pts) = (kx = KY * cosd(lat0); [Dict("lat" => lat0 + y / KY, "lon" => lon0 + x / kx) for (x, y) in pts])
+elements(v) = JSON3.read(JSON3.write(Dict("elements" => v)))[:elements]
+
+@testset "OpenStreetMap buildings" begin
+    @testset "tags: height, levels, name" begin
+        @test VS.osm_length("12") == 12 && VS.osm_length("12.5 m") == 12.5 && VS.osm_length("12,5") == 12.5
+        @test VS.osm_length("40 ft") ≈ 12.192 && VS.osm_length("40'") ≈ 12.192 && VS.osm_length("40'6\"") ≈ 12.3444
+        @test VS.osm_length("10;12") == 10 && VS.osm_length("12 metres") == 12
+        @test isnan(VS.osm_length("tall")) && isnan(VS.osm_length("")) && isnan(VS.osm_length(nothing))
+        @test VS.osm_levels("2.5") == 2.5 && VS.osm_levels("3;4") == 3 && isnan(VS.osm_levels("many"))
+        @test VS.osm_height(Dict("height" => "15 m", "building:levels" => "2")) == (15.0, "height")
+        @test VS.osm_height(Dict("height" => "?", "building:levels" => "2")) == (6.0, "levels")
+        @test VS.osm_height(Dict("building:levels" => "0")) == (VS.OSM_DEFAULT_HEIGHT, "default")
+        @test VS.osm_height(Dict{String,String}()) == (VS.OSM_DEFAULT_HEIGHT, "default")
+        @test VS.osm_name(Dict("name" => "Town Hall", "addr:street" => "X")) == "Town Hall"
+        @test VS.osm_name(Dict("addr:housenumber" => "12", "addr:street" => "Long Lane")) == "12 Long Lane"
+        @test VS.osm_name(Dict{String,String}()) == ""
+    end
+
+    @testset "rings from ways" begin
+        a = (0.0, 0.0); b = (1.0, 0.0); c = (1.0, 1.0); d = (0.0, 1.0)
+        r = VS.osm_join_rings([[a, b, c, d, a]])
+        @test r == [[a, b, c, d, a]]
+        r = VS.osm_join_rings([[a, b], [c, b], [c, d, a]])            # joined end to end, one reversed
+        @test length(r) == 1 && r[1][1] == r[1][end] && length(r[1]) == 5 && Set(r[1]) == Set([a, b, c, d])
+        r = VS.osm_join_rings([[b, c], [a, b], [d, a], [c, d]])       # in any order
+        @test length(r) == 1 && length(r[1]) == 5
+        @test isempty(VS.osm_join_rings([[a, b, c]]))                  # does not close
+        @test isempty(VS.osm_join_rings([[a, b, a]]))                  # fewer than 3 corners
+    end
+
+    @testset "point inside" begin
+        # a U: its centroid is in the gap
+        U = [(0.0, 0.0), (3.0, 0.0), (3.0, 3.0), (2.0, 3.0), (2.0, 1.0), (1.0, 1.0), (1.0, 3.0), (0.0, 3.0), (0.0, 0.0)]
+        p = VS.osm_point_inside(U)
+        @test VS._inside(first.(U), last.(U), p...)
+        sq = [(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0), (0.0, 0.0)]
+        @test all(VS.osm_point_inside(sq) .≈ (1.0, 1.0))
+    end
+
+    lon0, lat0 = -2.94, 54.89
+    @testset "osm_buildings" begin
+        els = elements([
+            way_rect(1, lon0, lat0, 0, 0, 20, 20; tags = Dict("building" => "house", "building:levels" => "2", "name" => "A")),
+            way_rect(2, lon0, lat0, 50, 0, 60, 10; tags = Dict("building" => "no")),                 # not a building
+            way_rect(3, lon0, lat0, 70, 0, 80, 10; tags = Dict("highway" => "residential")),         # not a building
+            way_rect(4, lon0, lat0, 90, 0, 95, 5; close = false),                                    # not closed
+            Dict("type" => "way", "id" => 5, "tags" => Dict("building" => "yes"),
+                 "geometry" => [nothing, Dict("lat" => lat0, "lon" => lon0)]),                       # a missing point
+            way_rect(1, lon0, lat0, 0, 0, 20, 20),                                                   # a repeat
+            # a multipolygon: two outer squares (one from two open ways), a hole in the first
+            Dict("type" => "relation", "id" => 7, "tags" => Dict("building" => "school", "type" => "multipolygon", "height" => "12"),
+                 "members" => [
+                     Dict("type" => "way", "ref" => 71, "role" => "outer", "geometry" => geom(lon0, lat0, [(100, 0), (120, 0), (120, 20)])),
+                     Dict("type" => "way", "ref" => 72, "role" => "outer", "geometry" => geom(lon0, lat0, [(100, 0), (100, 20), (120, 20)])),
+                     Dict("type" => "way", "ref" => 73, "role" => "inner", "geometry" => geom(lon0, lat0, [(105, 5), (110, 5), (110, 10), (105, 10), (105, 5)])),
+                     Dict("type" => "way", "ref" => 74, "role" => "outer", "geometry" => geom(lon0, lat0, [(200, 0), (210, 0), (210, 10), (200, 10), (200, 0)])),
+                     Dict("type" => "node", "ref" => 75, "role" => "label", "lat" => lat0, "lon" => lon0)]),
+            # a relation that is not a multipolygon (type=building): left to its parts
+            Dict("type" => "relation", "id" => 8, "tags" => Dict("building" => "yes", "type" => "building"), "members" => []),
+        ])
+        ob = VS.osm_buildings(els)
+        f = ob.fp
+        @test f.feature_id == ["osm:way/1", "osm:relation/7"] && f.name == ["A", ""] && f.class == ["house", "school"]
+        @test f.height == [6.0, 12.0] && ob.height_source == ["levels", "height"] && all(isnan, f.ground)
+        @test f.crs == "EPSG:4326"
+        @test isapprox(f.area[1], 400; rtol = 1e-3) && isapprox(f.area[2], 400 - 25 + 100; rtol = 1e-3)
+        @test f.ring_bldg == [1, 2, 2] && diff(f.ring_off) == [5, 5, 5]               # exterior rings only
+        @test ob.rings_bldg == [1, 2, 2, 2] && ob.rings_inner == [false, false, false, true]   # the hole after its outer
+        @test ob.rlon[ob.rings_off[3]] ≈ lon0 + 100 / (KY * cosd(lat0))                      # (the joined square)
+        # the point inside: building 1's centre; building 2's in its larger square, beside the hole
+        kx = KY * cosd(lat0)
+        @test isapprox((f.clon[1] - lon0) * kx, 10; atol = 0.01) && isapprox((f.clat[1] - lat0) * KY, 10; atol = 0.01)
+        @test 100 < (f.clon[2] - lon0) * kx < 120
+        sub = VS.osm_subset(ob, [2])
+        @test sub.fp.feature_id == ["osm:relation/7"] && sub.rings_bldg == [1, 1, 1] && sub.rings_inner == [false, false, true]
+        @test sub.fp.ring_bldg == [1, 1] && length(sub.rlon) == 15 && sub.rings_off == [1, 6, 11, 16]
+    end
+
+    @testset "a real answer (Carlisle)" begin
+        j = JSON3.read(read(joinpath(@__DIR__, "fixtures", "overpass_carlisle_sample.json"), String))
+        ob = VS.osm_buildings(j[:elements])
+        f = ob.fp
+        @test length(f.feature_id) == 9 && f.feature_id[1:3] == ["osm:relation/13803550", "osm:relation/15925704", "osm:way/333559278"]
+        @test count(==("osm:relation/13803550"), f.feature_id[f.ring_bldg]) == 1     # four open ways, one ring
+        b2 = findall(==(2), ob.rings_bldg)
+        @test ob.rings_inner[b2] == [false, true]                                      # a retail block with a courtyard
+        @test f.height[3] == 6.0 && ob.height_source[3] == "levels"                   # building:levels = 2
+        @test f.name[4] == "The Lodge" && ob.height_source[4] == "levels" && f.height[4] == 3.0
+        @test all(h -> h == "default", ob.height_source[5:end]) && f.height[5] == VS.OSM_DEFAULT_HEIGHT
+        @test all(a -> a > 10, f.area)
+        for b in eachindex(f.feature_id)                                               # each point inside its footprint
+            rs = findall(==(b), f.ring_bldg)
+            @test any(r -> VS._inside(f.lon[f.ring_off[r]:f.ring_off[r+1]-1], f.lat[f.ring_off[r]:f.ring_off[r+1]-1], f.clon[b], f.clat[b]), rs)
+        end
+    end
+
+    @testset "tiles, boxes, query" begin
+        d = VS.OSM_TILE_DEG
+        lon = [-2.9355, -2.9345, -2.9255, -2.95, 0.0]; lat = [54.8955, 54.8955, 54.8955, 54.8955, 0.0]
+        wet = [true, true, true, false, false]
+        t = VS.osm_tiles(lon, lat, wet; margin = 10.0)
+        @test t == [(-294, 5489), (-293, 5489)]                                       # two cells share a tile
+        t2 = VS.osm_tiles([-2.93001], [54.8955], [true]; margin = 100.0)              # near a tile edge: both sides
+        @test t2 == [(-294, 5489), (-293, 5489)]
+        @test VS.osm_tile(-2.9355, 54.8955) == (-294, 5489)
+        tiles = [(1, 5), (2, 5), (3, 5), (7, 5), (2, 6)]
+        @test VS.osm_boxes(tiles) == [(5d, 1d, 6d, 4d), (5d, 7d, 6d, 8d), (6d, 2d, 7d, 3d)]
+        q = VS.overpass_query([(54.89, -2.94, 54.9, -2.93)]; timeout = 60)
+        @test startswith(q, "[out:json][timeout:60];(")
+        @test occursin("way[\"building\"][\"building\"!=\"no\"](54.89,-2.94,54.9,-2.93);", q)
+        @test occursin("relation[\"building\"][\"type\"=\"multipolygon\"](54.89,-2.94,54.9,-2.93);", q)
+        @test endswith(q, ".w out tags geom qt;.r out body geom qt;")
+        @test VS.osm_groups(collect(1:5), 2) == [[1, 2], [3, 4], [5]]
+        @test isapprox(VS._tiles_area([(0, 0)]), 1.2364; atol = 1e-3)                # 0.01° × 0.01° at the equator, km²
+    end
+
+    @testset "cache" begin
+        dir = mktempdir()
+        body = Vector{UInt8}(JSON3.write(Dict("osm3s" => Dict("timestamp_osm_base" => "2026-12-01T00:00:00Z"),
+                                              "elements" => [way_rect(1, lon0, lat0, 0, 0, 10, 10)])))
+        j = JSON3.read(body)
+        e1 = VS.osm_cache_write(dir, [(1, 1), (2, 1)], body, j, "https://example.org/api/interpreter")
+        @test e1 !== nothing && isfile(e1.path) && read(e1.path) == body && e1.base == "2026-12-01T00:00:00Z"
+        e2 = VS.osm_cache_write(dir, [(3, 1)], body, j, "https://example.org/api/interpreter")
+        es = VS.osm_cache_entries(dir)
+        @test length(es) == 2
+        use, miss = VS.osm_cache_plan([(1, 1), (2, 1), (3, 1), (4, 1)], es)
+        @test length(use) == 2 && miss == [(4, 1)] && use[1].tiles == Set([(1, 1), (2, 1)])
+        use, miss = VS.osm_cache_plan([(2, 1)], es)
+        @test length(use) == 1 && isempty(miss)
+        use, miss = VS.osm_cache_plan([(9, 9)], es)
+        @test isempty(use) && miss == [(9, 9)]
+        # expired entries are not used, and are deleted
+        later = Dates.now(Dates.UTC) + Dates.Day(VS.OSM_CACHE_DAYS + 1)
+        @test isempty(VS.osm_cache_entries(dir; now = later)) && isempty(readdir(dir))
+        @test isempty(VS.osm_cache_entries(joinpath(dir, "none")))
+    end
+
+    @testset "fetching: retries, splits, failures" begin
+        ok = Vector{UInt8}(JSON3.write(Dict("osm3s" => Dict("timestamp_osm_base" => "2026-12-01T00:00:00Z"),
+                                            "elements" => [way_rect(1, lon0, lat0, 0, 0, 10, 10)])))
+        calls = Ref(0)
+        busy_then_ok = (url, q) -> (calls[] += 1; calls[] == 1 ?
+            (status = 429, headers = ["Retry-After" => "1"], body = UInt8[]) : (status = 200, headers = Pair{String,String}[], body = ok))
+        msgs = String[]
+        body, j = VS.overpass_fetch("u", "q"; post = busy_then_ok, wait = 0.01, progress = m -> push!(msgs, m))
+        @test calls[] == 2 && body == ok && length(j[:elements]) == 1 && occursin("busy (HTTP 429)", msgs[1])
+        always = (st, b) -> ((url, q) -> (status = st, headers = Pair{String,String}[], body = Vector{UInt8}(b)))
+        e = try VS.overpass_fetch("u", "q"; post = always(502, "<html><p>at capacity</p></html>"), wait = 0.0, tries = 2); nothing catch x; x end
+        @test e isa VS.OverpassError && occursin("HTTP 502: at capacity", e.msg) && !e.too_big
+        timedout = JSON3.write(Dict("elements" => [], "remark" => "runtime error: Query timed out in \"query\" at line 1 after 181 seconds."))
+        e = try VS.overpass_fetch("u", "q"; post = always(200, timedout)); nothing catch x; x end
+        @test e isa VS.OverpassError && e.too_big
+        e = try VS.overpass_fetch("u", "q"; post = always(200, "<html><p>Error: runtime error: open64</p></html>")); nothing catch x; x end
+        @test e isa VS.OverpassError && occursin("open64", e.msg)
+        # a group that times out is split in two and asked again; each answer cached
+        asked = Int[]
+        split_post = (url, q) -> begin
+            n = count("way[", q); push!(asked, n)
+            n > 1 ? (status = 200, headers = Pair{String,String}[], body = Vector{UInt8}(timedout)) :
+                    (status = 200, headers = Pair{String,String}[], body = ok)
+        end
+        dir = mktempdir()
+        ents = VS.osm_fetch_tiles("https://example.org/x", [(1, 1), (3, 1)], dir; post = split_post, wait = 0.0)
+        @test asked == [2, 1, 1] && length(ents) == 2 && length(VS.osm_cache_entries(dir)) == 2
+    end
+
+    @testset "answer: buildings on the mesh, ground, depths, outlines" begin
+        # 10 m cells over 200 m × 200 m from (lon0, lat0); bed rising eastwards
+        kx = KY * cosd(lat0)
+        lon = Float64[]; lat = Float64[]; elev = Float32[]
+        for jj in 0:19, ii in 0:19
+            push!(lon, lon0 + (ii + 0.5) * 10 / kx); push!(lat, lat0 + (jj + 0.5) * 10 / KY); push!(elev, 20 + ii)
+        end
+        elev[1] = NaN32                                                  # a cell without a bed
+        els = elements([way_rect(1, lon0, lat0, 22, 22, 38, 38; tags = Dict("building" => "house", "height" => "9")),
+                        way_rect(2, lon0, lat0, 0, 0, 4, 4),               # only the bedless cell under it
+                        way_rect(3, lon0, lat0, 5000, 5000, 5010, 5010),   # off the mesh
+                        way_rect(4, lon0, lat0, 150, 150, 160, 160)])      # on the mesh, outside the tiles
+        ob = VS.osm_buildings(els)
+        tiles = unique([VS.osm_tile(lon[i], lat[i]) for i in eachindex(lon) if (lon[i] - lon0) * kx < 100 && (lat[i] - lat0) * KY < 100])
+        depth = [zeros(Float32, 400), zeros(Float32, 400)]
+        depth[2][3 * 20 + 3 + 1] = 0.6
+        d, n = VS.osm_answer(ob, lon, lat, elev, [0.0, 60.0], k -> depth[k], tiles)
+        if VS.osm_tile(lon0 + 155 / kx, lat0 + 155 / KY) in tiles       # (the tiles may reach that far)
+            @test n in (1, 2)
+        else
+            @test n == 1 && d["feature_id"] == ["osm:way/1"]
+        end
+        @test d["status"] == "ready" && d["feature_id"][1] == "osm:way/1" && d["crs"] == "EPSG:4326"
+        @test d["height_m"][1] == 9.0 && d["height_source"][1] == "height"
+        @test d["ground_elev_m"][1] == 22.0                               # the lowest bed of its cells (x = 25, 35 m)
+        @test d["n_cells"][1] == 4 && d["depth"][1] == 0 && d["depth"][n+1] == 0.6
+        r = d["rings"]
+        @test r["building"][1] == 0 && r["offsets"][1:2] == [0, 5] && r["inner"][1] == false && length(r["lon"]) == r["offsets"][end]
+    end
+
+    @testset "/api/osm-buildings (cached: no network)" begin
+        cache = mktempdir()
+        withenv("FLOODA5_OSM_CACHE" => cache, "FLOODA5_OVERPASS_URL" => "http://127.0.0.1:9/api/interpreter") do
+            kx = KY * cosd(lat0)
+            lon = Float64[]; lat = Float64[]
+            for jj in 0:19, ii in 0:19
+                push!(lon, lon0 + 0.0005 + (ii + 0.5) * 10 / kx); push!(lat, lat0 + 0.0005 + (jj + 0.5) * 10 / KY)
+            end
+            depth = [zeros(400), zeros(400)]; depth[2][5 * 20 + 5 + 1] = 0.8           # one cell wet, at (55, 55) m
+            tiles = VS.osm_tiles(lon, lat, [d >= VS.OSM_WET_DEPTH for d in depth[2]])
+            body = Vector{UInt8}(JSON3.write(Dict("osm3s" => Dict("timestamp_osm_base" => "2026-12-01T00:00:00Z"),
+                "elements" => [way_rect(11, lon[1], lat[1], 40, 40, 60, 60; tags = Dict("building" => "yes", "name" => "Mill"))])))
+            VS.osm_cache_write(cache, tiles, body, JSON3.read(body), "cached")
+            port = let s = HTTP.Sockets.listen(HTTP.Sockets.localhost, 0); p = Int(HTTP.Sockets.getsockname(s)[2]); close(s); p end
+            viz = mktempdir(); mkpath(joinpath(viz, "viewer-common"))
+            vis = VS.start(; port, viz_dir = viz)
+            try
+                polys = [[[lon[i] - 1e-5, lat[i] - 1e-5], [lon[i] + 1e-5, lat[i] - 1e-5], [lon[i] + 1e-5, lat[i] + 1e-5]] for i in eachindex(lon)]
+                VS.set_mesh!(vis, VS.encode_mesh(polys, string.(1:400), fill(30.0, 400), fill(30.0, 400); lon, lat))
+                VS.set_replay!(vis, [0.0, 60.0], ["water_depth"], (k, v) -> Float32.(depth[k]))
+                get_(p) = JSON3.read(String(HTTP.get("http://127.0.0.1:$port$p"; status_exception = false).body))
+                @test get_("/api/info").osm_buildings == "127.0.0.1"
+                @test get_("/api/config").overpass_url == "http://127.0.0.1:9/api/interpreter"
+                a = get_("/api/osm-buildings")
+                @test a.status == "idle" && a.attribution == "© OpenStreetMap contributors"     # not asked: nothing done
+                local r
+                r = get_("/api/osm-buildings?fetch=1")
+                for _ in 1:200
+                    r.status == "computing" || break
+                    sleep(0.05)
+                    r = get_("/api/osm-buildings")
+                end
+                @test r.status == "ready" && r.source == "osm" && r.n == 1 && collect(r.feature_id) == ["osm:way/11"]
+                @test r.name[1] == "Mill" && r.ground_elev_m[1] == 30.0 && r.requests == 0 && r.cached_parts == 1
+                @test r.depth[2] == 0.8 && r.license == "ODbL 1.0" && startswith(r.fetched, string(year(now())))
+                @test length(r.rings.lon) == 5 && r.tiles == length(tiles)
+                @test get_("/api/osm-buildings").status == "ready"                             # kept
+                # download again (refresh: the cache ignored) → Overpass, unreachable here → failed
+                r = get_("/api/osm-buildings?fetch=refresh")                                 # (asks once…)
+                for _ in 1:400
+                    r.status == "computing" || break
+                    sleep(0.05)
+                    r = get_("/api/osm-buildings")                                            # (…then looks)
+                end
+                @test r.status == "failed" && !isempty(r.error)
+            finally
+                VS.stop(vis)
+            end
+        end
+    end
+end

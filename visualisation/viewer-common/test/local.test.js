@@ -48,7 +48,8 @@ function fixtureReader(h5) {
 // Comparison
 // ---------------------------------------------------------------------------
 
-const SKIP = new Set(['file', 'source', 'local']);       // where the file is (server: a path; here: its name)
+// where the file is (server: a path; here: its name); OpenStreetMap buildings (server: its Overpass host; here: none)
+const SKIP = new Set(['file', 'source', 'local', 'osm_buildings']);
 const close = (a, b) => a === b || (Number.isNaN(a) && Number.isNaN(b)) ||
   Math.abs(a - b) <= 1e-6 * Math.max(Math.abs(a), Math.abs(b));
 

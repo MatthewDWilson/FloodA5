@@ -292,6 +292,11 @@ function _buildings_answer(folder, lon, lat, times, frame)
     fp = load_footprints(folder)
     offs, cells = building_cells(fp, lon, lat)
     D = building_depths(frame, length(times), offs, cells)
+    return _buildings_dict(fp, offs, D, times)
+end
+
+# the answer's buildings and depths (status "ready"); also OpenStreetMap buildings' (viewer_osm.jl)
+function _buildings_dict(fp::Footprints, offs, D, times)
     r3(v) = isfinite(v) ? round(Float64(v); digits = 3) : nothing
     return Dict{String,Any}(
         "status" => "ready", "n" => length(fp.feature_id), "crs" => fp.crs,

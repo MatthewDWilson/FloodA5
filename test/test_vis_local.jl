@@ -34,8 +34,9 @@ _canon(x::Real) = x isa Bool ? x : Float64(x)
 _canon(x::AbstractString) = String(x)
 _canon(x) = x
 
-# what changes from one generation to the next: the times written, where the files were
-const _VOLATILE = ("created_utc", "finished_utc", "file", "source")
+# what changes from one generation to the next: the times written, where the files were, the
+# Overpass server (FLOODA5_OVERPASS_URL) of OpenStreetMap buildings
+const _VOLATILE = ("created_utc", "finished_utc", "file", "source", "osm_buildings")
 _strip(x::AbstractDict) = Dict{String,Any}(String(k) => _strip(v) for (k, v) in x if !(String(k) in _VOLATILE))
 _strip(x::AbstractVector) = Any[_strip(v) for v in x]
 _strip(x) = x
