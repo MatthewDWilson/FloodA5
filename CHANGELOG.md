@@ -33,6 +33,18 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+### Added
+- Globe viewers, both engines: a left click on a feature of a local 3D tileset that carries metadata
+  opens a popup with its properties — its layer, every property with a value under a readable label
+  (raw key and schema description on hover), for a building of the *Flooded buildings* box its depth at
+  the time shown and its maximum over the run, and *Copy* (the properties as JSON); ✕, Esc or a click
+  elsewhere closes it, a drag still moves the view and a click on nothing does nothing (USER_GUIDE §6.2).
+  The popup and the formatting are engine-free (`viewer-common/js/featureinfo.js`, tested in
+  `test/featureinfo.test.js`; `featurepopup.js`), ready for other formats (CityJSON, CityGML); an engine
+  declares `capabilities.featureInfo` and picks with `pickFeature(x, y)` → `{source, layer, properties, …}`
+  (Giro3D: a ray onto the tileset's shown meshes, EXT_mesh_features id → EXT_structural_metadata row;
+  CesiumJS: `scene.pick` → `Cesium3DTileFeature`).
+
 ## [0.20.0] — 2026-12-16
 
 ⚠ No rain on inert cells (MINOR: results change on meshes with NaN-bed cells — DGGS meshes beyond the DEM,
