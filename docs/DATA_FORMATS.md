@@ -1152,6 +1152,7 @@ refuses requests whose `Host` header is not `localhost`, `127.0.0.1` or
 | `GET /api/cell/{i}?frame={id}` | JSON | Cell `i` (0-based): `{index, id, lon, lat, elevation, base, frame, values: {var: v}}` (`values`: the static layers' values, and with `frame` the frame variables and the hazard variables at that frame, same query parameters) |
 | `GET /api/series/{i}?var=V` | JSON | Cell `i` (0-based) over the frames kept (`var` default `water_depth`; hazard variables with the hazard parameters in the query, as for frames; not the statistics or the static layers): `{index, id, var, frames: [id], t: [s], values: [v or null]}`; 404 if the cell or variable is absent |
 | `GET /api/buildings/{tileset}` | JSON | The buildings of local 3D tileset `tileset` (`/api/info` `buildings`) and the depth at each in every frame; `{status: "computing"}` while it is worked out, `{status: "failed", error}`; 404 if the tileset has no buildings table — below |
+| `GET /api/osm-buildings?fetch=1` | JSON | OpenStreetMap buildings of the run's flooded area, downloaded from the Overpass API only when asked (`fetch=1`; `fetch=refresh` ignores the cache; `wet`: the depth, m, a cell must have reached, default 0.05): the answer of `/api/buildings/{tileset}` plus their outlines; without `fetch` `{status: "idle"}` until asked, then `"computing"` with `progress`, `"ready"`, or `"failed"` with `error` (asking again retries) — below |
 | `GET /api/run` | JSON | The run record (`{}` until set) — below |
 | `GET /api/inputs` | JSON | The run's resolved inputs (`/inputs`, §2) — below; `{available: false, note}` until set or for a file without them |
 | `GET /api/about` | JSON | Variable descriptions: `io/variables.toml` as JSON, `{variables: {name: {label, unit, definition, notes?, viewer?, references?}}, topics: {name: {title, text}}}` |
@@ -1225,6 +1226,43 @@ cells: centre inside the footprint (even–odd) or within half the cell
 spacing (median nearest-neighbour distance of the centres) of its outline;
 none such — the centre nearest the point inside within 1.5 spacings. Worked
 out once per run and tileset, in a task (the first request starts it).
+
+OpenStreetMap buildings (`viewer_osm.jl`, `/api/osm-buildings`; `/api/info`
+`osm_buildings`: the Overpass server's host). Nothing is sent anywhere until
+the viewer asks with `fetch=1`. The area: a global grid of 0.01° tiles
+(tile (ix, iy): longitudes [0.01·ix, 0.01·(ix+1)), latitudes likewise), those
+within 100 m of a cell centre whose largest depth over the run (the file's
+`/statistics`, else the frames) is at least `wet`; more than 800 tiles is
+refused. Each row's runs of tiles are one box of the Overpass QL query
+`way["building"]["building"!="no"](box); relation["building"]["type"="multipolygon"](box)`
+(`out tags geom` for the ways, `out body geom` for the relations), 64 tiles a
+request, POSTed to `overpass_url` (§7) with the User-Agent `FloodA5-viewer`;
+HTTP 429/502/503/504 are retried after 15, 30, 60 s (or `Retry-After`), a
+query that runs out of time or memory (the answer's `remark`) is split in
+two. Each answer is kept as received in the cache folder (`FLOODA5_OSM_CACHE`,
+default `~/.flooda5/cache/osm/`: `<key>.json` and `<key>.meta.json` with
+its tiles, fetch time, Overpass URL and the data's `timestamp_osm_base`) and
+used for 30 days; a request downloads only the tiles no cached answer covers.
+Parsing: ways tagged `building` (not `no`) with a closed outline,
+multipolygon relations tagged `building` with their member ways joined into
+outer and inner rings (each inner ring with the outer ring around it);
+`feature_id` `osm:way/N` or `osm:relation/N`, `name` (`name`, else house number
+and street), `class` (the `building` value), `height_m` (`height` — metres,
+feet, `'`/`"` —, else `building:levels` × 3 m, else 7 m), `area_m2` (outer
+minus inner rings). The buildings kept: a point inside in one of the tiles
+and cells matched as for a tileset (outer rings; courtyards count as part
+of the building) with a bed elevation; `ground_elev_m` is the lowest bed
+elevation of those cells (the model's datum). The answer, once `ready`,
+is `/api/buildings/{tileset}`'s (`crs` `EPSG:4326`) plus `source` (`"osm"`),
+`attribution` (`"© OpenStreetMap contributors"`), `license` (`"ODbL 1.0"`),
+`overpass` (the host), `fetched` (the oldest answer used, UTC), `osm_base`
+(its data's time), `tiles`, `tile_deg`, `area_km2`, `wet_depth_m`, `requests`
+(made now), `cached_parts`, `height_source` per building (`height`, `levels`,
+`default`) and `rings`: `{building, offsets, inner, lon, lat}` — CSR, 0-based
+(ring r's points `offsets[r]` … `offsets[r+1]−1`, closed; `building[r]` its
+building), each outer ring followed by its inner rings (`inner` true). The
+browser-only reader (no server) answers `{status: "unavailable", error}`
+and its `/api/info` has `osm_buildings: null`.
 
 `/api/run` (`VisualisationServer.set_run!`, the viewer's *Run* tab):
 `FloodA5Output.run_record` — `run_info` (§2: version, git, environment,
@@ -1506,6 +1544,7 @@ sees nothing new until it opens the WebSocket.
 | 0.19.5 | `start_time` in `/api/info` | — |
 | 0.19.6 | `/api/inputs` (the server and the browser's local reader) | — |
 | 0.20.0 | `no_bed_cells` in `/api/info`; a replay reads cells without a bed elevation as dry (depth and velocities 0, statistics NaN) | — |
+| unreleased | `/api/osm-buildings` (OpenStreetMap buildings on request), `osm_buildings` in `/api/info`; configuration `overpass_url` | — |
 
 ---
 
@@ -1517,7 +1556,8 @@ when there is no server), `visualisation/viewer-common/config.json`
 (optional, git-ignored; template `config.example.json`), the server's own
 settings (e.g. `web_replay.jl --offset`, `--autoplay`), then the keys
 (environment or key file, below), `FLOODA5_CESIUM_URL`,
-`FLOODA5_CHARTJS_URL` and `FLOODA5_H5WASM_URL`.
+`FLOODA5_CHARTJS_URL`, `FLOODA5_H5WASM_URL`, `FLOODA5_TZLOOKUP_URL` and
+`FLOODA5_OVERPASS_URL`.
 
 | Key | Environment / key file | Default | Description |
 |---|---|---|---|
@@ -1529,6 +1569,7 @@ settings (e.g. `web_replay.jl --offset`, `--autoplay`), then the keys
 | `chartjs_url` | `FLOODA5_CHARTJS_URL` | Chart.js 4.5.1 from jsDelivr (`…/chart.js@4.5.1/+esm`) | The Chart.js ES module for the time-series plots (an ES module or the UMD build, e.g. a local copy for offline use) |
 | `h5wasm_url` | `FLOODA5_H5WASM_URL` | h5wasm 0.10.3 from jsDelivr (`…/h5wasm@0.10.3/dist/esm/hdf5_hl.js`) | The h5wasm ES module the viewer reads local files with (`hdf5_util.js` must sit beside it — for offline use, a copy in `viewer-common/vendor/`, git-ignored, as `/viz/viewer-common/vendor/hdf5_hl.js`) |
 | `tzlookup_url` | `FLOODA5_TZLOOKUP_URL` | tz-lookup 6.1.25 from jsDelivr (`…/tz-lookup@6.1.25/+esm`, CC0) | The ES module that gives the IANA time zone at a longitude and latitude (default export `(lat, lon) → zone`), loaded when *Show dates in → local time at the run* is first chosen; without it the viewer uses the longitude's offset (unreleased) |
+| `overpass_url` | `FLOODA5_OVERPASS_URL` | `https://overpass-api.de/api/interpreter` | The Overpass API interpreter the server asks for OpenStreetMap buildings (`/api/osm-buildings`, §6; used by the server, not the browser, which shows its host). Another public instance, or your own for heavy use (unreleased) |
 | `no_data` | — | `false` | The server has no run: the viewer opens with a prompt to open a file (`web_replay.jl` without a file) |
 | `default_basemap` | — | `google3d` with a token or key, else `osm` | `google3d`, `none` or an imagery id of basemaps.json, optionally with `+terrain` (`osm+mapterhorn`); `terrain` (terrain + OpenStreetMap, the form before 0.9.5) still works (the page's `?basemap=` overrides) |
 | `default_terrain` | — | `flat` | A terrain id (`flat`, `cesium-world-terrain`, or one of basemaps.json) under the default basemap (the page's `?terrain=` overrides) |

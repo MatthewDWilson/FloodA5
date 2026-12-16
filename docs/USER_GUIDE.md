@@ -1765,6 +1765,31 @@ tiles hold them). ✕, Esc or a click elsewhere closes it. A click where
 there is no feature with metadata does nothing, and Google's
 photorealistic tiles have none to show. Hidden layers are not picked.
 
+**OpenStreetMap buildings** (experimental). Over a basemap without buildings
+of its own — the Google 3D tiles (whose buildings cannot be coloured one by
+one), imagery on terrain, the flat maps — the *Flooded buildings* box offers
+*OpenStreetMap buildings* instead. Nothing is downloaded until you press it:
+the server then asks the Overpass API (`overpass-api.de` by default;
+`FLOODA5_OVERPASS_URL` for another instance) for the building outlines
+around the cells that were ever at least 5 cm deep (tiles of 0.01°, about
+1 × 0.6 km, within 100 m of such a cell; it sends those boxes, nothing else).
+The public server takes about a minute a request (Carlisle, 24 km²: one
+request, 9387 buildings, 5.5 MB); the box shows the progress, and a busy
+server is asked again after a pause. The answer is kept in
+`~/.flooda5/cache/osm/` (`FLOODA5_OSM_CACHE`) for 30 days, so opening the run
+again, or another run over the same tiles, downloads nothing (*Download
+again* ignores that copy). The buildings are matched to the cells as a
+tileset's and drawn extruded from the ground — the lowest bed of their cells
+plus the vertical offset, as the water — to their height: the `height` tag,
+else `building:levels` × 3 m, else 7 m (the CSV's `height_source` says
+which; most buildings in OpenStreetMap have neither tag, so most are 7 m).
+They take the depth classes' colours, semi-transparent (*Opacity*) so that
+the Google buildings and the water show through; *Show dry ones* draws the
+others light grey (off: only the flooded ones). Counts, *Plots* and *CSV*
+work as above. "© OpenStreetMap contributors" (ODbL) is shown while they are
+drawn. A flooded area over 800 tiles (~550 km² at 55° N) is refused; a file
+opened in the browser (no server) cannot fetch them.
+
 and the value in your key file (`"FLOODA5_MAPTILER_KEY": "…"` in
 `~/.flooda5/keys.json`, below) or the environment. The server reads both
 files on each page load, puts the key in the url it gives the viewer, and
