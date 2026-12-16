@@ -1750,6 +1750,21 @@ it, and that ponding counts at the buildings beside it. Such a run's count of
 flooded buildings is an upper bound; a higher *Flooded if ≥* looks past
 shallow ponding. The box says so under its count.
 
+**Feature properties.** A left click (not a drag, which moves the view) on
+a feature of a local 3D tileset that carries metadata — a building, a tree,
+a road of a 3DGeo-Tiles tileset (EXT_structural_metadata, or a batch table
+in CesiumJS) — opens a small popup beside the pointer with its properties
+(both engines): the layer it belongs to, then each property that has a
+value, with a readable label (`height_m` → *Height (m)*; hover over a row
+for the raw key and the schema's description) and numbers rounded for
+reading. For a building of the *Flooded buildings* box it adds the depth
+at the time shown (following the time slider) and the maximum over the run
+with its time, in the box's pink where at or above its *Flooded if ≥*.
+*Copy* puts the properties on the clipboard as JSON (all of them, as the
+tiles hold them). ✕, Esc or a click elsewhere closes it. A click where
+there is no feature with metadata does nothing, and Google's
+photorealistic tiles have none to show. Hidden layers are not picked.
+
 and the value in your key file (`"FLOODA5_MAPTILER_KEY": "…"` in
 `~/.flooda5/keys.json`, below) or the environment. The server reads both
 files on each page load, puts the key in the url it gives the viewer, and

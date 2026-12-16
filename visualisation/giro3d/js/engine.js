@@ -84,7 +84,7 @@ export class Giro3DEngine {
     this.basemap = null;
     this.webgl2 = null;
     // boat mode (0.9.4, ./boat.js): Giro3D only; flow tracing (./flowlayer.js); the inputs' markers and sides (./inputs.js)
-    this.capabilities = { boat: true, flow: true, buildings: true, inputs: true, tileLayers: true };
+    this.capabilities = { boat: true, flow: true, buildings: true, inputs: true, tileLayers: true, featureInfo: true };
     this.inputs = null;
     this.boat = null;
   }
@@ -463,6 +463,52 @@ export class Giro3DEngine {
   _layerOf(tile) {
     const r = this.tiles?.tiles;
     return layerOfTile(tile, r?.root, t => ({ extras: t.extras, uri: t.content?.uri }));
+  }
+
+  /**
+   * The feature of the local 3D tileset under canvas pixel (x, y) and its metadata
+   * (featureinfo.js), or null: the first shown mesh a ray from the camera hits, its feature
+   * id there (EXT_mesh_features: the `_feature_id_N` attribute at the triangle's nearest
+   * vertex, or 3d-tiles-renderer's read of a feature id texture) and that feature's row of
+   * its property table (EXT_structural_metadata). (Raycaster ignores `.visible`: hidden
+   * layers' scenes are skipped by shownInScene.)
+   */
+  async pickFeature(x, y) {
+    const group = this.tilesKind === '3dtiles' ? this.tiles?.tiles?.group : null;
+    if (!group) return null;
+    const cam = this.instance.view.camera, rect = this.canvas.getBoundingClientRect();
+    const ndc = new THREE.Vector2((x / rect.width) * 2 - 1, -(y / rect.height) * 2 + 1);
+    const rc = new THREE.Raycaster(); rc.setFromCamera(ndc, cam);
+    const hit = rc.intersectObject(group, true).find(h => h.object.isMesh && shownInScene(h.object));
+    if (!hit) return null;
+    const mesh = hit.object, mf = mesh.userData.meshFeatures, sm = mesh.userData.structuralMetadata;
+    const infos = mf?.getFeatureInfo?.() ?? [];
+    const k = infos.findIndex(i => i.propertyTable !== null && i.propertyTable !== undefined);
+    if (!sm || k < 0 || !hit.face) return null;
+    const info = infos[k];
+    let fid = null;
+    if ('attribute' in info) {
+      const attr = mesh.geometry.getAttribute(`_feature_id_${info.attribute}`);
+      const { a, b, c } = hit.face, w = hit.barycoord;
+      const v = !w ? a : w.x >= w.y && w.x >= w.z ? a : w.y >= w.z ? b : c;
+      fid = attr ? attr.getX(v) : null;
+    } else {
+      try { fid = (await mf.getFeaturesAsync(hit.faceIndex, hit.barycoord ?? new THREE.Vector3(1, 0, 0)))[k]; } catch { fid = null; }
+    }
+    if (fid === null || fid === undefined || fid === info.nullFeatureId) return null;
+    let properties, className;
+    try {
+      properties = { ...sm.getPropertyTableData(info.propertyTable, fid) };
+      className = sm.getPropertyTableInfo(info.propertyTable)?.className;
+    } catch { return null; }
+    const descriptions = {};
+    for (const [key, def] of Object.entries(sm.schema?.classes?.[className]?.properties ?? {})) {
+      if (def?.description) descriptions[key] = def.description;
+    }
+    const tiles = this._tileIndex();
+    let tile = null;
+    for (let o = mesh; o && !tile; o = o.parent) tile = tiles.get(o) ?? null;
+    return { source: '3D Tiles', layer: tile ? this._layerOf(tile) : null, className, index: fid, properties, descriptions };
   }
 
   /**

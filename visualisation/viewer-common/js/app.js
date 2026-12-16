@@ -42,6 +42,9 @@
 //     the boundary sides as segments, coloured colors[code[k]] (inputs.js SIDE_TYPES)
 //   setSunPosition?(sun)                  the sun for a date (sun.js): {date: Date, lon, lat, azimuth,
 //     elevation} (degrees; apparent elevation, at the domain's centre), or null: the engine's default light
+//   with featureInfo: pickFeature(x, y) → {source, layer, className, id?, index, properties, descriptions?}
+//     | null (or a promise of it; canvas pixels): the feature of a local 3D tileset under a left click and
+//     its metadata (featureinfo.js; featurepopup.js shows it; null where there is none)
 //
 // window.__flooda5 exposes the viewer's state and window.__flooda5api a small
 // scripting interface (viewer-common/tools/smoke.mjs, the browser console).
@@ -66,6 +69,8 @@ import { loadHidden, saveHidden } from './tilelayers.js';
 import { loadBasemaps, basemapMenus, fillBasemapMenus, usableSelection } from './basemap-ui.js';
 import { FlowController } from './flowctl.js';
 import { BuildingsController } from './buildingsctl.js';
+import { FeaturePopup } from './featurepopup.js';
+import { CLICK as FEATURE_CLICK } from './featureinfo.js';
 import { InputsController } from './inputsctl.js';
 import { INPUT_PLOTS, isInputPlot, inputsSummary } from './inputs.js';
 import { offsetDiagnostics, diagnosticsLines, samplesCsv, finestSamples } from './offset.js';
@@ -392,6 +397,7 @@ export function startViewer(engine) {
     if (got !== asked && asked !== 'terrain') log(`${asked} is not available — using ${got}.`, 'warn');
     app.basemap = got; status.basemap = got;
     buildings?.setTileset(buildingsTileset(got));
+    featurePopup?.close();
     updateTileLayers(got);
     const sel = parseSelection(got);
     $('basemap').value = sel.imagery;
@@ -1853,16 +1859,21 @@ export function startViewer(engine) {
       pick(ev.clientX - r.left, ev.clientY - r.top, ev.clientX, ev.clientY);
     });
     canvas.addEventListener('mouseleave', () => { $('tooltip').hidden = true; $('cursor-pos').textContent = ''; });
-    // a left *click* (not a drag, which moves the view) on a source or an edge-inflow side: plot its discharge
+    // a left *click* (not a drag, which moves the view) on a source or an edge-inflow side: plot its discharge;
+    // elsewhere, on a feature of a local 3D tileset with metadata: its properties (featurepopup.js)
     const map = $('viewer');
     let down = null;
     map.addEventListener('pointerdown', e => { down = e.button === 0 ? { x: e.clientX, y: e.clientY, t: performance.now() } : null; }, true);
     map.addEventListener('pointerup', e => {
-      if (e.button !== 0 || !isClick(down, { x: e.clientX, y: e.clientY, t: performance.now() })) return;
+      const d = down, up = { x: e.clientX, y: e.clientY, t: performance.now() };
       down = null;
-      const r = canvas.getBoundingClientRect();
-      const h = inputs?.hit(e.clientX - r.left, e.clientY - r.top);
-      if (h?.source) plotInput('source', h.source.index);
+      if (e.button !== 0 || !d) return;
+      const r = canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+      if (isClick(d, up)) {
+        const h = inputs?.hit(x, y);
+        if (h?.source) return plotInput('source', h.source.index);
+      }
+      if (isClick(d, up, FEATURE_CLICK)) featurePopup?.click(e.clientX, e.clientY, x, y);
     }, true);
   }
 
@@ -2477,6 +2488,7 @@ export function startViewer(engine) {
   let flow = null;          // (created at boot, after the controls)
   let buildings = null;                  // flooded buildings (buildingsctl.js), after init
   let inputs = null;                     // the run's inputs (inputsctl.js), after init
+  let featurePopup = null;               // a clicked feature's properties (featurepopup.js), after init
   /** Colours of the cumulative volume lines (the dataviz categorical steps of plot.js SERIES_COLORS). */
   const VOLUME_COLORS = { rain: '#3987e5', sources: '#199e70', boundary: '#d95926', other: '#9085e9', clamp: '#e66767',
                           domain: '#c98500', balance: '#d2e3ec' };
@@ -2785,6 +2797,12 @@ export function startViewer(engine) {
       camera: c => engine.boat?.setCamera(c || {}),      // {dist, pitch, yaw}
     },
     tilesLoaded: () => engine.tilesLoaded(),
+    featureInfo: {             // a feature's metadata (engines with capabilities.featureInfo; canvas pixels)
+      pick: (x, y) => engine.pickFeature?.(x, y) ?? null,
+      click: (x, y) => { const r = engine.canvas.getBoundingClientRect(); return featurePopup?.click(r.left + x, r.top + y, x, y); },
+      state: () => featurePopup?.state() ?? null,
+      close: () => featurePopup?.close(),
+    },
     calendar: {                // the start (ISO 8601; null: forget the one set here), the zone ('utc' | 'local')
       setStart: iso => setStart(iso ?? ''),
       setZone: z => { $('time-zone').value = z === 'local' ? 'local' : 'utc'; return $('time-zone').onchange(); },
@@ -2854,6 +2872,7 @@ export function startViewer(engine) {
           refreshRunTab();
         } });
       Object.defineProperty(status, 'inputs', { get: () => inputs?.status ?? null, enumerable: true });
+      featurePopup = new FeaturePopup({ engine, anchor: $('ctx-menu'), buildings: () => buildings, log });
       status.engine = engine.name;          // with its version, once loaded
       $('engine-label').textContent = engine.name;
       log(engine.name);
