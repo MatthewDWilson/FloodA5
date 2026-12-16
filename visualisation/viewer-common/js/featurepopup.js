@@ -102,8 +102,8 @@ export class FeaturePopup {
     return this.el.hidden ? null : {
       info: this.info,
       title: this.el.querySelector('.fi-title')?.textContent ?? '',
-      rows: [...this.el.querySelectorAll('.fi-body > .fi-props tr')].map(tr => [tr.cells[0].textContent, tr.cells[1].textContent, tr.title]),
-      flood: [...this.el.querySelectorAll('.fi-flood tr')].map(tr => [tr.cells[0].textContent, tr.cells[1].textContent]),
+      rows: [...this.el.querySelectorAll('.fi-props > tbody:not(.fi-flood) > tr')].map(tr => [tr.cells[0].textContent, tr.cells[1].textContent, tr.title]),
+      flood: [...this.el.querySelectorAll('.fi-flood > tr:not(.fi-flood-title)')].map(tr => [tr.cells[0].textContent, tr.cells[1].textContent]),
       left: this.el.style.left, top: this.el.style.top,
     };
   }

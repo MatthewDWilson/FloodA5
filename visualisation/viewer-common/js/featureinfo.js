@@ -173,23 +173,23 @@ export function floodRows(data, id, k, threshold) {
   return rows;
 }
 
-/** The flood rows' HTML ('' for none). */
+/** The flood rows' HTML: table rows under a heading row, for the properties' table ('' for none). */
 export function floodHtml(rows, threshold) {
   if (!rows?.length) return '';
-  return `<div class="fi-flood-title" title="Flooded if the depth is at least ${esc(threshold)} m (Flooded buildings box)">Flooded buildings</div>` +
-    `<table class="fi-props">${rows.map(r =>
-      `<tr${r.flooded ? ' class="flooded"' : ''}><th>${esc(r.label)}</th><td>${esc(r.value)}</td></tr>`).join('')}</table>`;
+  return `<tr class="fi-flood-title" title="Flooded if the depth is at least ${esc(threshold)} m (Flooded buildings box)">` +
+    `<th colspan="2">Flooded buildings</th></tr>` +
+    rows.map(r => `<tr${r.flooded ? ' class="flooded"' : ''}><th>${esc(r.label)}</th><td>${esc(r.value)}</td></tr>`).join('');
 }
 
-/** The popup's HTML (without the flood rows, filled in `.fi-flood` by the popup). */
+/** The popup's HTML (without the flood rows: the popup fills them in, tbody `.fi-flood`). */
 export function popupHtml(info) {
   const sub = featureSubtitle(info);
   return `<div class="fi-head"><div class="fi-title">${esc(featureTitle(info))}</div>` +
     `<button type="button" class="icon-btn fi-close" title="Close (Esc)" aria-label="Close">✕</button></div>` +
     (sub ? `<div class="fi-sub">${esc(sub)}</div>` : '') +
-    `<div class="fi-body"><table class="fi-props">${featureRows(info).map(r =>
-      `<tr title="${esc(r.title)}"><th>${esc(r.label)}</th><td>${esc(r.value)}</td></tr>`).join('')}</table>` +
-    `<div class="fi-flood"></div></div>` +
+    `<div class="fi-body"><table class="fi-props"><tbody>${featureRows(info).map(r =>
+      `<tr title="${esc(r.title)}"><th>${esc(r.label)}</th><td>${esc(r.value)}</td></tr>`).join('')}</tbody>` +
+    `<tbody class="fi-flood"></tbody></table></div>` +
     `<div class="fi-foot"><button type="button" class="btn fi-copy" title="Copy the properties as JSON">Copy</button></div>`;
 }
 

@@ -99,6 +99,7 @@ test('flood rows of a building of the Flooded buildings data', () => {
   assert.deepEqual(floodRows(B, 'tree:1', 1, 0.1), []);
   assert.deepEqual(floodRows(null, 'bldg:x', 1, 0.1), []);
   const html = floodHtml(r, 0.1);
+  assert.match(html, /^<tr class="fi-flood-title"[^>]*><th colspan="2">Flooded buildings<\/th><\/tr>/);
   assert.match(html, /<tr class="flooded"><th>Depth at 1:00:00<\/th><td>0.42 m<\/td><\/tr>/);
   assert.equal(floodHtml([], 0.1), '');
 });

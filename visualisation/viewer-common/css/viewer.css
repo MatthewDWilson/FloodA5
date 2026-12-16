@@ -260,7 +260,7 @@ body.plot-right #log { display: none; }
   vertical-align: top; white-space: nowrap; }
 .feature-popup .fi-props td { color: var(--text); padding: 1px 0; overflow-wrap: anywhere; }
 .feature-popup .fi-props tr.flooded td { color: #f768a1; }
-.feature-popup .fi-flood-title { color: var(--accent); margin-top: 6px; }
+.feature-popup .fi-props tr.fi-flood-title th { color: var(--accent); padding-top: 6px; }
 .feature-popup .fi-foot { margin-top: 6px; text-align: right; }
 
 /* flooded buildings (buildingsctl.js): the legend chips and the plots (docked at the top right) */
