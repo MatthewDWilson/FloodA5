@@ -5,6 +5,7 @@
 import { SurfaceLayer } from './water.js';
 import { FlowLayer } from './flowlayer.js';
 import { InputOverlay } from './inputs.js';
+import { OsmBuildingsLayer } from './osmbuildings.js';
 import { imageryProvider, terrainProvider } from './layers.js';
 import { parseSelection, selectionName, selectionDatum, isImagery, isTileset, attributionHtml } from '../../viewer-common/js/basemaps.js';
 import { tilesetLayers, layerOfTile } from '../../viewer-common/js/tilelayers.js';
@@ -42,7 +43,7 @@ export class CesiumEngine {
     this.cfg = null;
     this.webgl2 = null;
     // flow tracing (./flowlayer.js); flooded buildings; the inputs' markers and sides (./inputs.js)
-    this.capabilities = { flow: true, buildings: true, inputs: true, tileLayers: true, featureInfo: true };
+    this.capabilities = { flow: true, buildings: true, inputs: true, tileLayers: true, featureInfo: true, osmBuildings: true };
     this.inputs = null;
   }
 
@@ -340,6 +341,12 @@ export class CesiumEngine {
 
   /** The boundary sides ({n, lonA, latA, lonB, latB, h, code, colors} or null: none; ./inputs.js). */
   setBoundaryLines(seg) { (this.inputs ??= new InputOverlay(this.viewer)).setLines(seg); }
+
+  /** OpenStreetMap buildings (viewer-common/js/osm-buildings.js extrudeBuildings, or null: none; ./osmbuildings.js). */
+  setOsmBuildings(g) { (this.osmBuildings ??= new OsmBuildingsLayer(this.viewer)).set(g); }
+
+  /** Their colours: RGBA per building (Uint8Array; alpha 0: not drawn), or null: all hidden. */
+  setOsmBuildingColours(rgba) { this.osmBuildings?.setColours(rgba); }
 
   maxTextureSize() { return this.viewer.scene.context._gl.getParameter(this.viewer.scene.context._gl.MAX_TEXTURE_SIZE); }
 
