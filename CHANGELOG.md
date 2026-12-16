@@ -33,6 +33,10 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+## [0.20.1] — 2026-12-16
+
+Globe viewers: feature properties on a click. Viewer only.
+
 ### Added
 - Globe viewers, both engines: a left click on a feature of a local 3D tileset that carries metadata
   opens a popup with its properties — its layer, every property with a value under a readable label
