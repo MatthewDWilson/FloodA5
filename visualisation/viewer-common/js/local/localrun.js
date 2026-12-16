@@ -27,6 +27,11 @@ export const PROTOCOL = 2;
 
 /** The frame variables the viewer serves (web_replay.jl _WEB_REPLAY_VARS), in that order. */
 export const WEB_VARS = ['water_depth', 'velocity', 'vel_u', 'vel_v', 'saturation'];
+/**
+ * web_replay.jl _NO_BED_ZERO: read as 0 on cells without a bed elevation (outside the domain;
+ * until 0.20.0 the model rained on them), the per-cell statistics NaN there.
+ */
+export const NO_BED_ZERO = ['water_depth', 'velocity', 'vel_u', 'vel_v'];
 
 /** /mesh datasets that are not per-cell variables (FloodA5Output._MESH_NOT_VARS). */
 const MESH_NOT_VARS = ['cell_ids', 'polygon_offsets', 'polygon_lon', 'polygon_lat', 'neighbours', 'edge_cells', 'source'];
@@ -319,6 +324,10 @@ export class LocalRun {
       }
     }
     this.elevation = Float32Array.from(elev);
+    const nobed = [];
+    for (let i = 0; i < n; i++) if (Number.isNaN(this.elevation[i])) nobed.push(i);
+    this.noBed = Int32Array.from(nobed);
+    this.noBedSet = nobed.length ? new Set(nobed) : null;
     this.base = Float32Array.from(depthDatum(this.flowModel, elev, stat));
     this.meshBytes = this.encodeMesh();          // (checks the polygons now; handed over with the first /api/mesh)
     this.idScheme = r.attrs('/mesh').id_scheme ?? '';
@@ -332,6 +341,7 @@ export class LocalRun {
       const st = {};
       for (const k of r.keys('/statistics')) {
         if (r.isDataset(`/statistics/${k}`)) st[k] = toF32(r.read(`/statistics/${k}`));
+        if (st[k]?.length === n) for (const i of this.noBed) st[k][i] = NaN;
       }
       this.fileStats = { stats: st, attrs: r.attrs('/statistics') };
     }
@@ -438,13 +448,20 @@ export class LocalRun {
     const key = `${id}/${v}`;
     let a = this.cache.get(key);
     if (a) { this.cache.delete(key); this.cache.set(key, a); return a; }
-    a = toF32(this.r.row(`/results/${v}`, id - 1));
+    a = this.row(id - 1, v);
     this.cache.set(key, a); this.cached += a.byteLength;
     while (this.cache.size > FRAME_CACHE || (this.cached > this.cacheBytes && this.cache.size > 2)) {
       const k = this.cache.keys().next().value;
       this.cached -= this.cache.get(k).byteLength;
       this.cache.delete(k);
     }
+    return a;
+  }
+
+  /** Frame k (0-based) of variable v as read, cells without a bed at 0 for NO_BED_ZERO. */
+  row(k, v) {
+    const a = toF32(this.r.row(`/results/${v}`, k));
+    if (this.noBed.length && NO_BED_ZERO.includes(v)) for (const i of this.noBed) a[i] = 0;
     return a;
   }
 
@@ -464,7 +481,8 @@ export class LocalRun {
       return d && u ? deriveHazard(v, d, u, p) : null;
     }
     if (!this.vars.includes(v)) return null;
-    return toF32(this.r.col(`/results/${v}`, cell));
+    const s = toF32(this.r.col(`/results/${v}`, cell));
+    return this.noBedSet?.has(cell) && NO_BED_ZERO.includes(v) ? s.fill(0) : s;
   }
 
   info() {
@@ -476,6 +494,7 @@ export class LocalRun {
       buildings: [],                    // (a local 3D tileset's buildings need the server)
       mesh_ready: true, n_cells: this.nCells,
       local: true, ...(this.startTime ? { start_time: this.startTime } : {}),
+      ...(this.noBed.length ? { no_bed_cells: this.noBed.length } : {}),
     };
   }
 
@@ -525,7 +544,7 @@ export class LocalRun {
     if (this.stats.has(key)) return this.stats.get(key);
     const hv = this.vars.includes('velocity');
     // read each frame once, bypassing the cache (a run can be longer than it)
-    const rd = (k, v) => toF32(this.r.row(`/results/${v}`, k));
+    const rd = (k, v) => this.row(k, v);
     const st = runStatistics(this.t, k => [rd(k, 'water_depth'), hv ? rd(k, 'velocity') : null], this.nCells, p);
     if (this.stats.size >= 4) this.stats.clear();
     this.stats.set(key, st);

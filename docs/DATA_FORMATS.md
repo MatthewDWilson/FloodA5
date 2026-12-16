@@ -387,7 +387,8 @@ QFIX/QVAR) is one row per cell it enters through.
 Attributes: `kind` — `none`, `constant` (`--rainfall`), `series`
 (`--rainfall-series`) or `grid` (`--rainfall-grid`); `constant_rate_m_s`
 (the `--rainfall` rate, 0 if none; it adds to a series or grid); `area_m2`
-(Σ cell areas, what uniform rain falls on); `interp` (`constant`, `linear`:
+(Σ cell areas, what uniform rain falls on: inert cells — a NaN bed — not
+counted, since 0.20.0); `interp` (`constant`, `linear`:
 linear between the knots, the end rates held; `step`: `rate[k]` over
 [t_k, t_k+1), none before the first, the last held — §3.6);
 `quantity` (`rate` or `depth_per_interval`: what the file held; the rates
@@ -1141,7 +1142,7 @@ refuses requests whose `Host` header is not `localhost`, `127.0.0.1` or
 | `GET /viz/{dir}/{path}` | file | Viewer files; `dir` is `cesium`, `giro3d` or `viewer-common` (`..`, hidden files, `config.json`, `keys.json`, `palettes.json`, `basemaps.json` and `basemaps.local.json` refused) |
 | `GET /tiles/{name}/{path}` | file | A local 3D tileset (`web_replay.jl --tiles name=FOLDER`, `FLOODA5_VIS_TILES`): the files of its folder only (`..`, hidden files refused); cached for an hour |
 | `GET /api/config` | JSON | The viewer configuration — §7 |
-| `GET /api/info` | JSON | `{protocol, viewer, mode: "live"\|"replay", complete, frames, vars, derived, stats, static, mesh_ready, n_cells, label, flow_model, flooda5_version, …}` (`derived`, `stats`: the hazard variables and statistics the run supports; `static`: its static layers, below; `buildings`: the local 3D tilesets with a buildings table; a replay adds `source`, `id_scheme`; a live run `frame_interval`, the seconds between its frames now; `start_time`: the run's `--start-time`, UTC, as stored in `/run` — absent or `null` without one) |
+| `GET /api/info` | JSON | `{protocol, viewer, mode: "live"\|"replay", complete, frames, vars, derived, stats, static, mesh_ready, n_cells, label, flow_model, flooda5_version, …}` (`derived`, `stats`: the hazard variables and statistics the run supports; `static`: its static layers, below; `buildings`: the local 3D tilesets with a buildings table; a replay adds `source`, `id_scheme`; a live run `frame_interval`, the seconds between its frames now; `start_time`: the run's `--start-time`, UTC, as stored in `/run` — absent or `null` without one; `no_bed_cells`: a replay's number of cells without a bed elevation, absent when none — their depth and velocities are served as 0 and their per-cell statistics as NaN, as they are outside the domain) |
 | `GET /api/mesh` | binary | The mesh (below); 204 until it is set |
 | `GET /api/frames` | JSON | `{complete, frames: [{id, t}, …]}` in time order |
 | `GET /api/frames/{id}/{var}` | binary | Float32 LE, `n_cells` values in mesh order; 404 if absent. `var` may be a hazard variable, with the hazard parameters in the query — below |
@@ -1504,6 +1505,7 @@ sees nothing new until it opens the WebSocket.
 | 0.19.4 | `/api/buildings/{tileset}`, `buildings` in `/api/info` | — |
 | 0.19.5 | `start_time` in `/api/info` | — |
 | 0.19.6 | `/api/inputs` (the server and the browser's local reader) | — |
+| 0.20.0 | `no_bed_cells` in `/api/info`; a replay reads cells without a bed elevation as dry (depth and velocities 0, statistics NaN) | — |
 
 ---
 

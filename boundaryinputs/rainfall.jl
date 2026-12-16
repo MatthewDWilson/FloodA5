@@ -28,17 +28,65 @@
 # The constant `--rainfall R` keeps its own code path (bit-identical results).
 #
 # Interface of an `AbstractRainfall` (used by run_simulation!):
-#   _apply_rain!(state, rain, t, dt)                CPU: add the step's volume to every cell
+#   _apply_rain!(state, rain, t, dt[, A])           CPU: add the step's volume to every cell
 #   _device_rain!(dev, rain, t, dt)                 device backends (device_run.jl)
 #   rain_step_volume(rain, t, dt, area_total) → m³  accounting: the volume of the step
 #   rain_cumulative_volume(rain, cell_areas, t) → m³  the exact input over [0, t]
 #   rain_describe(rain) → String                    one line for the log
 #   rain_reset!(rain)                               at the start of each run (device copies)
+#   rain_mask!(rain, A)                             the rain areas of the run (inert cells: 0)
+#
+# Inert cells get no rain (0.20.0): every kind of rain (constant, series,
+# grid) falls on `rain_cell_area(state, sgs)` — the cell areas with 0 on the
+# cells that carry no flux (a NaN bed: a raster's nodata pixels kept as cells,
+# DGGS cells beyond the DEM), and the accounting counts the same areas. Before
+# 0.20.0 such cells filled up without end and their rain was counted as input.
 
 abstract type AbstractRainfall end
 
 "Called at the start of every run: drop state kept between steps (device copies)."
 rain_reset!(::AbstractRainfall) = nothing
+
+"Make the rain's own record of the cell areas (if any) agree with `A` (`rain_cell_area`)."
+rain_mask!(::AbstractRainfall, A::AbstractVector{Float64}) = nothing
+
+"""
+    cell_inert(state, i, sgs) → Bool
+
+Cell `i` is inert: no flux crosses its faces and it holds no water — a NaN
+bed (a raster's nodata pixel kept as a cell, `--keep-nodata`; a DGGS cell
+beyond the DEM), no positive area, or (`sgs`: an SGS run) a table without DEM
+pixels. The criterion of `apply_start_depth!` (boundaryinputs/start_depth.jl).
+"""
+@inline cell_inert(state::FlowState, i::Int, sgs::Bool) =
+    @inbounds isnan(state.elevation[i]) || !(state.cell_area[i] > 0.0) ||
+              (sgs && !isempty(state.sgs_tables) && isnan(state.sgs_tables[i].z_min))
+
+"""
+    rain_cell_area(state, sgs) → Vector{Float64}
+
+The area each cell takes rain over (0.20.0): its plan area, and 0 on an
+inert cell (`cell_inert`). On a mesh without inert cells this is
+`state.cell_area` itself — the same object, so the rain and its accounting
+are bit for bit those of the cell areas.
+"""
+function rain_cell_area(state::FlowState, sgs::Bool)
+    n = length(state.cell_area)
+    any(i -> cell_inert(state, i, sgs), 1:n) || return state.cell_area
+    return Float64[cell_inert(state, i, sgs) ? 0.0 : state.cell_area[i] for i in 1:n]
+end
+
+"A warning at set-up for point sources (inflows, injections, rain points) on inert cells: their water stays there."
+function _warn_inert_sources(state::FlowState, sources, sgs::Bool)
+    bad = [s for s in sources if hasproperty(s, :cell_index) && 1 <= s.cell_index <= length(state.cell_area) &&
+                                  cell_inert(state, s.cell_index, sgs)]
+    isempty(bad) && return nothing
+    names = join(("$(applicable(source_label, s) ? source_label(s) : nameof(typeof(s))) (cell $(s.cell_index))"
+                  for s in first(bad, 5)), ", ")
+    @warn "$(length(bad)) point source(s) on inert cells (NaN bed or no area: no flux leaves them), " *
+          "their water stays there: $names$(length(bad) > 5 ? ", …" : "")"
+    return nothing
+end
 
 # ---------------------------------------------------------------------------
 # Conventions (series and grids): what a value is, how it varies in time
@@ -284,11 +332,12 @@ rain_step_volume(r::RainfallSeries, t::Float64, dt::Float64, area_total::Float64
 rain_cumulative_volume(r::RainfallSeries, cell_areas::AbstractVector{Float64}, t::Float64) =
     rain_depth(r, 0.0, t) * sum(a for a in cell_areas if a > 0.0; init = 0.0)
 
-function _apply_rain!(state::FlowState, r::RainfallSeries, t::Float64, dt::Float64)
+function _apply_rain!(state::FlowState, r::RainfallSeries, t::Float64, dt::Float64,
+                      A::AbstractVector{Float64} = state.cell_area)
     d = rain_depth(r, t, t + dt)
     d > 0.0 || return nothing
     @inbounds for i in eachindex(state.cell_ids)
-        state.volume[i] += d * state.cell_area[i]
+        state.volume[i] += d * A[i]
     end
     return nothing
 end

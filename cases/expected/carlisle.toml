@@ -1,20 +1,23 @@
 # Expected metrics for case "carlisle" — written by `julia --project=. cases/run.jl baseline carlisle`.
 # Tolerances are in cases/registry (Case.rtol / Case.atol).
+# 0.20.0 (no rain on inert cells): a5_li, a5_sgs and a5_swe re-recorded on an Intel Xeon E-2278G
+# (the A5 res 18 mesh has 33 NaN-bed cells); the other jobs do not move (no inert cells, or no
+# rain) and keep the values recorded at 0.14.2 on the Ryzen 9 9950X3D. Old values: v0.19.2/.
 [a5_li]
-arrival_s = 9632.556311714327
-bias = 1.0602284527518173
-csi = 0.6084312930685043
-input_error_rel = -2.3888798467385186e-5
-mass_balance_log_rel = 2.3924940843038558e-5
-mass_balance_rel = 1.3451574249034535e-14
-rms_dh = 0.28081909945704825
-speed_ratio_deep = 1.102091169713379
-storage_m3 = 3.2960698188638254e6
-storage_ratio = 1.2482147313926573
+arrival_s = 9640.602663202339
+bias = 1.0604015230183454
+csi = 0.6083490948392326
+input_error_rel = -2.3889647063162957e-5
+mass_balance_log_rel = 2.391556248282713e-5
+mass_balance_rel = 9.362579667151887e-15
+rms_dh = 0.28120256235548785
+speed_ratio_deep = 1.102797140982005
+storage_m3 = 3.2954724580304404e6
+storage_ratio = 1.2484496466782795
 t = 21600.0
-vol_added_m3 = 5.8934315e6
-vol_removed_m3 = 2.6024796e6
-wet_area_0p1_km2 = 3.017698143325713
+vol_added_m3 = 5.8915612e6
+vol_removed_m3 = 2.6012913e6
+wet_area_0p1_km2 = 3.0181907555960548
 
 [a5_li_norain]
 arrival_s = 7066.509480671612
@@ -28,24 +31,24 @@ vol_removed_m3 = 3.1177567e6
 wet_area_0p1_km2 = 1.1925965379485888
 
 [a5_sgs]
-arrival_s = 3585.4001700223716
-input_error_rel = -1.2198457606458218e-5
-mass_balance_log_rel = 1.2210728312023299e-5
-mass_balance_rel = 9.337328638267043e-14
-storage_m3 = 1.7748395893921317e6
+arrival_s = 3588.2508463949844
+input_error_rel = -1.2200467791902889e-5
+mass_balance_log_rel = 1.2212741209049522e-5
+mass_balance_rel = 7.749607707201936e-14
+storage_m3 = 1.774557973574829e6
 t = 21600.0
-vol_added_m3 = 5.904643699999999e6
-vol_removed_m3 = 4.1313556e6
+vol_added_m3 = 5.9036705e6
+vol_removed_m3 = 4.1306634e6
 wet_area_0p1_km2 = 1.8104251343398543
 
 [a5_swe]
 arrival_s = 6676.094574218267
-input_error_rel = -3.468810033558708e-6
-mass_balance_log_rel = 3.4631127809133494e-6
-mass_balance_rel = 3.115037794484259e-14
-storage_m3 = 2.640627238220732e6
+input_error_rel = -3.4693816545217273e-6
+mass_balance_log_rel = 3.4636834563681566e-6
+mass_balance_rel = 2.1950473831557942e-14
+storage_m3 = 2.639651880873711e6
 t = 21600.0
-vol_added_m3 = 5.91953e6
+vol_added_m3 = 5.9185547e6
 vol_removed_m3 = 3.2789161e6
 wet_area_0p1_km2 = 2.846272115309491
 
@@ -88,8 +91,8 @@ vol_removed_m3 = 3.5730537e6
 wet_area_0p1_km2 = 2.730669620140627
 
 [meta]
-flooda5_version = "0.14.2"
-git_commit = "66a0adb80bef6fd0e0989bf8cfe8738b10ced884"
-git_dirty = false
+flooda5_version = "0.20.0"
+git_commit = "3e248ff99eadbedeecd12518ef659e4ca2e72891"
+git_dirty = true
 platform = "NT x86_64"
-recorded_utc = "2026-12-11T00:45:38Z"
+recorded_utc = "2026-12-15T18:28:05Z"

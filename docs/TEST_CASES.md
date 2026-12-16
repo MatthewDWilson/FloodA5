@@ -902,16 +902,16 @@ It runs the comparison of HYDRAULICS §15.10–15.11: the first 6 h with
 plus SGS on A5. The runs take ~50 min on CPU, one 4-thread run at a time
 (SWE 21 and 17 min).
 
-Results at 6 h (0.9.0; recorded values in brackets where they differ in the
-digits shown; the A5 values have held since 0.8.0):
+Results at 6 h (A5 rows 0.20.0, Cartesian rows 0.9.0; recorded values in
+brackets where they differ in the digits shown):
 
 | run | storage (Mm³) | vs SWE: storage | rms $`\Delta h`$ | CSI | bias | arrival (s) |
 |---|---|---|---|---|---|---|
-| A5 SWE | 2.641 | | | | | 6 676 |
-| A5 local-inertial | 3.297 | 1.248 (1.25) | 0.28 m | 0.61 | 1.06 | 9 647 |
+| A5 SWE | 2.640 (2.641) | | | | | 6 676 |
+| A5 local-inertial | 3.295 | 1.248 (1.25) | 0.28 m | 0.61 | 1.06 | 9 641 |
 | Cartesian SWE | 2.331 | | | | | 5 727 (5 736) |
 | Cartesian local-inertial | 2.302 | 0.988 (0.99) | 0.13 m | 0.69 | 0.85 | 5 989 |
-| A5 SGS | 1.776 (1.775) | | | | | 3 572 |
+| A5 SGS | 1.775 | | | | | 3 588 |
 
 Arrival is the time 50 000 m³ has left the domain. The checks: SWE storage
 and arrival within 1% and 2% of the record, local-inertial/SWE ratios within
@@ -921,7 +921,7 @@ $`\Delta h \le 0.35`$ m, SGS within 2% of its record, mass balance. Values befor
 
 **The rain is a test forcing.** The 10 mm/h uniform rain comes from the damping
 series (HYDRAULICS §15.6–15.11); it is not the 2005 event's rain. It puts 60 mm
-(0.88 Mm³) on every cell in 6 h, while the inflows are still low (Eden 100–230
+(0.88 Mm³) on every cell in 6 h (not on the A5 mesh's 33 inert cells, 0.20.0), while the inflows are still low (Eden 100–230
 m³/s). It is only 15% of the water added, but it makes most of the 6 h flooded
 area. Two extra runs, `a5_li_norain` and `cart_li_norain`, repeat the
 local-inertial runs without it. The area deeper than 0.1 m at 6 h is 3.02 km²

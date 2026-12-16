@@ -63,7 +63,8 @@ unshared polygon side, which get ghost edges for open/closed boundaries
 (METHODS.md §1.1, §6); sides listed in a mesh's `nodata_sides` column are
 closed (raster-aligned Cartesian, §2). Cells with a NaN elevation (outside
 the DEM, or a raster's nodata kept with `--keep-nodata`) are inert: their
-faces are walls. One consequence of the
+faces are walls, and they receive no rain of any kind (since 0.20.0; the
+mass balance's input counts only the other cells). One consequence of the
 sphere: $`\sum w \, \hat{\mathbf{n}}`$ over a cell closes only to $`O(L/R \cdot \tan\varphi)`$ ($`L`$ the cell size,
 $`\varphi`$ the latitude) — about 1e-5 for 40 m cells at 55° N, and exact at the
 equator.

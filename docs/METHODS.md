@@ -326,11 +326,17 @@ remains selectable (§10).
 
 | Source | Flag | Applied to |
 |---|---|---|
-| Uniform rainfall (mm/h) | `--rainfall` | every cell: $`\Delta V = \text{rate} \cdot \Delta t \cdot A`$ |
+| Uniform rainfall (mm/h) | `--rainfall` | every cell that is not inert: $`\Delta V = \text{rate} \cdot \Delta t \cdot A`$ |
 | Local rainfall (mm/h) | `--rainpoint LAT,LON,RATE` | the cell nearest the point |
 | Constant injection (m³/s) | `--injection-point LAT,LON,RATE` | the cell nearest the point |
 | Inflow hydrograph (m³/s) | `--inflow-point LAT,LON,FILE[,LABEL]` (two-column CSV or LISFLOOD-FP `.bdy`) | the cell nearest the point |
 | LISFLOOD-FP boundary file | `--inflow-bci FILE` (`--inflow-bdy`, `--bc-epsg` for projected coordinates) | `P QVAR` (hydrograph), `P QFIX` (constant), `P FREE` (open outflow at that cell); `N`/`E`/`S`/`W` edge entries (`QVAR`/`QFIX` per unit width into the cells of the selected boundary sides) |
+
+Rain of every kind (`--rainfall`, `--rainfall-series`, `--rainfall-grid`)
+falls only on cells that are not inert — a NaN bed (outside the DEM, or a
+raster's nodata pixel kept as a cell) or no area — and the mass balance's
+input counts only those cells (MESHES.md §1). A point source on an inert
+cell is warned about at set-up: its water stays in that cell.
 
 Hydrographs are interpolated linearly between their points and held flat
 before the first and after the last. Sources can be combined; sources in the

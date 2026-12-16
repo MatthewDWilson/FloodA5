@@ -42,6 +42,26 @@ using HDF5
 
 const _WEB_REPLAY_VARS = ("water_depth", "velocity", "vel_u", "vel_v", "saturation")
 
+# Cells without a bed elevation (NaN: a raster's nodata kept as cells, the only kind of
+# Cartesian raster mesh before 0.11.0, or cells outside the DEM) are outside the domain. Until
+# 0.20.0 the model rained on them and they kept it (depth rising linearly); the replay shows
+# them dry: these variables read 0 there, the per-cell statistics NaN.
+const _NO_BED_ZERO = ("water_depth", "velocity", "vel_u", "vel_v")
+
+"""
+    no_bed_mask!(x, var, nobed) → x
+
+Frame values `x` of variable `var` with the cells `nobed` (indices of cells without a bed
+elevation) set to 0 for depth and velocities (`_NO_BED_ZERO`); other variables unchanged.
+"""
+function no_bed_mask!(x::AbstractVector, var::AbstractString, nobed::AbstractVector{<:Integer})
+    (isempty(nobed) || !(var in _NO_BED_ZERO)) && return x
+    @inbounds for i in nobed
+        x[i] = zero(eltype(x))
+    end
+    return x
+end
+
 """
     web_replay_server(h5; port = 8080, viewer = "cesium", parquet = nothing, offset = nothing,
                       autoplay = false) → (server, file)
@@ -63,7 +83,8 @@ function web_replay_server(h5::AbstractString; port::Integer = 8080, viewer::Abs
     vars = [v for v in _WEB_REPLAY_VARS if FO.has_var(f, v)]
     "water_depth" in vars || (close(f); error("$h5 has no water_depth frames"))
     iolock = ReentrantLock()                       # HDF5.jl is not thread-safe
-    readvar = (k, v) -> lock(() -> Float32.(FO.read_frame(f, v, k)), iolock)
+    nobed = findall(isnan, m.elevation)            # cells without a bed: shown dry (no_bed_mask!)
+    readvar = (k, v) -> no_bed_mask!(lock(() -> Float32.(FO.read_frame(f, v, k)), iolock), v, nobed)
     ri = FO.run_info(h5)
     info = Dict{String,Any}("label" => run.label, "flow_model" => run.flow_model,
                             "source" => abspath(h5), "id_scheme" => m.id_scheme,
@@ -71,6 +92,7 @@ function web_replay_server(h5::AbstractString; port::Integer = 8080, viewer::Abs
     # the date and time of t = 0 (--start-time, UTC), as stored: the viewer's dates and sun
     st = get(ri, "start_time", nothing)
     st isa AbstractString && !isempty(st) && (info["start_time"] = String(st))
+    isempty(nobed) || (info["no_bed_cells"] = length(nobed))
     config = Dict{String,Any}("autoplay" => autoplay)
     offset === nothing || (config["vertical_offset"] = Float64(offset))
     vis = try
@@ -79,8 +101,17 @@ function web_replay_server(h5::AbstractString; port::Integer = 8080, viewer::Abs
         close(f); rethrow()
     end
     VS.set_mesh!(vis, payload)
-    readseries = (v, c) -> lock(() -> Float32.(FO.read_series(f, v, c)), iolock)
+    nobedset = Set(nobed)
+    readseries = (v, c) -> begin
+        x = lock(() -> Float32.(FO.read_series(f, v, c)), iolock)
+        (c in nobedset && v in _NO_BED_ZERO) ? fill!(x, 0f0) : x
+    end
     filestats = lock(() -> FO.read_statistics(f), iolock)    # the model's /statistics (0.8.13), or nothing
+    if filestats !== nothing && !isempty(nobed)               # per-cell statistics: none without a bed
+        for x in values(filestats[1])
+            length(x) == length(m.elevation) && (x[nobed] .= NaN32)
+        end
+    end
     VS.set_replay!(vis, run.t, vars, readvar; series = readseries, stats = filestats)
     # static layers (Manning's n, the mesh's own columns: /mesh), read when first asked for
     statics = lock(() -> FO.format_version(f) >= 2 ? VS.static_layer_names(FO.mesh_vars(f)) : String[], iolock)

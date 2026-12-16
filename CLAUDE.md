@@ -14,7 +14,7 @@ Physics plan of record: `projectinstructions/FloodA5_Review_and_ForwardPlan_2026
 and on pull requests, once per push; a branch without a PR runs on request,
 `gh workflow run ci.yml --ref BRANCH` — push a PR branch in few steps, a run is
 two jobs of ~80 min); every merged PR bumps the version and is tagged
-(`VERSIONING.md`). Status (2026-12-16): 0.19.8 — the default engine is
+(`VERSIONING.md`). Status (2026-12-16): 0.20.0 — the default engine is
 `--flow-model standard` (SGS opt-in; `swe` a full option). Before: WP0–WP5, the SWE engine, the
 Δt-consistent 0.3.0 scheme, CPU/GPU backends, the channel series, output
 format 2 (0.4.0). The **consolidation** phase
@@ -155,6 +155,7 @@ was smooth or checkerboarded by round-off until 0.17.0.)
 0.19.6: `/inputs` in the output — the resolved sources, rain and boundaries and the volumes applied per frame (`FO.read_inputs`, derived for older files; checkpoints carry the ledger; bit-identical) — and the viewers' *Inputs* box (`/api/inputs`, `inputsctl.js`).
 0.19.7: the layers of a local 3D tileset (3DGeo-Tiles: buildings, vegetation, …) switched on and off in the Basemap box (`viewer-common/js/tilelayers.js`).
 0.19.8: the globe viewers' panel sections open and close by their titles, the state kept in the browser (`viewer-common/js/fold.js`).
+0.20.0: ⚠ no rain on inert cells (NaN bed: DGGS cells beyond the DEM, `--keep-nodata`) — every kind of rain falls on `rain_cell_area(state, sgs)` (`boundaryinputs/rainfall.jl`; `cell_inert`, the `--start-depth` criterion), and vol_added, `/inputs` and checkpoints count only those cells; on meshes without inert cells it is `state.cell_area` itself (bit-identical). The globe viewers show cells without a bed dry (`web_replay.jl` `no_bed_mask!`, `no_bed_cells` in `/api/info`): runs before 0.20.0 rained on them.
 Next and open findings: `projectinstructions/PROJECT_STATE.md`
 "Pending Work → Current plan". Physics results: `docs/HYDRAULICS.md` §15
 (§15.11 the 0.3.0 defaults, §15.12 channel series, §15.13–15.17 SGS). SGS meshes

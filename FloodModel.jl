@@ -55,7 +55,7 @@ Bump PATCH for pure bug fixes with no behaviour/CLI change, MINOR for new
 features, flags, or intentional behaviour changes, and reserve 1.0.0 for
 the first release considered validated against real-world data.
 """
-const FLOODA5_VERSION = "0.19.8"
+const FLOODA5_VERSION = "0.20.0"
 
 # Guard against double-include when FloodModel.jl is included from a test
 # harness that has already loaded A5Grid or stubbed the vis modules.
@@ -1229,8 +1229,8 @@ per-cell datasets. chunk_size = min(n_cells, 4096).
 # summed from step to step and written as a row with each output frame — the
 # volumes since the last frame, the totals up to it and the values of the
 # state there. Carried state (in the snapshot: `_ledger_raw`), except the
-# set-up fields at the end (`src`, `rainfall_rate`, `rainfall`, `offset`),
-# which run_simulation! sets.
+# set-up fields at the end (`src`, `rainfall_rate`, `rainfall`, `offset`,
+# `rain_area`), which run_simulation! sets.
 mutable struct _InputLedger
     keys          :: Vector{String}    # the sources, as `_source_keys` names them
     rain          :: Float64           # applied since the last frame (m³): rainfall
@@ -1249,6 +1249,7 @@ mutable struct _InputLedger
     rainfall_rate :: Float64
     rainfall      :: Any
     offset        :: Float64
+    rain_area     :: Vector{Float64}   # the areas rain falls on (`rain_cell_area`)
 end
 
 mutable struct SimOutput
@@ -3456,7 +3457,7 @@ function _web_vis_mesh(mesh::MeshData, flow_method::Symbol)
 end
 
 """
-    _apply_sources_post!(state, rainfall_rate, sources, t, dt, sgs)
+    _apply_sources_post!(state, rainfall_rate, sources, t, dt, sgs; rainfall, rain_area)
 
 The sources of a step under `--source-order post`: added after the step's
 flux update (as if with it, from the same levels) rather than before the face
@@ -3473,15 +3474,16 @@ mode grows; it seeded the SGS checkerboard on every mesh family
 the previous step, which at equilibrium does not depend on Δt.
 """
 function _apply_sources_post!(state::FlowState, rainfall_rate::Float64, sources, t::Float64,
-                              dt::Float64, sgs::Bool; rainfall = nothing)
-    if rainfall_rate > 0.0
+                              dt::Float64, sgs::Bool; rainfall = nothing,
+                              rain_area::AbstractVector{Float64} = state.cell_area)
+    if rainfall_rate > 0.0                    # (rain_area: 0 on inert cells, rain_cell_area)
         for i in eachindex(state.cell_ids)
-            state.volume[i] += rainfall_rate * dt * state.cell_area[i]
+            state.volume[i] += rainfall_rate * dt * rain_area[i]
             _sync_cell_depth!(state, i, sgs)
         end
     end
     if rainfall !== nothing                   # 0.11.2: time-varying rain (boundaryinputs/rainfall.jl)
-        _apply_rain!(state, rainfall, t, dt)
+        _apply_rain!(state, rainfall, t, dt, rain_area)
         for i in eachindex(state.cell_ids)
             _sync_cell_depth!(state, i, sgs)
         end
@@ -4189,12 +4191,18 @@ function run_simulation!(state            :: FlowState,
         _write_mesh_metadata!(output, mesh; state)
     end
 
+    # 0.20.0: rain falls on the cells that are not inert (rain_cell_area: the
+    # cell areas themselves on a mesh without inert cells), and is counted there
+    rain_A = rain_cell_area(state, use_sgs)
+    rainfall === nothing || rain_mask!(rainfall, rain_A)
+    _warn_inert_sources(state, merged_sources, use_sgs)
+
     # The resolved inputs (/inputs; boundaryinputs/inputs_record.jl): the
     # ledger of what is applied (restored with the state, or new), and the
     # record of the sources, rain and boundaries, written once per output file
     # (output only: nothing here changes the state)
     _inputs_start!(output, state, mesh, vis, vis_mode, merged_sources, rainfall_rate, rainfall,
-                   vol_added_offset, t, resume, inputs_meta)
+                   vol_added_offset, t, resume, inputs_meta; rain_area = rain_A)
     ledger = output.ledger                       # (nothing without an output)
 
     # --start-depth: the initial state is the first output frame (t = 0), so
@@ -4207,13 +4215,13 @@ function run_simulation!(state            :: FlowState,
     # WP5: on a device backend the state lives on the device during the run
     # (surfacewater/device_run.jl); `state` is brought up to date when read.
     t_wall0 = time()
-    dev = backend isa CPUThreads ? nothing : DeviceRun(state, method, backend, merged_sources)
+    dev = backend isa CPUThreads ? nothing : DeviceRun(state, method, backend, merged_sources; rain_area = rain_A)
     dev !== nothing && LIMITER_STATS[] &&
         throw(ArgumentError("--limiter-stats is not available on a device backend"))
     vis_stage   = Dict{Symbol,Any}()     # host buffers of the web viewer's device reads (_device_sync_vis!)
     vol_applied = resume === nothing ? 0.0 : Float64(resume.vol_applied)   # accounting: Σ source volumes added
     flow_model  = use_swe ? :swe : use_sgs ? :sgs : :standard
-    area_total  = sum(state.cell_area)
+    area_total  = sum(rain_A)
     rainfall === nothing || rain_reset!(rainfall)      # (device copies: uploaded at the first step)
 
     # ── Debug: pre-simulation state check ──────────────────────────────────
@@ -4261,13 +4269,13 @@ function run_simulation!(state            :: FlowState,
         # ── Apply all water sources (before routing; --source-order pre) ────
         if !post_sources
             if dev === nothing
-                # Uniform rainfall
+                # Uniform rainfall (none on inert cells: rain_A)
                 if rainfall_rate > 0.0
                     for i in eachindex(state.cell_ids)
-                        state.volume[i] += rainfall_rate * dt * state.cell_area[i]
+                        state.volume[i] += rainfall_rate * dt * rain_A[i]
                     end
                 end
-                rainfall === nothing || _apply_rain!(state, rainfall, t, dt)
+                rainfall === nothing || _apply_rain!(state, rainfall, t, dt, rain_A)
                 # AbstractSource dispatch (InjectionPoint, RainPoint, InflowPoint, ...)
                 for src in merged_sources
                     apply_source!(state, src, t, dt)
@@ -4345,7 +4353,8 @@ function run_simulation!(state            :: FlowState,
         # --source-order post: the sources enter with the flux update
         if post_sources
             if dev === nothing
-                _apply_sources_post!(state, rainfall_rate, merged_sources, t, dt, use_sgs; rainfall)
+                _apply_sources_post!(state, rainfall_rate, merged_sources, t, dt, use_sgs; rainfall,
+                                     rain_area = rain_A)
             else
                 _device_sources!(dev, rainfall_rate, merged_sources, t, dt; rainfall)
                 _device_source_depth!(dev)
@@ -4391,7 +4400,7 @@ function run_simulation!(state            :: FlowState,
                 sat = saturation_fraction(state)
                 _vis_vol_added = total_cumulative_input(merged_sources,
                                                          rainfall_rate,
-                                                         state.cell_area, t; rainfall) + vol_added_offset
+                                                         rain_A, t; rainfall) + vol_added_offset
                 _vis_vol_domain = sum(state.volume)
                 _vis_n_wet      = count(>(1e-4), state.water_depth)
                 MakieVisualiser.push_frame!(
@@ -4430,7 +4439,7 @@ function run_simulation!(state            :: FlowState,
             # Mass balance: vol_initial + input_vol = domain_vol + vol_removed (open BCs)
             # For closed-boundary runs vol_removed stays 0 and mb_err ≈ 0.
             input_vol  = total_cumulative_input(merged_sources, rainfall_rate,
-                                                 state.cell_area, t; rainfall) + vol_added_offset
+                                                 rain_A, t; rainfall) + vol_added_offset
             domain_vol = sum(v for v in state.volume if isfinite(v); init=0.0)
             nan_vols   = count(isnan, state.volume)
             mb_err     = vol_initial + input_vol - domain_vol - state.vol_removed
@@ -4452,7 +4461,7 @@ function run_simulation!(state            :: FlowState,
                                                vol_initial = vol_initial, flow_model = flow_model), output))
     @info "Simulation finished at t=$(round(t,digits=1))s  ($(step) steps)"
     if timing !== nothing     # end-of-run mass balance: timing report and the output's /summary
-        timing.vol_added   = total_cumulative_input(merged_sources, rainfall_rate, state.cell_area, t; rainfall) +
+        timing.vol_added   = total_cumulative_input(merged_sources, rainfall_rate, rain_A, t; rainfall) +
                              vol_added_offset
         timing.vol_domain  = sum(v for v in state.volume if isfinite(v); init = 0.0)
         timing.vol_removed = state.vol_removed
@@ -5498,14 +5507,16 @@ function run_flood_model(;
 
     # Resolve injection point specs (lon, lat, rate_m3s) → InjectionPoint structs
     t0_src = time()
-    # 0.11.2: time-varying rain (boundaryinputs/rainfall.jl)
+    # 0.11.2: time-varying rain (boundaryinputs/rainfall.jl); 0.20.0: on the
+    # cells that are not inert (rain_cell_area), as is its accounting
+    rain_A = rain_cell_area(flow_state, method_obj isa SGSFlow)
     rain_obj = if rainfall_series !== nothing
         read_rainfall_series(rainfall_series; series = rainfall_series_name, units = rainfall_units,
                              interp = rainfall_interp)
     elseif rainfall_grid !== nothing
         t0_rain = time()
         g = RainfallGrid(NetCDFRainSource(rainfall_grid; variable = rainfall_grid_var, units = rainfall_units),
-                         mesh, flow_state.cell_area; path = rainfall_grid, interp = rainfall_interp)
+                         mesh, rain_A; path = rainfall_grid, interp = rainfall_interp)
         @info "Gridded rain: pixel → cell weights and interval rates in $(_fmt_elapsed(time() - t0_rain))"
         g
     else
@@ -5858,7 +5869,7 @@ function run_flood_model(;
     # where it starts (/run/restart, /initial at t0)
     resume = rs === nothing ? nothing : _restart_restore!(rs, rs_snap, flow_state, sim_output, method_obj)
     vol_added_offset = rs === nothing ? 0.0 :
-        _restart_input_offset(rs, all_sources, rainfall_rate, flow_state.cell_area, rain_obj)
+        _restart_input_offset(rs, all_sources, rainfall_rate, rain_A, rain_obj)
     rs === nothing || _restart_record!(sim_output, rs, rs_snap)
 
     # Checkpoints (--checkpoint-every / --checkpoint-at): what every file
@@ -5880,7 +5891,7 @@ function run_flood_model(;
                                     output_path = output_path === nothing ? "" : abspath(output_path),
                                     run_uuid = run["run_uuid"], sources = all_sources, rainfall_rate,
                                     parent_state_id = rs === nothing ? "" : rs.state_id,
-                                    rainfall = rain_obj, cell_area = flow_state.cell_area, vol_added_offset,
+                                    rainfall = rain_obj, cell_area = rain_A, vol_added_offset,
                                     ghost_bc = UInt8[Int(b) for b in flow_state.ghost_cell_bc])
         ckpt_every === nothing ||
             @info "Checkpoints: every $(ckpt_every) s of wall-clock time and at the end → $ckpt_every_path " *

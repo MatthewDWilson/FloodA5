@@ -49,10 +49,10 @@ _ledger_from_raw(r::NamedTuple) =
     _InputLedger(Vector{String}(r.keys), Float64(r.rain), Vector{Float64}(r.sources), Float64(r.other),
                  Float64(r.cum_rain), Vector{Float64}(r.cum_sources), Float64(r.cum_other), Float64(r.t_last),
                  Float64(r.removed_last), Float64(r.domain_last), Float64(r.clamp_last), Float64(r.input_last),
-                 AbstractSource[], 0.0, nothing, 0.0)
+                 AbstractSource[], 0.0, nothing, 0.0, Float64[])
 
 """
-    _ledger_setup!(output, state, sources, rainfall_rate, rainfall, offset, t, resume) → String
+    _ledger_setup!(output, state, sources, rainfall_rate, rainfall, offset, t, resume; rain_area) → String
 
 The ledger of `/inputs/applied` for this run: a new one at the start of a
 run (`resume === nothing`), or the one `_restore_state!` put into `output`
@@ -62,21 +62,23 @@ output) starts the rows at t0 and counts what was applied before as
 `other` (its kinds are not known). A branch that replaced the sources
 (`--restart-mode branch`) moves what the checkpoint's sources applied into
 `other` (since the last frame and in total). Sets the set-up fields (the
-exact input's sources, `offset`: the branch's `vol_added_offset`). Returns
+exact input's sources, `offset`: the branch's `vol_added_offset`, `rain_area`:
+the areas rain falls on, `rain_cell_area`). Returns
 where the rows start: `start`, `checkpoint`, `checkpoint, sources replaced`
 or `t0`.
 """
 function _ledger_setup!(output::SimOutput, state::FlowState, sources, rainfall_rate::Float64, rainfall,
-                        offset::Float64, t::Float64, resume)
+                        offset::Float64, t::Float64, resume; rain_area::Vector{Float64} = state.cell_area)
     keys = _source_keys(sources)
     n = length(sources)
     L = resume === nothing ? nothing : output.ledger
     from = "checkpoint"
     if L === nothing
-        I = total_cumulative_input(sources, rainfall_rate, state.cell_area, t; rainfall) + offset
+        I = total_cumulative_input(sources, rainfall_rate, rain_area, t; rainfall) + offset
         before = resume === nothing ? 0.0 : Float64(resume.vol_applied)
         L = _InputLedger(keys, 0.0, zeros(n), 0.0, 0.0, zeros(n), before, t, state.vol_removed,
-                         _domain_volume(state), _clamp_total(state), I, AbstractSource[], 0.0, nothing, 0.0)
+                         _domain_volume(state), _clamp_total(state), I, AbstractSource[], 0.0, nothing, 0.0,
+                         rain_area)
         from = resume === nothing ? "start" : "t0"
     elseif L.keys != keys
         L.other += sum(L.sources; init = 0.0)
@@ -90,6 +92,7 @@ function _ledger_setup!(output::SimOutput, state::FlowState, sources, rainfall_r
     L.rainfall_rate = rainfall_rate
     L.rainfall = rainfall
     L.offset = offset
+    L.rain_area = rain_area
     output.ledger = L
     return from
 end
@@ -106,7 +109,7 @@ state must be current (frames are written from it).
 function _ledger_row!(L::_InputLedger, state::FlowState, t::Float64)
     d = _domain_volume(state)
     c = _clamp_total(state)
-    I = total_cumulative_input(L.src, L.rainfall_rate, state.cell_area, t; rainfall = L.rainfall) + L.offset
+    I = total_cumulative_input(L.src, L.rainfall_rate, L.rain_area, t; rainfall = L.rainfall) + L.offset
     row = (t = t, t_start = L.t_last, rain_m3 = L.rain, sources_m3 = copy(L.sources), other_m3 = L.other,
            boundary_out_m3 = state.vol_removed - L.removed_last, clamp_m3 = c - L.clamp_last,
            domain_m3 = d, exact_input_m3 = I - L.input_last)
@@ -129,7 +132,8 @@ const _BC_NAMES = Dict(Closed => "closed", ZeroGradient => "open", Critical => "
                        FixedWSE => "fixed_level", FixedQ => "fixed_q")
 
 """
-    _inputs_record(state, mesh, sources, rainfall_rate, rainfall, perm, t; meta, ledger, rows_from) → Dict
+    _inputs_record(state, mesh, sources, rainfall_rate, rainfall, perm, t; meta, ledger, rows_from,
+                   rain_area) → Dict
 
 The `/inputs` record (`FO.write_inputs!`; DATA_FORMATS §2): the sources in
 the order the model applies them (kind, origin, label, cell, the point, the
@@ -139,10 +143,11 @@ before the first row of `/inputs/applied`. Cells are 0-based in `perm`'s
 order (the file's; empty: the simulation's). `meta` (run_flood_model):
 `origin` and `width` per source, `side_source` per boundary side (1-based
 source, 0 none), `default_bc`, `rain_units`; `nothing` from a direct call.
+`rain_area`: the areas rain falls on (`rain_cell_area`: 0 on inert cells).
 """
 function _inputs_record(state::FlowState, mesh, sources, rainfall_rate::Float64, rainfall,
                         perm::AbstractVector{<:Integer}, t::Float64; meta = nothing, ledger = nothing,
-                        rows_from::AbstractString = "")
+                        rows_from::AbstractString = "", rain_area::AbstractVector{Float64} = state.cell_area)
     cell0(i) = (isempty(perm) ? i : perm[i]) - 1
     n = length(sources)
     mget(f, k, d) = meta !== nothing && hasproperty(meta, f) && k <= length(getproperty(meta, f)) ?
@@ -164,7 +169,7 @@ function _inputs_record(state::FlowState, mesh, sources, rainfall_rate::Float64,
         "width_m" => Float64[Float64(mget(:width, k, NaN)) for k in 1:n],
         "interp"  => interp, "series_offsets" => offs, "series_t" => st, "series_q" => sq)
 
-    area = sum(state.cell_area)                  # (what run_simulation! spreads uniform rain over)
+    area = sum(rain_area)              # (what run_simulation! spreads uniform rain over: no inert cells)
     ra = Dict{String,Any}("constant_rate_m_s" => rainfall_rate, "area_m2" => area,
                           "units_given" => meta !== nothing && hasproperty(meta, :rain_units) ?
                                            something(meta.rain_units, "") : "")
@@ -234,7 +239,8 @@ function _inputs_record(state::FlowState, mesh, sources, rainfall_rate::Float64,
 end
 
 """
-    _inputs_start!(output, state, mesh, vis, vis_mode, sources, rainfall_rate, rainfall, offset, t, resume, meta)
+    _inputs_start!(output, state, mesh, vis, vis_mode, sources, rainfall_rate, rainfall, offset, t, resume, meta;
+                   rain_area)
 
 At the start of `run_simulation!`: the ledger of `/inputs/applied`
 (`_ledger_setup!`), `/inputs` in the output file unless it has one (a
@@ -242,17 +248,18 @@ direct caller continuing in the same file), and the inputs for the web
 viewer's `/api/inputs` (simulation cell order, without `applied`).
 """
 function _inputs_start!(output::SimOutput, state::FlowState, mesh, vis, vis_mode::Symbol, sources,
-                        rainfall_rate::Float64, rainfall, offset::Float64, t::Float64, resume, meta)
+                        rainfall_rate::Float64, rainfall, offset::Float64, t::Float64, resume, meta;
+                        rain_area::Vector{Float64} = state.cell_area)
     if output.enabled
-        from = _ledger_setup!(output, state, sources, rainfall_rate, rainfall, offset, t, resume)
+        from = _ledger_setup!(output, state, sources, rainfall_rate, rainfall, offset, t, resume; rain_area)
         has = isfile(output.path) && h5open(f -> haskey(f, "inputs"), output.path, "r")
         has || FO.write_inputs!(output.path,
                                 _inputs_record(state, mesh, sources, rainfall_rate, rainfall, output.perm, t;
-                                               meta, ledger = output.ledger, rows_from = from))
+                                               meta, ledger = output.ledger, rows_from = from, rain_area))
     end
     if vis !== nothing && _web_vis(vis_mode) && isdefined(VisualisationServer, :set_inputs!)
         VisualisationServer.set_inputs!(vis, FO.inputs_json(
-            _inputs_record(state, mesh, sources, rainfall_rate, rainfall, Int[], t; meta)))
+            _inputs_record(state, mesh, sources, rainfall_rate, rainfall, Int[], t; meta, rain_area)))
     end
     return nothing
 end

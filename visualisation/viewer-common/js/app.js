@@ -517,6 +517,9 @@ export function startViewer(engine) {
     $('stat-cells').textContent = mesh.nCells.toLocaleString();
     applyVar();
     log(`Mesh: ${mesh.nCells.toLocaleString()} cells (${((performance.now() - t0) / 1000).toFixed(1)} s)`);
+    const nobed = +(app.info?.no_bed_cells || 0);       // cells without a bed elevation: shown dry (web_replay.jl)
+    if (nobed) log(`${nobed.toLocaleString()} cells have no bed elevation (nodata): outside the domain, shown dry. ` +
+                   'Runs before 0.20.0 rained on them and they kept it.', 'warn');
     flyHome(0);
     setCalendarCentre();                                 // (the sun and local time: at the domain's centre)
     applyOffset();

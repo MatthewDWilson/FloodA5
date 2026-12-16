@@ -558,7 +558,9 @@ sources in the same cell are summed. Point sources go to the cell whose
 centre is nearest the given point. `--rainfall`, `--rainfall-series` and
 `--rainfall-grid` exclude each other; with the last two each step adds the
 exact integral of the rain over the step, so the volume added and the mass
-balance's input agree (DATA_FORMATS.md §2 `/summary`).
+balance's input agree (DATA_FORMATS.md §2 `/summary`). No rain falls on
+inert cells (a NaN bed: outside the DEM, or nodata kept with `--keep-nodata`),
+and none is counted there; a point source on one gets a warning.
 
 Rain varying in time comes in one of two forms (DATA_FORMATS.md §3.6):
 
@@ -583,7 +585,7 @@ rates in mm/h.
 
 | Flag | Description |
 |---|---|
-| `--rainfall R` | Uniform rainfall rate in mm/hr applied to every cell (default 0). |
+| `--rainfall R` | Uniform rainfall rate in mm/hr applied to every cell that is not inert (default 0). |
 | `--rainfall-series FILE[:SERIES]` | Uniform rainfall varying in time: values against time from a LISFLOOD-FP `.rain` file, a `.bdy` file (SERIES selects one of several) or a two-column CSV (time in s, value) — DATA_FORMATS.md §3.4. Rates in mm/h unless `--rainfall-units` says otherwise; by default linear between the times, the first and last rates held before and after them (as LISFLOOD-FP's `rainfall` keyword). |
 | `--rainfall-grid FILE.nc[:VARIABLE]` | Gridded rainfall varying in time, from a netCDF file (DATA_FORMATS.md §3.5): VARIABLE (default: the file's only 3-D variable) over x, y and time, in the unit of its `units` attribute (or `--rainfall-units`): depths per interval (LISFLOOD-FP's dynamic rain) or rates. Mapped onto the cells once, conserving the raster's rain over the mesh; cells outside the raster or on its nodata get none (a warning gives how many). |
 | `--rainfall-units U` | What the values of `--rainfall-series` / `--rainfall-grid` are, overriding the file: `mm`, `m`, `kg m-2` — depths per interval; `mm/h` (`mm h-1`, `mm hr-1`), `mm/s`, `kg m-2 s-1`, `m/s` — rates. Series default `mm/h`; grids default to their `units` attribute. |
@@ -1708,7 +1710,13 @@ or imagery around it (`base`), add a `3dtiles` entry with
 `"url": "/tiles/NAME/tileset.json"` to `basemaps.local.json`. A textured
 city tileset needs memory: the page keeps up to 2 GB of its tiles
 (`?tilesmb=N`); with less, the finest levels (textured walls and roofs)
-stop loading once it is full and the coarse ones stay. A tileset made of
+stop loading once it is full and the coarse ones stay.
+
+*Cells without a bed elevation* (a raster's nodata kept as cells, or cells
+outside the DEM) are outside the domain: a replay shows them dry (depth and
+velocity 0, no statistics) and says how many there are in the log. Runs
+before 0.20.0 rained on them, and the rain stayed (a depth rising steadily
+outside the catchment); the files are unchanged, only their display. A tileset made of
 layers (its root's children each a tileset of one kind, as 3DGeo-Tiles
 writes them: barriers, buildings, terrain, transport, vegetation, water)
 gets a *Layers* row in the Basemap box: untick one to hide it, for example

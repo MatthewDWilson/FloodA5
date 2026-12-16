@@ -28,7 +28,8 @@
 #     mesh/RasterCells.jl (`A5Grid.raster_cell_weights`, computed once, sparse):
 #     cell i gets the rate r_i = Σ_p r_p·|cell_i ∩ pixel_p| / A_i (A_i its
 #     area in the model), so Σ_i r_i·A_i is the raster's rain over the mesh
-#     exactly; pixels outside the raster or on nodata give 0. The per-cell
+#     exactly; pixels outside the raster or on nodata give 0, and so do inert
+#     cells (0.20.0: A_i = 0, `rain_cell_area`; their rain is not counted). The per-cell
 #     rates of a layer are computed when a step first needs that layer (a
 #     pure function of t: the layer is found by a lookup; two layers are
 #     cached), and on a device backend uploaded at the first step of every
@@ -263,7 +264,7 @@ function RainfallGrid(src::AbstractRainGridSource, mesh, cell_area::AbstractVect
     n_part = 0
     for k in eachindex(st)
         rk = _rain_cells!(r, k)
-        r.Q[k] = sum(i -> rk[i] * r.area[i], eachindex(rk); init = 0.0)
+        r.Q[k] = _rain_layer_Q(r, rk)
         if k == 1                                   # cells the raster does not cover (first layer)
             pix = rain_grid_rates(src, 1)
             for i in eachindex(cell_area)
@@ -279,6 +280,24 @@ function RainfallGrid(src::AbstractRainGridSource, mesh, cell_area::AbstractVect
     n_part > 0 && @warn "Gridded rain: $n_part cells are only partly covered by the rain raster " *
                         "(or partly on nodata): they get the rain of the covered part, spread over the cell"
     return r
+end
+
+_rain_layer_Q(r::RainfallGrid, rk::Vector{Float64}) = sum(i -> rk[i] * r.area[i], eachindex(rk); init = 0.0)
+
+# 0.20.0: no rain on inert cells. run_flood_model builds the grid on
+# `rain_cell_area` already (a no-op here); a grid built on the plain cell areas
+# gets the inert cells' areas set to 0 and its layer inputs Q recomputed.
+function rain_mask!(r::RainfallGrid, A::AbstractVector{Float64})
+    length(A) == length(r.area) || throw(DimensionMismatch("rain areas: $(length(A)) cells, grid $(length(r.area))"))
+    any(i -> A[i] == 0.0 && r.area[i] != 0.0, eachindex(A)) || return nothing
+    @inbounds for i in eachindex(A)
+        A[i] == 0.0 && (r.area[i] = 0.0)
+    end
+    fill!(r.k_host, 0); rain_reset!(r)
+    for k in eachindex(r.starts)
+        r.Q[k] = _rain_layer_Q(r, _rain_cells!(r, k))
+    end
+    return nothing
 end
 
 # Two-slot cache (host and device): the slot holding layer k, and whether it
@@ -324,12 +343,13 @@ rain_step_volume(r::RainfallGrid, t::Float64, dt::Float64, area_total::Float64) 
 
 rain_cumulative_volume(r::RainfallGrid, cell_areas::AbstractVector{Float64}, t::Float64) = _rain_volume(r, 0.0, t)
 
-function _apply_rain!(state::FlowState, r::RainfallGrid, t::Float64, dt::Float64)
+function _apply_rain!(state::FlowState, r::RainfallGrid, t::Float64, dt::Float64,
+                      A::AbstractVector{Float64} = state.cell_area)
     if r.interp === :step
         _foreach_interval(r, t, t + dt) do k, s
             rate = _rain_cells!(r, k)
             @inbounds for i in eachindex(state.cell_ids)
-                state.volume[i] += rate[i] * s * state.cell_area[i]
+                state.volume[i] += rate[i] * s * A[i]
             end
         end
         return nothing
@@ -338,12 +358,12 @@ function _apply_rain!(state::FlowState, r::RainfallGrid, t::Float64, dt::Float64
         ra = _rain_cells!(r, k; keep = k2)
         if k2 == 0
             @inbounds for i in eachindex(state.cell_ids)
-                state.volume[i] += ra[i] * sa * state.cell_area[i]
+                state.volume[i] += ra[i] * sa * A[i]
             end
         else
             rb = _rain_cells!(r, k2; keep = k)
             @inbounds for i in eachindex(state.cell_ids)
-                state.volume[i] += (ra[i] * sa + rb[i] * sb) * state.cell_area[i]
+                state.volume[i] += (ra[i] * sa + rb[i] * sb) * A[i]
             end
         end
     end
