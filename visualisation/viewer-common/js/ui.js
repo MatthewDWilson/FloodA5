@@ -283,7 +283,7 @@ export const UI_HTML = `
     </section>
 
     <section id="bldg-section" class="fold-check" hidden>
-      <span class="h2-check" title="Colour the buildings of the 3D tileset by the water depth at each (the deepest over the cells under it), at the time shown"><input id="bldg-on" type="checkbox" aria-label="Flooded buildings: colour by depth"></span>
+      <span class="h2-check" title="Colour the buildings by the water depth at each (the deepest over the cells under it), at the time shown: the 3D tileset's own, or OpenStreetMap buildings over other basemaps"><input id="bldg-on" type="checkbox" aria-label="Flooded buildings: colour by depth"></span>
       <details class="fold" data-fold="buildings">
       <summary><h2>Flooded buildings</h2><span id="bldg-fold-status" class="fold-status"></span></summary>
       <div id="bldg-controls" hidden>
@@ -292,8 +292,22 @@ export const UI_HTML = `
         <input id="bldg-thr" type="number" min="0" step="0.05" value="0.1" aria-label="Flood threshold at a building in metres">
         <span class="val short">m</span>
       </div>
+      <div id="bldg-osm" hidden>
+        <p id="bldg-osm-ask" class="help">This basemap has no buildings of its own.
+          <span class="info" tabindex="0" title="The server downloads the outlines of the buildings around the cells that were ever flooded (at least 5 cm deep) from OpenStreetMap, through the Overpass API, and matches them to the cells as for a 3D tileset. It sends the area's bounding boxes to that service, nothing else. Heights come from the buildings' tags (height, or storeys × 3 m), else 7 m. The first download can take a minute or more; the server keeps it for 30 days.">ⓘ</span></p>
+        <div class="row">
+          <button id="bldg-osm-load" class="btn" type="button" title="Download the outlines of the buildings in the run's flooded area from OpenStreetMap (through the Overpass API), then draw them extruded to their height, coloured by the depth at each">OpenStreetMap buildings</button>
+          <button id="bldg-osm-refresh" class="btn" type="button" hidden title="Download the OpenStreetMap buildings again (ignore the server's copy, kept for 30 days)">Download again</button>
+        </div>
+        <p class="help">From <span id="bldg-osm-host">Overpass</span>.
+          <span id="bldg-osm-credit" hidden>Buildings © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors (ODbL).</span></p>
+      </div>
+      <div id="bldg-opacity-row" class="row" hidden>
+        <label for="bldg-opacity" title="How opaque the OpenStreetMap buildings are: lower lets the basemap's own buildings and the water show through">Opacity</label>
+        <input id="bldg-opacity" type="range" min="0.1" max="1" step="0.05" value="0.7" aria-label="Opacity of the OpenStreetMap buildings">
+      </div>
       <div class="row">
-        <label for="bldg-dry" title="Draw the buildings on the mesh that are not flooded lighter, so the flooded ones stand out; off: their own colours">Lighten dry ones</label>
+        <label id="bldg-dry-label" for="bldg-dry" title="Draw the buildings on the mesh that are not flooded lighter, so the flooded ones stand out; off: their own colours">Lighten dry ones</label>
         <input id="bldg-dry" type="checkbox" checked>
       </div>
       <div id="bldg-legend" class="bldg-legend"></div>

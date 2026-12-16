@@ -492,6 +492,7 @@ export class LocalRun {
       protocol: PROTOCOL, mode: 'replay', complete: true, frames: this.t.length, vars: this.vars.slice(),
       derived: this.derivedNames(), stats: this.statNames(), static: this.staticNames.slice(),
       buildings: [],                    // (a local 3D tileset's buildings need the server)
+      osm_buildings: null,              // (so do OpenStreetMap buildings: /api/osm-buildings below)
       mesh_ready: true, n_cells: this.nCells,
       local: true, ...(this.startTime ? { start_time: this.startTime } : {}),
       ...(this.noBed.length ? { no_bed_cells: this.noBed.length } : {}),
@@ -754,6 +755,11 @@ export class LocalRun {
     if (a === 'static' && parts.length === 3) {
       const v = this.staticData(parts[2]);
       return v ? bin(v) : text(404, `No static layer ${parts[2]}`);
+    }
+    if (a === 'osm-buildings' && parts.length === 2) {
+      // (the server downloads them from the Overpass API: a file read in the browser has no server)
+      return json({ status: 'unavailable', source: 'osm',
+                    error: 'OpenStreetMap buildings need the FloodA5 server (web_replay.jl): not available for a file read in the browser' });
     }
     if (a === 'cell' && parts.length === 3) {
       const c = this.cell(parseIntStrict(parts[2]), q);

@@ -40,6 +40,8 @@
 //     inputs.js KIND_STYLES, symbols from markerCanvas), drawn over the surfaces;
 //     setBoundaryLines({n, lonA, latA, lonB, latB, h (per side), code (Uint8Array), colors} | null)
 //     the boundary sides as segments, coloured colors[code[k]] (inputs.js SIDE_TYPES)
+//   with osmBuildings: setOsmBuildings(mesh | null)   OpenStreetMap buildings, extruded (osm-buildings.js
+//     extrudeBuildings; buildingsctl.js), setOsmBuildingColours(Uint8Array RGBA per building | null)
 //   setSunPosition?(sun)                  the sun for a date (sun.js): {date: Date, lon, lat, azimuth,
 //     elevation} (degrees; apparent elevation, at the domain's centre), or null: the engine's default light
 //   with featureInfo: pickFeature(x, y) → {source, layer, className, id?, index, properties, descriptions?}
@@ -459,7 +461,8 @@ export function startViewer(engine) {
   }
 
   function updateCredits() {
-    $('credits').innerHTML = engine.credits ? engine.credits() : '';
+    const osm = buildings?.credit() || '';                // OpenStreetMap buildings while drawn (ODbL)
+    $('credits').innerHTML = [engine.credits ? engine.credits() : '', osm].filter(Boolean).join(' · ');
   }
 
   // -------------------------------------------------------------------------
@@ -2862,7 +2865,8 @@ export function startViewer(engine) {
       flow = new FlowController(engine, flowView, { log, store });
       buildings = new BuildingsController({ engine, $, log, fetchJson, loadChart, goToTime,
                                             frameIndex: () => (app.target >= 0 ? app.target : app.current),
-                                            tileset: () => buildingsTileset() });
+                                            tileset: () => buildingsTileset(),
+                                            offset: () => app.offset, info: () => app.info });
       inputs = new InputsController({ engine, $, log, fetchJson, store,
         view: { mesh: () => app.mesh, centres: () => app.centres, offset: () => app.offset,
                 times: () => app.frames.frames.map(f => f.t), live: () => app.mode !== 'replay' && !app.complete },

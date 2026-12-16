@@ -20,6 +20,7 @@ import { colorLayer, elevationLayer } from './layers.js';
 import { SurfaceMesh } from './water.js';
 import { FlowLayer } from './flowlayer.js';
 import { InputOverlay } from './inputs.js';
+import { OsmBuildingsLayer } from './osmbuildings.js';
 import { parseSelection, selectionName, selectionDatum, attributionHtml, isImagery, isTileset } from '../../viewer-common/js/basemaps.js';
 import { ecefToGeodetic, WGS84_A, WGS84_B } from '../../viewer-common/js/geometry.js';
 import { sunVectorENU, daylight } from '../../viewer-common/js/sun.js';
@@ -84,7 +85,7 @@ export class Giro3DEngine {
     this.basemap = null;
     this.webgl2 = null;
     // boat mode (0.9.4, ./boat.js): Giro3D only; flow tracing (./flowlayer.js); the inputs' markers and sides (./inputs.js)
-    this.capabilities = { boat: true, flow: true, buildings: true, inputs: true, tileLayers: true, featureInfo: true };
+    this.capabilities = { boat: true, flow: true, buildings: true, inputs: true, tileLayers: true, featureInfo: true, osmBuildings: true };
     this.inputs = null;
     this.boat = null;
   }
@@ -285,6 +286,12 @@ export class Giro3DEngine {
 
   /** The boundary sides ({n, lonA, latA, lonB, latB, h, code, colors} or null: none; ./inputs.js). */
   setBoundaryLines(seg) { return (this.inputs ??= new InputOverlay(this)).setLines(seg); }
+
+  /** OpenStreetMap buildings (viewer-common/js/osm-buildings.js extrudeBuildings, or null: none; ./osmbuildings.js). */
+  setOsmBuildings(g) { (this.osmBuildings ??= new OsmBuildingsLayer(this)).set(g); }
+
+  /** Their colours: RGBA per building (Uint8Array; alpha 0: not drawn), or null: all hidden. */
+  setOsmBuildingColours(rgba) { this.osmBuildings?.setColours(rgba); }
 
   maxTextureSize() { return this.instance.renderer.capabilities.maxTextureSize; }
 

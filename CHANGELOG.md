@@ -33,6 +33,30 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+## [0.20.2] — 2026-12-16
+
+Globe viewers: OpenStreetMap buildings for *Flooded buildings* (experimental). Viewer only.
+
+### Added
+- Globe viewers, both engines (experimental): **OpenStreetMap buildings** for the *Flooded buildings*
+  box when the basemap has no buildings of its own (the Google 3D tiles, imagery on terrain, flat
+  maps). Only when asked (*OpenStreetMap buildings*), the server downloads the outlines of the
+  buildings around the cells that were ever at least 5 cm deep from the Overpass API
+  (`GET /api/osm-buildings?fetch=1`, `visualisation/viewer_osm.jl`; `overpass_url` in
+  `viewer-common/defaults.json`, `FLOODA5_OVERPASS_URL`; generic User-Agent), on a global grid of
+  0.01° tiles (rows of tiles as the query's boxes, 64 tiles a request: the public server takes about
+  a minute a request whatever its size), keeps each answer for 30 days in `~/.flooda5/cache/osm/`
+  (`FLOODA5_OSM_CACHE`; later requests download only the tiles not cached), reports progress and
+  failures (busy server: retried with back-off; a query out of time or memory: split), and matches
+  them to the cells as a tileset's buildings. Heights from `height`, else `building:levels` × 3 m,
+  else 7 m (`height_source`); ground = the lowest bed of the building's cells. The viewer extrudes
+  the outlines (courtyards kept: `js/osm-buildings.js`, pure, with its own triangulation), coloured
+  by the depth classes, semi-transparent (*Opacity*), dry ones light grey or hidden (*Show dry
+  ones*); counts, plots and CSV as for a tileset; "© OpenStreetMap contributors" shown while drawn.
+  Carlisle (cart_li, 34 tiles, 24 km²): 9387 buildings downloaded in one request (5.5 MB, ~45 s),
+  5138 on the mesh. A file read in the browser has no server: the local reader answers
+  `unavailable`. `test/test_vis_osm.jl`, `viewer-common/test/osm-buildings.test.js`.
+
 ## [0.20.1] — 2026-12-16
 
 Globe viewers: feature properties on a click. Viewer only.

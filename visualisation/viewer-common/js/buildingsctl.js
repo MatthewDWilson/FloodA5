@@ -4,32 +4,64 @@
 // the number flooded now and over the event, and two plots: buildings flooded
 // over time, and buildings by depth class at the time shown. The data are
 // buildings.js; Chart.js comes from the app (loaded when the plots open).
+//
+// A basemap without buildings of its own (the Google tiles, imagery on
+// terrain, flat maps) offers OpenStreetMap buildings instead, downloaded only
+// when asked (*OpenStreetMap buildings*: /api/osm-buildings, viewer_osm.jl):
+// they are drawn extruded and semi-transparent (osm-buildings.js;
+// engine.setOsmBuildings, setOsmBuildingColours), with the same counts,
+// plots and CSV.
 
 import { Buildings, DEPTH_CLASSES, DRY, classLabels } from './buildings.js';
+import { extrudeBuildings, buildingColours, heightSummary, DEFAULT_OPACITY, OSM_ATTRIBUTION_HTML } from './osm-buildings.js';
 import { formatTime } from './protocol.js';
 import { setFoldStatus } from './fold.js';
 
 const TEXT = '#d2e3ec', DIM = '#6b8293', GRID = '#1f2d39', LINE = '#3987e5';
 const THRESHOLD_KEY = 'flooda5.buildings.threshold', DRY_KEY = 'flooda5.buildings.lightenDry';
+const OPACITY_KEY = 'flooda5.buildings.osmOpacity';
+/** The depth (m) a cell must have reached for the server to fetch OpenStreetMap buildings around it (viewer_osm.jl OSM_WET_DEPTH). */
+const OSM_WET = 0.05;
+const DRY_LABEL = { tileset: ['Lighten dry ones', 'Draw the buildings on the mesh that are not flooded lighter, so the flooded ones stand out; off: their own colours'],
+                    osm: ['Show dry ones', 'Draw the buildings that are not flooded too, light grey; off: only the flooded ones'] };
 
 export class BuildingsController {
   /**
    * @param o { engine, $, log, fetchJson, loadChart, frameIndex: () => k, goToTime: t => …,
-   *            tileset: () => the basemap's tileset with buildings, or null }
+   *            tileset: () => the basemap's tileset with buildings, or null,
+   *            offset: () => the vertical offset (m), info: () => /api/info }
    */
   constructor(o) {
     Object.assign(this, o);
     this.name = null; this.data = null; this.on = false; this.shown = { k: -1, thr: NaN, on: false };
+    this.osm = false;                 // OpenStreetMap buildings mode (no buildings in the basemap)
+    this.osmData = null;              // their Buildings, once downloaded (kept over basemap changes)
+    this.osmJob = 0;
+    this.osmWanted = false;           // asked for in this page: asked again for a new run
+    this.osmDrawn = { data: null, offset: NaN };
     this.threshold = Number(localStorage.getItem(THRESHOLD_KEY)) || 0.1;
     this.dry = localStorage.getItem(DRY_KEY) !== '0';
+    const op = Number(localStorage.getItem(OPACITY_KEY));
+    this.opacity = op >= 0.1 && op <= 1 ? op : DEFAULT_OPACITY;
     const $ = this.$;
     $('bldg-thr').value = String(this.threshold);
     $('bldg-dry').checked = this.dry;
+    $('bldg-opacity').value = String(this.opacity);
+    $('bldg-opacity').oninput = () => {
+      const v = Number($('bldg-opacity').value);
+      if (v >= 0.1 && v <= 1) { this.opacity = v; localStorage.setItem(OPACITY_KEY, String(v)); this.tick(true); }
+    };
+    $('bldg-osm-load').onclick = () => this.loadOsm(false);
+    $('bldg-osm-refresh').onclick = () => this.loadOsm(true);
     $('bldg-dry').onchange = () => {
       this.dry = $('bldg-dry').checked; localStorage.setItem(DRY_KEY, this.dry ? '1' : '0');
       this.legend(); this.tick(true);
     };
-    $('bldg-on').onchange = () => { this.on = $('bldg-on').checked; $('bldg-controls').hidden = !this.on; this.tick(true); };
+    $('bldg-on').onchange = () => {
+      this.on = $('bldg-on').checked; $('bldg-controls').hidden = !this.on;
+      if (this.osm && this.data) this.drawOsm(this.on ? this.data : null);
+      this.tick(true);
+    };
     $('bldg-thr').onchange = () => {
       const v = Number($('bldg-thr').value);
       if (Number.isFinite(v) && v >= 0) { this.threshold = v; localStorage.setItem(THRESHOLD_KEY, String(v)); }
@@ -42,16 +74,25 @@ export class BuildingsController {
     this.timer = setInterval(() => this.tick(false), 250);
   }
 
-  /** The basemap's tileset (its name under /tiles/) if it has buildings, else null; called after every basemap change. */
+  /** Whether the engine can draw OpenStreetMap buildings. */
+  get osmCapable() { return !!this.engine.capabilities?.osmBuildings; }
+
+  /**
+   * The basemap's tileset (its name under /tiles/) if it has buildings, else null
+   * (then OpenStreetMap buildings are offered); called after every basemap change.
+   */
   async setTileset(name) {
     const $ = this.$;
-    if (name === this.name) return;
-    this.name = name; this.data = null;
+    const osm = !name && this.osmCapable;
+    if (name === this.name && osm === this.osm) return;
+    this.name = name; this.data = null; this.osm = osm;
     this.engine.setBuildingColours?.(null);
     this.shown = { k: -1, thr: NaN, on: false };
-    $('bldg-section').hidden = !name || !this.engine.setBuildingColours;
+    $('bldg-section').hidden = !(osm || (name && this.engine.setBuildingColours));
     setFoldStatus($('bldg-fold-status'), '');
     $('bplot').hidden = true;
+    this.showOsm();
+    if (osm) return;
     if (!name || !this.engine.setBuildingColours) return;
     $('bldg-status').textContent = 'Matching the buildings to the mesh and reading their depths…';
     for (let tries = 0; this.name === name; tries++) {
@@ -70,8 +111,86 @@ export class BuildingsController {
     }
   }
 
-  /** A new run (mesh or frames): read the buildings again. */
-  reset() { this.name = undefined; this.setTileset(this.tileset()); }
+  /** A new run (mesh or frames): read the buildings again (OpenStreetMap ones only if they were asked for in this page). */
+  reset() {
+    this.name = undefined;
+    this.osmData = null; this.osmJob++;
+    this.drawOsm(null);
+    this.setTileset(this.tileset());
+    if (this.osm && this.osmWanted) this.loadOsm(false);
+  }
+
+  // -------------------------------------------------------------------------
+  // OpenStreetMap buildings
+
+  /** The box in OpenStreetMap mode: the button, or the buildings drawn; off in tileset mode. */
+  showOsm() {
+    const $ = this.$, osm = this.osm, info = this.info?.() || {};
+    $('bldg-osm').hidden = !osm;
+    const [label, title] = DRY_LABEL[osm ? 'osm' : 'tileset'];
+    $('bldg-dry-label').textContent = label; $('bldg-dry-label').title = title;
+    $('bldg-opacity-row').hidden = !osm;
+    if (!osm) { this.drawOsm(null); return; }
+    const host = info.osm_buildings;
+    $('bldg-osm-load').disabled = !host;
+    $('bldg-osm-host').textContent = host || 'Overpass';
+    $('bldg-osm-ask').hidden = !!this.osmData;
+    $('bldg-osm-refresh').hidden = !this.osmData;
+    $('bldg-osm-credit').hidden = !this.osmData;
+    if (!host) $('bldg-status').textContent = 'OpenStreetMap buildings need the FloodA5 server (web_replay.jl): ' +
+                                              'not available for a file read in the browser.';
+    else if (!this.osmData) $('bldg-status').textContent = '';
+    if (this.osmData) { this.data = this.osmData; this.tick(true); }
+  }
+
+  /** Ask the server for the OpenStreetMap buildings of the flooded area (`refresh`: download again), then draw them. */
+  async loadOsm(refresh) {
+    const $ = this.$, job = ++this.osmJob;
+    this.osmWanted = true;
+    if (!this.on) { this.on = true; $('bldg-on').checked = true; $('bldg-controls').hidden = false; }
+    $('bldg-osm-load').disabled = true; $('bldg-osm-refresh').disabled = true;
+    const wet = Math.min(OSM_WET, this.threshold);
+    const q = wet === OSM_WET ? '' : `&wet=${wet}`;
+    const say = t => { if (job === this.osmJob) $('bldg-status').textContent = t; };
+    say('Asking the server for OpenStreetMap buildings…');
+    try {
+      let a = await this.fetchJson(`/api/osm-buildings?fetch=${refresh ? 'refresh' : '1'}${q}`);
+      for (let tries = 0; a.status === 'computing'; tries++) {
+        say(`OpenStreetMap buildings: ${a.progress || 'working…'}`);
+        await new Promise(r => setTimeout(r, Math.min(1000 + 250 * tries, 3000)));
+        if (job !== this.osmJob) return;
+        a = await this.fetchJson(`/api/osm-buildings${q ? `?${q.slice(1)}` : ''}`);
+      }
+      if (job !== this.osmJob) return;
+      if (a.status !== 'ready') throw new Error(a.error || `status ${a.status}`);
+      const d = new Buildings(a);
+      d.osm = a;
+      this.osmData = d;
+      const from = a.requests ? `downloaded from ${a.overpass} (${a.requests} request${a.requests > 1 ? 's' : ''})` : 'from the cache';
+      this.log(`OpenStreetMap buildings: ${d.n} on the mesh, ${from}, data of ${String(a.osm_base || a.fetched || '').slice(0, 10)}; ` +
+               `area ${a.tiles} tiles (${a.area_km2} km²); heights: ${heightSummary(a)}.`);
+      if (this.osm) { this.data = d; this.showOsm(); }
+    } catch (e) {
+      if (job !== this.osmJob) return;
+      say(`OpenStreetMap buildings: ${e.message || e}`);
+      this.log(`OpenStreetMap buildings: ${e.message || e}`, 'err');
+    } finally {
+      if (job === this.osmJob) { $('bldg-osm-load').disabled = !this.info?.()?.osm_buildings; $('bldg-osm-refresh').disabled = false; }
+    }
+  }
+
+  /** Draw (or with null remove) the OpenStreetMap buildings' mesh; rebuilt when the vertical offset changes. */
+  drawOsm(d) {
+    const off = d ? this.offset() : NaN;
+    if (d === this.osmDrawn.data && (!d || off === this.osmDrawn.offset)) return;
+    this.osmDrawn = { data: d, offset: off };
+    if (!this.osmCapable) return;
+    this.engine.setOsmBuildings(d ? extrudeBuildings(d.osm, { offset: off }) : null);
+    this.shown.k = -1;                                   // (colour the new mesh)
+  }
+
+  /** The attribution while OpenStreetMap buildings are drawn, else ''. */
+  credit() { return this.osm && this.on && this.osmData ? OSM_ATTRIBUTION_HTML : ''; }
 
   frame() {
     const d = this.data;
@@ -84,15 +203,18 @@ export class BuildingsController {
   tick(force) {
     const d = this.data, $ = this.$;
     if (!d) return;
+    const osm = this.osm && d === this.osmData;
+    if (osm) this.drawOsm(this.on ? d : null);           // (the offset may have changed)
     const k = this.frame(), thr = this.threshold, on = this.on;
     if (!force && k === this.shown.k && thr === this.shown.thr && on === this.shown.on) return;
-    const thrChanged = thr !== this.shown.thr;
+    const thrChanged = thr !== this.shown.thr || this.counts?.length !== d.nFrames || this.countsOf !== d;
     this.shown = { k, thr, on };
-    if (thrChanged || !this.counts) { this.counts = d.floodedCounts(thr); this.ever = d.everFlooded(thr); }
-    this.engine.setBuildingColours(on && k >= 0 ? d.colouring(k, thr, { dry: this.dry }) : null);
+    if (thrChanged || !this.counts) { this.counts = d.floodedCounts(thr); this.ever = d.everFlooded(thr); this.countsOf = d; }
+    if (osm) this.engine.setOsmBuildingColours(on && k >= 0 ? buildingColours(d, k, thr, { dry: this.dry, opacity: this.opacity }) : null);
+    else this.engine.setBuildingColours(on && k >= 0 ? d.colouring(k, thr, { dry: this.dry }) : null);
     const now = k >= 0 ? this.counts[k] : 0;
     $('bldg-status').textContent = k < 0 ? '' :
-      `${now} of ${d.onMesh()} buildings on the mesh flooded at ${formatTime(d.t[k])} (≥ ${thr} m); ` +
+      `${now} of ${d.onMesh()} ${osm ? 'OpenStreetMap ' : ''}buildings on the mesh flooded at ${formatTime(d.t[k])} (≥ ${thr} m); ` +
       `${this.ever} at some time in the run.`;
     setFoldStatus($('bldg-fold-status'), k < 0 ? '' : `${now} flooded`);   // (the closed section's title)
     if (thrChanged || !$('bldg-legend').childElementCount) this.legend();
@@ -164,15 +286,18 @@ export class BuildingsController {
     const d = this.data;
     if (!d) return;
     const k = this.frame(), q = s => `"${String(s ?? '').replace(/"/g, '""')}"`, f = v => (Number.isFinite(v) ? v.toFixed(3) : '');
-    const rows = [`# FloodA5 flooded buildings, tileset ${this.name}, frame ${k + 1} (t = ${k >= 0 ? d.t[k] : ''} s)`,
-                  'feature_id,name,class,height_m,ground_elev_m,n_cells,depth_now_m,max_depth_m'];
+    const o = d.osm;                                     // OpenStreetMap buildings: their source and the heights' origin
+    const src = o ? `OpenStreetMap buildings (© OpenStreetMap contributors, ODbL; ${o.overpass}, data of ${o.osm_base || o.fetched})`
+                  : `tileset ${this.name}`;
+    const rows = [`# FloodA5 flooded buildings, ${src}, frame ${k + 1} (t = ${k >= 0 ? d.t[k] : ''} s)`,
+                  'feature_id,name,class,height_m,ground_elev_m,n_cells,depth_now_m,max_depth_m' + (o ? ',height_source' : '')];
     for (let b = 0; b < d.n; b++) {
       rows.push([q(d.featureId[b]), q(d.name[b]), q(d.cls[b]), d.height[b] ?? '', d.ground[b] ?? '', d.nCells[b],
-                 k >= 0 ? f(d.depthAt(b, k)) : '', f(d.maxDepth(b))].join(','));
+                 k >= 0 ? f(d.depthAt(b, k)) : '', f(d.maxDepth(b)), ...(o ? [o.height_source?.[b] ?? ''] : [])].join(','));
     }
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([rows.join('\n') + '\n'], { type: 'text/csv' }));
-    a.download = `flooda5-buildings-${this.name}.csv`;
+    a.download = `flooda5-buildings-${o ? 'osm' : this.name}.csv`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }

@@ -3,5 +3,6 @@
   "cesium_url": "https://cesium.com/downloads/cesiumjs/releases/1.147/Build/Cesium/",
   "chartjs_url": "https://cdn.jsdelivr.net/npm/chart.js@4.5.1/+esm",
   "h5wasm_url": "https://cdn.jsdelivr.net/npm/h5wasm@0.10.3/dist/esm/hdf5_hl.js",
-  "tzlookup_url": "https://cdn.jsdelivr.net/npm/tz-lookup@6.1.25/+esm"
+  "tzlookup_url": "https://cdn.jsdelivr.net/npm/tz-lookup@6.1.25/+esm",
+  "overpass_url": "https://overpass-api.de/api/interpreter"
 }
