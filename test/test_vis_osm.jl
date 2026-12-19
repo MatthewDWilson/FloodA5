@@ -193,6 +193,60 @@ elements(v) = JSON3.read(JSON3.write(Dict("elements" => v)))[:elements]
         @test asked[] == 2 && nreq == 1 && length(els) == 1
     end
 
+    @testset "cache: replacing an entry (rename over it; Windows), temporary files removed" begin
+        dir = mktempdir()
+        body = Vector{UInt8}(JSON3.write(Dict("elements" => [way_rect(1, lon0, lat0, 0, 0, 10, 10)])))
+        j = JSON3.read(body)
+        # written again over itself (one after the other; mv(force = true) failed on Windows when racing)
+        for _ in 1:3
+            @test VS.osm_cache_write(dir, [(6, 6)], body, j, "u") !== nothing
+        end
+        @test length(readdir(dir)) == 2 && length(VS.osm_cache_entries(dir)) == 1
+        # a rename that keeps failing while the entry exists (another writer replacing it): that copy is used
+        failing = (a, b) -> throw(Base.IOError("rename: permission denied (EACCES)", -4092))
+        e = VS.osm_cache_write(dir, [(6, 6)], body, j, "u"; rename = failing)
+        @test e !== nothing && VS.osm_cache_elements(e) !== nothing
+        @test !any(endswith(".tmp"), readdir(dir)) && length(readdir(dir)) == 2
+        # … and with no entry to fall back on: nothing (the folder cannot be written), no temporary file left
+        dir2 = mktempdir()
+        @test VS.osm_cache_write(dir2, [(6, 6)], body, j, "u"; rename = failing) === nothing
+        @test isempty(readdir(dir2))
+        @test VS._write_replace(joinpath(dir2, "x.json"), "abc") && read(joinpath(dir2, "x.json"), String) == "abc"
+        @test VS._write_replace(joinpath(dir2, "x.json"), "de") && read(joinpath(dir2, "x.json"), String) == "de"
+        @test readdir(dir2) == ["x.json"]
+        # an answer that cannot be cached (the folder is a file) is kept in a temporary file, deleted once read
+        notdir = joinpath(mktempdir(), "file"); write(notdir, "x")
+        post = (url, q) -> (status = 200, headers = Pair{String,String}[], body = body)
+        use, els, nreq = VS.osm_gather([(7, 7)], notdir, "u"; post)
+        @test nreq == 1 && length(els) == 1 && only(use).temp && !isfile(only(use).path)
+    end
+
+    @testset "cache: an element of another shape (corrupted entry) is downloaded again" begin
+        bad_el = Dict("type" => "way", "id" => 9, "tags" => Dict("building" => "yes"),
+                      "geometry" => [Dict("lat" => lat0), Dict("lat" => lat0, "lon" => lon0)])     # a point without lon
+        @test !VS.osm_element_ok(elements([bad_el])[1])
+        @test VS.osm_element_ok(elements([way_rect(1, lon0, lat0, 0, 0, 10, 10)])[1])
+        @test !VS.osm_element_ok(elements([Dict("type" => "way", "geometry" => [Dict("lat" => "x", "lon" => 1)])])[1])
+        @test !VS.osm_element_ok(elements([Dict("type" => "relation", "members" => [Dict("type" => "way", "geometry" => 3)])])[1])
+        @test !VS.osm_element_ok(elements([5])[1]) && !VS.osm_element_ok(elements([Dict("type" => 1)])[1])
+        @test VS.osm_element_ok(elements([Dict("type" => "node", "id" => 1, "lat" => lat0, "lon" => lon0)])[1])
+        # osm_buildings skips such elements instead of throwing
+        ob = VS.osm_buildings(elements([bad_el, way_rect(1, lon0, lat0, 0, 0, 10, 10),
+                                        Dict("type" => "relation", "id" => 3, "tags" => Dict("building" => "yes", "type" => "multipolygon"),
+                                             "members" => [Dict("type" => "way", "role" => "outer", "geometry" => [Dict("lon" => lon0)])])]))
+        @test ob.fp.feature_id == ["osm:way/1"]
+        dir = mktempdir()
+        good = Vector{UInt8}(JSON3.write(Dict("elements" => [way_rect(1, lon0, lat0, 0, 0, 10, 10)])))
+        bad = Vector{UInt8}(JSON3.write(Dict("elements" => [bad_el])))
+        VS.osm_cache_write(dir, [(8, 8)], bad, JSON3.read(bad), "u")
+        asked = Ref(0)
+        post = (url, q) -> (asked[] += 1; (status = 200, headers = Pair{String,String}[], body = good))
+        use, els, nreq = VS.osm_gather([(8, 8)], dir, "u"; post)
+        @test asked[] == 1 && nreq == 1 && length(els) == 1 && VS.osm_element_ok(els[1])
+        use, els, nreq = VS.osm_gather([(8, 8)], dir, "u"; post)                     # the good copy cached
+        @test asked[] == 1 && nreq == 0
+    end
+
     @testset "fetching: retries, splits, failures" begin
         ok = Vector{UInt8}(JSON3.write(Dict("osm3s" => Dict("timestamp_osm_base" => "2026-12-01T00:00:00Z"),
                                             "elements" => [way_rect(1, lon0, lat0, 0, 0, 10, 10)])))
@@ -220,6 +274,36 @@ elements(v) = JSON3.read(JSON3.write(Dict("elements" => v)))[:elements]
         dir = mktempdir()
         ents = VS.osm_fetch_tiles("https://example.org/x", [(1, 1), (3, 1)], dir; post = split_post, wait = 0.0)
         @test asked == [2, 1, 1] && length(ents) == 2 && length(VS.osm_cache_entries(dir)) == 2
+    end
+
+    @testset "fetching: no split on HTTP errors, a cap on requests and time, cancel" begin
+        ok = Vector{UInt8}(JSON3.write(Dict("elements" => [way_rect(1, lon0, lat0, 0, 0, 10, 10)])))
+        resp(st, b) = (status = st, headers = Pair{String,String}[], body = Vector{UInt8}(b))
+        # a 504 to the end is the server's trouble, not the query's size: no split (was: both halves asked again)
+        n = Ref(0)
+        gw = (url, q) -> (n[] += 1; resp(504, "<html>Gateway Timeout</html>"))
+        e = try VS.overpass_fetch("u", "q"; post = gw, wait = 0.0, tries = 3); nothing catch x; x end
+        @test e isa VS.OverpassError && !e.too_big && n[] == 3
+        n[] = 0
+        e = try VS.osm_fetch_tiles("https://example.org/x", [(k, 1) for k in 1:8], mktempdir(); post = gw, wait = 0.0); nothing catch x; x end
+        @test e isa VS.OverpassError && occursin("HTTP 504", e.msg) && n[] == 4         # one group, its tries; no halves
+        # splits on real timeouts stop at the cap on requests (retries and splits counted), with what is done cached
+        timedout = JSON3.write(Dict("elements" => [], "remark" => "runtime error: Query timed out in \"query\" at line 1 after 181 seconds."))
+        asked = Ref(0)
+        split_post = (url, q) -> (asked[] += 1; count("way[", q) > 1 ? resp(200, timedout) : resp(200, ok))
+        dir = mktempdir()
+        e = try VS.osm_fetch_tiles("https://example.org/x", [(k, 1) for k in 1:2:15], dir; post = split_post, wait = 0.0, max_requests = 5); nothing catch x; x end
+        @test e isa VS.OverpassError && occursin("stopped after 5 requests", e.msg) && occursin("2 of 8 tiles", e.msg)
+        @test asked[] == 5 && length(VS.osm_cache_entries(dir)) == 2
+        # … and at the job's time limit (a pause that would pass it is not waited for)
+        busy = (url, q) -> (status = 429, headers = ["Retry-After" => "5"], body = UInt8[])
+        t0 = time()
+        e = try VS.osm_fetch_tiles("https://example.org/x", [(1, 1)], mktempdir(); post = busy, max_seconds = 2.0); nothing catch x; x end
+        @test e isa VS.OverpassError && occursin("stopped", e.msg) && time() - t0 < 2.0
+        # a cancelled job asks nothing more
+        asked[] = 0
+        e = try VS.osm_fetch_tiles("https://example.org/x", [(1, 1)], mktempdir(); post = split_post, cancelled = () -> true); nothing catch x; x end
+        @test e isa VS.OSMCancelled && asked[] == 0
     end
 
     @testset "answer: buildings on the mesh, ground, depths, outlines" begin
@@ -374,7 +458,39 @@ elements(v) = JSON3.read(JSON3.write(Dict("elements" => v)))[:elements]
                 @test osm(Dict{String,String}())["t"] == a["t"]
                 # a refused fetch (no header) starts nothing, live or not
                 @test VS.run_osm_buildings(vis, Dict("fetch" => "refresh"); fetch_ok = false)["status"] == "refused"
+                @test VS.run_osm_buildings(vis, Dict("fetch" => "update"); fetch_ok = false)["status"] == "refused"
                 @test asked[] == 1
+                # the viewer's live update (fetch=update): matched to the new frames from the cache only — tiles
+                # no cached answer covers (here: the cache emptied) are counted, not downloaded
+                VS.push_frame!(vis, 300.0, Dict("water_depth" => d))
+                foreach(f -> rm(joinpath(cache, f)), readdir(cache))
+                @test osm(Dict("fetch" => "update")) isa AbstractDict
+                @test wait_until(() -> (a = osm(Dict{String,String}()); a["status"] != "computing"))
+                @test a["status"] == "ready" && a["requests"] == 0 && a["tiles_missing"] == a["tiles"] > 0
+                @test a["n"] == 0 && length(a["t"]) == 6 && a["fetched"] === nothing
+                @test asked[] == 1
+                # then fetch=1 (the viewer's button) downloads the rest
+                put!(go, nothing)
+                @test osm(Dict("fetch" => "1")) isa AbstractDict
+                @test wait_until(() -> (a = osm(Dict{String,String}()); a["status"] != "computing"))
+                @test a["status"] == "ready" && a["requests"] == 1 && a["tiles_missing"] == 0
+                @test asked[] == 2
+                # a new mesh while a job downloads: the job is told to stop and still holds the lock
+                @test osm(Dict("fetch" => "refresh"))["status"] == "computing"
+                @test wait_until(() -> asked[] == 3)
+                job = vis.buildings[(:osm, VS.OSM_WET_DEPTH)]
+                VS.set_mesh!(vis, VS.encode_mesh(polys, string.(1:400), fill(30.0, 400), fill(30.0, 400); lon, lat))
+                @test job.cancel[] && haskey(vis.buildings, (:osm_stopping, 1))
+                @test osm(Dict{String,String}())["status"] == "idle"                             # (the new mesh: nothing asked yet)
+                r = osm(Dict("fetch" => "1"))
+                @test r["status"] == "failed" && occursin("stopping", r["error"])
+                put!(go, nothing)
+                @test wait_until(() -> istaskdone(job.task))
+                @test asked[] == 3                                                             # (no request after the cancel)
+                r = osm(Dict("fetch" => "1"))
+                @test r["status"] in ("computing", "ready")                                    # then a new one starts
+                @test wait_until(() -> (a = osm(Dict{String,String}()); a["status"] != "computing"))
+                @test a["status"] == "ready" && a["requests"] == 0
             finally
                 close(go)
                 VS.stop(vis)

@@ -40,8 +40,24 @@ Globe viewers: OpenStreetMap buildings fixes (from a review of 0.20.2). Viewer o
 ### Fixed
 - OpenStreetMap buildings in a live run: loading never finished when frames arrived during the
   download (the job was kept per frame count, so the viewer's next look found nothing: "status idle").
-  A job is now kept per `wet`; a fetch after new frames matches the buildings to them again, from the
-  cache (`run_osm_buildings`).
+  A job is now kept per `wet` (`run_osm_buildings`).
+- Flooded buildings in a live run (OpenStreetMap and tileset ones): the depths at them were read once,
+  at load, and later frames showed the last of those. The viewer now reads them again as frames
+  arrive (at most every 15 s; at once when the run completes; `buildingsctl.js` `framesChanged`):
+  a tileset's from `/api/buildings/{name}`, OpenStreetMap ones with `fetch=update` — matched to the
+  frames from the server's cache only, never a new download; tiles of a grown flooded area that are
+  not cached are counted (`tiles_missing`) and the box says to press the button for them. A frame is
+  found in the buildings' data by its time, not its index (after a live reindex dropped interior
+  frames, index k was another time; `buildings.js` `frameAtTime`). New depths of the same
+  buildings keep the drawn mesh (`osm-buildings.js` `sameOutlines`).
+- Overpass failures no longer multiply requests: a group is split only when the query ran out of time
+  or memory (the answer's `remark`), not on an HTTP 504 or other errors (before, a 504 to the end split
+  the group and both halves retried: hundreds of requests to the public server). A job makes at most
+  40 requests and spends at most 30 min, then ends `failed` with the reason (what was downloaded stays
+  cached).
+- A new mesh or replay (`set_mesh!`, `set_replay!`) no longer forgets a running OpenStreetMap job,
+  which kept downloading while a second could start: the job is told to stop before its next request
+  and holds the one-job lock until it has (`osm_reset_jobs!`).
 - A download starts only on the viewer's own request: `/api/osm-buildings?fetch=…` needs the header
   `X-FloodA5: 1` (`osm_fetch_allowed`; else HTTP 403, `"refused"`), which a page of another site cannot
   add to a request to the local server — before, a plain link or image anywhere could send the run's
@@ -50,15 +66,25 @@ Globe viewers: OpenStreetMap buildings fixes (from a review of 0.20.2). Viewer o
 - A *Flooded if ≥* of 0 asked for the whole mesh (every cell counted as wet): `wet` is at least 1 mm
   (server and viewer).
 - The OpenStreetMap cache: each file is written through a temporary file of its own (two jobs or
-  servers no longer share one), and a cached answer that cannot be read is deleted and downloaded
-  again instead of failing every load for 30 days (`osm_gather`).
+  servers no longer share one) and renamed over the entry in one step (`Base.Filesystem.rename`;
+  `mv(force = true)` failed on Windows when the entry existed, so nothing was cached); if that keeps
+  failing while another writer replaces the same entry, its copy is used. An answer that cannot be
+  cached is read from a temporary file and deleted. A cached answer that cannot be read — cut short,
+  corrupted, or with an element of another shape (a point without `lon`: `osm_element_ok`; such
+  elements are also skipped when parsing) — is deleted and downloaded again instead of failing every
+  load for 30 days (`osm_gather`).
+- *Flooded if ≥* below the depth OpenStreetMap buildings were fetched for: the box says that
+  buildings by shallower water are not included (`osm-buildings.js` `osmNote`); USER_GUIDE §6.2 and
+  the box's help give the area's depth as it is: 5 cm, or the threshold when lower, at least 1 mm.
 - Absurd height tags (`height` over 1000 m, `building:levels` over 200: anyone can edit OSM) are
   ignored (7 m default) instead of extruding buildings kilometres high.
 - The buildings' CSV keeps a name or id that starts like a spreadsheet formula (= + - @) as text
   (`buildings.js` `csvText`; tilesets too).
 - Tests: `test/test_vis_osm.jl` (a live run with frames arriving during a held download, one job at a
-  time, the header, `wet` = 0, concurrent cache writes, unreadable answers, height limits),
-  `viewer-common/test/{osm-buildings,buildings}.test.js`. DATA_FORMATS.md §6, USER_GUIDE.md §6.2.
+  time, the header, `wet` = 0, concurrent cache writes, replacing an entry, unreadable and malformed
+  answers, no split on HTTP errors, the request and time caps, cancelling, `fetch=update`, a new mesh
+  during a download, height limits), `viewer-common/test/{osm-buildings,buildings,buildingsctl}.test.js`.
+  DATA_FORMATS.md §6, USER_GUIDE.md §6.2.
 
 ## [0.20.2] — 2026-12-16
 

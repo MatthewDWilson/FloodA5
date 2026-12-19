@@ -38,15 +38,48 @@ export function osmWetDepth(threshold) {
 }
 
 /**
- * The request for /api/osm-buildings: `fetch` (start the work; `refresh`: download again)
- * or only look at it. → {path, init} for fetch(path, init); a fetch carries OSM_FETCH_HEADERS.
+ * The request for /api/osm-buildings: `fetch` (start the work; `refresh`: download again;
+ * `update`: a live run's new frames — matched again from the server's cache, nothing
+ * downloaded) or only look at it. → {path, init} for fetch(path, init); a fetch carries
+ * OSM_FETCH_HEADERS.
  */
-export function osmRequest({ fetch = false, refresh = false, threshold = OSM_WET } = {}) {
+export function osmRequest({ fetch = false, refresh = false, update = false, threshold = OSM_WET } = {}) {
   const wet = osmWetDepth(threshold), q = [];
-  if (fetch) q.push(`fetch=${refresh ? 'refresh' : '1'}`);
+  if (fetch) q.push(`fetch=${refresh ? 'refresh' : update ? 'update' : '1'}`);
   if (wet !== OSM_WET) q.push(`wet=${wet}`);
   return { path: `/api/osm-buildings${q.length ? `?${q.join('&')}` : ''}`,
            init: fetch ? { headers: { ...OSM_FETCH_HEADERS } } : {} };
+}
+
+/**
+ * A note for the box when the buildings shown may leave some out, or '': `threshold` (*Flooded
+ * if ≥*) below the depth `a` (the answer) was fetched for — buildings by water only shallower
+ * than that are not included — or tiles of a live run's grown area not downloaded yet
+ * (`a.tiles_missing`, after an update from the cache).
+ */
+export function osmNote(a, threshold) {
+  if (!a) return '';
+  const notes = [];
+  const wet = Number(a.wet_depth_m);
+  if (Number.isFinite(wet) && osmWetDepth(threshold) < wet - 1e-9) {
+    notes.push(`These buildings were fetched around cells ever at least ${wet} m deep: buildings by shallower water ` +
+               'are not included — press OpenStreetMap buildings to fetch them for this threshold.');
+  }
+  if (a.tiles_missing > 0) {
+    notes.push(`The flooded area has grown beyond the buildings downloaded (${a.tiles_missing} tile${a.tiles_missing > 1 ? 's' : ''} ` +
+               'not included): press OpenStreetMap buildings to fetch them.');
+  }
+  return notes.join(' ');
+}
+
+/** Whether two answers have the same buildings and outlines (a live run's depths read again): the mesh can stay. */
+export function sameOutlines(a, b) {
+  if (!a || !b || a.n !== b.n || a.feature_id?.length !== b.feature_id?.length) return false;
+  for (let i = 0; i < a.feature_id.length; i++) if (a.feature_id[i] !== b.feature_id[i]) return false;
+  const ra = a.rings, rb = b.rings;
+  if (!ra || !rb || ra.lon.length !== rb.lon.length || ra.offsets.length !== rb.offsets.length) return false;
+  for (let i = 0; i < a.n; i++) if (a.ground_elev_m[i] !== b.ground_elev_m[i] || a.height_m[i] !== b.height_m[i]) return false;
+  return true;
 }
 
 const DEG = Math.PI / 180;

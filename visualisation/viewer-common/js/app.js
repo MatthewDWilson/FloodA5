@@ -1493,6 +1493,7 @@ export function startViewer(engine) {
           if (!isTimeless(app.varName) && app.live && app.mesh) showFrame(app.frames.length - 1);
           refreshRanges();
           schedulePlotRefresh();
+          buildings?.framesChanged();                    // (their depths read again, throttled)
           inputs?.maybeReload();                         // (a live run records its inputs as its steps start)
         }
         break;
@@ -1500,6 +1501,7 @@ export function startViewer(engine) {
         app.stats.clear();
         await refreshFrames();
         schedulePlotRefresh(0);
+        if (app.mode !== 'replay') buildings?.framesChanged();
         break;
       case 'complete':
         app.complete = true; status.complete = true;
@@ -1508,6 +1510,7 @@ export function startViewer(engine) {
         await refreshFrames();
         refreshRanges(true);
         schedulePlotRefresh(0);
+        if (app.mode !== 'replay') buildings?.framesChanged({ complete: true });   // (the last frames' depths)
         break;
     }
     refreshStatus();
@@ -2866,6 +2869,7 @@ export function startViewer(engine) {
       flow = new FlowController(engine, flowView, { log, store });
       buildings = new BuildingsController({ engine, $, log, fetchJson, loadChart, goToTime,
                                             frameIndex: () => (app.target >= 0 ? app.target : app.current),
+                                            frameTime: () => app.frames.at(app.target >= 0 ? app.target : app.current)?.t ?? NaN,
                                             tileset: () => buildingsTileset(),
                                             offset: () => app.offset, info: () => app.info });
       inputs = new InputsController({ engine, $, log, fetchJson, store,

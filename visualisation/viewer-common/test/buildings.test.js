@@ -55,3 +55,21 @@ test('csvText: quoted, and a formula-like value kept as text', async () => {
   assert.equal(csvText('osm:way/1'), '"osm:way/1"');
   assert.equal(csvText('1-2 High St'), '"1-2 High St"');   // (only a leading character)
 });
+
+test('frameAtTime: the frame by time, not by index (a live run reindexed)', async () => {
+  const { frameAtTime, Buildings } = await import('../js/buildings.js');
+  const t = [0, 60, 120, 300];
+  assert.equal(frameAtTime(t, 0), 0);
+  assert.equal(frameAtTime(t, 120), 2);
+  assert.equal(frameAtTime(t, 119.99999999), 2);            // (round-off)
+  assert.equal(frameAtTime(t, 180), 2);                     // between: the last read before it
+  assert.equal(frameAtTime(t, 900), 3);                     // after the last read: the last
+  assert.equal(frameAtTime(t, -5), 0);
+  assert.equal(frameAtTime([], 5), -1);
+  assert.equal(frameAtTime(t, NaN), -1);
+  // the viewer's frames [0, 120, 300, 360] after interior frames were dropped: its frame 1 (t = 120) is the buildings' 2
+  const b = new Buildings({ n: 1, t, depth: [0, 0.1, 0.2, 0.3], feature_id: ['a'], name: [''], class: [''],
+                            height_m: [1], ground_elev_m: [0], area_m2: [1], lon: [0], lat: [0], n_cells: [1] });
+  assert.equal(b.frameAt(120), 2);
+  assert.equal(b.depthAt(0, b.frameAt(120)), Math.fround(0.2));
+});

@@ -1771,11 +1771,16 @@ one), imagery on terrain, the flat maps — the *Flooded buildings* box offers
 *OpenStreetMap buildings* instead. Nothing is downloaded until you press it:
 the server then asks the Overpass API (`overpass-api.de` by default;
 `FLOODA5_OVERPASS_URL` for another instance) for the building outlines
-around the cells that were ever at least 5 cm deep (tiles of 0.01°, about
-1 × 0.6 km, within 100 m of such a cell; it sends those boxes, nothing else).
-The public server takes about a minute a request (Carlisle, 24 km²: one
-request, 9387 buildings, 5.5 MB); the box shows the progress, and a busy
-server is asked again after a pause. The answer is kept in
+around the cells that were ever at least 5 cm deep — or *Flooded if ≥*
+when that is lower, but at least 1 mm (tiles of 0.01°, about 1 × 0.6 km,
+within 100 m of such a cell; it sends those boxes, nothing else). If you
+later set *Flooded if ≥* below the depth they were fetched for, the box says
+that buildings by shallower water are not included; press the button again
+to fetch them. The public server takes about a minute a request (Carlisle,
+24 km²: one request, 9387 buildings, 5.5 MB); the box shows the progress,
+and a busy server is asked again after a pause — at most 40 requests and
+30 minutes a download, after which it stops with a message (what was
+downloaded is kept: asking again later continues). The answer is kept in
 `~/.flooda5/cache/osm/` (`FLOODA5_OSM_CACHE`) for 30 days, so opening the run
 again, or another run over the same tiles, downloads nothing (*Download
 again* ignores that copy). The buildings are matched to the cells as a
@@ -1785,7 +1790,11 @@ else `building:levels` × 3 m, else 7 m (the CSV's `height_source` says
 which; most buildings in OpenStreetMap have neither tag, so most are 7 m;
 a height over 1000 m or more than 200 storeys is taken as a mistake and
 ignored). Only the viewer's own button starts a download (a link on another
-web site cannot), one at a time.
+web site cannot), one at a time. In a live run the depths at the buildings
+(OpenStreetMap or a tileset's) are read again as frames arrive — at most
+every 15 s, and once more when the run completes — OpenStreetMap ones from
+the server's copy only: if the flooded area grows beyond the buildings
+downloaded, the box says so and the button fetches the rest.
 They take the depth classes' colours, semi-transparent (*Opacity*) so that
 the Google buildings and the water show through; *Show dry ones* draws the
 others light grey (off: only the flooded ones). Counts, *Plots* and *CSV*
