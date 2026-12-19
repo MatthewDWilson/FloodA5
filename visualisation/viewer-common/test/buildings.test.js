@@ -44,3 +44,32 @@ test('Buildings: counts, histogram, colouring', () => {
   assert.deepEqual(B.colouring(99, 0.1)('a'), [0xdd, 0x34, 0x97, FLOODED_ALPHA]);   // clamped to the last frame
   assert.throws(() => new Buildings({ ...answer, depth: [0] }));
 });
+
+test('csvText: quoted, and a formula-like value kept as text', async () => {
+  const { csvText } = await import('../js/buildings.js');
+  assert.equal(csvText('Town Hall'), '"Town Hall"');
+  assert.equal(csvText('say "hi"'), '"say ""hi"""');
+  assert.equal(csvText(null), '""');
+  assert.equal(csvText('=HYPERLINK("http://x","y")'), '"\'=HYPERLINK(""http://x"",""y"")"');
+  for (const c of ['+', '-', '@', '\t', '\r']) assert.equal(csvText(`${c}1`), `"'${c}1"`);
+  assert.equal(csvText('osm:way/1'), '"osm:way/1"');
+  assert.equal(csvText('1-2 High St'), '"1-2 High St"');   // (only a leading character)
+});
+
+test('frameAtTime: the frame by time, not by index (a live run reindexed)', async () => {
+  const { frameAtTime, Buildings } = await import('../js/buildings.js');
+  const t = [0, 60, 120, 300];
+  assert.equal(frameAtTime(t, 0), 0);
+  assert.equal(frameAtTime(t, 120), 2);
+  assert.equal(frameAtTime(t, 119.99999999), 2);            // (round-off)
+  assert.equal(frameAtTime(t, 180), 2);                     // between: the last read before it
+  assert.equal(frameAtTime(t, 900), 3);                     // after the last read: the last
+  assert.equal(frameAtTime(t, -5), 0);
+  assert.equal(frameAtTime([], 5), -1);
+  assert.equal(frameAtTime(t, NaN), -1);
+  // the viewer's frames [0, 120, 300, 360] after interior frames were dropped: its frame 1 (t = 120) is the buildings' 2
+  const b = new Buildings({ n: 1, t, depth: [0, 0.1, 0.2, 0.3], feature_id: ['a'], name: [''], class: [''],
+                            height_m: [1], ground_elev_m: [0], area_m2: [1], lon: [0], lat: [0], n_cells: [1] });
+  assert.equal(b.frameAt(120), 2);
+  assert.equal(b.depthAt(0, b.frameAt(120)), Math.fround(0.2));
+});

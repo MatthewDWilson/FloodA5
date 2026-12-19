@@ -11,23 +11,30 @@
 // they are drawn extruded and semi-transparent (osm-buildings.js;
 // engine.setOsmBuildings, setOsmBuildingColours), with the same counts,
 // plots and CSV.
+//
+// In a live run the depths at the buildings are read again as frames arrive
+// (framesChanged: at most every LIVE_REFRESH_MS, at once when the run
+// completes; OpenStreetMap buildings from the server's cache, `fetch=update`,
+// never a new download), and a frame is found in them by its time.
 
-import { Buildings, DEPTH_CLASSES, DRY, classLabels } from './buildings.js';
-import { extrudeBuildings, buildingColours, heightSummary, DEFAULT_OPACITY, OSM_ATTRIBUTION_HTML } from './osm-buildings.js';
+import { Buildings, DEPTH_CLASSES, DRY, classLabels, csvText } from './buildings.js';
+import { extrudeBuildings, buildingColours, heightSummary, osmRequest, osmNote, sameOutlines,
+         DEFAULT_OPACITY, OSM_ATTRIBUTION_HTML } from './osm-buildings.js';
 import { formatTime } from './protocol.js';
 import { setFoldStatus } from './fold.js';
 
 const TEXT = '#d2e3ec', DIM = '#6b8293', GRID = '#1f2d39', LINE = '#3987e5';
 const THRESHOLD_KEY = 'flooda5.buildings.threshold', DRY_KEY = 'flooda5.buildings.lightenDry';
 const OPACITY_KEY = 'flooda5.buildings.osmOpacity';
-/** The depth (m) a cell must have reached for the server to fetch OpenStreetMap buildings around it (viewer_osm.jl OSM_WET_DEPTH). */
-const OSM_WET = 0.05;
+/** A live run: the buildings' depths are read again at most this often (ms) while frames arrive. */
+export const LIVE_REFRESH_MS = 15000;
 const DRY_LABEL = { tileset: ['Lighten dry ones', 'Draw the buildings on the mesh that are not flooded lighter, so the flooded ones stand out; off: their own colours'],
                     osm: ['Show dry ones', 'Draw the buildings that are not flooded too, light grey; off: only the flooded ones'] };
 
 export class BuildingsController {
   /**
    * @param o { engine, $, log, fetchJson, loadChart, frameIndex: () => k, goToTime: t => …,
+   *            frameTime: () => the time (s) of the frame shown, or NaN,
    *            tileset: () => the basemap's tileset with buildings, or null,
    *            offset: () => the vertical offset (m), info: () => /api/info }
    */
@@ -39,6 +46,7 @@ export class BuildingsController {
     this.osmJob = 0;
     this.osmWanted = false;           // asked for in this page: asked again for a new run
     this.osmDrawn = { data: null, offset: NaN };
+    this.live = { timer: null, at: 0, busy: false, pending: false, complete: false };
     this.threshold = Number(localStorage.getItem(THRESHOLD_KEY)) || 0.1;
     this.dry = localStorage.getItem(DRY_KEY) !== '0';
     const op = Number(localStorage.getItem(OPACITY_KEY));
@@ -95,6 +103,7 @@ export class BuildingsController {
     if (osm) return;
     if (!name || !this.engine.setBuildingColours) return;
     $('bldg-status').textContent = 'Matching the buildings to the mesh and reading their depths…';
+    this.live.at = Date.now();                           // (these depths are of the frames now)
     for (let tries = 0; this.name === name; tries++) {
       let a;
       try { a = await this.fetchJson(`/api/buildings/${encodeURIComponent(name)}`); }
@@ -149,27 +158,21 @@ export class BuildingsController {
     this.osmWanted = true;
     if (!this.on) { this.on = true; $('bldg-on').checked = true; $('bldg-controls').hidden = false; }
     $('bldg-osm-load').disabled = true; $('bldg-osm-refresh').disabled = true;
-    const wet = Math.min(OSM_WET, this.threshold);
-    const q = wet === OSM_WET ? '' : `&wet=${wet}`;
     const say = t => { if (job === this.osmJob) $('bldg-status').textContent = t; };
     say('Asking the server for OpenStreetMap buildings…');
     try {
-      let a = await this.fetchJson(`/api/osm-buildings?fetch=${refresh ? 'refresh' : '1'}${q}`);
-      for (let tries = 0; a.status === 'computing'; tries++) {
-        say(`OpenStreetMap buildings: ${a.progress || 'working…'}`);
-        await new Promise(r => setTimeout(r, Math.min(1000 + 250 * tries, 3000)));
-        if (job !== this.osmJob) return;
-        a = await this.fetchJson(`/api/osm-buildings${q ? `?${q.slice(1)}` : ''}`);
-      }
-      if (job !== this.osmJob) return;
+      // (the request that starts the work carries the viewer's header: osm-buildings.js osmRequest)
+      const start = osmRequest({ fetch: true, refresh, threshold: this.threshold });
+      const look = osmRequest({ threshold: this.threshold });
+      this.live.at = Date.now();
+      const a = await this.poll(start, look, () => job === this.osmJob,
+                                p => say(`OpenStreetMap buildings: ${p || 'working…'}`));
+      if (!a) return;
       if (a.status !== 'ready') throw new Error(a.error || `status ${a.status}`);
-      const d = new Buildings(a);
-      d.osm = a;
-      this.osmData = d;
+      const d = this.useOsm(a);
       const from = a.requests ? `downloaded from ${a.overpass} (${a.requests} request${a.requests > 1 ? 's' : ''})` : 'from the cache';
       this.log(`OpenStreetMap buildings: ${d.n} on the mesh, ${from}, data of ${String(a.osm_base || a.fetched || '').slice(0, 10)}; ` +
                `area ${a.tiles} tiles (${a.area_km2} km²); heights: ${heightSummary(a)}.`);
-      if (this.osm) { this.data = d; this.showOsm(); }
     } catch (e) {
       if (job !== this.osmJob) return;
       say(`OpenStreetMap buildings: ${e.message || e}`);
@@ -179,24 +182,110 @@ export class BuildingsController {
     }
   }
 
-  /** Draw (or with null remove) the OpenStreetMap buildings' mesh; rebuilt when the vertical offset changes. */
+  /**
+   * `fetch` `start` (then `look`) until the answer is no longer "computing" (`say(progress)`
+   * meanwhile); null once `still()` is false (a newer request replaced this one).
+   */
+  async poll(start, look, still, say = () => {}) {
+    let a = await this.fetchJson(start.path, start.init);
+    for (let tries = 0; a.status === 'computing'; tries++) {
+      say(a.progress);
+      await new Promise(r => setTimeout(r, Math.min(1000 + 250 * tries, 3000)));
+      if (!still()) return null;
+      a = await this.fetchJson(look.path, look.init);
+    }
+    return still() ? a : null;
+  }
+
+  /** An /api/osm-buildings answer ("ready") as the buildings shown. */
+  useOsm(a) {
+    const d = new Buildings(a);
+    d.osm = a;
+    this.osmData = d;
+    if (this.osm) { this.data = d; this.showOsm(); }
+    return d;
+  }
+
+  /** Draw (or with null remove) the OpenStreetMap buildings' mesh; rebuilt when the vertical offset or the buildings change. */
   drawOsm(d) {
     const off = d ? this.offset() : NaN;
     if (d === this.osmDrawn.data && (!d || off === this.osmDrawn.offset)) return;
+    // (new depths of the same buildings — a live run read again — keep the mesh: only the colours change)
+    const keep = d && this.osmDrawn.data && off === this.osmDrawn.offset && sameOutlines(d.osm, this.osmDrawn.data.osm);
     this.osmDrawn = { data: d, offset: off };
     if (!this.osmCapable) return;
-    this.engine.setOsmBuildings(d ? extrudeBuildings(d.osm, { offset: off }) : null);
+    if (!keep) this.engine.setOsmBuildings(d ? extrudeBuildings(d.osm, { offset: off }) : null);
     this.shown.k = -1;                                   // (colour the new mesh)
+  }
+
+  // -------------------------------------------------------------------------
+  // A live run: the depths read again as frames arrive
+
+  /** What a live refresh reads again: 'tileset', 'osm', or null (nothing loaded yet: its first load reads the frames there are). */
+  liveTarget() {
+    if (this.osm) return this.osmData ? 'osm' : null;
+    return this.name && this.data ? 'tileset' : null;
+  }
+
+  /**
+   * Frames arrived or were reindexed, or the run completed (`complete`): read the buildings'
+   * depths again — at most every LIVE_REFRESH_MS since the last read, at once on `complete`.
+   * Called by the app for a live run only.
+   */
+  framesChanged({ complete = false } = {}) {
+    const L = this.live;
+    if (!this.liveTarget()) return;
+    if (L.busy) { L.pending = true; L.complete ||= complete; return; }
+    if (L.timer) { if (!complete) return; clearTimeout(L.timer); }
+    const wait = complete ? 0 : Math.max(0, L.at + LIVE_REFRESH_MS - Date.now());
+    L.timer = setTimeout(() => { L.timer = null; this.refreshLive(); }, wait);
+  }
+
+  /**
+   * Read the depths at the buildings again (the frames now): a tileset's from
+   * /api/buildings/{name}; OpenStreetMap ones with `fetch=update` for the depth they were
+   * fetched for — matched from the server's cache, nothing downloaded (tiles of a grown
+   * area not cached are counted, `tiles_missing`: osmNote).
+   */
+  async refreshLive() {
+    const L = this.live, what = this.liveTarget();
+    if (!what || L.busy) return;
+    L.busy = true; L.at = Date.now();
+    try {
+      if (what === 'tileset') {
+        const name = this.name, path = { path: `/api/buildings/${encodeURIComponent(name)}` };
+        const a = await this.poll(path, path, () => this.name === name && !this.osm && !!this.data);
+        if (!a) return;
+        if (a.status !== 'ready') throw new Error(a.error || `status ${a.status}`);
+        this.data = new Buildings(a);
+        this.tick(true);
+      } else {
+        const job = this.osmJob, wet = this.osmData.osm?.wet_depth_m;
+        const start = osmRequest({ fetch: true, update: true, threshold: wet }), look = osmRequest({ threshold: wet });
+        const a = await this.poll(start, look, () => job === this.osmJob && !!this.osmData);
+        if (!a) return;
+        if (a.status !== 'ready') throw new Error(a.error || `status ${a.status}`);
+        this.useOsm(a);
+      }
+    } catch (e) {
+      this.log(`Buildings: reading the depths again for the new frames failed: ${e.message || e}`, 'warn');
+    } finally {
+      L.busy = false;
+      if (L.pending) { const complete = L.complete; L.pending = false; L.complete = false; this.framesChanged({ complete }); }
+    }
   }
 
   /** The attribution while OpenStreetMap buildings are drawn, else ''. */
   credit() { return this.osm && this.on && this.osmData ? OSM_ATTRIBUTION_HTML : ''; }
 
+  /** The frame of the buildings' data at the time shown (by time: a live run's frame list changes), -1 if none. */
   frame() {
     const d = this.data;
     if (!d) return -1;
     const k = this.frameIndex();
-    return k >= 0 ? Math.min(k, d.nFrames - 1) : -1;
+    if (k < 0) return -1;
+    const t = this.frameTime?.();
+    return Number.isFinite(t) ? d.frameAt(t) : Math.min(k, d.nFrames - 1);
   }
 
   /** Recolour and redraw when the frame, the threshold or the switch changed (or `force`). */
@@ -215,7 +304,7 @@ export class BuildingsController {
     const now = k >= 0 ? this.counts[k] : 0;
     $('bldg-status').textContent = k < 0 ? '' :
       `${now} of ${d.onMesh()} ${osm ? 'OpenStreetMap ' : ''}buildings on the mesh flooded at ${formatTime(d.t[k])} (≥ ${thr} m); ` +
-      `${this.ever} at some time in the run.`;
+      `${this.ever} at some time in the run.` + (osm && osmNote(d.osm, thr) ? ` ${osmNote(d.osm, thr)}` : '');
     setFoldStatus($('bldg-fold-status'), k < 0 ? '' : `${now} flooded`);   // (the closed section's title)
     if (thrChanged || !$('bldg-legend').childElementCount) this.legend();
     if (!$('bplot').hidden) this.drawPlots();
@@ -285,7 +374,7 @@ export class BuildingsController {
   saveCsv() {
     const d = this.data;
     if (!d) return;
-    const k = this.frame(), q = s => `"${String(s ?? '').replace(/"/g, '""')}"`, f = v => (Number.isFinite(v) ? v.toFixed(3) : '');
+    const k = this.frame(), q = csvText, f = v => (Number.isFinite(v) ? v.toFixed(3) : '');
     const o = d.osm;                                     // OpenStreetMap buildings: their source and the heights' origin
     const src = o ? `OpenStreetMap buildings (© OpenStreetMap contributors, ODbL; ${o.overpass}, data of ${o.osm_base || o.fetched})`
                   : `tileset ${this.name}`;

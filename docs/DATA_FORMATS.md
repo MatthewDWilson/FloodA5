@@ -1152,7 +1152,7 @@ refuses requests whose `Host` header is not `localhost`, `127.0.0.1` or
 | `GET /api/cell/{i}?frame={id}` | JSON | Cell `i` (0-based): `{index, id, lon, lat, elevation, base, frame, values: {var: v}}` (`values`: the static layers' values, and with `frame` the frame variables and the hazard variables at that frame, same query parameters) |
 | `GET /api/series/{i}?var=V` | JSON | Cell `i` (0-based) over the frames kept (`var` default `water_depth`; hazard variables with the hazard parameters in the query, as for frames; not the statistics or the static layers): `{index, id, var, frames: [id], t: [s], values: [v or null]}`; 404 if the cell or variable is absent |
 | `GET /api/buildings/{tileset}` | JSON | The buildings of local 3D tileset `tileset` (`/api/info` `buildings`) and the depth at each in every frame; `{status: "computing"}` while it is worked out, `{status: "failed", error}`; 404 if the tileset has no buildings table — below |
-| `GET /api/osm-buildings?fetch=1` | JSON | OpenStreetMap buildings of the run's flooded area, downloaded from the Overpass API only when asked (`fetch=1`; `fetch=refresh` ignores the cache; `wet`: the depth, m, a cell must have reached, default 0.05): the answer of `/api/buildings/{tileset}` plus their outlines; without `fetch` `{status: "idle"}` until asked, then `"computing"` with `progress`, `"ready"`, or `"failed"` with `error` (asking again retries) — below |
+| `GET /api/osm-buildings?fetch=1` | JSON | OpenStreetMap buildings of the run's flooded area, downloaded from the Overpass API only when asked (`fetch=1`, with the header `X-FloodA5: 1` — else HTTP 403, `"refused"`; `fetch=refresh` ignores the cache; `fetch=update`: a live run's new frames, matched from the cache only — tiles no cached answer covers are counted in `tiles_missing`, not downloaded; `wet`: the depth, m, a cell must have reached, default 0.05, at least 0.001): the answer of `/api/buildings/{tileset}` plus their outlines; without `fetch` `{status: "idle"}` until asked, then `"computing"` with `progress`, `"ready"`, or `"failed"` with `error` (asking again retries) — below |
 | `GET /api/run` | JSON | The run record (`{}` until set) — below |
 | `GET /api/inputs` | JSON | The run's resolved inputs (`/inputs`, §2) — below; `{available: false, note}` until set or for a file without them |
 | `GET /api/about` | JSON | Variable descriptions: `io/variables.toml` as JSON, `{variables: {name: {label, unit, definition, notes?, viewer?, references?}}, topics: {name: {title, text}}}` |
@@ -1229,7 +1229,18 @@ out once per run and tileset, in a task (the first request starts it).
 
 OpenStreetMap buildings (`viewer_osm.jl`, `/api/osm-buildings`; `/api/info`
 `osm_buildings`: the Overpass server's host). Nothing is sent anywhere until
-the viewer asks with `fetch=1`. The area: a global grid of 0.01° tiles
+the viewer asks with `fetch=1` and the header `X-FloodA5: 1`, which a page of
+another site cannot add to a request to the local server (the server grants
+no CORS preflight; a `Sec-Fetch-Site` of `cross-site` or `same-site` is
+refused too): a link or image elsewhere starts nothing. One job runs at a
+time (a `fetch` for another `wet` meanwhile is `"failed"`, busy; a new mesh or
+replay tells a running job to stop before its next request, and it holds the
+lock until it has); a job is kept per `wet` — in a live run not per frame, so
+it is found while frames arrive, and a `fetch` after new frames starts it
+again for them. The viewer asks `fetch=update` after new frames (at most
+every 15 s, and when the run completes): the buildings matched to the frames
+now from the cache only, tiles no cached answer covers counted
+(`tiles_missing`), never downloaded; a later `fetch=1` downloads them. The area: a global grid of 0.01° tiles
 (tile (ix, iy): longitudes [0.01·ix, 0.01·(ix+1)), latitudes likewise), those
 within 100 m of a cell centre whose largest depth over the run (the file's
 `/statistics`, else the frames) is at least `wet`; more than 800 tiles is
@@ -1238,17 +1249,26 @@ refused. Each row's runs of tiles are one box of the Overpass QL query
 (`out tags geom` for the ways, `out body geom` for the relations), 64 tiles a
 request, POSTed to `overpass_url` (§7) with the User-Agent `FloodA5-viewer`;
 HTTP 429/502/503/504 are retried after 15, 30, 60 s (or `Retry-After`), a
-query that runs out of time or memory (the answer's `remark`) is split in
-two. Each answer is kept as received in the cache folder (`FLOODA5_OSM_CACHE`,
+query that runs out of time or memory (the answer's `remark`; not an HTTP
+error, 504 included) is split in two. A job makes at most 40 requests
+(retries and splits included) and spends at most 30 min: beyond either it
+ends `"failed"` with the reason (what was downloaded stays cached). Each answer is kept as received in the cache folder (`FLOODA5_OSM_CACHE`,
 default `~/.flooda5/cache/osm/`: `<key>.json` and `<key>.meta.json` with
 its tiles, fetch time, Overpass URL and the data's `timestamp_osm_base`) and
 used for 30 days; a request downloads only the tiles no cached answer covers.
+A cached answer that cannot be read (cut short, corrupted, an element whose
+geometry is not a list of `{lat, lon}` numbers) is deleted and its tiles
+downloaded again; each file is written through a temporary file of its own
+and renamed over the entry in one step (on Windows too; if that keeps failing
+while another writer replaces the same entry, its copy is used). An answer
+that cannot be cached is read from a temporary file, deleted once read.
 Parsing: ways tagged `building` (not `no`) with a closed outline,
 multipolygon relations tagged `building` with their member ways joined into
 outer and inner rings (each inner ring with the outer ring around it);
 `feature_id` `osm:way/N` or `osm:relation/N`, `name` (`name`, else house number
 and street), `class` (the `building` value), `height_m` (`height` — metres,
-feet, `'`/`"` —, else `building:levels` × 3 m, else 7 m), `area_m2` (outer
+feet, `'`/`"` —, else `building:levels` × 3 m, else 7 m; a height over
+1000 m or more than 200 storeys counts as missing), `area_m2` (outer
 minus inner rings). The buildings kept: a point inside in one of the tiles
 and cells matched as for a tileset (outer rings; courtyards count as part
 of the building) with a bed elevation; `ground_elev_m` is the lowest bed
@@ -1257,7 +1277,8 @@ is `/api/buildings/{tileset}`'s (`crs` `EPSG:4326`) plus `source` (`"osm"`),
 `attribution` (`"© OpenStreetMap contributors"`), `license` (`"ODbL 1.0"`),
 `overpass` (the host), `fetched` (the oldest answer used, UTC), `osm_base`
 (its data's time), `tiles`, `tile_deg`, `area_km2`, `wet_depth_m`, `requests`
-(made now), `cached_parts`, `height_source` per building (`height`, `levels`,
+(made now), `cached_parts`, `tiles_missing` (`fetch=update`: tiles not cached,
+not downloaded; else 0), `height_source` per building (`height`, `levels`,
 `default`) and `rings`: `{building, offsets, inner, lon, lat}` — CSR, 0-based
 (ring r's points `offsets[r]` … `offsets[r+1]−1`, closed; `building[r]` its
 building), each outer ring followed by its inner rings (`inner` true). The
@@ -1545,6 +1566,7 @@ sees nothing new until it opens the WebSocket.
 | 0.19.6 | `/api/inputs` (the server and the browser's local reader) | — |
 | 0.20.0 | `no_bed_cells` in `/api/info`; a replay reads cells without a bed elevation as dry (depth and velocities 0, statistics NaN) | — |
 | 0.20.2 | `/api/osm-buildings` (OpenStreetMap buildings on request), `osm_buildings` in `/api/info`; configuration `overpass_url` | — |
+| 0.20.3 | `/api/osm-buildings`: a `fetch` needs the header `X-FloodA5: 1` (else 403 `"refused"`); one job at a time; `wet` at least 0.001; live jobs kept per `wet`; `fetch=update` and `tiles_missing`; at most 40 requests and 30 min a job; `height` over 1000 m or `building:levels` over 200 ignored | — |
 
 ---
 

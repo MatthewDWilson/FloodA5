@@ -281,16 +281,17 @@ export function startViewer(engine) {
    * drop a request to the local server — it cancelled the first one after
    * the long task building a large mesh's surfaces, before sending it, which
    * loadMesh now avoids by yielding a frame (0.8.16); kept for any other
-   * transient failure.
+   * transient failure. `init`: fetch's options (headers: osm-buildings.js osmRequest); a
+   * local file's reader answers without them.
    */
-  async function fetchRetry(path, tries = 4) {
+  async function fetchRetry(path, tries = 4, init = {}) {
     // a local file answers the run's requests itself; without a server, About is a static file
     if (app.source && path.startsWith('/api/') && !path.startsWith('/api/config')) return app.source.fetch(path);
     if (app.standalone && path.startsWith('/api/about')) return fetch(ABOUT_URL, { cache: 'no-cache' });
     if (app.standalone && path.startsWith('/api/palettes')) return fetch(PALETTES_URL, { cache: 'no-cache' });
     for (let k = 0; ; k++) {
       try {
-        return await fetch(path, { cache: 'no-store' });
+        return await fetch(path, { cache: 'no-store', ...init });
       } catch (e) {
         if (k + 1 >= tries) throw e;
         await new Promise(r => setTimeout(r, 250 * 2 ** k));
@@ -298,8 +299,8 @@ export function startViewer(engine) {
     }
   }
 
-  async function fetchJson(path) {
-    const r = await fetchRetry(path);
+  async function fetchJson(path, init) {
+    const r = await fetchRetry(path, 4, init);
     if (!r.ok) throw new Error(`${path}: HTTP ${r.status}`);
     return r.json();
   }
@@ -1492,6 +1493,7 @@ export function startViewer(engine) {
           if (!isTimeless(app.varName) && app.live && app.mesh) showFrame(app.frames.length - 1);
           refreshRanges();
           schedulePlotRefresh();
+          buildings?.framesChanged();                    // (their depths read again, throttled)
           inputs?.maybeReload();                         // (a live run records its inputs as its steps start)
         }
         break;
@@ -1499,6 +1501,7 @@ export function startViewer(engine) {
         app.stats.clear();
         await refreshFrames();
         schedulePlotRefresh(0);
+        if (app.mode !== 'replay') buildings?.framesChanged();
         break;
       case 'complete':
         app.complete = true; status.complete = true;
@@ -1507,6 +1510,7 @@ export function startViewer(engine) {
         await refreshFrames();
         refreshRanges(true);
         schedulePlotRefresh(0);
+        if (app.mode !== 'replay') buildings?.framesChanged({ complete: true });   // (the last frames' depths)
         break;
     }
     refreshStatus();
@@ -2865,6 +2869,7 @@ export function startViewer(engine) {
       flow = new FlowController(engine, flowView, { log, store });
       buildings = new BuildingsController({ engine, $, log, fetchJson, loadChart, goToTime,
                                             frameIndex: () => (app.target >= 0 ? app.target : app.current),
+                                            frameTime: () => app.frames.at(app.target >= 0 ? app.target : app.current)?.t ?? NaN,
                                             tileset: () => buildingsTileset(),
                                             offset: () => app.offset, info: () => app.info });
       inputs = new InputsController({ engine, $, log, fetchJson, store,
