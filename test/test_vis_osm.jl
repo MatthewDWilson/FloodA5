@@ -34,6 +34,13 @@ elements(v) = JSON3.read(JSON3.write(Dict("elements" => v)))[:elements]
         @test VS.osm_height(Dict("height" => "?", "building:levels" => "2")) == (6.0, "levels")
         @test VS.osm_height(Dict("building:levels" => "0")) == (VS.OSM_DEFAULT_HEIGHT, "default")
         @test VS.osm_height(Dict{String,String}()) == (VS.OSM_DEFAULT_HEIGHT, "default")
+        # absurd tags (anyone can edit OSM) count as missing: no huge extrusions in the viewers
+        @test VS.osm_height(Dict("height" => "7000")) == (VS.OSM_DEFAULT_HEIGHT, "default")
+        @test VS.osm_height(Dict("height" => "7000", "building:levels" => "4")) == (12.0, "levels")
+        @test VS.osm_height(Dict("building:levels" => "1e100")) == (VS.OSM_DEFAULT_HEIGHT, "default")
+        @test VS.osm_height(Dict("building:levels" => "250")) == (VS.OSM_DEFAULT_HEIGHT, "default")
+        @test VS.osm_height(Dict("height" => "1000")) == (1000.0, "height")
+        @test VS.osm_height(Dict("building:levels" => "200")) == (600.0, "levels")
         @test VS.osm_name(Dict("name" => "Town Hall", "addr:street" => "X")) == "Town Hall"
         @test VS.osm_name(Dict("addr:housenumber" => "12", "addr:street" => "Long Lane")) == "12 Long Lane"
         @test VS.osm_name(Dict{String,String}()) == ""
@@ -159,6 +166,33 @@ elements(v) = JSON3.read(JSON3.write(Dict("elements" => v)))[:elements]
         @test isempty(VS.osm_cache_entries(joinpath(dir, "none")))
     end
 
+    @testset "cache: unique temporary files, unreadable answers downloaded again" begin
+        dir = mktempdir()
+        body = Vector{UInt8}(JSON3.write(Dict("osm3s" => Dict("timestamp_osm_base" => "2026-12-01T00:00:00Z"),
+                                              "elements" => [way_rect(1, lon0, lat0, 0, 0, 10, 10)])))
+        j = JSON3.read(body)
+        # the same entry written by several jobs at once: each through its own temporary file
+        ts = [Threads.@spawn VS.osm_cache_write(dir, [(5, 5)], body, j, "u") for _ in 1:8]
+        @test all(e -> e !== nothing, fetch.(ts))
+        @test !any(endswith(".tmp"), readdir(dir)) && length(readdir(dir)) == 2
+        es = VS.osm_cache_entries(dir)
+        @test length(es) == 1 && read(es[1].path) == body && VS.osm_cache_elements(es[1]) !== nothing
+        # an answer cut short: not used, deleted, its tiles downloaded again (once)
+        write(es[1].path, body[1:end÷2])
+        @test VS.osm_cache_elements(es[1]) === nothing
+        asked = Ref(0)
+        post = (url, q) -> (asked[] += 1; (status = 200, headers = Pair{String,String}[], body = body))
+        use, els, nreq = VS.osm_gather([(5, 5)], dir, "u"; post)
+        @test asked[] == 1 && nreq == 1 && length(use) == 1 && length(els) == 1
+        @test VS.osm_cache_elements(only(VS.osm_cache_entries(dir))) !== nothing       # a good copy cached
+        use, els, nreq = VS.osm_gather([(5, 5)], dir, "u"; post)                      # then read from the cache
+        @test asked[] == 1 && nreq == 0 && length(els) == 1
+        # a body that is JSON but no Overpass answer counts as unreadable too
+        write(only(VS.osm_cache_entries(dir)).path, "[1, 2]")
+        use, els, nreq = VS.osm_gather([(5, 5)], dir, "u"; post)
+        @test asked[] == 2 && nreq == 1 && length(els) == 1
+    end
+
     @testset "fetching: retries, splits, failures" begin
         ok = Vector{UInt8}(JSON3.write(Dict("osm3s" => Dict("timestamp_osm_base" => "2026-12-01T00:00:00Z"),
                                             "elements" => [way_rect(1, lon0, lat0, 0, 0, 10, 10)])))
@@ -238,13 +272,27 @@ elements(v) = JSON3.read(JSON3.write(Dict("elements" => v)))[:elements]
                 polys = [[[lon[i] - 1e-5, lat[i] - 1e-5], [lon[i] + 1e-5, lat[i] - 1e-5], [lon[i] + 1e-5, lat[i] + 1e-5]] for i in eachindex(lon)]
                 VS.set_mesh!(vis, VS.encode_mesh(polys, string.(1:400), fill(30.0, 400), fill(30.0, 400); lon, lat))
                 VS.set_replay!(vis, [0.0, 60.0], ["water_depth"], (k, v) -> Float32.(depth[k]))
-                get_(p) = JSON3.read(String(HTTP.get("http://127.0.0.1:$port$p"; status_exception = false).body))
+                get_(p, h = Pair{String,String}[]) = JSON3.read(String(HTTP.get("http://127.0.0.1:$port$p", h; status_exception = false).body))
+                hdr = ["X-FloodA5" => "1"]                                                 # (the viewer's: osmRequest)
+                status_(p, h = Pair{String,String}[]) = HTTP.get("http://127.0.0.1:$port$p", h; status_exception = false).status
                 @test get_("/api/info").osm_buildings == "127.0.0.1"
                 @test get_("/api/config").overpass_url == "http://127.0.0.1:9/api/interpreter"
                 a = get_("/api/osm-buildings")
                 @test a.status == "idle" && a.attribution == "© OpenStreetMap contributors"     # not asked: nothing done
+                # a fetch without the viewer's header (a link or image on another site) starts nothing
+                @test status_("/api/osm-buildings?fetch=1") == 403
+                @test get_("/api/osm-buildings?fetch=1").status == "refused"
+                @test status_("/api/osm-buildings?fetch=1", ["X-FloodA5" => "1", "Sec-Fetch-Site" => "cross-site"]) == 403
+                @test status_("/api/osm-buildings?fetch=1", ["X-FloodA5" => "0"]) == 403
+                @test get_("/api/osm-buildings").status == "idle"                              # nothing started
+                # (a page of another origin needs a CORS preflight to add the header: never granted)
+                pre = HTTP.request("OPTIONS", "http://127.0.0.1:$port/api/osm-buildings?fetch=1",
+                                   ["Origin" => "http://evil.example", "Access-Control-Request-Method" => "GET",
+                                    "Access-Control-Request-Headers" => "x-flooda5"]; status_exception = false)
+                @test pre.status >= 400 && isempty(HTTP.header(pre, "Access-Control-Allow-Origin", "")) &&
+                      isempty(HTTP.header(pre, "Access-Control-Allow-Headers", ""))
                 local r
-                r = get_("/api/osm-buildings?fetch=1")
+                r = get_("/api/osm-buildings?fetch=1", ["X-FloodA5" => "1", "Sec-Fetch-Site" => "same-origin"])
                 for _ in 1:200
                     r.status == "computing" || break
                     sleep(0.05)
@@ -256,14 +304,79 @@ elements(v) = JSON3.read(JSON3.write(Dict("elements" => v)))[:elements]
                 @test length(r.rings.lon) == 5 && r.tiles == length(tiles)
                 @test get_("/api/osm-buildings").status == "ready"                             # kept
                 # download again (refresh: the cache ignored) → Overpass, unreachable here → failed
-                r = get_("/api/osm-buildings?fetch=refresh")                                 # (asks once…)
+                r = get_("/api/osm-buildings?fetch=refresh", hdr)                            # (asks once…)
                 for _ in 1:400
                     r.status == "computing" || break
                     sleep(0.05)
                     r = get_("/api/osm-buildings")                                            # (…then looks)
                 end
                 @test r.status == "failed" && !isempty(r.error)
+                # wet = 0 is the least depth (0 would mark every cell, dry ones too: the whole mesh)
+                r = get_("/api/osm-buildings?fetch=1&wet=0", hdr)
+                for _ in 1:200
+                    r.status == "computing" || break
+                    sleep(0.05)
+                    r = get_("/api/osm-buildings?wet=0.001")
+                end
+                @test r.status == "ready" && r.wet_depth_m == VS.OSM_MIN_WET && r.tiles == length(tiles) && r.requests == 0
             finally
+                VS.stop(vis)
+            end
+        end
+    end
+
+    @testset "live runs and one job at a time (run_osm_buildings)" begin
+        cache = mktempdir()
+        withenv("FLOODA5_OSM_CACHE" => cache, "FLOODA5_OVERPASS_URL" => "http://127.0.0.1:9/api/interpreter") do
+            kx = KY * cosd(lat0)
+            lon = Float64[]; lat = Float64[]
+            for jj in 0:19, ii in 0:19
+                push!(lon, lon0 + 0.0005 + (ii + 0.5) * 10 / kx); push!(lat, lat0 + 0.0005 + (jj + 0.5) * 10 / KY)
+            end
+            body = Vector{UInt8}(JSON3.write(Dict("osm3s" => Dict("timestamp_osm_base" => "2026-12-01T00:00:00Z"),
+                "elements" => [way_rect(11, lon[1], lat[1], 40, 40, 60, 60)])))
+            # a download held open until `go` is given, as a slow Overpass server
+            go = Channel{Nothing}(10); asked = Threads.Atomic{Int}(0)
+            slow = (url, q) -> (Threads.atomic_add!(asked, 1); take!(go); (status = 200, headers = Pair{String,String}[], body = body))
+            port = let s = HTTP.Sockets.listen(HTTP.Sockets.localhost, 0); p = Int(HTTP.Sockets.getsockname(s)[2]); close(s); p end
+            viz = mktempdir(); mkpath(joinpath(viz, "viewer-common"))
+            vis = VS.start(; port, viz_dir = viz)                                     # live: frames pushed
+            try
+                polys = [[[lon[i] - 1e-5, lat[i] - 1e-5], [lon[i] + 1e-5, lat[i] - 1e-5], [lon[i] + 1e-5, lat[i] + 1e-5]] for i in eachindex(lon)]
+                VS.set_mesh!(vis, VS.encode_mesh(polys, string.(1:400), fill(30.0, 400), fill(30.0, 400); lon, lat))
+                d = zeros(400); d[5 * 20 + 5 + 1] = 0.8
+                VS.push_frame!(vis, 0.0, Dict("water_depth" => zeros(400)))
+                VS.push_frame!(vis, 60.0, Dict("water_depth" => d))
+                osm(q; post = slow) = VS.run_osm_buildings(vis, q; post)
+                wait_until(f) = (for _ in 1:400; f() && return true; sleep(0.025); end; false)
+                @test osm(Dict("fetch" => "1"))["status"] == "computing"
+                @test wait_until(() -> asked[] == 1)
+                # frames keep arriving while it downloads: the job is still found (was "idle")
+                VS.push_frame!(vis, 120.0, Dict("water_depth" => d))
+                VS.push_frame!(vis, 180.0, Dict("water_depth" => d))
+                @test osm(Dict{String,String}())["status"] == "computing"
+                # one job at a time: another wet while it runs is refused (busy), nothing else asked
+                r = osm(Dict("fetch" => "1", "wet" => "0.2"))
+                @test r["status"] == "failed" && occursin("another", r["error"])
+                @test osm(Dict("fetch" => "1"))["status"] == "computing"                   # (the same one: not started twice)
+                put!(go, nothing)
+                local a
+                @test wait_until(() -> (a = osm(Dict{String,String}()); a["status"] != "computing"))
+                @test a["status"] == "ready" && a["n"] == 1 && a["requests"] == 1 && length(a["t"]) == 2   # (the frames when asked)
+                @test asked[] == 1
+                # asked again after new frames: matched to them, from the cache (no download)
+                VS.push_frame!(vis, 240.0, Dict("water_depth" => d))
+                @test osm(Dict("fetch" => "1")) isa AbstractDict
+                @test wait_until(() -> (a = osm(Dict{String,String}()); a["status"] != "computing"))
+                @test a["status"] == "ready" && a["requests"] == 0 && a["cached_parts"] == 1 && length(a["t"]) == 5
+                @test asked[] == 1
+                # polls without fetch do not start it again
+                @test osm(Dict{String,String}())["t"] == a["t"]
+                # a refused fetch (no header) starts nothing, live or not
+                @test VS.run_osm_buildings(vis, Dict("fetch" => "refresh"); fetch_ok = false)["status"] == "refused"
+                @test asked[] == 1
+            finally
+                close(go)
                 VS.stop(vis)
             end
         end

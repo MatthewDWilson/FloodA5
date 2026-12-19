@@ -44,3 +44,14 @@ test('Buildings: counts, histogram, colouring', () => {
   assert.deepEqual(B.colouring(99, 0.1)('a'), [0xdd, 0x34, 0x97, FLOODED_ALPHA]);   // clamped to the last frame
   assert.throws(() => new Buildings({ ...answer, depth: [0] }));
 });
+
+test('csvText: quoted, and a formula-like value kept as text', async () => {
+  const { csvText } = await import('../js/buildings.js');
+  assert.equal(csvText('Town Hall'), '"Town Hall"');
+  assert.equal(csvText('say "hi"'), '"say ""hi"""');
+  assert.equal(csvText(null), '""');
+  assert.equal(csvText('=HYPERLINK("http://x","y")'), '"\'=HYPERLINK(""http://x"",""y"")"');
+  for (const c of ['+', '-', '@', '\t', '\r']) assert.equal(csvText(`${c}1`), `"'${c}1"`);
+  assert.equal(csvText('osm:way/1'), '"osm:way/1"');
+  assert.equal(csvText('1-2 High St'), '"1-2 High St"');   // (only a leading character)
+});

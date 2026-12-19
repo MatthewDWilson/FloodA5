@@ -1782,7 +1782,10 @@ again* ignores that copy). The buildings are matched to the cells as a
 tileset's and drawn extruded from the ground — the lowest bed of their cells
 plus the vertical offset, as the water — to their height: the `height` tag,
 else `building:levels` × 3 m, else 7 m (the CSV's `height_source` says
-which; most buildings in OpenStreetMap have neither tag, so most are 7 m).
+which; most buildings in OpenStreetMap have neither tag, so most are 7 m;
+a height over 1000 m or more than 200 storeys is taken as a mistake and
+ignored). Only the viewer's own button starts a download (a link on another
+web site cannot), one at a time.
 They take the depth classes' colours, semi-transparent (*Opacity*) so that
 the Google buildings and the water show through; *Show dry ones* draws the
 others light grey (off: only the flooded ones). Counts, *Plots* and *CSV*

@@ -12,16 +12,14 @@
 // engine.setOsmBuildings, setOsmBuildingColours), with the same counts,
 // plots and CSV.
 
-import { Buildings, DEPTH_CLASSES, DRY, classLabels } from './buildings.js';
-import { extrudeBuildings, buildingColours, heightSummary, DEFAULT_OPACITY, OSM_ATTRIBUTION_HTML } from './osm-buildings.js';
+import { Buildings, DEPTH_CLASSES, DRY, classLabels, csvText } from './buildings.js';
+import { extrudeBuildings, buildingColours, heightSummary, osmRequest, DEFAULT_OPACITY, OSM_ATTRIBUTION_HTML } from './osm-buildings.js';
 import { formatTime } from './protocol.js';
 import { setFoldStatus } from './fold.js';
 
 const TEXT = '#d2e3ec', DIM = '#6b8293', GRID = '#1f2d39', LINE = '#3987e5';
 const THRESHOLD_KEY = 'flooda5.buildings.threshold', DRY_KEY = 'flooda5.buildings.lightenDry';
 const OPACITY_KEY = 'flooda5.buildings.osmOpacity';
-/** The depth (m) a cell must have reached for the server to fetch OpenStreetMap buildings around it (viewer_osm.jl OSM_WET_DEPTH). */
-const OSM_WET = 0.05;
 const DRY_LABEL = { tileset: ['Lighten dry ones', 'Draw the buildings on the mesh that are not flooded lighter, so the flooded ones stand out; off: their own colours'],
                     osm: ['Show dry ones', 'Draw the buildings that are not flooded too, light grey; off: only the flooded ones'] };
 
@@ -149,17 +147,18 @@ export class BuildingsController {
     this.osmWanted = true;
     if (!this.on) { this.on = true; $('bldg-on').checked = true; $('bldg-controls').hidden = false; }
     $('bldg-osm-load').disabled = true; $('bldg-osm-refresh').disabled = true;
-    const wet = Math.min(OSM_WET, this.threshold);
-    const q = wet === OSM_WET ? '' : `&wet=${wet}`;
     const say = t => { if (job === this.osmJob) $('bldg-status').textContent = t; };
     say('Asking the server for OpenStreetMap buildings…');
     try {
-      let a = await this.fetchJson(`/api/osm-buildings?fetch=${refresh ? 'refresh' : '1'}${q}`);
+      // (the request that starts the work carries the viewer's header: osm-buildings.js osmRequest)
+      const start = osmRequest({ fetch: true, refresh, threshold: this.threshold });
+      const look = osmRequest({ threshold: this.threshold });
+      let a = await this.fetchJson(start.path, start.init);
       for (let tries = 0; a.status === 'computing'; tries++) {
         say(`OpenStreetMap buildings: ${a.progress || 'working…'}`);
         await new Promise(r => setTimeout(r, Math.min(1000 + 250 * tries, 3000)));
         if (job !== this.osmJob) return;
-        a = await this.fetchJson(`/api/osm-buildings${q ? `?${q.slice(1)}` : ''}`);
+        a = await this.fetchJson(look.path);
       }
       if (job !== this.osmJob) return;
       if (a.status !== 'ready') throw new Error(a.error || `status ${a.status}`);
@@ -285,7 +284,7 @@ export class BuildingsController {
   saveCsv() {
     const d = this.data;
     if (!d) return;
-    const k = this.frame(), q = s => `"${String(s ?? '').replace(/"/g, '""')}"`, f = v => (Number.isFinite(v) ? v.toFixed(3) : '');
+    const k = this.frame(), q = csvText, f = v => (Number.isFinite(v) ? v.toFixed(3) : '');
     const o = d.osm;                                     // OpenStreetMap buildings: their source and the heights' origin
     const src = o ? `OpenStreetMap buildings (© OpenStreetMap contributors, ODbL; ${o.overpass}, data of ${o.osm_base || o.fetched})`
                   : `tileset ${this.name}`;

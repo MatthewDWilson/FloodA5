@@ -33,6 +33,33 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+## [0.20.3] — 2026-12-19
+
+Globe viewers: OpenStreetMap buildings fixes (from a review of 0.20.2). Viewer only.
+
+### Fixed
+- OpenStreetMap buildings in a live run: loading never finished when frames arrived during the
+  download (the job was kept per frame count, so the viewer's next look found nothing: "status idle").
+  A job is now kept per `wet`; a fetch after new frames matches the buildings to them again, from the
+  cache (`run_osm_buildings`).
+- A download starts only on the viewer's own request: `/api/osm-buildings?fetch=…` needs the header
+  `X-FloodA5: 1` (`osm_fetch_allowed`; else HTTP 403, `"refused"`), which a page of another site cannot
+  add to a request to the local server — before, a plain link or image anywhere could send the run's
+  flooded area to Overpass. One OpenStreetMap job runs at a time (another `wet` meanwhile: busy).
+  The viewer sends the header (`osm-buildings.js` `osmRequest`; `fetchJson(path, init)`).
+- A *Flooded if ≥* of 0 asked for the whole mesh (every cell counted as wet): `wet` is at least 1 mm
+  (server and viewer).
+- The OpenStreetMap cache: each file is written through a temporary file of its own (two jobs or
+  servers no longer share one), and a cached answer that cannot be read is deleted and downloaded
+  again instead of failing every load for 30 days (`osm_gather`).
+- Absurd height tags (`height` over 1000 m, `building:levels` over 200: anyone can edit OSM) are
+  ignored (7 m default) instead of extruding buildings kilometres high.
+- The buildings' CSV keeps a name or id that starts like a spreadsheet formula (= + - @) as text
+  (`buildings.js` `csvText`; tilesets too).
+- Tests: `test/test_vis_osm.jl` (a live run with frames arriving during a held download, one job at a
+  time, the header, `wet` = 0, concurrent cache writes, unreadable answers, height limits),
+  `viewer-common/test/{osm-buildings,buildings}.test.js`. DATA_FORMATS.md §6, USER_GUIDE.md §6.2.
+
 ## [0.20.2] — 2026-12-16
 
 Globe viewers: OpenStreetMap buildings for *Flooded buildings* (experimental). Viewer only.

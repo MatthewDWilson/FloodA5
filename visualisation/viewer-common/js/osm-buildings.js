@@ -21,6 +21,34 @@ export const DEFAULT_OPACITY = 0.7;
 /** How much of the opacity a dry building gets (lighter than flooded ones). */
 export const DRY_OPACITY = 0.45;
 
+/** The depth (m) a cell must have reached for the server to fetch buildings around it (viewer_osm.jl OSM_WET_DEPTH). */
+export const OSM_WET = 0.05;
+/** The least depth asked for (viewer_osm.jl OSM_MIN_WET): 0 would mark every cell, dry ones too. */
+export const OSM_MIN_WET = 0.001;
+/**
+ * The header that lets a request start a download (viewer_osm.jl osm_fetch_allowed): a page of
+ * another site cannot add it to a request to the local server, so a link elsewhere starts nothing.
+ */
+export const OSM_FETCH_HEADERS = Object.freeze({ 'X-FloodA5': '1' });
+
+/** The depth the server is asked to mark tiles with, for the box's *Flooded if ≥* `threshold`. */
+export function osmWetDepth(threshold) {
+  const t = Number(threshold);
+  return Number.isFinite(t) ? Math.max(OSM_MIN_WET, Math.min(OSM_WET, t)) : OSM_WET;
+}
+
+/**
+ * The request for /api/osm-buildings: `fetch` (start the work; `refresh`: download again)
+ * or only look at it. → {path, init} for fetch(path, init); a fetch carries OSM_FETCH_HEADERS.
+ */
+export function osmRequest({ fetch = false, refresh = false, threshold = OSM_WET } = {}) {
+  const wet = osmWetDepth(threshold), q = [];
+  if (fetch) q.push(`fetch=${refresh ? 'refresh' : '1'}`);
+  if (wet !== OSM_WET) q.push(`wet=${wet}`);
+  return { path: `/api/osm-buildings${q.length ? `?${q.join('&')}` : ''}`,
+           init: fetch ? { headers: { ...OSM_FETCH_HEADERS } } : {} };
+}
+
 const DEG = Math.PI / 180;
 const KY = 6371000 * DEG;               // m per degree of latitude (spherical: local shapes only)
 

@@ -37,6 +37,9 @@ const OSM_CACHE_VERSION = 1          # cache entries of another version are igno
 const OSM_TIMEOUT_S = 180            # the query's [timeout:…]
 const OSM_LEVEL_HEIGHT = 3.0         # m a storey (building:levels)
 const OSM_DEFAULT_HEIGHT = 7.0       # m, a building with neither height nor levels
+const OSM_MAX_HEIGHT = 1000.0        # m: a taller `height` tag is taken as missing (anyone can edit OSM tags)
+const OSM_MAX_LEVELS = 200           # storeys: more in `building:levels` is taken as missing
+const OSM_MIN_WET = 0.001            # m: the least `wet` (0 would mark every cell, dry ones too)
 const OSM_ATTRIBUTION = "© OpenStreetMap contributors"
 const OSM_LICENSE = "ODbL 1.0"
 const OSM_USER_AGENT = "FloodA5-viewer"
@@ -78,13 +81,15 @@ end
 
 A building's height from its tags: `height`, else `building:levels` ×
 OSM_LEVEL_HEIGHT, else OSM_DEFAULT_HEIGHT; `source` says which ("height",
-"levels", "default").
+"levels", "default"). A height over OSM_MAX_HEIGHT or more than OSM_MAX_LEVELS
+storeys counts as missing (vandalism or typing errors: a huge extrusion would
+break the viewers' bounding volumes and float32 positions).
 """
 function osm_height(tags::AbstractDict)
     h = osm_length(get(tags, "height", nothing))
-    isfinite(h) && h > 0 && return (h, "height")
+    isfinite(h) && 0 < h <= OSM_MAX_HEIGHT && return (h, "height")
     l = osm_levels(get(tags, "building:levels", nothing))
-    isfinite(l) && l > 0 && return (OSM_LEVEL_HEIGHT * l, "levels")
+    isfinite(l) && 0 < l <= OSM_MAX_LEVELS && return (OSM_LEVEL_HEIGHT * l, "levels")
     return (OSM_DEFAULT_HEIGHT, "default")
 end
 
@@ -439,6 +444,40 @@ function osm_cache_plan(tiles, entries)
     return use, [t for t in tiles if t in need]
 end
 
+"""
+Write `data` to `path` through a temporary file of its own beside it (unique:
+two jobs or two servers writing the same entry do not share one), then move it
+into place.
+"""
+function _write_replace(path, data)
+    tmp = tempname(dirname(path); cleanup = false) * ".tmp"
+    try
+        write(tmp, data); mv(tmp, path; force = true)
+    catch
+        rm(tmp; force = true)
+        rethrow()
+    end
+end
+
+"Remove a cached answer and its meta (a body that cannot be read: downloaded again)."
+function osm_cache_remove(e::OSMCacheEntry)
+    rm(e.path; force = true)
+    endswith(e.path, ".json") && rm(e.path[1:end-length(".json")] * ".meta.json"; force = true)
+    return nothing
+end
+
+"A cached answer's elements, or nothing if it cannot be read as an Overpass answer (cut short, corrupted)."
+function osm_cache_elements(e::OSMCacheEntry)
+    try
+        j = JSON3.read(read(e.path))
+        (j isa JSON3.Object && haskey(j, :elements)) || return nothing
+        return j[:elements]
+    catch x
+        x isa InterruptException && rethrow()
+        return nothing
+    end
+end
+
 "Write a fetched answer for `tiles` into the cache; the entry (or nothing if the folder cannot be written)."
 function osm_cache_write(dir, tiles, body::Vector{UInt8}, j, url)
     try
@@ -450,9 +489,9 @@ function osm_cache_write(dir, tiles, body::Vector{UInt8}, j, url)
         meta = Dict("version" => OSM_CACHE_VERSION, "tile_deg" => OSM_TILE_DEG, "tiles" => [[t[1], t[2]] for t in tiles],
                     "fetched" => Dates.format(now, Dates.ISODateTimeFormat) * "Z", "overpass_url" => url,
                     "osm_base" => base, "attribution" => OSM_ATTRIBUTION, "license" => OSM_LICENSE)
-        write(path * ".tmp", body); mv(path * ".tmp", path; force = true)
         mpath = joinpath(dir, key * ".meta.json")
-        write(mpath * ".tmp", JSON3.write(meta)); mv(mpath * ".tmp", mpath; force = true)
+        _write_replace(path, body)                # (the answer before its meta: a meta always has a whole body)
+        _write_replace(mpath, JSON3.write(meta))
         return OSMCacheEntry(path, Set(tiles), now, base)
     catch e
         e isa InterruptException && rethrow()
@@ -569,6 +608,21 @@ _host(url) = (m = match(r"^[a-z]+://([^/:]+)", string(url)); m === nothing ? str
 # The answer (/api/osm-buildings)
 # ---------------------------------------------------------------------------
 
+"""
+    osm_fetch_allowed(req) → Bool
+
+Whether a request may start an OpenStreetMap download: it carries the viewer's
+header `X-FloodA5: 1` (a page of another origin cannot add it without a CORS
+preflight, which this server does not grant) and its `Sec-Fetch-Site`, if the
+browser sends one, is not `cross-site` or `same-site`. The Host check
+(`_host_ok`) stops DNS rebinding; this stops a plain link or image elsewhere.
+"""
+function osm_fetch_allowed(req::HTTP.Request)
+    strip(HTTP.header(req, "X-FloodA5", "")) == "1" || return false
+    site = lowercase(strip(HTTP.header(req, "Sec-Fetch-Site", "")))
+    return !(site in ("cross-site", "same-site"))
+end
+
 "The Overpass URL the server uses: `viewer_config` (config.json, `FLOODA5_OVERPASS_URL`, defaults.json)."
 overpass_url(s::VisServer) = string(get(viewer_config(s), "overpass_url", DEFAULT_OVERPASS_URL))
 
@@ -626,7 +680,45 @@ function osm_answer(ob::OSMBuildings, lon, lat, elevation, times, frame, tiles)
     return d, length(keep)
 end
 
-function _osm_task(s, m, times, frame, wet, refresh, url, progress)
+"""
+    osm_gather(tiles, dir, url; refresh, progress, post) → (entries, elements, requests)
+
+The Overpass answers covering `tiles`: fresh cached ones (none with `refresh`),
+the rest downloaded (`osm_fetch_tiles`, `requests` of them), and their
+elements. A cached answer that cannot be read (cut short, corrupted) is
+deleted and its tiles downloaded again, so one bad file does not fail every
+load until it expires.
+"""
+function osm_gather(tiles, dir, url; refresh::Bool = false, progress = s -> nothing, post = _overpass_post)
+    use, missing_ = refresh ? (OSMCacheEntry[], collect(tiles)) : osm_cache_plan(tiles, osm_cache_entries(dir))
+    els = Any[]; good = OSMCacheEntry[]
+    for e in use
+        x = osm_cache_elements(e)
+        if x === nothing
+            @warn "VisServer: OSM buildings: a cached answer cannot be read; downloading its tiles again" path = e.path
+            osm_cache_remove(e)
+        else
+            push!(good, e); append!(els, x)
+        end
+    end
+    covered = Set{Tuple{Int,Int}}()
+    for e in good; union!(covered, e.tiles); end
+    missing_ = [t for t in tiles if !(t in covered)]
+    nreq = 0
+    if !isempty(missing_)
+        got = osm_fetch_tiles(url, missing_, dir; progress, post)
+        nreq = length(got)
+        for e in got
+            x = osm_cache_elements(e)
+            x === nothing && error("OpenStreetMap buildings: a downloaded answer cannot be read again ($(e.path))")
+            push!(good, e); append!(els, x)
+        end
+    end
+    progress("reading the buildings…")
+    return good, els, nreq
+end
+
+function _osm_task(s, m, times, frame, wet, refresh, url, progress; post = _overpass_post)
     progress[] = "finding the flooded area…"
     mx = _osm_max_depth(s, m.n_cells, length(times), frame)
     w = [x >= wet for x in mx]
@@ -648,18 +740,9 @@ function _osm_task(s, m, times, frame, wet, refresh, url, progress)
         error("the flooded area covers $(length(tiles)) tiles of $(OSM_TILE_DEG)° (about $(round(Int, _tiles_area(tiles))) km²), " *
               "more than the $(OSM_MAX_TILES) asked of Overpass at most")
     dir = osm_cache_dir()
-    use, missing_ = refresh ? (OSMCacheEntry[], tiles) : osm_cache_plan(tiles, osm_cache_entries(dir))
-    base["cached_parts"] = length(use)
-    if !isempty(missing_)
-        got = osm_fetch_tiles(url, missing_, dir; progress = p -> (progress[] = p))
-        base["requests"] = length(got)
-        append!(use, got)
-    end
-    progress[] = "reading the buildings…"
-    els = Any[]
-    for e in use
-        append!(els, JSON3.read(read(e.path))[:elements])
-    end
+    use, els, nreq = osm_gather(tiles, dir, url; refresh, progress = p -> (progress[] = p), post)
+    base["cached_parts"] = length(use) - nreq
+    base["requests"] = nreq
     ob = osm_buildings(els)
     progress[] = "matching $(length(ob.fp.feature_id)) buildings to the mesh and reading their depths…"
     d, _ = osm_answer(ob, m.lon, m.lat, m.elevation, times, frame, tiles)
@@ -683,22 +766,34 @@ run, its frames and `wet` (only then is Overpass asked: never without it);
 OSM_WET_DEPTH): the depth a cell must have reached to mark its tiles.
 Without `fetch`: `{status: "idle", …}` until asked, then "computing" (with
 `progress`), "ready" (the answer) or "failed" (`error`; asking again retries).
+
+`fetch_ok`: whether the request may start work (`osm_fetch_allowed`: the
+viewer's own header). Without it a `fetch` is "refused" — a page of another
+site could otherwise send the run's flooded area to Overpass with a plain
+link. One OpenStreetMap job runs at a time: a `fetch` for another `wet`
+while one runs "failed" (busy). A job is kept per `wet` (not per live
+frame: polls find it while frames arrive); a `fetch` after new live frames
+starts it again (the tiles are cached: matched to the new frames).
 """
-function run_osm_buildings(s::VisServer, q::AbstractDict)
+function run_osm_buildings(s::VisServer, q::AbstractDict; fetch_ok::Bool = true, post = _overpass_post)
     fq = string(get(q, "fetch", ""))
     want = fq in ("1", "true", "yes", "refresh")
     w = something(tryparse(Float64, string(get(q, "wet", ""))), OSM_WET_DEPTH)
-    wet = isfinite(w) ? clamp(w, 0.0, 10.0) : OSM_WET_DEPTH
+    wet = isfinite(w) ? clamp(w, OSM_MIN_WET, 10.0) : OSM_WET_DEPTH
     url = overpass_url(s)
     idle = Dict{String,Any}("status" => "idle", "source" => "osm", "overpass" => _host(url),
                             "attribution" => OSM_ATTRIBUTION, "license" => OSM_LICENSE)
+    want && !fetch_ok && return merge(idle, Dict("status" => "refused",
+        "error" => "a download is started only by the viewer (header X-FloodA5: 1, same origin)"))
     s.mesh === nothing && return merge(idle, Dict("status" => "failed", "error" => "no mesh yet"))
+    isosm(k) = k isa Tuple && !isempty(k) && k[1] === :osm
     entry = lock(s.lock) do
         f = s.frames
         stamp = f isa LiveFrames ? f.next : 0
-        key = (:osm, stamp, wet)
+        key = (:osm, wet)
         e = get(s.buildings, key, nothing)
-        if want && (e === nothing || (fq == "refresh" && istaskdone(e[1])))
+        if want && (e === nothing || (istaskdone(e[1]) && (fq == "refresh" || e[3] != stamp)))
+            any(kv -> isosm(kv[1]) && kv[1] != key && !istaskdone(kv[2][1]), s.buildings) && return :busy
             m = s.mesh
             if f isa LiveFrames
                 times = copy(f.t); data = [get(d, "water_depth", nothing) for d in f.data]
@@ -708,12 +803,14 @@ function run_osm_buildings(s::VisServer, q::AbstractDict)
                 frame = k -> rd(k, "water_depth")
             end
             prog = Ref("starting…")
-            task = Threads.@spawn _osm_task(s, m, times, frame, wet, fq == "refresh", url, prog)
-            filter!(kv -> !(kv[1][1] === :osm) || kv[1][2] == stamp, s.buildings)   # older live states
-            e = s.buildings[key] = (task, prog)
+            task = Threads.@spawn _osm_task(s, m, times, frame, wet, fq == "refresh", url, prog; post)
+            filter!(kv -> !isosm(kv[1]), s.buildings)          # the other answers (done: one job at a time)
+            e = s.buildings[key] = (task, prog, stamp)
         end
         e
     end
+    entry === :busy && return merge(idle, Dict("status" => "failed",
+        "error" => "another OpenStreetMap download is running: ask again when it has finished"))
     entry === nothing && return idle
     task, prog = entry
     istaskdone(task) || return merge(idle, Dict("status" => "computing", "progress" => prog[]))

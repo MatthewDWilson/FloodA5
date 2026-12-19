@@ -192,3 +192,24 @@ test('buildingColours, vertexColours, heightSummary', () => {
   assert.equal(heightSummary(answer), '1 tagged, 1 from storeys (3 m each), 1 assumed 7 m');
   assert.match(OSM_ATTRIBUTION_HTML, /OpenStreetMap/);
 });
+
+test('osmRequest: the header only on the request that starts the work; wet at least OSM_MIN_WET', async () => {
+  const { osmRequest, osmWetDepth, OSM_WET, OSM_MIN_WET, OSM_FETCH_HEADERS } = await import('../js/osm-buildings.js');
+  assert.deepEqual(OSM_FETCH_HEADERS, { 'X-FloodA5': '1' });
+  let r = osmRequest({ fetch: true, threshold: 0.1 });
+  assert.equal(r.path, '/api/osm-buildings?fetch=1');
+  assert.deepEqual(r.init, { headers: { 'X-FloodA5': '1' } });
+  r = osmRequest({ fetch: true, refresh: true, threshold: 0.02 });
+  assert.equal(r.path, '/api/osm-buildings?fetch=refresh&wet=0.02');
+  assert.equal(r.init.headers['X-FloodA5'], '1');
+  r = osmRequest({ threshold: 0.02 });                        // looking only: no header, the same wet
+  assert.equal(r.path, '/api/osm-buildings?wet=0.02');
+  assert.deepEqual(r.init, {});
+  assert.equal(osmRequest().path, '/api/osm-buildings');
+  // a threshold of 0 would mark every cell (the whole mesh): the least depth is asked instead
+  assert.equal(osmWetDepth(0), OSM_MIN_WET);
+  assert.equal(osmRequest({ fetch: true, threshold: 0 }).path, `/api/osm-buildings?fetch=1&wet=${OSM_MIN_WET}`);
+  assert.equal(osmWetDepth(-1), OSM_MIN_WET);
+  assert.equal(osmWetDepth(1), OSM_WET);
+  assert.equal(osmWetDepth(NaN), OSM_WET);
+});

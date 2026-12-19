@@ -42,6 +42,17 @@ export function classLabels(threshold) {
   return out;
 }
 
+/**
+ * A text field of the buildings' CSV, quoted; a value a spreadsheet would read as a formula
+ * (starting with = + - @, a tab or a carriage return: names and ids come from OpenStreetMap
+ * or a tileset, which anyone may have edited) gets a leading ' so it stays text.
+ */
+export function csvText(s) {
+  let t = String(s ?? '');
+  if (/^[=+\-@\t\r]/.test(t)) t = `'${t}`;
+  return `"${t.replace(/"/g, '""')}"`;
+}
+
 const hexRgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
 const DRY_RGBA = [...hexRgb(DRY.color), DRY.alpha];
 
