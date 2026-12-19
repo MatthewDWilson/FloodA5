@@ -42,6 +42,36 @@ export function classLabels(threshold) {
   return out;
 }
 
+/**
+ * A text field of the buildings' CSV, quoted; a value a spreadsheet would read as a formula
+ * (starting with = + - @, a tab or a carriage return: names and ids come from OpenStreetMap
+ * or a tileset, which anyone may have edited) gets a leading ' so it stays text.
+ */
+export function csvText(s) {
+  let t = String(s ?? '');
+  if (/^[=+\-@\t\r]/.test(t)) t = `'${t}`;
+  return `"${t.replace(/"/g, '""')}"`;
+}
+
+/**
+ * The frame of `times` (ascending, s) to show at time `t`: the last at or before it (the state
+ * the buildings' depths were read for), the first if `t` is earlier; -1 without frames or time.
+ * By time, not by index: a live run's frame list changes (interior frames dropped, new ones
+ * after the buildings were read), so the viewer's frame k is not the buildings' frame k.
+ */
+export function frameAtTime(times, t) {
+  const n = times?.length ?? 0;
+  if (!n || !Number.isFinite(t)) return -1;
+  const tol = 1e-6 * Math.max(1, Math.abs(t));
+  let lo = 0, hi = n - 1;
+  if (t < times[0] - tol) return 0;
+  while (lo < hi) {                                   // the last index with times[i] ≤ t (+ tol)
+    const mid = (lo + hi + 1) >> 1;
+    if (times[mid] <= t + tol) lo = mid; else hi = mid - 1;
+  }
+  return lo;
+}
+
 const hexRgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
 const DRY_RGBA = [...hexRgb(DRY.color), DRY.alpha];
 
@@ -60,6 +90,9 @@ export class Buildings {
     this.index = new Map(a.feature_id.map((id, b) => [id, b]));
     this.rgba = DEPTH_CLASSES.map(c => [...hexRgb(c.color), FLOODED_ALPHA]);
   }
+
+  /** The frame (of these data) to show at time `t` (s): `frameAtTime`. */
+  frameAt(t) { return frameAtTime(this.t, t); }
 
   /** Depth at building b (0-based) in frame k; NaN if unknown. */
   depthAt(b, k) { return this.depth[k * this.n + b]; }

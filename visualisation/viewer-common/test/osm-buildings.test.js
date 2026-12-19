@@ -192,3 +192,54 @@ test('buildingColours, vertexColours, heightSummary', () => {
   assert.equal(heightSummary(answer), '1 tagged, 1 from storeys (3 m each), 1 assumed 7 m');
   assert.match(OSM_ATTRIBUTION_HTML, /OpenStreetMap/);
 });
+
+test('osmRequest: the header only on the request that starts the work; wet at least OSM_MIN_WET', async () => {
+  const { osmRequest, osmWetDepth, OSM_WET, OSM_MIN_WET, OSM_FETCH_HEADERS } = await import('../js/osm-buildings.js');
+  assert.deepEqual(OSM_FETCH_HEADERS, { 'X-FloodA5': '1' });
+  let r = osmRequest({ fetch: true, threshold: 0.1 });
+  assert.equal(r.path, '/api/osm-buildings?fetch=1');
+  assert.deepEqual(r.init, { headers: { 'X-FloodA5': '1' } });
+  r = osmRequest({ fetch: true, refresh: true, threshold: 0.02 });
+  assert.equal(r.path, '/api/osm-buildings?fetch=refresh&wet=0.02');
+  assert.equal(r.init.headers['X-FloodA5'], '1');
+  r = osmRequest({ threshold: 0.02 });                        // looking only: no header, the same wet
+  assert.equal(r.path, '/api/osm-buildings?wet=0.02');
+  assert.deepEqual(r.init, {});
+  assert.equal(osmRequest().path, '/api/osm-buildings');
+  // a threshold of 0 would mark every cell (the whole mesh): the least depth is asked instead
+  assert.equal(osmWetDepth(0), OSM_MIN_WET);
+  assert.equal(osmRequest({ fetch: true, threshold: 0 }).path, `/api/osm-buildings?fetch=1&wet=${OSM_MIN_WET}`);
+  assert.equal(osmWetDepth(-1), OSM_MIN_WET);
+  assert.equal(osmWetDepth(1), OSM_WET);
+  assert.equal(osmWetDepth(NaN), OSM_WET);
+});
+
+test('osmRequest update: a live run read again from the cache, with the header', async () => {
+  const { osmRequest } = await import('../js/osm-buildings.js');
+  const r = osmRequest({ fetch: true, update: true, threshold: 0.02 });
+  assert.equal(r.path, '/api/osm-buildings?fetch=update&wet=0.02');
+  assert.deepEqual(r.init, { headers: { 'X-FloodA5': '1' } });
+  assert.equal(osmRequest({ fetch: true, update: true }).path, '/api/osm-buildings?fetch=update');
+  assert.equal(osmRequest({ update: true }).path, '/api/osm-buildings');           // (no fetch: only looks)
+});
+
+test('osmNote: a threshold below the depth fetched for, tiles of a grown area left out', async () => {
+  const { osmNote } = await import('../js/osm-buildings.js');
+  const a = { wet_depth_m: 0.05, tiles_missing: 0 };
+  assert.equal(osmNote(a, 0.1), '');                     // (any threshold ≥ 5 cm asks for 5 cm)
+  assert.equal(osmNote(a, 0.05), '');
+  assert.match(osmNote(a, 0.02), /at least 0.05 m deep: buildings by shallower water are not included/);
+  assert.equal(osmNote({ wet_depth_m: 0.02 }, 0.02), '');
+  assert.match(osmNote({ wet_depth_m: 0.05, tiles_missing: 3 }, 0.1), /grown beyond the buildings downloaded \(3 tiles/);
+  assert.equal(osmNote(null, 0.1), '');
+});
+
+test('sameOutlines: new depths of the same buildings keep the mesh', async () => {
+  const { sameOutlines } = await import('../js/osm-buildings.js');
+  const b = { ...answer, t: [0, 60, 120], depth: [...answer.depth, 0, 0, 0] };
+  assert.ok(sameOutlines(answer, b));
+  assert.ok(!sameOutlines(answer, { ...b, feature_id: ['osm:way/1', 'osm:relation/2', 'osm:way/4'] }));
+  assert.ok(!sameOutlines(answer, { ...b, n: 2, feature_id: b.feature_id.slice(0, 2) }));
+  assert.ok(!sameOutlines(answer, { ...b, ground_elev_m: [20, 23, null] }));
+  assert.ok(!sameOutlines(answer, null));
+});

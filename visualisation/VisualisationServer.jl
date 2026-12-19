@@ -30,7 +30,8 @@
 #                                    "computing" until ready; /api/info "buildings")
 #   GET /api/osm-buildings?fetch=1 → OpenStreetMap buildings of the run's flooded area, fetched
 #                                    from the Overpass API only when asked (viewer_osm.jl;
-#                                    "idle" until then, "computing" with progress, "ready")
+#                                    "idle" until then, "computing" with progress, "ready");
+#                                    a fetch needs the viewer's header X-FloodA5: 1 (else 403)
 #   GET /api/static/{name}         → a static per-cell layer, an input that has no time
 #                                    (manning_n, …: /api/info "static"), Float32[n_cells]
 #                                    (`set_static!`, `static_data`)
@@ -402,7 +403,7 @@ mutable struct VisServer
     vars_policy   :: String                 # "auto", "all", "hazard" (`live_vars`)
     tiles         :: Dict{String,String}    # local 3D tilesets: name → folder, served at /tiles/<name>/ (`local_tilesets`)
     static        :: StaticLayers           # static per-cell layers (`set_static!`)
-    buildings     :: Dict{Any,Any}          # run_buildings: (tileset, frames pushed) → Task
+    buildings     :: Dict{Any,Any}          # run_buildings: (tileset, frames pushed) → Task; OpenStreetMap jobs (viewer_osm.jl)
     inputs        :: Dict{String,Any}       # /api/inputs (`set_inputs!`)
 end
 
@@ -649,7 +650,7 @@ end
 function set_mesh!(s::VisServer, m::MeshPayload)
     lock(s.lock) do
         s.mesh = m
-        empty!(s.ranges); empty!(s.stats); s.static = StaticLayers(); empty!(s.buildings)
+        empty!(s.ranges); empty!(s.stats); s.static = StaticLayers(); osm_reset_jobs!(s)
         s.info["n_cells"] = m.n_cells
         _broadcast!(s, (type = "mesh", n_cells = m.n_cells))
     end
@@ -669,7 +670,7 @@ function set_replay!(s::VisServer, times::AbstractVector, vars::AbstractVector, 
     lock(s.lock) do
         s.frames = ReplayFrames(Float64.(times), String.(vars), read, series, stats)
         s.complete = true
-        empty!(s.cache); empty!(s.cache_order); s.cache_bytes = 0; empty!(s.ranges); empty!(s.stats); empty!(s.buildings)
+        empty!(s.cache); empty!(s.cache_order); s.cache_bytes = 0; empty!(s.ranges); empty!(s.stats); osm_reset_jobs!(s)
         _broadcast!(s, (type = "reindex",))
         _broadcast!(s, (type = "complete", frames = length(times)))
     end
@@ -1448,7 +1449,9 @@ function _route(s::VisServer, req::HTTP.Request)
         end
         if a == "osm-buildings" && length(parts) == 2
             # (reads frames and may download for minutes: the work is a task; this only looks at it)
-            return _json(run_osm_buildings(s, HTTP.queryparams(uri)))
+            # (a download only on the viewer's own request: osm_fetch_allowed)
+            d = run_osm_buildings(s, HTTP.queryparams(uri); fetch_ok = osm_fetch_allowed(req))
+            return _json(d; status = d["status"] == "refused" ? 403 : 200)
         end
         if a == "static" && length(parts) == 3
             name = String(parts[3])
