@@ -14,7 +14,7 @@
 #       of the timing log, and the output files (every frame and /statistics).
 #       {standard recommended, SGS synthetic tables (legacy and positivity
 #       limiter), SWE} × {CPUThreads, KACPU Float64, KACPU Float32 (standard,
-#       SWE)} × source order {pre, post} (SWE: pre) on A5 level 16 and a 30×30
+#       SGS since 0.21.0, SWE)} × source order {pre, post} (SWE: pre) on A5 level 16 and a 30×30
 #       Cartesian grid: a sloping bed, a lake in its lowest quarter, a point
 #       source, a rain point, open boundaries; most cells are dry, so the CPU
 #       solvers are in active-edge list mode at the snapshot.
@@ -22,9 +22,10 @@
 #       it needs the restored face flow areas (`_workspace!` zero-fills them)
 #       and the cell → edge index (`_cfl_dt_local` ignores the faces until
 #       `ws.cptr` exists; a run builds it in its first step).
-#   C3  time-varying rain: a series (CPU, KACPU), a grid (CPU, KACPU: the
-#       device's copies of the layers are uploaded again after a restart) and
-#       uniform rain; rain is a pure function of t (no cursor to save).
+#   C3  time-varying rain: a series (CPU, KACPU), a grid (CPU, KACPU, and SGS
+#       on KACPU Float32: the device's copies of the layers are uploaded again
+#       after a restart) and uniform rain; rain is a pure function of t (no
+#       cursor to save).
 #   C4  a start depth: the frame at t = 0 is not written again on resume, and
 #       the initial volume stays in the accounting.
 #
@@ -93,9 +94,9 @@ const _CONFIGS = [
     ("standard", StandardFlow(), mesh -> _state(mesh, StandardFlow(); _std_opts...),
      [CPUThreads(), KACPU, KAF32], (:pre, :post), 0.7, :std),
     ("sgs", SGSFlow(), mesh -> _sgs_state(mesh; _sgs_opts...),
-     [CPUThreads(), KACPU], (:pre, :post), 0.5, :none),
+     [CPUThreads(), KACPU, KAF32], (:pre, :post), 0.5, :none),
     ("sgs positivity", SGSFlow(), mesh -> _sgs_state(mesh; merge(_sgs_opts, (; limiter = :positivity))...),
-     [CPUThreads(), KACPU], (:pre, :post), 0.5, :none),
+     [CPUThreads(), KACPU, KAF32], (:pre, :post), 0.5, :none),
     # --sgs-momentum advection (CPU only): its passes read the faces' flow
     # areas of the last step (`face_A`), nothing of their own
     ("sgs advection", SGSFlow(), mesh -> begin
@@ -297,6 +298,12 @@ end
 _want("C3") && @testset "C3 — time-varying rain, SGS and SWE ($lab)" for (lab, mesh) in _MESHES[2:2]
     _round_trip(() -> _sgs_state(mesh; _sgs_opts...), SGSFlow(), CPUThreads(); order = :post, courant = 0.5,
                 tag = "c3_sgs", run_kw = (rainfall = _SERIES,))
+    # SGS in Float32 on a device (0.21.0): its gridded rain stays Float64
+    let (m, s, _) = _sgs_state(mesh; _sgs_opts...)
+        grid = _quiet(() -> RainfallGrid(_MemRain(m), m, s.cell_area; interp = :linear))
+        _round_trip(() -> _sgs_state(mesh; _sgs_opts...), SGSFlow(), KAF32; order = :post, courant = 0.5,
+                    tag = "c3_sgs_f32", run_kw = (rainfall = grid,))
+    end
     _round_trip(() -> _state(mesh, SWEFlow()), SWEFlow(), CPUThreads(); tag = "c3_swe",
                 run_kw = (rainfall = _SERIES,))
 end

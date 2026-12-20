@@ -16,7 +16,8 @@
 #             res 18 and Cartesian 20 m, from the command line: wall time
 #             and, against the CPU Float64 run, storage, extent and depth
 #             differences at 6 h; and a 5 m Cartesian mesh of the same domain
-#             (~580 000 cells, the first hour) where a GPU is worthwhile
+#             (~580 000 cells, the first hour) where a GPU is worthwhile.
+#             SGS (0.21.0) on the `carlisle` case's A5 res 18 SGS mesh
 #
 # Every measurement is a separate Julia process (thread counts are fixed at
 # start-up; a failed or out-of-memory run does not take the suite with it).
@@ -278,6 +279,12 @@ carlisle_command(mesh, model, config, duration, threads, out) =
     join((_rel(a) for a in vcat(_carl_args(mesh, model, duration), _CONFIG_FLAGS[config], ["--output", out])), " ")
 _rel(a) = startswith(a, REPO) ? join(splitpath(relpath(a, REPO)), "/") : a
 
+# SGS runs on the `carlisle` case's SGS mesh of A5 res 18 (0.21.0); no other mesh has tables
+const _CARL_SGS_MESH = Dict("a5_res18" => "carlisle_a5_res18_sgs.parquet")
+_carl_mesh(mname, mesh, model) = model == "sgs" ? joinpath(carlisle_dir(), _CARL_SGS_MESH[mname]) : mesh
+_carl_has(mname, model) = model != "sgs" || (haskey(_CARL_SGS_MESH, mname) &&
+                                             isfile(joinpath(carlisle_dir(), _CARL_SGS_MESH[mname])))
+
 # the meshes: (name, path, prepared?) — A5 res 18 and Cartesian 20 m are the `carlisle` case's
 function _carl_meshes(io, large::Bool)
     lidar = joinpath(REPO, _CARL, "Carlisle_LiDAR_5m_mean.tif")
@@ -320,14 +327,17 @@ end
 
 The Carlisle runs (file header). `configs` are run in order; each run after
 the first of its mesh and model is compared with that first one (the CPU
-Float64 run, or GPU Float64 where the CPU is left out).
+Float64 run, or GPU Float64 where the CPU is left out). Model `sgs` runs on
+the meshes with SGS tables only (`_CARL_SGS_MESH`).
 """
-function run_carlisle(; models = ["standard", "swe"],
+function run_carlisle(; models = ["standard", "swe", "sgs"],
                       configs = gpu() === nothing ? ["cpu"] : ["cpu", "gpu64", "gpu32"],
                       large = true, duration = 21600, large_duration = 3600,
                       cpu_threads = Sys.CPU_THREADS, gpu_threads = min(4, Sys.CPU_THREADS), io = stdout)
     out = Any[]
-    for (mname, mesh) in _carl_meshes(io, large), model in models
+    for (mname, mesh0) in _carl_meshes(io, large), model in models
+        _carl_has(mname, model) || continue
+        mesh = _carl_mesh(mname, mesh0, model)
         big = mname == "cart5"
         dur = big ? large_duration : duration
         # the 5 m mesh in SWE on CPU threads takes hours: devices only
@@ -385,7 +395,7 @@ minutes of Carlisle, no 5 m mesh) — its numbers are not benchmarks, and it
 writes to `<machine id>-quick.json`.
 """
 function run_suite(; sections = collect(SECTIONS), force::Bool = false, quick::Bool = false,
-                   label::AbstractString = "", large::Bool = true, io = stdout)
+                   label::AbstractString = "", large::Bool = true, models = nothing, io = stdout)
     all(in(SECTIONS), Symbol.(sections)) || throw(ArgumentError("sections: $(join(SECTIONS, ", "))"))
     quick && (label = (label != "" ? label : gethostname() * "-" * machine()["os"]) * "-quick")
     r = load_mine(; label)
@@ -394,17 +404,32 @@ function run_suite(; sections = collect(SECTIONS), force::Bool = false, quick::B
     _log(io, "machine $(m["id"]): $(m["cpu"]), $(m["threads"]) threads; ",
          m["gpu"] == "" ? "no GPU for --backend gpu (CUDA.jl in $(project())?)" : "$(m["gpu"]) ($(m["gpu_memory_gb"]) GB)")
     for sec in Symbol.(sections)
-        if !force && !quick && haskey(r["sections"], String(sec))
+        some = sec === :carlisle && models !== nothing && !quick   # only these models' rows
+        if !force && !quick && !some && haskey(r["sections"], String(sec))
             _log(io, "$sec: results of $(r["sections"][String(sec)]["date"]) kept (force = true runs it again)")
             continue
         end
         _log(io, "$sec: running")
         t0 = time()
+        old = get(r["sections"], "carlisle", nothing)
+        if some && old !== nothing
+            # the rows of `models` replace this machine's rows of the same models; each new
+            # row carries its own provenance (the section's is that of the other rows)
+            new = run_carlisle(; models, large, io)
+            for row in new["rows"], k in ("date", "flooda5_version", "git_commit", "git_dirty")
+                row[k] = new[k]
+            end
+            old["rows"] = vcat([row for row in old["rows"] if !(row["model"] in models)], new["rows"])
+            old["params"]["models"] = unique(vcat(old["params"]["models"], models))
+            _log(io, "$sec ($(join(models, ", "))): done in $(round(Int, time() - t0)) s → ", relpath(_save(r), REPO))
+            continue
+        end
         r["sections"][String(sec)] =
             sec === :step ? (quick ? run_step(; sizes = [128, 256], steps = 5, min_cellsteps = 0, io) : run_step(; io)) :
             sec === :threads ? (quick ? run_threads(; n = 256, steps = 5, counts = unique([1, Sys.CPU_THREADS]), io) :
                                         run_threads(; io)) :
-            (quick ? run_carlisle(; models = ["standard"], large = false, duration = 900, io) : run_carlisle(; large, io))
+            quick ? run_carlisle(; models = ["standard"], large = false, duration = 900, io) :
+            run_carlisle(; large, io, (models === nothing ? (;) : (; models))...)
         r["sections"][String(sec)]["elapsed_s"] = round(time() - t0; digits = 1)
         _log(io, "$sec: done in $(round(Int, time() - t0)) s → ", relpath(_save(r), REPO))
     end

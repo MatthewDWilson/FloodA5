@@ -564,18 +564,19 @@ Returns 0.0 for dry edges: A ≤ 1e-6 m² or h_flow ≤ HFLOW_THRESHOLD.
     simulations; this function is retained for `--gradient-correction off`
     benchmarking.
 """
-@inline function _manning_flux_ra(Q_prev    :: Float64,
-                                   wse_i     :: Float64,
-                                   wse_j     :: Float64,
-                                   z_sill    :: Float64,
-                                   A         :: Float64,
-                                   R         :: Float64,
-                                   L         :: Float64,
-                                   cos_theta :: Float64,
-                                   n_mann    :: Float64,
-                                   dt        :: Float64;
-                                   Q_t             :: Float64 = 0.0,
-                                   vector_friction :: Bool    = false)::Float64
+@inline function _manning_flux_ra(Q_prev    :: T,
+                                   wse_i     :: T,
+                                   wse_j     :: T,
+                                   z_sill    :: T,
+                                   A         :: T,
+                                   R         :: T,
+                                   L         :: T,
+                                   cos_theta :: T,
+                                   n_mann    :: T,
+                                   dt        :: T;
+                                   Q_t             :: T    = zero(T),
+                                   vector_friction :: Bool = false)::T where {T<:AbstractFloat}
+    @fp T begin                       # 0.21.0: any float type (surfacewater/precision.jl)
     h_flow = max(wse_i, wse_j) - z_sill
     (h_flow <= HFLOW_THRESHOLD || A <= 1e-6) && return 0.0
 
@@ -590,6 +591,7 @@ Returns 0.0 for dry edges: A ≤ 1e-6 m² or h_flow ≤ HFLOW_THRESHOLD.
     denominator = 1.0 + _G * dt * n_mann^2 *
                   _friction_q(Q_prev, Q_t, vector_friction) / (R^(4.0/3.0) * A)
     return numerator / denominator
+    end
 end
 
 
@@ -621,16 +623,17 @@ Returns 0.0 for dry edges: A ≤ 1e-6 m² or h_flow ≤ HFLOW_THRESHOLD.
 
 Selected by `step_sgs!` Phase A when `state.gradient_correction == true`.
 """
-@inline function _manning_flux_ra_corrected(Q_prev :: Float64,
-                                             h_flow :: Float64,
-                                             A      :: Float64,
-                                             R      :: Float64,
-                                             dWSE_n :: Float64,
-                                             L      :: Float64,
-                                             n_mann :: Float64,
-                                             dt     :: Float64;
-                                             Q_t             :: Float64 = 0.0,
-                                             vector_friction :: Bool    = false)::Float64
+@inline function _manning_flux_ra_corrected(Q_prev :: T,
+                                             h_flow :: T,
+                                             A      :: T,
+                                             R      :: T,
+                                             dWSE_n :: T,
+                                             L      :: T,
+                                             n_mann :: T,
+                                             dt     :: T;
+                                             Q_t             :: T    = zero(T),
+                                             vector_friction :: Bool = false)::T where {T<:AbstractFloat}
+    @fp T begin                       # 0.21.0: any float type
     (h_flow <= HFLOW_THRESHOLD || A <= 1e-6) && return 0.0
 
     R_safe = max(R, 1e-4)
@@ -640,6 +643,7 @@ Selected by `step_sgs!` Phase A when `state.gradient_correction == true`.
     denominator = 1.0 + _G * dt * n_mann^2 *
                   _friction_q(Q_prev, Q_t, vector_friction) / (R_safe^(4.0/3.0) * A)
     return numerator / denominator
+    end
 end
 
 
@@ -667,10 +671,12 @@ carries its own Manning flow, the uniform-flow limit of the 2-D equations
 radius R = A/P (compound-section "lumped" form, kept for the record: it
 gives the level of a cell-mean bed overbank).
 """
-@inline function _sgs_radius(A::Float64, P::Float64, K::Float64, twod::Bool)::Float64
+@inline function _sgs_radius(A::T, P::T, K::T, twod::Bool)::T where {T<:AbstractFloat}
+    @fp T begin                       # 0.21.0: any float type
     A > 1e-6 || return 0.0
     twod && return sqrt(K / A)^3
     return P < 1e-6 ? 0.0 : A / P
+    end
 end
 
 "The command line's Courant number for `--flow-model sgs` when `--courant` is not given (see FloodModel.jl `main`)."
@@ -742,7 +748,7 @@ point of the face, so flow down a moderate slope is not held back; without
 the velocity head the cap can bind on supercritical flow down a steep reach
 (the 2.1% outlet of `sgs_strip`, HYDRAULICS §15.14).
 """
-@inline _sgs_critical_q(C::Float64)::Float64 = sqrt(_G) * (2.0 / 3.0)^1.5 * C
+@inline _sgs_critical_q(C::T) where {T<:AbstractFloat} = @fp T (sqrt(_G) * (2.0 / 3.0)^1.5 * C)
 
 """
     _sgs_ghost_crit_q(t, slot, wse, sill, width) → Float64
@@ -751,10 +757,10 @@ Critical discharge (`_sgs_critical_q`) of an SGS boundary side at the cell's
 level `wse`: from the side's face table, or for a side without one the
 rectangle of its full width above `sill`.
 """
-@inline function _sgs_ghost_crit_q(t, slot::Int, wse::Float64, sill::Float64, width::Float64)::Float64
+@inline function _sgs_ghost_crit_q(t, slot::Int, wse::T, sill::T, width::T)::T where {T<:AbstractFloat}
     slot > 0 && return _sgs_critical_q(A5Grid.face_crit(t, slot, wse))
     h = wse - sill
-    h > 0.0 || return 0.0
+    h > zero(T) || return zero(T)
     return _sgs_critical_q(width * h * sqrt(h))
 end
 
@@ -779,9 +785,10 @@ are blended with s = clamp(2w − 1, 0, 1), w the mean wetted fraction of the
 two cells: cells less than half wet are channels, s = 0. `a` is at least 0.1
 and the path length at least 0.2 L.
 """
-@inline function _sgs_path(dx::Float64, dy::Float64, nx::Float64, ny::Float64, L::Float64, ct::Float64,
-                           cxi::Float64, cyi::Float64, cxj::Float64, cyj::Float64,
-                           wfi::Float64, wfj::Float64)::Tuple{Float64,Float64}
+@inline function _sgs_path(dx::T, dy::T, nx::T, ny::T, L::T, ct::T,
+                           cxi::T, cyi::T, cxj::T, cyj::T,
+                           wfi::T, wfj::T)::Tuple{T,T} where {T<:AbstractFloat}
+    @fp T begin                       # 0.21.0: any float type
     Lm = L * (ct > 0.1 ? ct : 0.1)                      # the kernel's own length
     s = wfi + wfj - 1.0
     s = s < 0.0 ? 0.0 : (s > 1.0 ? 1.0 : s)
@@ -792,6 +799,7 @@ and the path length at least 0.2 L.
     a = a < 0.1 ? 0.1 : a
     c = c < 0.2 * L ? 0.2 * L : c
     return (1.0 - s) * a + s, (1.0 - s) * c + s * Lm
+    end
 end
 
 """
@@ -802,8 +810,9 @@ cell's level `wse`: from the side's face table (`slot` > 0, `sill` its lowest
 point) or, without one, a rectangle of the side's `width` above `sill` (the
 cell's lowest ground).
 """
-@inline function _sgs_ghost_area_radius(t, slot::Int, wse::Float64, sill::Float64, width::Float64,
-                                        twod::Bool)::Tuple{Float64,Float64}
+@inline function _sgs_ghost_area_radius(t, slot::Int, wse::T, sill::T, width::T,
+                                        twod::Bool)::Tuple{T,T} where {T<:AbstractFloat}
+    @fp T begin                       # 0.21.0: any float type
     wse - sill > HFLOW_THRESHOLD || return 0.0, 0.0
     if slot > 0
         A, P, K = A5Grid.face_apk(t, slot, wse)
@@ -812,6 +821,7 @@ cell's lowest ground).
     h = wse - sill
     A = width * h
     return A, A / (width + 2.0 * h)
+    end
 end
 
 """
@@ -826,10 +836,10 @@ cell has its mean depth, as a cell-mean bed would). Never more than `h`.
 Before 0.7.0 the depth was capped at the cell's relief z_max − z_min, which
 ignored all water above the highest ground of a cell.
 """
-@inline function _sgs_cfl_depth(t, V::Float64, h::Float64)::Float64
-    aw = wetted_area_from_wse(t, t.z_min + h)
-    aw > 0.0 || return h
-    return min(h, V / aw)
+@inline function _sgs_cfl_depth(t, V::Real, h::T)::T where {T<:AbstractFloat}
+    aw = wetted_area_from_wse(t, t.z_min + h)          # (0.21.0: in the table's type T;
+    aw > zero(T) || return h                          #  the volume rounded to it)
+    return min(h, convert(T, V) / aw)
 end
 
 """
@@ -854,7 +864,8 @@ faces carry a channel (a cell that clips a channel) it is larger, by
 √(cell length / sliver length). `cptr`/`cedge`: the cell → edge CSR.
 """
 @inline function _sgs_face_rate(i::Int, cptr::AbstractVector, cedge::AbstractVector,
-                                face_A::AbstractVector, L::AbstractVector, a_wet::Float64)::Float64
+                                face_A::AbstractVector, L::AbstractVector, a_wet::T)::T where {T<:AbstractFloat}
+    @fp T begin                       # 0.21.0: any float type
     s = 0.0
     @inbounds for k in cptr[i]:cptr[i + 1] - 1
         e = cedge[k]
@@ -862,6 +873,7 @@ faces carry a channel (a cell that clips a channel) it is larger, by
         Le > 0.0 && (s += face_A[e] / Le)     # NaN lengths fail the test
     end
     return a_wet > 0.0 ? 0.5 * sqrt(_G * s / a_wet) : 0.0
+    end
 end
 
 # ---------------------------------------------------------------------------
@@ -1125,21 +1137,23 @@ at the ghost edge slot) since the ghost cell has no terrain data.
 
 Returns `(Q_out, Q_stored)` in m³/s; Q_out ≥ 0 (one-way enforcement).
 """
-@inline function _manning_ghost_flux(Q_prev    :: Float64,
-                                      wse_ci    :: Float64,
-                                      wse_ghost :: Float64,
-                                      z_sill    :: Float64,
-                                      A         :: Float64,
-                                      R         :: Float64,
-                                      L         :: Float64,
-                                      n_mann    :: Float64,
-                                      dt        :: Float64)::Tuple{Float64,Float64}
-    wse_ghost == -Inf            && return (0.0, 0.0)
-    wse_ghost >= wse_ci + 1e-10  && return (0.0, 0.0)
+@inline function _manning_ghost_flux(Q_prev    :: T,
+                                      wse_ci    :: T,
+                                      wse_ghost :: T,
+                                      z_sill    :: T,
+                                      A         :: T,
+                                      R         :: T,
+                                      L         :: T,
+                                      n_mann    :: T,
+                                      dt        :: T)::Tuple{T,T} where {T<:AbstractFloat}
+    @fp T begin                       # 0.21.0: any float type
+    wse_ghost == -Inf                 && return (0.0, 0.0)
+    _ghost_above(wse_ghost, wse_ci)   && return (0.0, 0.0)   # (Float64: ≥ wse_ci + 1e-10, as before)
 
     # (wse_ghost, wse_ci) as (i, j): wse_ghost < wse_ci → flow outward → Q_out > 0
     Q_out = _manning_flux_ra(Q_prev, wse_ghost, wse_ci, z_sill, A, R,
                               L, 1.0, n_mann, dt)
     Q_out < 0.0 && return (0.0, 0.0)
     return (Q_out, Q_out)
+    end
 end

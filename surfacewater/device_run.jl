@@ -16,8 +16,10 @@
 # Not on a device: --limiter-stats, legacy CFL, cell/blend momentum.
 #
 # 0.6.0: the backend's working precision (`--precision`, precision.jl). In
-# Float32 (standard flow and SWE) the device arrays are Float32 copies, the
-# volume and the outflow totals Float64; the host FlowState stays Float64.
+# Float32 the device arrays are Float32 copies, the volume and the outflow
+# totals Float64; the host FlowState stays Float64. 0.21.0: SGS too (its
+# tables relative to each cell's datum, sgs_device.jl), with its rain areas
+# kept in Float64.
 
 struct DeviceRun{K, B<:ComputeBackend, AT, VI, VF, VA}
     be         :: B
@@ -50,7 +52,10 @@ function DeviceRun(state::FlowState, method::FlowMethod, be::ComputeBackend, sou
     T = _precision(be); lev = _levels(be)
     prep(a) = to_device(be, _to_precision(T, a))
     function stage(K, a)
-        rA = rain_area === state.cell_area ? (K === :swe ? a.A : a.cell_area) :
+        # SGS: the rain areas in Float64 at any precision (rain then adds what the
+        # host's accounting counts); standard flow and SWE: the solver's own areas
+        rA = rain_area === state.cell_area && (K !== :sgs || T === Float64) ?
+             (K === :swe ? a.A : a.cell_area) :
              to_device(be, K === :sgs ? rain_area : _to_precision(T, rain_area))
         return DeviceRun{K, typeof(be), typeof(a), typeof(to_device(be, zeros(Int, 0))),
                          typeof(to_device(be, zeros(0))), typeof(rA)}(
@@ -72,12 +77,11 @@ function DeviceRun(state::FlowState, method::FlowMethod, be::ComputeBackend, sou
             throw(ArgumentError("a device backend supports --cfl-mode local only"))
         return stage(:std, prep(_std_device_args(state; lev = lev)))
     elseif method isa SGSFlow
-        (T === Float64 && lev isa AbsLevels) ||
-            throw(ArgumentError("--precision float32 is not available for --flow-model sgs " *
-                                "(standard and swe only)"))
+        (state.sgs_mom === nothing || state.sgs_mom.mode === :none) ||
+            throw(ArgumentError("--sgs-momentum $(state.sgs_mom.mode) runs on the CPU backend only"))
         state.cfl_mode === :local ||
             throw(ArgumentError("a device backend supports --cfl-mode local only"))
-        return stage(:sgs, to_device(be, _sgs_device_args(state)))
+        return stage(:sgs, prep(_sgs_device_args(state; lev = lev)))
     end
     throw(ArgumentError("flow method $(typeof(method)) is not supported on a device backend"))
 end
@@ -122,10 +126,12 @@ end
     @inbounds V[i] += (ra[i] * sa + rb[i] * sb) * A[i]
     return nothing
 end
+_rain_type(dev::DeviceRun) = _precision(dev.be)
+_rain_type(dev::DeviceRun{:sgs}) = Float64        # (SGS: rain in Float64, as its rain areas)
 function _dev_rain_layer!(dev::DeviceRun, r::RainfallGrid, k::Int, keep::Int)
     j, load = _rain_slot(r.k_dev, k, keep)
     if load
-        h = _precision(dev.be).(_rain_cells!(r, k; keep))
+        h = _rain_type(dev).(_rain_cells!(r, k; keep))
         r.dev_rate[j] === nothing ? (r.dev_rate[j] = to_device(dev.be, h)) : copyto!(r.dev_rate[j], h)
         r.k_dev[j] = k
     end

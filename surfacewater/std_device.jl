@@ -97,9 +97,17 @@ end
 end
 
 # positivity (as _positivity_scale_gather!): per-cell outflow totals, then
-# one scale factor per donor applied to each of its outflows
+# one scale factor per donor applied to each of its outflows. The totals are
+# summed in `out`'s type: the edge volumes' (standard flow, SWE), or Float64
+# with Float32 edge volumes (SGS since 0.21.0, `pos_out`): then the total is
+# the exact sum of the outflows, and the scale factor carries a margin of a few
+# Float32 units (`_pos_margin`), so that the rounded scaled outflows never add
+# up to more than the donor holds — the gather's clamp at zero, which would
+# create water, is never reached, and mass is conserved to Float64 round-off
+@inline _pos_margin(::Type{T}, ::Type{T}) where {T} = one(T)       # (× 1: the original arithmetic)
+@inline _pos_margin(::Type{Float32}, ::Type{Float64}) = 1.0 - 8.0 * eps(Float32)
 @inline function _pos_out_k!(i, a)
-    T = eltype(a.edge_vol)
+    T = eltype(a.out)
     @fp T begin
     s = 0.0
     @inbounds for k in a.cptr[i]:a.cptr[i + 1] - 1
@@ -123,7 +131,7 @@ end
         o = a.out[d]
         V = max(a.volume[d], 0.0)
         if o > V
-            sc = V / o
+            sc = V / o * _pos_margin(T, eltype(a.out))
             a.edge_vol[e] = ev * sc
             a.flux[e] *= sc
             a.stats && (a.lflag[e] |= LF_POS)               # D1b

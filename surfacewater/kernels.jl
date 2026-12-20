@@ -259,16 +259,32 @@ function _sgs_arrays(state::FlowState, ws::StepWorkspace)
             stats = LIMITER_STATS[], lflag = _lf_flag(), lhf = _lf_hf())   # D1b (--limiter-stats)
 end
 
+# Levels of an SGS face (0.21.0, surfacewater/precision.jl, sgs_device.jl).
+# AbsLevels: the tables' own absolute levels, as always. RelLevels: each
+# cell's table (`_sgs_flat(…; rel = true)`) and level (`M.wse`) are relative
+# to the cell's datum d (its z_min); a face works in cell i's datum, from the
+# offsets differenced in Float64 when the arrays are built: dzji = d_j − d_i
+# (cell j's levels → cell i's) and sill_r = sill − d_i.
+@inline _sgs_sill(::AbsLevels, M, e) = @inbounds M.sill[e]
+@inline _sgs_sill(::RelLevels, M, e) = @inbounds M.sill_r[e]
+@inline _sgs_j2i(::AbsLevels, M, e, x) = x
+@inline _sgs_j2i(::RelLevels, M, e, x) = @inbounds x + M.dzji[e]
+@inline _sgs_i2j(::AbsLevels, M, e, x) = x
+@inline _sgs_i2j(::RelLevels, M, e, x) = @inbounds x - M.dzji[e]
+
 """
     _face_flux_sgs!(e, opts, M, dt)
 
 Phase A of `step_sgs!` for edge `e` (R–A kernel; Q in M.flux_Q[e], edge volume
 after the donor cap with Fix C back-propagation in M.edge_vol[e]). Transcribed
-from the stage-1 loop body; bit-identical to it.
+from the stage-1 loop body; bit-identical to it. Written for any float type
+and both level formulations (0.21.0; `_sgs_sill`, `_sgs_j2i`): T is
+M.flux_Q's.
 """
 @inline function _face_flux_sgs!(e::Int, ::SGSOpts{GC, QCC, VF, POS, K2D, PG, CR, :none}, M,
-                                 dt::Float64) where {GC, QCC, VF, POS, K2D, PG, CR}
-    @inbounds begin
+                                 dt_in) where {GC, QCC, VF, POS, K2D, PG, CR}
+    T = eltype(M.flux_Q); dt = convert(T, dt_in); lev = _lev(M)
+    @fp T @inbounds begin
         ci = M.ci[e]; cj = M.cj[e]
         M.face_A[e] = 0.0                      # set below if the face is wet
         if isnan(M.elevation[ci]) || isnan(M.elevation[cj])
@@ -277,8 +293,9 @@ from the stage-1 loop body; bit-identical to it.
             return nothing
         end
         ti = _tab(M.tables, ci); tj = _tab(M.tables, cj)   # SGSTable, or views on a device (WP5)
-        z_sill = M.sill[e]
-        isnan(z_sill) && (z_sill = min(ti.z_min, tj.z_min))
+        z_sill = _sgs_sill(lev, M, e)                      # levels in cell i's datum from here on
+        zmin_j = _sgs_j2i(lev, M, e, tj.z_min)
+        isnan(z_sill) && (z_sill = min(ti.z_min, zmin_j))
         if isnan(M.width[e]) || isnan(M.L[e]) || isnan(M.cos_theta[e])
             M.edge_vol[e] = 0.0
             M.stats && (M.lflag[e] = 0x00)
@@ -286,7 +303,7 @@ from the stage-1 loop body; bit-identical to it.
         end
         # Bug 48/49: a dry cell's effective WSE clears the sill and its own floor
         wse_ci_eff = M.volume[ci] > 0.0 ? M.wse[ci] : max(z_sill, ti.z_min)
-        wse_cj_eff = M.volume[cj] > 0.0 ? M.wse[cj] : max(z_sill, tj.z_min)
+        wse_cj_eff = M.volume[cj] > 0.0 ? _sgs_j2i(lev, M, e, M.wse[cj]) : max(z_sill, zmin_j)
         if M.volume[ci] <= 0.0 && M.volume[cj] <= 0.0
             M.edge_vol[e] = 0.0
             M.flux_Q[e] = 0.0
@@ -300,10 +317,11 @@ from the stage-1 loop body; bit-identical to it.
         L_e = M.L[e]; ct_e = M.cos_theta[e]
         a_p = 1.0
         if PG === :face                        # flow path of partly wet cells, at the face's level (0.17.0)
-            cxi, cyi = wet_centroid(ti, wse_flow); cxj, cyj = wet_centroid(tj, wse_flow)
+            wse_flow_j = _sgs_i2j(lev, M, e, wse_flow)     # (cell j's table: in its datum)
+            cxi, cyi = wet_centroid(ti, wse_flow); cxj, cyj = wet_centroid(tj, wse_flow_j)
             a_p, L_g = _sgs_path(M.e_dx[e], M.e_dy[e], M.nf_x[e], M.nf_y[e], L_e, ct_e, cxi, cyi, cxj, cyj,
                                  wetted_area_from_wse(ti, wse_flow) / ti.cell_area,
-                                 wetted_area_from_wse(tj, wse_flow) / tj.cell_area)
+                                 wetted_area_from_wse(tj, wse_flow_j) / tj.cell_area)
         elseif PG === :cell                    # … at each cell's own level (0.7.0–0.16.x)
             a_p, L_g = _sgs_path(M.e_dx[e], M.e_dy[e], M.nf_x[e], M.nf_y[e], L_e, ct_e,
                                  M.wcx[ci], M.wcy[ci], M.wcx[cj], M.wcy[cj], M.wfrac[ci], M.wfrac[cj])
@@ -351,10 +369,10 @@ from the stage-1 loop body; bit-identical to it.
         ev_raw = ev
         if !POS && !iszero(ev)                 # donor cap, Fix C back-propagation
             if ev > 0.0
-                ev_capped = min(ev, M.volume[cj] / M.donor_div)
+                ev_capped = min(ev, T(M.volume[cj] / M.donor_div))
                 ev_capped < ev && (M.flux_Q[e] = ev_capped / dt)
             else
-                ev_capped = max(ev, -M.volume[ci] / M.donor_div)
+                ev_capped = max(ev, T(-M.volume[ci] / M.donor_div))
                 ev_capped > ev && (M.flux_Q[e] = ev_capped / dt)
             end
             ev = ev_capped

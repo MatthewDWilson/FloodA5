@@ -899,6 +899,10 @@ cell-vector and blend momentum and momentum damping do not apply, and
 is symmetric, and with $`\theta = 1`$ it needed no damping on Carlisle (§15.4; the
 later SGS checkerboard had another cause, §9.6).
 `--q-centre-theta` < 1 does apply, and stores far more water (§15.4, §15.15).
+`--precision float32` (device backends, 0.21.0) runs the R–A kernel on
+Float32 tables whose levels are relative to each cell's lowest ground, with
+the volumes in Float64 (ARCHITECTURE §6a); `--sgs-momentum advection` is CPU
+only.
 
 ### 9.6 Sources and source order (`--source-order post`, default for SGS)
 
@@ -1540,6 +1544,7 @@ Selectable earlier schemes: `--scheme v0.2` (the 0.2.x defaults) and
 | 0.9.0 | SGS sources added after the flux update (`--source-order post`). | §H15.15 |
 | 0.9.2 | SGS tables from the DEM's pixels on block-aligned Cartesian meshes (`--sgs-sampling pixels`). | §H15.16 |
 | 0.12.0 | Manning's $`n`$ per cell from a raster by the area-weighted harmonic mean (was: interpolated at the cell centre); per face the harmonic mean of the two cells' in every model (was: the smaller in standard flow, the mean in SGS and in the SWE eddy viscosity). | §H11.5 |
+| 0.21.0 | `--precision float32` for SGS on the device backends. | CHANGELOG 0.21.0 |
 
 ---
 
