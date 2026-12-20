@@ -10,7 +10,7 @@ julia --project=. benchmarks/run.jl                 # run what this machine has 
 julia --project=. benchmarks/run.jl --force         # run everything again
 julia --project=. benchmarks/run.jl --sections step,threads
 julia --project=. benchmarks/run.jl --no-large      # without the 5 m Carlisle mesh
-julia --project=. benchmarks/run.jl --sections carlisle --models sgs   # only these models' Carlisle rows
+julia --project=. benchmarks/run.jl --sections carlisle --models sgs,sgs_adv   # only these models' Carlisle rows
 julia --project=. benchmarks/run.jl --label NAME    # name the machine (default: host name)
 julia --project=. benchmarks/run.jl --quick         # 15-minute smoke test; not a benchmark
 julia --project=. benchmarks/run.jl --list          # machines with results
@@ -27,7 +27,7 @@ CPU parts run and the GPU columns stay empty.
 |---|---|---|
 | `step` | `test/benchmark_backend.jl`: square Cartesian grids 256² – 2048², all cells wet, at least 20 steps and 10⁸ cell-steps after 2 warm-up steps; standard flow (default scheme) and SWE (order 2); CPU threads, GPU Float64, GPU Float32 | million cell-steps per second; depth difference of each device run from the CPU run after the same steps |
 | `threads` | the CPU step on 1024² at 1, 2, 4, … threads, one process each | thread scaling |
-| `carlisle` | `FloodModel.jl` runs with the `carlisle` case's forcing (three inflows + 10 mm/h rain): A5 res 18 and Cartesian 20 m for 6 h, Cartesian 5 m (~580 000 cells) for 1 h; standard and SWE; SGS on A5 res 18 (the case's SGS mesh); CPU, GPU Float64, GPU Float32 (5 m SWE: GPU only) | wall time of the simulation; at the end, against the first configuration of the mesh and model: storage ratio, extent CSI, depth differences; conservation error |
+| `carlisle` | `FloodModel.jl` runs with the `carlisle` case's forcing (three inflows + 10 mm/h rain): A5 res 18 and Cartesian 20 m for 6 h, Cartesian 5 m (~580 000 cells) for 1 h; standard and SWE; SGS on A5 res 18 (the case's SGS mesh), model `sgs_adv` the same with `--sgs-momentum advection`; CPU, GPU Float64, GPU Float32 (5 m SWE: GPU only) | wall time of the simulation; at the end, against the first configuration of the mesh and model: storage ratio, extent CSI, depth differences; conservation error |
 
 The 20 m and A5 Carlisle meshes are the `carlisle` case's
 (`julia --project=. cases/run.jl prep carlisle`; needs `test/carlisle/`),

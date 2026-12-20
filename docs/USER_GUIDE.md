@@ -229,7 +229,7 @@ The default changed from `sgs` to `standard` in 0.5.0 (see §10).
 |---|---|
 | `--backend cpu` (default) | CPU threads (`julia --threads auto`). The Float64 reference; thread-deterministic. |
 | `--backend gpu` | An NVIDIA GPU through CUDA.jl (full environment, `--project=.`), every flow model. The state stays on the GPU and is copied back for output and log lines; results agree with the CPU to round-off. In a continuous run the GPU overtakes the CPU at about $`10^{5}`$ cells (`ARCHITECTURE.md` §6a; `benchmarks/`, `notebooks/05_performance.ipynb`). Standard flow on a GPU needs edge momentum and the local CFL rule — the defaults. |
-| `--precision float32` | With `--backend gpu`, for every flow model (`sgs` since 0.21.0, not with `--sgs-momentum advection`): fluxes, momentum and the SGS tables in single precision, volumes and mass totals in double, so mass is conserved as in Float64 and depths agree with it to about $`10^{-6}`$ m over short runs. About twice the Float64 rate on GPUs with slow double-precision arithmetic, from about $`10^{6}`$ cells (standard) and $`2.5 \cdot 10^{5}`$ cells (SWE) (`ARCHITECTURE.md` §6a). Output files stay Float64. |
+| `--precision float32` | With `--backend gpu`, for every flow model (`sgs` since 0.21.0, with `--sgs-momentum advection` since 0.22.0): fluxes, momentum and the SGS tables in single precision, volumes and mass totals in double, so mass is conserved as in Float64 and depths agree with it to about $`10^{-6}`$ m over short runs. About twice the Float64 rate on GPUs with slow double-precision arithmetic, from about $`10^{6}`$ cells (standard) and $`2.5 \cdot 10^{5}`$ cells (SWE) (`ARCHITECTURE.md` §6a). Output files stay Float64. |
 | `--backend ka-cpu` | The GPU code path on the CPU, for testing. |
 
 ### 2.4 The prepared mesh (`X.prep.h5`)
@@ -488,7 +488,7 @@ at run time.
 | `--sgs-conveyance 2d\|lumped` | `2d` | How a face turns its DEM profile into conveyance. `2d`: $`K = \sum h^{5/3}`$ over the profile — each strip of the face carries its own Manning flow. `lumped`: one hydraulic radius $`A/P`$ for the whole face (kept for comparison). |
 | `--sgs-path face\|cell\|off` | `face` | The slope across a face is taken over the distance between the wetted areas of the two cells, and the face's flow area projected on that direction, so a channel crossing cells obliquely keeps its own length and width. `face`: both cells' wetted areas are taken at the face's flow level (the higher of the two water levels). `cell` (also `on`): each cell's at its own level — the geometry of 0.7.0–0.16.x, which lets a nearly empty cell's fluctuating level drive the time step and checkerboard some meshes (`HYDRAULICS.md` §15.17). `off`: centre-to-centre distance and the face's full cut. |
 | `--sgs-critical on\|off` | `on` | No face passes more than critical flow: each strip of the face at its own critical depth below the upstream cell's level (a weir or notch passes at most its weir discharge; outflow boundaries too). `off`: the local-inertial flux alone. |
-| `--sgs-momentum none\|advection` | `none` | Momentum terms on the faces (CPU backend only; `HYDRAULICS.md` §9.8). `none`: local-inertial. `advection`: the flow's momentum carried upwind from face to face, so SGS loses head where a channel widens abruptly, draws the water surface down into a narrowing, carries supercritical flow and forms hydraulic jumps; the critical-flow limit counts the velocity head, and the time step the flow speed. Known limitation: it loses head where a channel crosses the cells obliquely (§9.8). |
+| `--sgs-momentum none\|advection` | `none` | Momentum terms on the faces (any backend, Float64 or Float32, since 0.22.0; `HYDRAULICS.md` §9.8). `none`: local-inertial. `advection`: the flow's momentum carried upwind from face to face, so SGS loses head where a channel widens abruptly, draws the water surface down into a narrowing, carries supercritical flow and forms hydraulic jumps; the critical-flow limit counts the velocity head, and the time step the flow speed. Known limitation: it loses head where a channel crosses the cells obliquely (§9.8). |
 
 **SWE options.**
 
@@ -2094,8 +2094,7 @@ the entry this replaces: `LEGACY.md §U9`.)
 
 **`--backend gpu needs CUDA.jl`.** Use the full environment
 (`--project=.`), and check `julia setup.jl`'s GPU step (or `nvidia-smi`).
-`--precision float32` needs a device backend (and SGS without
-`--sgs-momentum advection`, which runs on the CPU only); standard flow on a GPU needs `--momentum-model edge` and `--cfl-mode
+`--precision float32` needs a device backend; standard flow on a GPU needs `--momentum-model edge` and `--cfl-mode
 local` (the defaults).
 
 **`DomainError` or NaN in output.** Usually caused by very large initial fluxes

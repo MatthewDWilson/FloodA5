@@ -633,7 +633,8 @@ and `/sources` the volume each source label has given by t (rain as
              n_edges, n_ghost, cell_order, perm_crc, geometry_id, sgs_tables_crc
 /state       datasets (simulation order): volume (float64), water_depth,
              qvec_u, qvec_v, ghost_flux_prev, ghost_is_Q (uint8); standard flow
-             flux; SGS flux_Q, face_A; SWE clamp_vol (float64)
+             flux; SGS flux_Q, face_A, and with --sgs-momentum advection
+             wet_cx, wet_cy (0.22.0); SWE clamp_vol (float64)
              attrs: flow_model, precision (Float64 | Float32), vol_removed, levels
 /accounting  attrs: vol_applied, vol_removed, vol_domain, initial_volume,
              clamp_total (SWE), vol_added (when the writer gives it)
@@ -660,7 +661,11 @@ and `/sources` the volume each source label has given by t (rain as
   volumes and depths (Δt is computed from the end-of-step depth, which is
   not always V/A), the edge momentum (standard `flux` m²/s, SGS `flux_Q`
   m³/s), the SGS faces' flow areas of the last step `face_A` (they set the
-  next Δt), the cells' discharge vectors, the ghost edges' momentum and
+  next Δt) and, under `--sgs-momentum advection`, the cells' wet centroids
+  at the last step's start `wet_cx`, `wet_cy` (m from the cell centre: the
+  flow speed in its Δt is taken from them; since 0.22.0 — an advection
+  checkpoint of 0.19.0–0.21.0 has none, and its restart may take a
+  different first Δt), the cells' discharge vectors, the ghost edges' momentum and
   kind, the outflow and SWE clamping totals, t (the exact sum of the steps),
   the step count, the applied source volume and the output's position
   (`frame_count`, `last_write_t`: the next frame is due `output_interval`
@@ -674,7 +679,8 @@ and `/sources` the volume each source label has given by t (rain as
   as they are.
 - **Precision.** `volume` and `clamp_vol` are float64 at any precision. In a
   Float32 run (`precision = Float32`) the solver's arrays (`water_depth`,
-  `qvec_u`, `qvec_v`, `flux`, `ghost_flux_prev`, and `flux_Q`, `face_A`) are
+  `qvec_u`, `qvec_v`, `flux`, `ghost_flux_prev`, and `flux_Q`, `face_A`,
+  `wet_cx`, `wet_cy`) are
   float32 when every value is exactly a Float32 — always after a step; a
   checkpoint before the first step holds the host's float64 depths V/A and
   keeps them float64. The reader returns float64 arrays (exact) and the

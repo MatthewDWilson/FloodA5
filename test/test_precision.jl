@@ -23,13 +23,12 @@
 #   P5  a lake at rest over an uneven bed at z ≈ 1000 m stays at rest in
 #       Float32 (SWE, and standard flow with the diamond gradient and the η
 #       filter)
-#   P6  refusals: Float32 with AbsLevels, on the CPU-thread backend; a device
-#       run with --sgs-momentum advection (CPU only)
+#   P6  refusals: Float32 with AbsLevels, on the CPU-thread backend
 #   P7  the command line: --precision float32 --backend ka-cpu is recorded in
 #       the output and --rerun reproduces it bit for bit; float32 without a
 #       device backend is refused
 #   P8  (FLOODA5_TEST_GPU=1 only) the GPU in Float32 against the Float64 CPU
-#       run, as P3
+#       run, as P3 (and as P10, P13 for SGS)
 #
 # SGS (0.21.0): tables from the pixels of a 5 m DEM (`--sgs-sampling pixels`)
 # on a 25 m Cartesian mesh, at datums of 0 and 500 m: a pool on rough ground
@@ -37,7 +36,8 @@
 # cells fed at its upper end, with rain (open boundaries). (Rain on the pool's
 # rough slopes makes it sensitive to round-off: a 1e-13 change of the rain
 # moves single levels by 2 mm in Float64 — so the pool has none here.)
-#   P6  refusals (SGS): a device run with --sgs-momentum advection
+#   P6  (SGS) a device run takes --sgs-momentum advection (0.22.0; refused
+#       before)
 #   P9  SGS RelLevels in Float64 = the original arithmetic to round-off
 #   P10 SGS Float32 against the Float64 CPU run: mass conserved to Float64
 #       round-off (volumes, the positivity totals, rain and sources in
@@ -47,6 +47,11 @@
 #   P11 SGS Float32 does not depend on the datum (0 m against 500 m)
 #   P12 SGS Float32: a lake at rest over the rough ground at z ≈ 1000 m stays
 #       at rest
+#   P13 (0.22.0) SGS with --sgs-momentum advection, P9–P12 again: RelLevels in
+#       Float64 = AbsLevels to round-off; Float32 against the Float64 CPU run
+#       (mass to Float64 round-off; levels within 1 cm, within 1e-4 m where
+#       deeper than 0.1 m; storage within 1e-5); the datum (0 m against
+#       500 m); a lake at rest at z ≈ 1000 m
 #
 #   FLOODA5_NO_VIS=1 julia --project=. test/test_precision.jl
 
@@ -287,9 +292,10 @@ _sgs_rain(kind) = kind === :pool ? 0.0 : RAIN
 const _SGS_CASES = Dict((k, z0) => _sgs_case(k, z0) for k in (:pool, :channel), z0 in (0.0, 500.0))
 
 const _ST = 1800.0
-function _sgs_run(kind, z0, backend)
+function _sgs_run(kind, z0, backend; mom = :none)
     m, s0, src, _ = _SGS_CASES[(kind, z0)]
     s = deepcopy(s0)
+    mom === :none || (s.sgs_mom = _sgs_mom_work(_swe_face_geometry(m.cells, s.edges), s, mom))
     BOUNDARY_POSITIVITY[] = true                            # (the SGS default, --scheme recommended)
     try
         _quiet(() -> run_simulation!(s, m, _ST, 10.0, nothing, :none; method = SGSFlow(), courant = 0.5,
@@ -314,13 +320,15 @@ function _sgs_diff(ref, s; h = 0.01)
 end
 const _SGS_REF = Dict(c => _sgs_run(c..., CPUThreads()) for c in keys(_SGS_CASES))
 
-@testset "P6 — refusals (SGS)" begin
+@testset "P6 — SGS on a device: none and advection (0.22.0) taken" begin
     m, s0, src, _ = _SGS_CASES[(:pool, 0.0)]
     @test DeviceRun(deepcopy(s0), SGSFlow(), F32, AbstractSource[src]) isa DeviceRun{:sgs}
     s = deepcopy(s0)
     s.sgs_mom = _sgs_mom_work(_swe_face_geometry(m.cells, s.edges), s, :advection)
-    @test_throws ArgumentError DeviceRun(s, SGSFlow(), F32, AbstractSource[src])     # CPU only (P2 of the plan)
-    @test_throws ArgumentError DeviceRun(s, SGSFlow(), KADevice(KA), AbstractSource[src])
+    d = DeviceRun(s, SGSFlow(), F32, AbstractSource[src])
+    @test d isa DeviceRun{:sgs} && eltype(d.a.ustar) === Float32 && eltype(d.a.g_nx) === Float32
+    @test eltype(d.a.volume) === Float64
+    @test DeviceRun(deepcopy(s), SGSFlow(), KADevice(KA), AbstractSource[src]) isa DeviceRun{:sgs}
 end
 
 @testset "P9 — SGS: RelLevels in Float64 = AbsLevels to round-off ($kind, z0 = $z0)" for kind in (:pool, :channel),
@@ -384,6 +392,71 @@ end
     @test maximum(abs, s.edges.flux_Q) < 1e-3               # m³/s through 25 m faces: speeds < 1e-5 m/s
 end
 
+# ── SGS with --sgs-momentum advection (0.22.0) ─────────────────────────────
+
+const _ADV_REF = Dict(c => _sgs_run(c..., CPUThreads(); mom = :advection) for c in keys(_SGS_CASES))
+
+@testset "P13 — SGS advection: RelLevels in Float64 = AbsLevels to round-off ($kind, z0 = $z0)" for
+        kind in (:pool, :channel), z0 in (0.0, 500.0)
+    ref = _ADV_REF[(kind, z0)]
+    dev = _sgs_run(kind, z0, REL64; mom = :advection)
+    dη, ds, nwet = _sgs_diff(ref, dev)
+    @info "SGS advection $kind, z0 = $z0 m: RelLevels vs AbsLevels (Float64) max |Δη| = $dη m over $nwet wet " *
+          "cells, storage $ds, max |Δh| $(_dh(ref, dev)) m"
+    @test nwet > 50
+    @test dη < 1e-9 && abs(ds) < 1e-12
+    @test _sgs_mass_err(kind, z0, dev) < 1e-12
+    @test kind === :pool || abs(dev.vol_removed - ref.vol_removed) <= 1e-9 * ref.vol_removed
+end
+
+@testset "P13 — SGS advection: Float32 against Float64 ($kind, z0 = $z0)" for kind in (:pool, :channel),
+        z0 in (0.0, 500.0)
+    ref = _ADV_REF[(kind, z0)]
+    dev = _sgs_run(kind, z0, F32; mom = :advection)
+    dη, ds, nwet = _sgs_diff(ref, dev)
+    dη_deep, _, ndeep = _sgs_diff(ref, dev; h = 0.1)
+    me = _sgs_mass_err(kind, z0, dev)
+    @info "SGS advection $kind, z0 = $z0 m: Float32 vs Float64 max |Δη| = $dη m over $nwet wet cells " *
+          "($dη_deep m over $ndeep deeper than 0.1 m), storage $ds, mass error $me " *
+          "(Float64 run: $(_sgs_mass_err(kind, z0, ref)))"
+    @test _sgs_mass_err(kind, z0, ref) < 1e-12
+    @test me < 1e-12
+    @test dη < 0.01 && dη_deep < 1e-4 && abs(ds) < 1e-5   # (the bar of P10)
+    @test _csi(ref, dev) > 0.99
+    @test all(isfinite, dev.volume) && all(>=(0.0), dev.volume) && all(isfinite, dev.edges.flux_Q)
+    @test kind === :pool || (dev.vol_removed > 0.0 && abs(dev.vol_removed / ref.vol_removed - 1) < 1e-4)
+end
+
+@testset "P13 — SGS advection: Float32 does not depend on the datum ($kind)" for kind in (:pool, :channel)
+    lo = _sgs_run(kind, 0.0, F32; mom = :advection); hi = _sgs_run(kind, 500.0, F32; mom = :advection)
+    @test _dh(lo, hi) < 1e-5
+end
+
+@testset "P13 — SGS advection: Float32 lake at rest at z ≈ 1000 m" begin
+    zf = _sgs_ground(:pool, 1000.0)
+    fine = _tif(joinpath(_SDIR, "lake_adv_5.tif"), zf, _SP)
+    m = _quiet(() -> generate_cartesian_mesh_raster(_tif(joinpath(_SDIR, "lake_adv_25.tif"), _blocks(zf), _SK * _SP)))
+    _quiet(() -> build_sgs_tables!(m, fine; sampling = :pixels))
+    s = _quiet(() -> initialise_flow_model(m, SGSFlow(); manning_n = 0.035, scheme_options(:recommended, :sgs)...,
+                                           sgs_momentum = :advection))
+    fill!(s.ghost_cell_bc, Closed)
+    η = 1002.5
+    for (i, t) in enumerate(s.sgs_tables)
+        s.volume[i] = η <= t.z_min ? 0.0 : η >= t.z_max ? t.vol_curve[end] + (η - t.z_max) * t.cell_area :
+            (k = clamp(searchsortedlast(t.elev_bins, η), 1, length(t.elev_bins) - 1);
+             t.vol_curve[k] + (η - t.elev_bins[k]) / (t.elev_bins[k+1] - t.elev_bins[k]) * (t.vol_curve[k+1] - t.vol_curve[k]))
+        s.water_depth[i] = s.volume[i] > 0.0 ? wse_from_volume(t, s.volume[i]) - t.z_min : 0.0
+    end
+    v0 = sum(s.volume); wet = s.volume .> 0.0
+    @test 50 < count(wet) < length(wet)
+    _quiet(() -> run_simulation!(s, m, 300.0, 10.0, nothing, :none; method = SGSFlow(), courant = 0.5,
+                                 source_order = :post, backend = F32))
+    w = _sgs_wse(s)
+    @test maximum(abs.(w[wet] .- η)) < 1e-5
+    @test abs(sum(s.volume) - v0) < 1e-12 * v0
+    @test maximum(abs, s.edges.flux_Q) < 1e-3
+end
+
 if get(ENV, "FLOODA5_TEST_GPU", "") == "1"
     gpu32 = _cuda_backend(; precision = Float32)
     @testset "P8 — GPU Float32 against Float64 CPU ($lab, $name)" for (lab, mesh) in _MESHES,
@@ -400,6 +473,14 @@ if get(ENV, "FLOODA5_TEST_GPU", "") == "1"
         dη, ds, _ = _sgs_diff(_SGS_REF[(kind, 500.0)], dev)
         dη_deep, _, _ = _sgs_diff(_SGS_REF[(kind, 500.0)], dev; h = 0.1)
         @info "SGS $kind: GPU Float32 vs CPU Float64 max |Δη| = $dη m ($dη_deep deeper than 0.1 m), storage $ds"
+        @test _sgs_mass_err(kind, 500.0, dev) < 1e-12
+        @test dη < 0.01 && dη_deep < 1e-4 && abs(ds) < 1e-5
+    end
+    @testset "P8 — GPU Float32 against Float64 CPU (SGS advection $kind, z0 = 500)" for kind in (:pool, :channel)
+        dev = Base.invokelatest(_sgs_run, kind, 500.0, gpu32; mom = :advection)
+        dη, ds, _ = _sgs_diff(_ADV_REF[(kind, 500.0)], dev)
+        dη_deep, _, _ = _sgs_diff(_ADV_REF[(kind, 500.0)], dev; h = 0.1)
+        @info "SGS advection $kind: GPU Float32 vs CPU Float64 max |Δη| = $dη m ($dη_deep deeper than 0.1 m), storage $ds"
         @test _sgs_mass_err(kind, 500.0, dev) < 1e-12
         @test dη < 0.01 && dη_deep < 1e-4 && abs(ds) < 1e-5
     end

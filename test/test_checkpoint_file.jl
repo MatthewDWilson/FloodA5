@@ -9,13 +9,16 @@
 #
 #   F1  write → read → `_restore_state!` → on to T equals the uninterrupted
 #       run bit for bit: standard (CPU), SGS (CPU, statistics on their own
-#       cadence), SWE (KACPU Float32); the read snapshot equals the one written.
+#       cadence), SWE (KACPU Float32), SGS --sgs-momentum advection (KACPU
+#       Float32: its wet centroids `wet_cx`, `wet_cy`, 0.22.0); the read
+#       snapshot equals the one written.
 #   C4  atomic overwrite: a failure mid-write leaves the previous checkpoint
 #       readable and a `.partial`; the reader refuses complete = 0, a damaged
 #       dataset, another format version; a failed rename keeps the old file.
 #   C7  Float32 runs store the solver's arrays as Float32 (volume, clamp
 #       Float64); a value that is not exactly a Float32 (a snapshot before
-#       the first step) keeps Float64.
+#       the first step) keeps Float64. The wet centroids are written for an
+#       advection run only.
 #   F2  NaN, −Inf, −0.0 round trip; all-zero arrays are not written (zero = 1);
 #       `state_id` identifies the state; `/mesh_ref` and `geometry_id`.
 #
@@ -66,6 +69,16 @@ function _sgs_state(mesh; kw...)
     end for i in eachindex(s.cell_ids)]
     return m, s, srcs
 end
+# --sgs-momentum advection, with wet centroids off the cell centres (as test_checkpoint.jl)
+function _sgs_adv_state(mesh; kw...)
+    m, s, srcs = _sgs_state(mesh; kw...)
+    for (i, t) in enumerate(s.sgs_tables)
+        f = (t.z_max .- t.elev_bins) ./ (t.z_max - t.z_min)
+        t.wet_cx .= (3.0 + sin(i)) .* f; t.wet_cy .= -2.0 .* cos(0.7i) .* f
+    end
+    s.sgs_mom = _sgs_mom_work(_swe_face_geometry(m.cells, s.edges), s, :advection)
+    return m, s, srcs
+end
 
 # isequal over nested NamedTuples / arrays (NaN = NaN, −0.0 ≠ 0.0): the fields that differ
 function _diff(a, b, path = "")
@@ -96,7 +109,8 @@ const _SGS = scheme_options(:recommended, :sgs)
 const CONFIGS = [
     ("standard", StandardFlow(), () -> _state(MESH, StandardFlow(); _STD...), CPUThreads(), :post, 0.7, NaN, 240.0),
     ("sgs", SGSFlow(), () -> _sgs_state(MESH; _SGS...), CPUThreads(), :post, 0.5, 7.0, 240.0),
-    ("swe-f32", SWEFlow(), () -> _state(MESH, SWEFlow()), KAF32, :pre, 0.7, NaN, 120.0)]
+    ("swe-f32", SWEFlow(), () -> _state(MESH, SWEFlow()), KAF32, :pre, 0.7, NaN, 120.0),
+    ("sgs-adv-f32", SGSFlow(), () -> _sgs_adv_state(MESH; _SGS...), KAF32, :post, 0.5, NaN, 240.0)]
 
 # what PR 3 will pass: the run record, the mesh reference
 _meta(s, m) = (run = Dict{String,Any}("argv" => ["--flow-model", "x"], "options" => Dict("courant" => 0.7),
@@ -167,6 +181,15 @@ end
         @test eltype(f["output/stats/md"]) === Float32 && eltype(f["output/stats/pending"]) === UInt8
         @test read(attributes(f["state"])["precision"]) == "Float32"
     end
+    # SGS advection (0.22.0): the wet centroids, Float32; SGS none has none
+    h5open(joinpath(DIR, "sgs-adv-f32.ckpt.h5"), "r") do f
+        @test eltype(f["state/wet_cx"]) === Float32 && eltype(f["state/wet_cy"]) === Float32
+        @test eltype(f["state/flux_Q"]) === Float32 && eltype(f["state/face_A"]) === Float32
+    end
+    h5open(joinpath(DIR, "sgs.ckpt.h5"), "r") do f
+        @test !haskey(f["state"], "wet_cx") && haskey(f["state"], "face_A")
+    end
+    @test !haskey(FO.read_checkpoint(joinpath(DIR, "sgs.ckpt.h5")), :wet_cx)
     # standard flow on Float32: its edge momentum too
     m, s, srcs = _state(MESH, StandardFlow(); _STD...)
     fin = Ref{Any}(nothing)

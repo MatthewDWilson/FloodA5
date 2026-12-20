@@ -55,7 +55,7 @@ Bump PATCH for pure bug fixes with no behaviour/CLI change, MINOR for new
 features, flags, or intentional behaviour changes, and reserve 1.0.0 for
 the first release considered validated against real-world data.
 """
-const FLOODA5_VERSION = "0.21.0"
+const FLOODA5_VERSION = "0.22.0"
 
 # Guard against double-include when FloodModel.jl is included from a test
 # harness that has already loaded A5Grid or stubbed the vis modules.
@@ -3593,7 +3593,9 @@ which is not always V/A: design §1.2), `qvec_u`, `qvec_v`, the ghost edges'
 `ghost_flux_prev` and `ghost_is_Q`, and per flow model:
   - standard: `flux` (edge momentum, m²/s);
   - sgs: `flux_Q` (m³/s) and `face_A` (the faces' flow areas of the last
-    step, which set the next Δt);
+    step, which set the next Δt); under `--sgs-momentum advection` also
+    `wet_cx`, `wet_cy` (the cells' wet centroids at the last step's start,
+    which its Δt reads: `_sgs_mom_speed_k`; 0.22.0);
   - swe: `clamp_vol` (volume added by clamping, per cell);
 and `output` (`nothing` without one): `frame_count`, `last_write_t` (frames
 are due `output_interval` after it), `edge_series`, `last_stats_t`,
@@ -3620,9 +3622,14 @@ function _snapshot_state(state::FlowState, dev, loop::NamedTuple, output::Union{
               qvec_u = copy(state.qvec_u), qvec_v = copy(state.qvec_v),
               ghost_flux_prev = Float64[g.flux_prev for g in G], ghost_is_Q = Bool[g.is_Q_flux for g in G])
     # SGS before its first step: no face areas yet (zeros, as _workspace! makes them)
+    nc = length(state.cell_ids)
+    # (advection: the wet centroids too; before the first step zeros, as _workspace! makes them)
+    wet = fm === :sgs && state.sgs_mom !== nothing ?
+          (wet_cx = length(state.ws.wcx) == nc ? copy(state.ws.wcx) : zeros(nc),
+           wet_cy = length(state.ws.wcy) == nc ? copy(state.ws.wcy) : zeros(nc)) : (;)
     model = fm === :standard ? (flux = copy(state.edges.flux),) :
-            fm === :sgs ? (flux_Q = copy(state.edges.flux_Q),
-                           face_A = length(state.ws.face_A) == ne ? copy(state.ws.face_A) : zeros(ne)) :
+            fm === :sgs ? merge((flux_Q = copy(state.edges.flux_Q),
+                                 face_A = length(state.ws.face_A) == ne ? copy(state.ws.face_A) : zeros(ne)), wet) :
             (clamp_vol = copy(state.swe.clamp_vol),)
     out = output === nothing ? nothing :
           (frame_count = output.frame_count, last_write_t = output.last_write_t,
@@ -3650,8 +3657,10 @@ cell order, options, boundary conditions), before any step — and, unless
 (a `SimOutput` with the run's interval, statistics interval and flood
 depth). Returns the `resume` argument of `run_simulation!`.
 
-SGS: `_workspace!` zero-fills the face flow areas when it sizes the
-workspace, so it runs first and `face_A` is copied in after it; and
+SGS: `_workspace!` zero-fills the face flow areas (and the wet centroids)
+when it sizes the workspace, so it runs first and `face_A` (and, for an
+advection run, `wet_cx`, `wet_cy`; a snapshot without them, from before
+0.22.0, leaves them zero) is copied in after it; and
 `_cfl_dt_local` uses the faces only once the cell → edge index exists, which
 a run builds in its first step, so it is built here (`_cell_csr!`) — without
 either, the first Δt after a restart would differ. The active-edge set starts
@@ -3685,6 +3694,9 @@ function _restore_state!(state::FlowState, output::Union{SimOutput,Nothing}, sna
     elseif fm === :sgs
         _ckpt_copy!(state.edges.flux_Q, snap.flux_Q, :flux_Q)
         _ckpt_copy!(ws.face_A, snap.face_A, :face_A)     # after _workspace! (it zero-fills them)
+        if haskey(snap, :wet_cx)                         # advection: its Δt reads them (0.22.0)
+            _ckpt_copy!(ws.wcx, snap.wet_cx, :wet_cx); _ckpt_copy!(ws.wcy, snap.wet_cy, :wet_cy)
+        end
         _cell_csr!(state, ws)                           # the first Δt reads the faces through it
     else
         _ckpt_copy!(state.swe.clamp_vol, snap.clamp_vol, :clamp_vol)
@@ -6216,7 +6228,7 @@ Flow model options:
                      or notch passes at most its weir discharge; the outflow
                      edges too). off: the local-inertial flux alone (0.7.x).
   --sgs-momentum none|advection
-                     (SGS, CPU backend) momentum terms on the faces (see
+                     (SGS; any backend since 0.22.0) momentum terms on the faces (see
                      HYDRAULICS §9.8). none (default): local-inertial, as
                      before. advection: convective momentum carried upwind
                      between faces (momentum conserved where the flow
@@ -6480,9 +6492,9 @@ Flow model options:
                      run and depths agree with it to about 1e-6 m over short
                      runs (longer runs diverge as any two float64 runs with
                      different round-off do). About twice the float64 speed
-                     on GPUs with slow double-precision arithmetic. Not with
-                     --sgs-momentum advection (CPU only). Output files are
-                     float64.
+                     on GPUs with slow double-precision arithmetic (SGS
+                     with --sgs-momentum advection too, since 0.22.0).
+                     Output files are float64.
   --cell-order spatial|file
                      Order of cells in memory during the simulation.
                      spatial (default) sorts them along a Morton curve —

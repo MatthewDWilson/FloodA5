@@ -32,6 +32,10 @@
 # j's datum, and the critical limit reads the face table at the upstream
 # level in cell i's — the same numbers as with absolute levels, to
 # round-off. AbsLevels (Float64 runs) is the original arithmetic.
+#
+# 0.22.0: `--sgs-momentum advection` on the device too: its passes A0–A2, its
+# Phase A kernel and its time-step speed are the CPU's bodies
+# (surfacewater/sgs_momentum.jl), on the arrays of `_sgs_mom_device_arrays`.
 
 _tab(T::AbstractVector, i) = @inbounds T[i]
 @inline function _tab(T::NamedTuple, i)
@@ -202,22 +206,25 @@ end
     return nothing
 end
 
-# local CFL rate (as _cfl_dt_local, SGS: the hydraulic depth, _sgs_cfl_depth)
+# local CFL rate (as _cfl_dt_local, SGS: the hydraulic depth, _sgs_cfl_depth;
+# --sgs-momentum advection: the flow speed added to the wave speed, 0.22.0)
 @inline function _cfl_rate_sgs_k!(i, a)
     T = eltype(a.cfl)
     @fp T @inbounds begin
         r = 0.0
         h = a.water_depth[i]
         if h > 1e-4
+            ub = 0.0
             t = _tab(a.tables, i)
             if !isnan(t.z_min)
                 aw = max(wetted_area_from_wse(t, t.z_min + h), SGS_CFL_AREA_FLOOR * t.cell_area)
                 r = _sgs_face_rate(i, a.cptr, a.cedge, a.face_A, a.L, aw)
+                ub = _sgs_cfl_speed(a.opts, i, a, aw)
                 h = _sgs_cfl_depth(t, a.volume[i], h)
             end
             if h > 1e-4
                 ℓ = a.cell_length[i]
-                ℓ > 0.0 && (r = max(r, sqrt(_G * h) / ℓ))
+                ℓ > 0.0 && (r = max(r, _sgs_cfl_wave(a.opts, ub, sqrt(_G * h), ℓ)))
             end
         end
         a.cfl[i] = r
@@ -263,7 +270,8 @@ _sgs_grad_args(::RelLevels, a) = merge(a, (water_depth = a.wse, elevation = a.ws
 Everything `_sgs_step!` reads or writes (host references and scalars, with the
 tables packed by `_sgs_flat`); `to_device` copies it to the device.
 `lev = RelLevels()` packs the tables relative to each cell's datum and adds
-the offsets (`_sgs_rel_offsets`).
+the offsets (`_sgs_rel_offsets`). Under `--sgs-momentum advection` (0.22.0)
+the momentum terms' arrays too (`_sgs_mom_device_arrays`).
 """
 function _sgs_device_args(state::FlowState; lev = AbsLevels())
     ws = _edge_slots!(state, _workspace!(state)); E = state.edges
@@ -271,7 +279,8 @@ function _sgs_device_args(state::FlowState; lev = AbsLevels())
     G = state.ghost_edges
     M = _sgs_arrays(state, ws)
     rel = lev isa RelLevels
-    return merge(M, rel ? _sgs_rel_offsets(state) : (;), (lev = lev,
+    mom = state.sgs_mom === nothing ? (;) : _sgs_mom_device_arrays(state, state.sgs_mom)
+    return merge(M, rel ? _sgs_rel_offsets(state) : (;), mom, (lev = lev,
         tables = _sgs_flat(state.sgs_tables; rel = rel), stats = false, lflag = UInt8[], lhf = Float64[],
         pos_out = ws.out, cptr = cptr, cedge = cedge,       # (positivity totals: Float64, _pos_out_k!)
         adj = state.adj_matrix, W = state.wlsq_weights, nbmax = size(state.adj_matrix, 1),
@@ -302,6 +311,7 @@ function _sgs_step!(be::ComputeBackend, a, dt::Float64, glptr::Vector{Int})
     foreach_index!(be, a.n, _sgs_wse_k!, a)
     a.gc && foreach_index!(be, a.n, _grad_wse_k!, _sgs_grad_args(_lev(a), a))
     copyto!(a.flux_Q_prev, a.flux_Q)
+    _sgs_mom_passes!(be, a, a.n, a.ne, a.opts)        # --sgs-momentum advection: A0–A2 (sgs_momentum.jl)
     foreach_index!(be, a.ne, _face_flux_sgs!, a.opts, a, dt)
     if a.positivity                    # scales flux_Q (Fix C); the alias is made on the
         p = merge(a, (flux = a.flux_Q, out = a.pos_out))  # device arrays, so both names are one array

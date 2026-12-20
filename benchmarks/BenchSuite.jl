@@ -17,7 +17,8 @@
 #             and, against the CPU Float64 run, storage, extent and depth
 #             differences at 6 h; and a 5 m Cartesian mesh of the same domain
 #             (~580 000 cells, the first hour) where a GPU is worthwhile.
-#             SGS (0.21.0) on the `carlisle` case's A5 res 18 SGS mesh
+#             SGS (0.21.0) on the `carlisle` case's A5 res 18 SGS mesh;
+#             `sgs_adv` (0.22.0) the same with --sgs-momentum advection
 #
 # Every measurement is a separate Julia process (thread counts are fixed at
 # start-up; a failed or out-of-memory run does not take the suite with it).
@@ -268,10 +269,14 @@ const _CONFIG_FLAGS = Dict("cpu" => String[], "gpu64" => ["--backend", "gpu"],
                            "kacpu64" => ["--backend", "ka-cpu"],
                            "kacpu32" => ["--backend", "ka-cpu", "--precision", "float32"])
 
+# model `sgs_adv` (0.22.0): SGS with --sgs-momentum advection
+_carl_model_args(model) = model == "sgs_adv" ? ["--flow-model", "sgs", "--sgs-momentum", "advection"] :
+                                               ["--flow-model", model]
 _carl_args(mesh, model, duration) =
-    ["--meshload", mesh, "--flow-model", model, "--inflow-bci", joinpath(REPO, _CARL, "carlisle_wgs84.bci"),
-     "--rainfall", "10", "--sim-duration", string(duration), "--dt-max", "10",
-     "--output-interval", string(min(900, duration))]
+    vcat(["--meshload", mesh], _carl_model_args(model),
+         ["--inflow-bci", joinpath(REPO, _CARL, "carlisle_wgs84.bci"),
+          "--rainfall", "10", "--sim-duration", string(duration), "--dt-max", "10",
+          "--output-interval", string(min(900, duration))])
 
 "The command of a Carlisle benchmark run, as typed from the repository."
 carlisle_command(mesh, model, config, duration, threads, out) =
@@ -279,11 +284,13 @@ carlisle_command(mesh, model, config, duration, threads, out) =
     join((_rel(a) for a in vcat(_carl_args(mesh, model, duration), _CONFIG_FLAGS[config], ["--output", out])), " ")
 _rel(a) = startswith(a, REPO) ? join(splitpath(relpath(a, REPO)), "/") : a
 
-# SGS runs on the `carlisle` case's SGS mesh of A5 res 18 (0.21.0); no other mesh has tables
+# SGS runs on the `carlisle` case's SGS mesh of A5 res 18 (0.21.0; `sgs_adv` 0.22.0); no other
+# mesh has tables
 const _CARL_SGS_MESH = Dict("a5_res18" => "carlisle_a5_res18_sgs.parquet")
-_carl_mesh(mname, mesh, model) = model == "sgs" ? joinpath(carlisle_dir(), _CARL_SGS_MESH[mname]) : mesh
-_carl_has(mname, model) = model != "sgs" || (haskey(_CARL_SGS_MESH, mname) &&
-                                             isfile(joinpath(carlisle_dir(), _CARL_SGS_MESH[mname])))
+_carl_sgs(model) = model in ("sgs", "sgs_adv")
+_carl_mesh(mname, mesh, model) = _carl_sgs(model) ? joinpath(carlisle_dir(), _CARL_SGS_MESH[mname]) : mesh
+_carl_has(mname, model) = !_carl_sgs(model) || (haskey(_CARL_SGS_MESH, mname) &&
+                                                isfile(joinpath(carlisle_dir(), _CARL_SGS_MESH[mname])))
 
 # the meshes: (name, path, prepared?) — A5 res 18 and Cartesian 20 m are the `carlisle` case's
 function _carl_meshes(io, large::Bool)
@@ -327,8 +334,9 @@ end
 
 The Carlisle runs (file header). `configs` are run in order; each run after
 the first of its mesh and model is compared with that first one (the CPU
-Float64 run, or GPU Float64 where the CPU is left out). Model `sgs` runs on
-the meshes with SGS tables only (`_CARL_SGS_MESH`).
+Float64 run, or GPU Float64 where the CPU is left out). Models `sgs` and
+`sgs_adv` (`--sgs-momentum advection`) run on the meshes with SGS tables
+only (`_CARL_SGS_MESH`).
 """
 function run_carlisle(; models = ["standard", "swe", "sgs"],
                       configs = gpu() === nothing ? ["cpu"] : ["cpu", "gpu64", "gpu32"],

@@ -19,7 +19,8 @@
 # Float32 the device arrays are Float32 copies, the volume and the outflow
 # totals Float64; the host FlowState stays Float64. 0.21.0: SGS too (its
 # tables relative to each cell's datum, sgs_device.jl), with its rain areas
-# kept in Float64.
+# kept in Float64. 0.22.0: SGS with `--sgs-momentum advection` (its kernel
+# bodies shared with the CPU, surfacewater/sgs_momentum.jl).
 
 struct DeviceRun{K, B<:ComputeBackend, AT, VI, VF, VA}
     be         :: B
@@ -38,7 +39,8 @@ end
     DeviceRun(state, method, backend, sources; rain_area = state.cell_area) → DeviceRun
 
 Copy the solver's arrays to the device. `SWEFlow`, `StandardFlow` (edge
-momentum, local CFL) and `SGSFlow` (local CFL) are supported. `rain_area`
+momentum, local CFL) and `SGSFlow` (local CFL; `--sgs-momentum` none or
+advection) are supported. `rain_area`
 (`rain_cell_area`): the areas rain falls on; a copy goes to the device only
 when it is not `state.cell_area` itself (a mesh with inert cells).
 """
@@ -77,8 +79,6 @@ function DeviceRun(state::FlowState, method::FlowMethod, be::ComputeBackend, sou
             throw(ArgumentError("a device backend supports --cfl-mode local only"))
         return stage(:std, prep(_std_device_args(state; lev = lev)))
     elseif method isa SGSFlow
-        (state.sgs_mom === nothing || state.sgs_mom.mode === :none) ||
-            throw(ArgumentError("--sgs-momentum $(state.sgs_mom.mode) runs on the CPU backend only"))
         state.cfl_mode === :local ||
             throw(ArgumentError("a device backend supports --cfl-mode local only"))
         return stage(:sgs, prep(_sgs_device_args(state; lev = lev)))
@@ -263,11 +263,16 @@ end
 
 `_device_sync!` plus the device state only a checkpoint needs
 (`_snapshot_state`): SGS's face flow areas of the last step (`ws.face_A`),
-which set the next Δt (`_cfl_rate_sgs_k!`) and are otherwise never read back.
+which set the next Δt (`_cfl_rate_sgs_k!`) and are otherwise never read back;
+under `--sgs-momentum advection` also the wet centroids of the last step's
+start (`ws.wcx`, `ws.wcy`), which its Δt reads too (`_sgs_mom_speed_k`; 0.22.0).
 """
 _device_sync_ckpt!(dev::DeviceRun, state::FlowState) = _device_sync!(dev, state)
 function _device_sync_ckpt!(dev::DeviceRun{:sgs}, state::FlowState)
     _device_sync!(dev, state)
     _pull!(state.ws.face_A, dev.a.face_A)    # (ws sized by _sgs_device_args)
+    if state.sgs_mom !== nothing
+        _pull!(state.ws.wcx, dev.a.wcx); _pull!(state.ws.wcy, dev.a.wcy)
+    end
     return nothing
 end

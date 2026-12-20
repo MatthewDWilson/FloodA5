@@ -7,7 +7,8 @@
 #   julia --project=. benchmarks/run.jl --label NAME          # name this machine (default: host name + OS)
 #   julia --project=. benchmarks/run.jl --no-large            # leave out the 5 m Carlisle mesh
 #   julia --project=. benchmarks/run.jl --sections carlisle --models sgs   # these models' Carlisle
-#                                                               # rows only (they replace the old ones)
+#                                                               # rows only (they replace the old ones);
+#                                                               # sgs_adv: SGS with --sgs-momentum advection
 #   julia --project=. benchmarks/run.jl --list                # the machines with results
 #
 # Results: benchmarks/results/<machine>.json (commit it). Use a machine that is
