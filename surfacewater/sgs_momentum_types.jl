@@ -29,6 +29,9 @@ built by `_sgs_mom_work` when the state is assembled; `FlowState.sgs_mom`,
 - Per cell, this step: the cell velocity (`ubx`, `uby`; Perot, volume
   weighted), the inflow discharge `Phi` (m³/s), the inflow momentum
   `Mx`, `My` (m⁴/s²) and the inflow kinetic energy `Ein` (m⁵/s³; Σ Q·|v|²/2).
+- Prototype only (wps10 diagnosis, `--sgs-mom-proto`; read by nothing else):
+  per cell the inflow faces' own speeds `Sin` (m⁴/s²; Σ|Q|·|u_k|), per face
+  the flow-path blend `sface` (s of `_sgs_path`: 0 channel, 1 fully wet).
 """
 mutable struct SGSMomWork
     mode    :: Symbol
@@ -50,4 +53,6 @@ mutable struct SGSMomWork
     Mx      :: Vector{Float64}
     My      :: Vector{Float64}
     Ein     :: Vector{Float64}
+    Sin     :: Vector{Float64}
+    sface   :: Vector{Float64}
 end

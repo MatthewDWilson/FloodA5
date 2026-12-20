@@ -963,6 +963,7 @@ function _cfl_dt_local(state::FlowState, method::FlowMethod, courant::Float64)::
     # Track M: under --sgs-momentum advection limit (i) is (|ū| + √(g h))/ℓ
     sm = is_sgs ? state.sgs_mom : nothing
     adv = sm !== nothing && sm.mode === :advection && faces
+    adv && SGS_MOM_PROTO_DTAREA[] && _sgs_mom_dt_prepass!(state, ws, sm)   # prototype (wps10), off by default
     for i in eachindex(state.cell_ids)
         h = state.water_depth[i]
         h > 1e-4 || continue                  # also skips NaN

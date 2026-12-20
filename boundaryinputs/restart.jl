@@ -164,7 +164,7 @@ const RESTART_OPTION_CLASSES = Dict{Symbol,Vector{String}}(
     :scheme => ["flow_model", "scheme", "gradient_correction", "gradient_correction_alpha", "momentum_model",
                 "face_flux_method", "friction_model", "limiter", "cfl_mode", "q_centre_mode", "q_centre_theta",
                 "eta_filter", "momentum_damping", "momentum_damping_scale", "open_boundary", "boundary_limiter",
-                "sgs_conveyance", "sgs_path", "sgs_critical", "sgs_momentum", "swe_order", "swe_viscosity", "cell_order",
+                "sgs_conveyance", "sgs_path", "sgs_critical", "sgs_momentum", "sgs_mom_proto", "swe_order", "swe_viscosity", "cell_order",
                 "precision", "crs_op", "crs_eval"],
     :mesh => ["mesh_source", "dem", "dem_method", "dem_samples", "halton_seed", "sgs_bins", "sgs_samples",
               "dem_perturb"],
@@ -224,6 +224,8 @@ function _restart_option_value(key::AbstractString, v)
     key == "crs_eval" && v === nothing && return "proj"
     # and start_time not recorded (before --start-time): no start time
     key == "start_time" && (v === nothing || v == "") && return nothing
+    # and sgs_mom_proto not recorded (before the wps10 prototypes): none
+    key == "sgs_mom_proto" && (v === nothing || v == "") && return nothing
     if key == "inflow_points" && v isa AbstractVector
         return [[x for (k, x) in enumerate(p) if k != 3] for p in v]
     end

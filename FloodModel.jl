@@ -4938,6 +4938,7 @@ function run_flood_model(;
     sgs_path         :: Union{Bool,Symbol} = :face,
     sgs_critical     :: Bool    = true,     # 0.8.0: critical-flow limit on SGS faces
     sgs_momentum     :: Symbol  = :none,    # Track M: momentum terms on SGS faces (:none | :advection)
+    sgs_mom_proto    :: Vector{Symbol} = Symbol[],   # wps10 prototypes (--sgs-mom-proto; diagnosis only)
     manning_n        :: Float64 = 0.03,
     friction_source             = nothing,
     friction_sampling :: Symbol  = :harmonic,  # 0.12.0: :harmonic (Wilson & Atkinson 2007, eq. 5) | :centroid
@@ -5796,6 +5797,7 @@ function run_flood_model(;
             "embed_mesh" => embed_mesh, "crs_op" => crs_op_mode(), "crs_eval" => crs_eval_mode(),
             "dem_perturb" => dem_perturb === nothing ? nothing : collect(dem_perturb),
             "start_time" => start_time_utc)
+        options["sgs_mom_proto"] = isempty(sgs_mom_proto) ? nothing : join(String.(sgs_mom_proto), ",")   # wps10 prototypes
         # 0.13.0: the coordinate operations of this run (also in the mesh's
         # metadata, which the output's /mesh keeps: a rerun registers them)
         record_crs_ops!(mesh_file)
@@ -5863,6 +5865,9 @@ function run_flood_model(;
     SGS_PATH[] = _sgs_path_mode(sgs_path) !== :off
     SGS_PATH_LEVEL[] = _sgs_path_mode(sgs_path) === :off ? SGS_PATH_LEVEL[] : _sgs_path_mode(sgs_path)
     SGS_CRITICAL[] = sgs_critical
+    isempty(sgs_mom_proto) || sgs_momentum === :advection ||
+        throw(ArgumentError("--sgs-mom-proto needs --sgs-momentum advection"))
+    _set_sgs_mom_proto!(sgs_mom_proto)     # wps10 prototypes; both off without the flag
     limiter_stats && _lstats_reset!(flow_state.edges.n_edges)
     # --restart: the checkpoint's state, output position and statistics; a
     # branch's exact input from t0 (piecewise vol_added); the output records
@@ -6218,6 +6223,14 @@ Flow model options:
                      critical depth below the upstream cell's level (a weir
                      or notch passes at most its weir discharge; the outflow
                      edges too). off: the local-inertial flux alone (0.7.x).
+  --sgs-mom-proto speed|speedcap|speedshare,dtarea
+                     (SGS, with --sgs-momentum advection) PROTOTYPES of the
+                     wps10 diagnosis (docs/notes/SGS_Momentum_Diagnosis_2026-12.md),
+                     not validated: speed — on sub-grid channel faces the
+                     inflow velocity is the inflow faces' speed, not its
+                     projection on the face normal (speedcap: only up to
+                     the face's own velocity); dtarea — the time
+                     step's face-velocity cap from the kernel's flow area.
   --sgs-momentum none|advection
                      (SGS, CPU backend) momentum terms on the faces (see
                      HYDRAULICS §9.8). none (default): local-inertial, as
@@ -7189,6 +7202,9 @@ function main(args=String[])
         (println("ERROR: --sgs-momentum requires 'none' or 'advection' (got '$sgs_mom_val')
 "); print_help(1))
     sgs_momentum = sgs_mom_val === nothing ? :none : Symbol(sgs_mom_val)
+    sgs_proto_val, args = _pop_flag(args, "--sgs-mom-proto")   # wps10 prototypes (diagnosis)
+    sgs_mom_proto = sgs_proto_val === nothing || isempty(sgs_proto_val) ? Symbol[] :
+                    Symbol.(split(sgs_proto_val, ","))
     manning_n    = manning_n_val    !== nothing ? parse(Float64, manning_n_val) : 0.03
     # --friction-sampling harmonic|centroid, --friction-epsg CODE,
     # --friction-face harmonic|legacy (0.12.0)
@@ -7706,6 +7722,7 @@ function main(args=String[])
         sgs_path        = sgs_path,
         sgs_critical    = sgs_critical,
         sgs_momentum    = sgs_momentum,
+        sgs_mom_proto   = sgs_mom_proto,
         manning_n       = manning_n,
         friction_source = friction_source,
         friction_sampling = friction_sampling,

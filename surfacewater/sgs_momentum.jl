@@ -31,6 +31,46 @@ const SGS_VEL_DEPTH = 0.01
 "Width of the blend between the momentum and the energy form, in |u|/w − 1."
 const SGS_ADV_BAND = 0.1
 
+# ── Prototypes (wps10 diagnosis; docs/notes/SGS_Momentum_Diagnosis_2026-12.md) ──
+# `--sgs-mom-proto speed,dtarea` (off by default; `advection` without it is
+# unchanged bit for bit). Candidate fixes to test hypotheses, not validated:
+#   speed   the face term's inflow velocity w blended, by the face's flow-path
+#           blend s (0 a sub-grid channel, 1 fully wet), between the kernel's
+#           projection (M_c·d̂)/Φ_c (s = 1) and the inflow faces' own speeds
+#           Σ|Q_k|·|u_k|/Φ_c (s = 0): a channel crossing the cells is a chain of
+#           1-D links, its direction sub-grid (problem 1, oblique channels).
+#   speedcap  as `speed`, but the inflow speed only lifts w towards the face's
+#           own velocity, never above it nor below the projection:
+#           w = max(w_proj, min(w_speed, u_f)) on channel faces (a turn of the
+#           staircase costs nothing; an expansion keeps the momentum form)
+#   speedshare  between the two by the face's share r = |Q_f|/Φ_c of what
+#           enters its upstream cell: the main path (r → 1) takes `speed`, a
+#           side face (r → 0) `speedcap`
+#   dtarea  the time step's face-velocity cap from the kernel's own flow area
+#           A* (pass A0 at the state's levels) instead of `face_A` = A*·L/L_e,
+#           the area scaled for the face-rate limit (problem 2, the chute).
+"Prototype `speed` of `--sgs-mom-proto` (wps10)."
+const SGS_MOM_PROTO_SPEED = Ref(false)
+"Prototype `speedcap` of `--sgs-mom-proto` (wps10)."
+const SGS_MOM_PROTO_SPEEDCAP = Ref(false)
+"Prototype `speedshare` of `--sgs-mom-proto` (wps10)."
+const SGS_MOM_PROTO_SPEEDSHARE = Ref(false)
+"Prototype `dtarea` of `--sgs-mom-proto` (wps10)."
+const SGS_MOM_PROTO_DTAREA = Ref(false)
+"The values `--sgs-mom-proto` takes (comma list)."
+const SGS_MOM_PROTOS = (:speed, :speedcap, :speedshare, :dtarea)
+
+function _set_sgs_mom_proto!(list::Vector{Symbol})
+    for p in list
+        p in SGS_MOM_PROTOS || throw(ArgumentError("--sgs-mom-proto takes $(join(SGS_MOM_PROTOS, ", ")) (got $p)"))
+    end
+    SGS_MOM_PROTO_SPEED[] = :speed in list
+    SGS_MOM_PROTO_SPEEDCAP[] = :speedcap in list
+    SGS_MOM_PROTO_SPEEDSHARE[] = :speedshare in list
+    SGS_MOM_PROTO_DTAREA[] = :dtarea in list
+    return nothing
+end
+
 function _check_sgs_momentum(mode::Symbol)
     # `loss` (a form-loss-only variant) was in unreleased builds of Track M only
     mode === :loss &&
@@ -75,7 +115,7 @@ function _sgs_mom_work(faces, state::FlowState, mode::Symbol)::SGSMomWork
     z(k) = zeros(k)
     return SGSMomWork(mode, faces.nx, faces.ny, faces.rxi, faces.ryi, faces.rxj, faces.ryj, alpha,
                       gptr, gface, z(ne), z(ne), z(ne),
-                      z(n), z(n), z(n), z(n), z(n), z(n))
+                      z(n), z(n), z(n), z(n), z(n), z(n), z(n), ones(ne))
 end
 
 "The arrays the momentum passes and kernel read, merged into the SGS kernel's (`_sgs_arrays`)."
@@ -85,7 +125,7 @@ function _sgs_mom_arrays(state::FlowState, ws::StepWorkspace, sm::SGSMomWork)
                  (mnx = sm.nx, mny = sm.ny, rxi = sm.rxi, ryi = sm.ryi, rxj = sm.rxj, ryj = sm.ryj,
                   alpha_i = sm.alpha_i, gptr = sm.gptr, gface = sm.gface, ghosts = state.ghost_edges,
                   Astar = sm.Astar, Lstar = sm.Lstar, ustar = sm.ustar, ubx = sm.ubx, uby = sm.uby,
-                  Phi = sm.Phi, Mx = sm.Mx, My = sm.My, Ein = sm.Ein,
+                  Phi = sm.Phi, Mx = sm.Mx, My = sm.My, Ein = sm.Ein, Sin = sm.Sin, sface = sm.sface,
                   cptr = cptr, cedge = cedge))
 end
 
@@ -149,6 +189,16 @@ end
         A, _, L_e, _, _, Lstar = _sgs_mom_geom(e, ti, tj, ci, cj, wse_flow, Val(PG), Val(GC), Val(K2D), M)
         (wse_flow - z_sill > HFLOW_THRESHOLD && A > 1e-6) || return nothing
         M.Astar[e] = A; M.Lstar[e] = Lstar
+        if SGS_MOM_PROTO_SPEED[] || SGS_MOM_PROTO_SPEEDCAP[] || SGS_MOM_PROTO_SPEEDSHARE[]   # prototypes: the path blend s (as `_sgs_path`)
+            sb = 1.0
+            if PG === :face
+                sb = wetted_area_from_wse(ti, wse_flow) / ti.cell_area +
+                     wetted_area_from_wse(tj, wse_flow) / tj.cell_area - 1.0
+            elseif PG === :cell
+                sb = M.wfrac[ci] + M.wfrac[cj] - 1.0
+            end
+            M.sface[e] = clamp(sb, 0.0, 1.0)
+        end
         # the face velocity: the stored Q over the area it was computed with
         # (the last step's, as `_sgs_mom_rescale`)
         A_u = M.face_A[e] * L_e / M.L[e]
@@ -226,7 +276,7 @@ Open boundary sides are outflow only; sources are not counted.
 """
 @inline function _sgs_mom_inflow_k!(i::Int, a, ::Val{MOM}) where {MOM}
     @inbounds begin
-        Phi = 0.0; Mx = 0.0; My = 0.0; Ein = 0.0
+        Phi = 0.0; Mx = 0.0; My = 0.0; Ein = 0.0; Sin = 0.0
         for k in a.cptr[i]:a.cptr[i + 1] - 1
             e = a.cedge[k]; Q = a.flux_Q[e]
             if a.ci[e] == i
@@ -243,9 +293,10 @@ Open boundary sides are outflow only; sources are not counted.
                 vx = bx + dn * nx; vy = by + dn * ny
                 Mx += q * vx; My += q * vy
                 Ein += q * 0.5 * (vx * vx + vy * vy)
+                Sin += q * abs(a.ustar[e])     # prototype `speed` only
             end
         end
-        a.Phi[i] = Phi; a.Mx[i] = Mx; a.My[i] = My; a.Ein[i] = Ein
+        a.Phi[i] = Phi; a.Mx[i] = Mx; a.My[i] = My; a.Ein[i] = Ein; a.Sin[i] = Sin
     end
     return nothing
 end
@@ -329,6 +380,17 @@ Energy form (contraction, u > w): du/dt = −(u·u_f − w²)/(2 L*). Blended by
         if Phi > 0.0
             w = -s * (M.Mx[c] * M.mnx[e] + M.My[c] * M.mny[e]) / Phi
             w = w > 0.0 ? w : 0.0
+            if SGS_MOM_PROTO_SPEED[]           # prototype `speed` (wps10): channel faces take the inflow speeds
+                sb = M.sface[e]
+                w = sb * w + (1.0 - sb) * (M.Sin[c] / Phi)
+            elseif SGS_MOM_PROTO_SPEEDCAP[]    # prototype `speedcap` (wps10)
+                sb = M.sface[e]
+                w = sb * w + (1.0 - sb) * max(w, min(M.Sin[c] / Phi, uf))
+            elseif SGS_MOM_PROTO_SPEEDSHARE[]  # prototype `speedshare` (wps10)
+                sb = M.sface[e]; wsp = M.Sin[c] / Phi
+                r = min(abs(Qn) / Phi, 1.0)
+                w = sb * w + (1.0 - sb) * (r * wsp + (1.0 - r) * max(w, min(wsp, uf)))
+            end
         end
         beta = w > 0.0 ? clamp((uf / w - 1.0) / SGS_ADV_BAND, 0.0, 1.0) : 1.0
         ai = M.alpha_i[e]
@@ -485,7 +547,7 @@ function _sgs_mom_speed(state::FlowState, ws::StepWorkspace, sm::SGSMomWork, i::
         else
             Px += (sm.rxj[e] - dn * nx) * Q; Py += (sm.ryj[e] - dn * ny) * Q
         end
-        A = ws.face_A[e]
+        A = SGS_MOM_PROTO_DTAREA[] ? sm.Astar[e] : ws.face_A[e]   # prototype `dtarea`: A* (`_sgs_mom_dt_prepass!`)
         if A > 0.0
             u = abs(_sgs_mom_vel(Q, A, E.width[e])); u > umax && (umax = u)
         end
@@ -502,6 +564,26 @@ function _sgs_mom_speed(state::FlowState, ws::StepWorkspace, sm::SGSMomWork, i::
     (V > 0.0 && den > 0.0) || return 0.0
     u = sqrt(Px * Px + Py * Py) * V / den
     return min(u, 2.0 * umax)
+end
+
+"""
+    _sgs_mom_dt_prepass!(state, ws, sm)
+
+Prototype `dtarea` (wps10): before the time step is chosen, the kernel's flow
+area A* of every face at the state's levels (Step 0's level lookup, then pass
+A0), so that `_sgs_mom_speed` caps |ū| with |Q|/A* — the face velocity A0 and
+the kernel use — rather than |Q|/`face_A` (A*·L/L_e). A function of the state
+alone; the step's own Step 0 and A0 rewrite the same values.
+"""
+function _sgs_mom_dt_prepass!(state::FlowState, ws::StepWorkspace, sm::SGSMomWork)
+    ws = _edge_slots!(state, ws)
+    n = length(state.cell_ids)
+    foreach_index!(CPUThreads(), n, _sgs_wse_k!, (wse = ws.wse, tables = state.sgs_tables,
+                                                  volume = state.volume, wcx = ws.wcx, wcy = ws.wcy,
+                                                  wfrac = ws.wfrac))
+    foreach_index!(CPUThreads(), state.edges.n_edges, _sgs_mom_face_k!, SGSOpts(state),
+                   _sgs_mom_arrays(state, ws, sm))
+    return nothing
 end
 
 """
