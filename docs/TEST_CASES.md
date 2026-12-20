@@ -774,7 +774,7 @@ open boundaries, and output every 15 or 30 min (the 1 m and 2 m runs every 1.5 h
 | `carlisle` | 0–6 h, with a 10 mm/h test rain | A5 res 18; Cartesian 20 m | standard and SWE on each; SGS on A5; standard without rain on each |
 | `carlisle_peak` | 0–55.5 h, compared at 49.5, 52.5, 55.5 h; river inflow only | the same meshes | standard and SWE on each; SGS on A5, with and without the critical-flow limit, and with `--sgs-momentum advection` |
 | `carlisle_peak_fine` | as `carlisle_peak` | Cartesian 5 m (582 012 cells, GPU) | standard (Float64) and SWE (Float32): **the benchmark** |
-| `carlisle_peak_1m` (§3a) | as `carlisle_peak` | Cartesian 1 m (14 565 600 cells), 2 m, 5 m on the EA 1 m LiDAR (GPU) | standard at 1 m (Float32) and 2 m (Float64), SWE at 5 m (Float32) |
+| `carlisle_peak_1m` (§3a) | as `carlisle_peak` | Cartesian 1 m (14 565 600 cells), 2 m, 5 m on the EA 1 m LiDAR (GPU) | standard at 1 m and 2 m (Float64), SWE at 5 m (Float32) |
 | `carlisle_peak_1m_sgs` (§3a) | as `carlisle_peak` | Cartesian 5, 10, 20 m blocks of the 1 m pixels (GPU) | standard (cell-mean) and SGS from the pixels, without and with `--sgs-momentum advection` |
 | `mesh_families_carlisle` (§8) | as `carlisle_peak` | 11 more families at ~22 m | standard and SGS on each |
 
@@ -997,7 +997,7 @@ families would take bilinear tables from the 1 m DEM; not here).
 
 | Case | Job | Mesh | Cells | Model | Backend |
 |---|---|---|---|---|---|
-| `carlisle_peak_1m` | `cart1_li` | 1 m pixels | 14 565 600 | standard | GPU Float32 |
+| `carlisle_peak_1m` | `cart1_li` | 1 m pixels | 14 565 600 | standard | GPU Float64 |
 | | `cart2_li` | 2 m blocks | 3 641 400 | standard | GPU Float64 |
 | | `cart5_swe` | 5 m blocks | 582 624 | SWE | GPU Float32 |
 | `carlisle_peak_1m_sgs` | `cart{5,10,20}_li` | 5, 10, 20 m blocks | 582 624; 145 656; 36 414 | standard (cell-mean) | GPU Float64 |
@@ -1057,9 +1057,13 @@ Run times (estimated from the 5 m runs of `carlisle_peak_fine`: 398 568
 steps, 97.5 steps/s for standard flow in Float64): Δt scales with the cell
 size, so a 1 m run takes ~2.0 M steps and a 2 m run ~1.0 M; at the
 benchmark suite's throughput on 4 M cells (standard flow 113 Mcells/s in
-Float64, 214 in Float32) the 1 m run takes ~1.5 days in Float32 (~3 days in
-Float64) and the 2 m run ~10 h. The 5 m SWE run took 3 h 51 min on the 5 m
-DEM. Mesh preparation, one thread: 1 m 30 min (44 GB), 2 m 9 min (12 GB),
+Float64, 214 in Float32) the 1 m run takes ~3 days and the 2 m run ~10 h on
+an RTX 4000 SFF Ada. On an RTX PRO 6000 Blackwell a step takes 14 ms at 1 m
+and 7.3 ms at 2 m (Float64, first hour of the event): ~7 h and ~2 h. The 5 m
+SWE run took 3 h 51 min on the 5 m DEM. The 1 m run is Float64: with the
+inflows spread, Float32 standard flow at 1 m goes to NaN between t = 340 and
+500 s (the 2 m grid stays finite in Float32). Mesh preparation, one thread:
+1 m 30 min (44 GB), 2 m 9 min (12 GB),
 5 m SGS tables 10 min (25 GB).
 
 ```bash

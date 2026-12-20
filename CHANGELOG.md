@@ -49,6 +49,8 @@ fully resolves the bias on its own.
   On the 1 m and 2 m grids each inflow enters over the 5 m pixel that holds
   it, as on the 5 m grid (`cases/scripts/spread_inflows.jl`): the Eden's
   inflow in one 1 m cell sent Float32 standard flow to NaN within 100 s.
+  Spread, it still does by t = 500 s (2 m Float32 stays finite), so the 1 m
+  reference runs in Float64 (14.8 GB on the GPU; ~7 h on an RTX PRO 6000).
   Their `--dt-max` (0.25 s per metre of cell) caps only the first, dry step.
 
 ### Fixed

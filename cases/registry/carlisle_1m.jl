@@ -33,7 +33,10 @@ const _C1M_SIZES = (5, 10, 20)                       # SGS / cell-mean cell size
 # the BNG copy of the .bci (`--bc-epsg 27700`). In one 1 m cell the Eden's inflow
 # (100 m³/s at t = 0, 1273 at the peak) leaves through 4 m of faces: its depth
 # swings by metres from step to step and Float32 standard flow goes to NaN from
-# there within 100 s (Float64 lasted the 40 s tried; 2026-12-21).
+# there within 100 s (Float64 lasted the 40 s tried; 2026-12-21). With the
+# inflows spread, Float32 standard flow at 1 m still goes to NaN between t = 340
+# and 500 s (RTX PRO 6000 pilot, 2026-12-21; Float64 and 2 m Float32 stay
+# finite), so the 1 m reference runs in Float64 (14.8 GB of GPU memory).
 # --dt-max 0.25·K s: on the dry domain the first step is --dt-max long (10 s of
 # the inflows at once); 0.25·K s binds only while the deepest wet cell is under
 # ~0.8 m (Courant 0.7), i.e. on that first step.
@@ -154,8 +157,8 @@ let
         The `carlisle_peak` event (55.5 h, the three inflow hydrographs, no
         rain, open boundaries, river initially dry) on the Environment
         Agency LIDAR Composite DTM 2022 at 1 m (the 5 m DEM's Eden channel
-        burnt in; §3a): standard flow on the 1 m pixels (14 565 600 cells,
-        Float32) and on 2 m block means (3 641 400 cells, Float64), and SWE on
+        burnt in; §3a): standard flow on the 1 m pixels (14 565 600 cells)
+        and on 2 m block means (3 641 400 cells), both Float64, and SWE on
         5 m block means (582 624 cells, Float32) — the SWE counterpart of
         `carlisle_peak_fine` on the new DEM. On the 1 m and 2 m grids each
         inflow enters over the 5 m pixel that holds it, as on the 5 m grid
@@ -164,10 +167,12 @@ let
         2 m runs write a checkpoint at 49.5 h, from which GPU timing windows
         restart (`--restart … --sim-duration`). The 2 m and 5 m runs are
         compared with the 1 m run on their own cells at 49.5, 52.5 and 55.5 h.
-        Needs a CUDA GPU with ≥ 12 GB; estimated 1.5–2 days (1 m), ~10 h
-        (2 m), ~4 h (5 m SWE) on an RTX 4000 SFF Ada. Mesh preparation ~1 h.""",
+        Needs a CUDA GPU with ≥ 16 GB (the 1 m run holds 14.8 GB); estimated
+        ~7 h (1 m) and ~2 h (2 m) on an RTX PRO 6000 Blackwell, ~3 days (1 m)
+        and ~10 h (2 m) on an RTX 4000 SFF Ada; ~4 h (5 m SWE). Mesh
+        preparation ~1 h. Float32 standard flow goes to NaN at 1 m (§3a).""",
         prep = prep,
-        jobs = [Job("cart1_li", vcat(["--meshload", m1, "--flow-model", "standard"], _c1m_run_fine(1), _C1M_CKPT, _c1m_gpu("float32"));
+        jobs = [Job("cart1_li", vcat(["--meshload", m1, "--flow-model", "standard"], _c1m_run_fine(1), _C1M_CKPT, _c1m_gpu("float64"));
                     threads = 2, mesh = "cart1", solver = "li"),
                 Job("cart2_li", vcat(["--meshload", m2, "--flow-model", "standard"], _c1m_run_fine(2), _C1M_CKPT, _c1m_gpu("float64"));
                     threads = 2, mesh = "cart2", solver = "li"),
