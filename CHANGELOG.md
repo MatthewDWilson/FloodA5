@@ -33,6 +33,117 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+## [0.23.0] — 2026-12-21
+
+SGS momentum fixes (MINOR; plan P3, items 1–3 and 5, of the SGS GPU/momentum
+plan). Three opt-in flags of `--sgs-momentum advection`, on every backend
+(CPU, `ka-cpu`, GPU; Float64 and Float32) through the shared kernel
+bodies. No default changes: with the new flags off, results are
+bit-identical to 0.22.0 — determinism fingerprints at 1 and 4 threads,
+and the ladder cases (`channel_constriction`, `channel_transition`,
+`channel_jump`, `dam_break_1d`, `oblique_channel`, `sgs_strip`, `sgs_pool`)
+frame by frame for `advection` in the default and in file cell order, and
+for `none` in file cell order. Diagnosis:
+`docs/notes/SGS_Momentum_Diagnosis_2026-12.md`; HYDRAULICS §9.8.
+
+### Added
+- **`--sgs-mom-dt legacy|area`** (the `channel_jump` chute). `area`: the
+  time step's face speed |Q|/A* from the kernel's flow area of the
+  last step, not the rate area `face_A` = A*·L/L_e. The face path
+  (`--sgs-path face`) shortens L_e on the chute, so the rate area
+  understated the speed by 0.74, Δt let Q·Δt pass a chute block's
+  volume, and the positivity limiter set the chute's depth (0.343 m, 14%
+  deep). With `area` the chute is 0.293 m at Courant 0.5 and 0.285 m at
+  0.35 (1-D 0.300), the toe 425.7 m (1-D 404.5); 1.3 times the steps of
+  `advection` there. The areas are carried from step to step, so a
+  checkpoint of such a run holds them (`/state/face_Astar`, DATA_FORMATS
+  §2b; `_snapshot_state`, `_device_sync_ckpt!`).
+- **`--sgs-mom-residence off|on|C`** (the chute, independently of Δt): a
+  residence-time limit Δt ≤ C·courant·V/min(I, O) on each cell, I and O
+  its discharges in and out over faces and boundary sides, so the
+  positivity limiter never sets a throughflow's depth. Cells that only fill
+  or only drain are not limited, nor films (V below 5 cm over the wetted
+  area: their volume is I·Δt at any Δt, and a limit there shortened Δt
+  without end — 69 373 steps instead of 6 400 at `channel_jump` before the
+  guard), and each cell's residence rate is capped at twice its own CFL
+  rate (`SGS_RES_CAP`), so the limit costs at most twice the steps (at
+  Carlisle, uncapped, sub-grid streams across sloping cells held Δt at its
+  0.1 s floor: 11 times the steps). `on` is C = 1 (C = 2 leaves the chute
+  at 0.342 m). The chute is 0.285 m at Courant 0.5 and 0.35 alike, for 2.1
+  times the steps of `advection` on that case (0–8% more elsewhere in the
+  ladder, 51% on the 45° oblique channel).
+- **`--sgs-mom-inflow projection|speedcap`** (oblique channels). `speedcap`:
+  on faces a sub-grid channel crosses (flow-path blend s < 1) the face
+  term's inflow velocity may be the inflow's own speed, up to the face's
+  (w = s·w_p + (1 − s)·max(w_p, min(w_s, |u_f|))), so a channel that leaves
+  each cell through a face at an angle to its course is not charged the
+  velocity head of a turn. `oblique_channel` (reach metric, ±0.10 m):
+  26.565° +0.444 → +0.285 m (still fails), 45° +0.460 → +0.075 m; A5
+  `sgs_strip` q3 δ −0.094 → −0.253 m (analytic −0.267), storage 4.46 →
+  3.62 m²/m (3.57); 0°, the Cartesian strip, the constriction (Borda
+  +0.016 → +0.018 m), the transition, the jump and the dam breaks within
+  their marks.
+- The three run on every backend from the shared bodies (`_sgs_mom_terms`,
+  `_sgs_mom_speed_k`, the new `_sgs_mom_res_rate_k` called from the CPU's
+  `_cfl_dt_local` and the device's `_cfl_rate_sgs_k!` through
+  `_sgs_cfl_res`), as run-time switches in the kernels' arrays
+  (`_sgs_mom_switches`: `mom_cap`, `mom_dtA`, `mom_res`; read through
+  accessors that take a missing switch as off). `run_flood_model`
+  keywords `sgs_mom_inflow`, `sgs_mom_dt`, `sgs_mom_residence`; the options
+  are recorded for SGS runs (`sgs_mom_inflow`, `sgs_mom_dt`,
+  `sgs_mom_residence`) and are in the restart class `:scheme` (a restart
+  that changes them is refused; outputs and checkpoints of earlier
+  versions read as the defaults). Without `advection` they are refused.
+- `channel_jump`: runs `sgs25_adv_fix` and `sgs25_adv_fix_c035`
+  (`--sgs-mom-dt area --sgs-mom-residence on`, Courant 0.5 and 0.35), whose
+  chute, toe and below-toe checks must pass; plain `sgs25_adv` keeps its
+  expected failure (TEST_CASES §2i). Their expected values are recorded;
+  the case's other runs did not move.
+- The diagnosis note and its scripts (`test/diag_sgs_mom_{lib,oblique,chute,ladder}.jl`,
+  from the wps10 diagnosis, on the 0.23.0 flags; the ladder also runs
+  `sgs_pool`).
+- Tests (CI): `test/test_sgs_momentum.jl` M9 (each switch by hand: the
+  speedcap force, the dt area speed, the residence rate with its film
+  guard and sliver floor) and M10 (every fix on: `ka-cpu` = CPU bit for bit
+  on both flow paths; off is `advection`; each fix changes the run; the
+  residence bound holds at every step; the CLI records them, `--rerun` and
+  `--restart` bit for bit, a restart that changes one refused);
+  `test/test_checkpoint.jl` and `test/test_checkpoint_file.jl` an
+  `advection` run with every fix on the CPU, `ka-cpu` and Float32 through
+  the snapshot and the file (`face_Astar`).
+- Carlisle (`carlisle_peak` mesh, GPU, Float64; HYDRAULICS §9.8): stored
+  volume ÷ 5 m SWE at 55.5 h `advection` 0.855, + `speedcap` 0.847,
+  + `dt area` 0.854, + residence 0.857, all three 0.849 (`none` 0.735); the
+  steps 1.09, 1.05, 1.80 and 2.41 times `advection`'s. Every difference is
+  inside the grid-alignment envelope.
+
+### Fixed
+- `mass_balance_rel` (case metrics) divided the conservation error by
+  `max(volume applied, eps())`, so a run with nothing applied
+  (`dam_break_1d`: an initial volume, no inflow) gave 32768 for a round-off
+  error and `cases/run.jl check dam_break_1d` failed 7 checks. It is now
+  `FA.mass_balance_rel`: |error| / (applied + initial volume), 0 for no
+  error and no volume (`test/analysis/test_runs.jl`). `dam_break_1d`'s
+  expected `mass_balance_rel` values are re-recorded (`cases/expected/`);
+  no run moved.
+- A checkpoint file with `/state/wet_cx` but not `wet_cy` (or the other way
+  round) raised a `KeyError`; it is a `CheckpointError` naming the missing
+  dataset (`test/test_checkpoint_file.jl` C4).
+- The run summary's mass-balance table lines its values up: a volume of
+  "287.98 × 10³ m³" was wider than the column (plan item 5; the "km³"
+  display of the plan was fixed in 0.15.2). `test/test_info_steps.jl` I5.
+
+### Changed
+- Docs: HYDRAULICS §9.8 says which metric it quotes for oblique channels —
+  the reach (each case's own metric: mean level over the measuring reach
+  less the analytic level): `advection` +0.444 m at 26.565° and +0.460 m at
+  45° in `oblique_channel`, and δ −0.094 m (analytic −0.267) with storage
+  +27% on the A5 strip. The 0.19.0 entry below (+0.16 / +0.22 m, +0.14 m,
+  +23%) quoted the mean of η(`advection`) − η(`none`) over every cell wet in
+  both runs, inflow pool and outlet included; it is history and is left as
+  written (the runs have not changed; the note's §2.1a).
+- `test/diag_sgs_mom_ladder.jl` reads `sgs_pool`'s own 5 m reference run.
+
 ## [0.22.0] — 2026-12-20
 
 SGS momentum on the device backends (MINOR; plan P2 of the SGS GPU/momentum
