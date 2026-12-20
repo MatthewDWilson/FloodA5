@@ -30,11 +30,14 @@ as they stand.
   a channel speed of about 1.0 m/s. The flow-path factor a_p is not the
   channel's crossing angle, and x- and y-faces differ. The energy branch
   charges each apparent acceleration.
-- **On `main` the loss is larger than recorded.** The case's own metric with
+- **The loss is larger than the recorded numbers suggest.** The case's own
+  metric (mean level − analytic over the reach s 400–1000 m) with
   `--sgs-momentum advection` gives **−0.031 / +0.444 / +0.460 m** at 0° /
-  26.565° / 45° (`none`: −0.030 / +0.082 / +0.060), with storage +19% and +25%.
-  The plan quotes −0.055 / +0.155 / +0.216. Those numbers could not be
-  reproduced; `--sgs-path cell` gives the same +0.444 / +0.460. A5 `sgs_strip`
+  26.565° / 45° (`none`: −0.030 / +0.082 / +0.060), with storage +19% and +25%;
+  `--sgs-path cell` gives the same. The plan's −0.055 / +0.155 / +0.216 are
+  another metric, not a regression (§2.1a). They are the mean of η(advection) −
+  η(none) over every cell wet in both runs, including the inflow and outlet
+  reaches. A5 `sgs_strip`
   q3: δ −0.094 m against −0.277 m (`none`), storage 4.46 against 3.50 m²/m
   (+27%; analytic −0.267 m, 3.57 m²/m).
 - **Problem 2, the chute. Mechanism: on the 5% chute the positivity limiter
@@ -153,6 +156,49 @@ FLOODA5_NO_VIS=1 DIAG_P=3 DIAG_T=2 julia --project=. test/diag_sgs_mom_ladder.jl
 
 The Cartesian strip, where the channel runs along the faces, is −0.279 with
 either option.
+
+### 2.1a The recorded −0.055 / +0.155 / +0.216: another metric, not a regression
+
+Track M recorded (the plan, PR #86, HYDRAULICS §9.8 and the 0.19.0 CHANGELOG)
+"−0.055 / +0.155 / +0.216 m" for `advection` on `oblique_channel`. HYDRAULICS
+and the CHANGELOG say what they are: a rise *above the runs without it*. The
+Track M session's comparison script (`regcmp.jl`, 0.17.0 on the 9950X3D)
+printed `Δη mean`: the mean of η(advection) − η(none) over every cell wet in
+both runs at 3 h. That covers the whole domain, the inflow pool, the reach and
+the outlet drop, not the reach against the analytic level.
+
+The same configuration gives the same numbers at every build checked
+(CPU here, 2 threads a run, meshes built at each build):
+
+| build | reach metric, 0° / 26.565° / 45° (m) | storage, 26.565° / 45° (m³) |
+|---|---|---|
+| ad314fc (first Track M commit) | −0.031 / +0.4445 / +0.4601 | 32 830 / 35 460 |
+| ada57f3 (the record's commit) | −0.031 / +0.4445 / +0.4601 | 32 830 / 35 460 |
+| v0.19.0 (97563d3) | −0.031 / +0.4445 / +0.4601 | 32 800 / 35 440 |
+| aaf5e8c (v0.20.3) | −0.031 / +0.444 / +0.460 | 32 800 / 35 437 |
+
+The record's metric on the aaf5e8c and v0.19.0 runs gives **−0.0549 /
++0.1547 / +0.2160 m**, with storage ratios 0.930 / 1.190 / 1.254. The record
+has −0.0549 / +0.1559 / +0.2160 and 0.930 / 1.191 / 1.254. There was no
+regression between v0.19.0 and v0.20.3: no SGS momentum or kernel file
+changed between them, and the outputs agree. Between ada57f3 and v0.19.0
+storage moves by 0.1%; that span is the 0.17.0 merge, with its face-level
+flow path.
+
+On the reach the record understates the loss: advection − none there is
+−0.001 / **+0.362 / +0.400 m**. The A5 strip's recorded +0.146 m (+23%) is
+the same whole-domain metric. On the reach δ rises by +0.183 m (+27%).
+
+`--sgs-momentum loss` (removed at 0.17.0) at ada57f3 gives +0.114 / +0.060 m
+on the reach.
+
+```bash
+git worktree add --detach D:/FloodA5-wps10-v0190 v0.19.0   # (then ada57f3, ad314fc)
+cp test/diag_sgs_mom_ladder.jl D:/FloodA5-wps10-v0190/test/   # untracked copy; worktree removed afterwards
+cd D:/FloodA5-wps10-v0190
+FLOODA5_NO_VIS=1 julia --project=. -t 2 cases/run.jl prep oblique_channel
+FLOODA5_NO_VIS=1 DIAG_P=3 DIAG_T=2 julia --project=. test/diag_sgs_mom_ladder.jl v0190 oblique_channel
+```
 
 ### 2.2 Which term, which faces, which branch
 
@@ -504,9 +550,10 @@ and the TEST_CASES §2i text change.
   that decides whether `speedcap` costs the city reach the head that
   `advection` gained there (0.85 of SWE).
 - The plan's oblique and strip numbers for `advection` (+0.155 / +0.216 m,
-  +0.146 m and +23%) could not be reproduced on `main`, which gives
-  +0.444 / +0.460 m and +0.183 m / +27%. If they were recorded from an
-  earlier build of Track M, the HYDRAULICS §9.8 and TEST_CASES text quoting
-  them needs updating.
+  +0.146 m and +23%) are the whole-domain mean of η(advection) − η(none)
+  (§2.1a), not a regression. HYDRAULICS §9.8, the 0.19.0 CHANGELOG entry and
+  the plan quote them as the level rise. On the reach it is +0.36 / +0.40 m;
+  against the analytic level it is +0.444 / +0.460 m. The docs should say
+  which metric, or quote the reach.
 - The residence-time limit (problem 2, fix 2) was argued from the Courant 0.35
   runs and not prototyped.

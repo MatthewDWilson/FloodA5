@@ -38,7 +38,8 @@ function lad_run(cases, tag, extra; P = 2, T = 2)
     for c in cases, j in lad_jobs(c)
         out = joinpath(LAD_OUT, c.name, "$(j.name)_$(tag).h5")
         a = FC._subst(j.args, c)
-        c.name in ("oblique_channel", "sgs_strip") && (a = vcat(a, ["--sgs-momentum", "advection"]))
+        c.name in ("oblique_channel", "sgs_strip") && !("--sgs-momentum" in extra) &&
+            (a = vcat(a, ["--sgs-momentum", "advection"]))   # extra may name another (none, loss)
         a = vcat(a, ["--info-steps", "50"], extra, ["--output", out])
         push!(todo, (c, j, out, a))
     end
