@@ -69,6 +69,8 @@ workstation with the commands shown in each section.
 | `carlisle` | full | 3 | A5 res 18; Cartesian 20 m (raster-aligned) | standard, SWE, SGS | the first 6 h of the 2005 event, with a 10 mm/h test rain | 7 | ~1 h |
 | `carlisle_peak` | full | 3 | A5 res 18; Cartesian 20 m | standard, SWE, SGS | the 6 h before the River Eden's peak, river inflow only | 8 | several hours (two SWE runs) |
 | `carlisle_peak_fine` | full | 3 | Cartesian 5 m (GPU) | standard, SWE | the 5 m benchmark; compares every `carlisle_peak` run with it | 2 | ~5 h on a GPU |
+| `carlisle_peak_1m` | full | 3a | Cartesian 1, 2, 5 m on the EA 1 m LiDAR (GPU) | standard, SWE | the 1 m reference (14.6 M cells) and its 2 m and 5 m SWE companions | 3 | ~2 days on a GPU |
+| `carlisle_peak_1m_sgs` | full | 3a | Cartesian 5, 10, 20 m, SGS tables from the 1 m pixels (GPU) | standard, SGS (none, advection) | the SGS bar at three cell sizes against the 1 m reference | 9 | hours on a GPU |
 | `mesh_families_carlisle` | full | 8 | 11 families at ~22 m (with `carlisle_peak`'s A5 and Cartesian runs) | standard, SGS | the Eden peak on every family against the 5 m runs | 22 | ~11 h |
 | `ea_test4` | full | 9 | Cartesian 5 m; A5 res 20; hexagons, Voronoi, Delaunay triangles at 5 m | standard | EA benchmark Test 4: a flood spreading over a flat floodplain, against the 17 packages of Néelz & Pender (2013) | 5 | ~25 min |
 
@@ -763,15 +765,17 @@ projected coordinates and require `--bc-epsg 27700`.
 
 ### The cases
 
-Four registry cases (`cases/registry/carlisle.jl`, and
+Six registry cases (`cases/registry/carlisle.jl`, `carlisle_1m.jl` (§3a) and
 `mesh_families_carlisle` in §8) run the event. All start with the river dry,
-open boundaries, and output every 15 or 30 min.
+open boundaries, and output every 15 or 30 min (the 1 m and 2 m runs every 1.5 h).
 
 | Case | Window | Meshes | Runs |
 |---|---|---|---|
 | `carlisle` | 0–6 h, with a 10 mm/h test rain | A5 res 18; Cartesian 20 m | standard and SWE on each; SGS on A5; standard without rain on each |
 | `carlisle_peak` | 0–55.5 h, compared at 49.5, 52.5, 55.5 h; river inflow only | the same meshes | standard and SWE on each; SGS on A5, with and without the critical-flow limit, and with `--sgs-momentum advection` |
 | `carlisle_peak_fine` | as `carlisle_peak` | Cartesian 5 m (582 012 cells, GPU) | standard (Float64) and SWE (Float32): **the benchmark** |
+| `carlisle_peak_1m` (§3a) | as `carlisle_peak` | Cartesian 1 m (14 565 600 cells), 2 m, 5 m on the EA 1 m LiDAR (GPU) | standard at 1 m (Float32) and 2 m (Float64), SWE at 5 m (Float32) |
+| `carlisle_peak_1m_sgs` (§3a) | as `carlisle_peak` | Cartesian 5, 10, 20 m blocks of the 1 m pixels (GPU) | standard (cell-mean) and SGS from the pixels, without and with `--sgs-momentum advection` |
 | `mesh_families_carlisle` (§8) | as `carlisle_peak` | 11 more families at ~22 m | standard and SGS on each |
 
 The A5 mesh is res 18 (~22 m cells). The 20 m Cartesian grid is aligned with
@@ -934,6 +938,135 @@ differed from the recorded one by $`\le 3 \cdot 10^{-9}`$ m in elevation moved t
 local-inertial storage by $`2 \cdot 10^{-4}`$ (rms $`\Delta h`$ 1.5 cm). The expected values hold
 for the mesh they were recorded with; re-record after regenerating it on
 another machine.
+
+### 3a. The EA 1 m LiDAR: `carlisle_peak_1m`, `carlisle_peak_1m_sgs`
+
+The large-mesh benchmark for the GPU backends and for SGS (2026-12-21): the
+`carlisle_peak` event (0–55.5 h, the three inflow hydrographs, no rain,
+every side open, the river initially dry; compared at 49.5, 52.5 and
+55.5 h) on the Environment Agency's 1 m LiDAR. Registry:
+`cases/registry/carlisle_1m.jl`.
+
+**Data.** The EA LIDAR Composite DTM 2022 at 1 m (Open Government Licence;
+© Environment Agency copyright and/or database right 2022), four OS 5 km
+tiles from the Defra survey download, all of the domain from one National
+LIDAR Programme flight (Feb–Mar 2020). They are not in the repository:
+
+```bash
+python cases/scripts/fetch_ea_dtm.py test/carlisle/ea_dtm_1m 338000 554000 344000 558500
+julia --project=. cases/scripts/mosaic_dem.jl test/carlisle/ea_dtm_1m/Carlisle_EA_DTM_1m_2022.tif \
+    338000 554000 344000 558500 --crs-from test/carlisle/Carlisle_LiDAR_5m_mean.tif test/carlisle/ea_dtm_1m/tiles
+```
+
+(`test/carlisle/ea_dtm_1m/README.md`: route, files, checksums;
+`FLOODA5_EA_DTM_1M` points the cases to the mosaic elsewhere, e.g. from a
+`git worktree`.)
+
+**DEM.** Each case cuts its own 1 m DEM from the mosaic on the 5 m DEM's
+grid, 5 m wider to the east so that it divides into 2, 5, 10 and 20 m blocks:
+338495–343255 × 554700–557760 m (British National Grid), 4760 × 3060 =
+14 565 600 pixels, in the 5 m DEM's CRS (`cases/scripts/mosaic_dem.jl`).
+Against `Carlisle_LiDAR_5m_mean.tif` (the DTM averaged over its 5 m pixels):
+
+- off the Eden's channel they agree to a few cm (median −0.013 m, mean
+  absolute difference 0.074 m, 71% within 5 cm). The 5 m DEM is not a mean
+  of this DTM; it agrees best with the EA's 2016 0.5 m survey (where that
+  covers: 0.049 m, 86% within 5 cm), most likely an earlier EA composite;
+- in the Eden's channel the 5 m DEM has a bed burnt in, 2.09 m (median) below
+  the DTM, whose channel is the water surface of the 2020 flight (18 187 5 m
+  pixels, one connected channel with the mouths of the Caldew, the Petteril
+  and small becks; the upper Caldew and Petteril are not burnt, within ±0.25 m);
+- the DTM has bridges removed; the 5 m DEM keeps some decks (one across the
+  Eden ~50 m north of the `main` inflow, probably the M6's, and crossings
+  along the embankment south-east of it) and older buildings and earthworks
+  differ by ±1–4 m in scattered places.
+
+So that both DEMs carry the same channel, the cases burn the 5 m DEM's
+channel into the DTM (`cases/scripts/burn_channels.jl`): every 1 m pixel of
+the 5 m pixels with $`d > 0.25`$ m in connected groups of at least 1000 is
+lowered by its pixel's $`d`$ (the DTM's 5 m mean minus the 5 m DEM). The
+1 m DEM's 5 m block means then equal the 5 m DEM in the channel (to
+$`5 \cdot 10^{-7}`$ m) and the DTM elsewhere; 0.86 Mm³ lies below the DTM. The
+bridge north of the inflow is not burnt (a ~2 m sill upstream of the inflow).
+Block means (`cases/scripts/block_dem.jl`) give the 2, 5, 10 and 20 m grids;
+the SGS tables come from the 1 m pixels (`--sgs-sampling pixels`, §2e),
+which only a Cartesian mesh of whole blocks allows (A5 and the other
+families would take bilinear tables from the 1 m DEM; not here).
+
+**The runs.**
+
+| Case | Job | Mesh | Cells | Model | Backend |
+|---|---|---|---|---|---|
+| `carlisle_peak_1m` | `cart1_li` | 1 m pixels | 14 565 600 | standard | GPU Float32 |
+| | `cart2_li` | 2 m blocks | 3 641 400 | standard | GPU Float64 |
+| | `cart5_swe` | 5 m blocks | 582 624 | SWE | GPU Float32 |
+| `carlisle_peak_1m_sgs` | `cart{5,10,20}_li` | 5, 10, 20 m blocks | 582 624; 145 656; 36 414 | standard (cell-mean) | GPU Float64 |
+| | `cart{5,10,20}_sgs` | the same, tables from the 1 m pixels | | SGS | GPU Float64 |
+| | `cart{5,10,20}_sgs_adv` | the same | | SGS, `--sgs-momentum advection` | GPU Float64 |
+
+The 1 m and 2 m runs write frames every 1.5 h (49.5, 52.5 and 55.5 h among
+them) and a checkpoint at 49.5 h, from which GPU timing windows restart
+(`--restart <run>_t178200s.ckpt.h5 --sim-duration …`; the backend may
+change on a restart, the precision may not; a restart from 120 s of the 2 m
+run reproduced it bit for bit).
+
+On the 1 m and 2 m grids the inflows enter over the area they enter on the
+5 m grid: each point of `carlisle.bci` (British National Grid,
+`--bc-epsg 27700`) becomes one point at the centre of every cell that
+overlaps the 5 m DEM pixel holding it, with the hydrograph times the
+overlap over 25 m² (`cases/scripts/spread_inflows.jl`: 25 cells of 1/25
+at 1 m, 9 cells of 0.04–0.16 at 2 m). The coarser runs read the WGS 84
+copy, `carlisle_wgs84.bci`, which puts `harraby` (the Petteril) in the
+5 m pixel north of the one its British National Grid point is in (0.6 m
+from their edge); `main` and `cummersdale` are in the same pixels. A point inflow in one 1 m cell
+(the Eden: 100 m³/s at the start, 1273 m³/s at the peak) leaves through
+4 m of faces; its depth swung between 3 and 9 m from step to step, and
+Float32 standard flow went to NaN from there within 100 s (on 2 m cells
+too; Float64 ran the 40 s tried). Their `--dt-max` is 0.25 s per metre of
+cell (0.25 s at 1 m, 0.5 s at 2 m): on the dry domain the first step is
+`--dt-max` long and takes in 10 s of the inflows at once with the 10 s of
+`carlisle_peak`; the cap binds only while the deepest wet cell is
+shallower than ~0.8 m (Courant 0.7), that is on the first step. Every output keeps the cell
+polygons and the mesh file's checksum (`--embed-mesh geometry`), not a copy
+of the mesh. `carlisle_peak_1m` compares the 2 m and 5 m runs with the 1 m
+run, `carlisle_peak_1m_sgs` every run with the 1 m and 2 m standard-flow runs
+and the 5 m SWE run (`li1_*`, `li2_*`, `swe5_*`: storage ratio, median and
+rms water-level difference where both are at least half wet, CSI at 0.1 m;
+`FA.compare_to_fine`). The checks are mass and the volume added; the SGS bar
+(SGS no further from the 1 m run than cell-mean standard flow on the same
+cells) is to be added once the references have run.
+
+**Sizing** (measured on the meshes: the device arrays of `DeviceRun`; the
+host's peak memory in a short run with `--backend ka-cpu`). Standard flow needs 908 bytes per cell on a
+device in Float64 and 652 in Float32 (edge, gradient and momentum tables
+included), SWE 648 and 424. SGS is dominated by its tables, which grow
+with the pixels a face crosses: 13.0 kB per cell at 5 m and 25.0 kB at
+20 m in Float64, half that in Float32 (100 bins, `--sgs-bins`). On a 20 GB
+GPU (RTX 4000 SFF Ada) every run fits in either precision:
+
+| Mesh | Cells | Device, Float64 | Device, Float32 | Host (run) | Mesh file + prepared file |
+|---|---|---|---|---|---|
+| 1 m, standard | 14 565 600 | 12.3 GiB | 8.8 GiB | 31–36 GB | 1.2 + 12.5 GB |
+| 2 m, standard | 3 641 400 | 3.1 GiB | 2.2 GiB | 9–11 GB | 0.31 + 3.1 GB |
+| 5 m, standard / SWE | 582 624 | 0.49 / 0.35 GiB | 0.35 / 0.23 GiB | 2.3 / 2.8 GB | 0.05 + 0.5 GB |
+| 5 m, SGS (pixels) | 582 624 | 7.0 GiB | 3.6 GiB | 31 GB | 4.2 + 7.7 GB |
+| 10 m, SGS (pixels) | 145 656 | 1.8 GiB | 0.91 GiB | 9 GB | 1.2 + 1.9 GB |
+| 20 m, SGS (pixels) | 36 414 | 0.85 GiB | 0.43 GiB | 5 GB | 0.66 + 0.92 GB |
+
+Run times (estimated from the 5 m runs of `carlisle_peak_fine`: 398 568
+steps, 97.5 steps/s for standard flow in Float64): Δt scales with the cell
+size, so a 1 m run takes ~2.0 M steps and a 2 m run ~1.0 M; at the
+benchmark suite's throughput on 4 M cells (standard flow 113 Mcells/s in
+Float64, 214 in Float32) the 1 m run takes ~1.5 days in Float32 (~3 days in
+Float64) and the 2 m run ~10 h. The 5 m SWE run took 3 h 51 min on the 5 m
+DEM. Mesh preparation, one thread: 1 m 30 min (44 GB), 2 m 9 min (12 GB),
+5 m SGS tables 10 min (25 GB).
+
+```bash
+FLOODA5_NO_VIS=1 julia --project=. cases/run.jl prep carlisle_peak_1m carlisle_peak_1m_sgs
+FLOODA5_NO_VIS=1 julia --project=. cases/run.jl run carlisle_peak_1m -P 1        # needs a CUDA GPU
+FLOODA5_NO_VIS=1 julia --project=. cases/run.jl run carlisle_peak_1m_sgs -P 2
+```
 
 ### Validation data
 

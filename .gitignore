@@ -49,3 +49,7 @@ det_t*.txt
 # Prepared meshes (fast start-up stage C): written beside mesh files
 *.prep.h5
 *.prep.h5.tmp-*
+
+# EA 1 m LiDAR for the Carlisle 1 m cases (cases/scripts/fetch_ea_dtm.py): data only, README tracked
+test/carlisle/ea_dtm_1m/*
+!test/carlisle/ea_dtm_1m/README.md

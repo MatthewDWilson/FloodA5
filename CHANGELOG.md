@@ -33,6 +33,24 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+### Added
+- Carlisle on the Environment Agency's 1 m LiDAR (docs/TEST_CASES.md §3a,
+  `cases/registry/carlisle_1m.jl`): the large-mesh benchmark for the GPU
+  backends and SGS. `carlisle_peak_1m` runs the `carlisle_peak` event with
+  standard flow on the 1 m pixels (14 565 600 cells) and 2 m blocks and SWE on
+  5 m blocks; `carlisle_peak_1m_sgs` runs SGS with tables from the 1 m pixels
+  (`--sgs-sampling pixels`), without and with `--sgs-momentum advection`, and
+  cell-mean standard flow at 5, 10 and 20 m, against them. Data: the EA LIDAR
+  Composite DTM 2022, fetched by `cases/scripts/fetch_ea_dtm.py` into
+  `test/carlisle/ea_dtm_1m/` (README there; Open Government Licence) and cut
+  and mosaicked by `cases/scripts/mosaic_dem.jl`; the 5 m DEM's Eden bed,
+  ~2 m below the DTM's water surface, is burnt in by
+  `cases/scripts/burn_channels.jl`. GPU runs; no expected values yet.
+  On the 1 m and 2 m grids each inflow enters over the 5 m pixel that holds
+  it, as on the 5 m grid (`cases/scripts/spread_inflows.jl`): the Eden's
+  inflow in one 1 m cell sent Float32 standard flow to NaN within 100 s.
+  Their `--dt-max` (0.25 s per metre of cell) caps only the first, dry step.
+
 ### Fixed
 - Mesh files of 4 GiB or more could not be saved on Windows: `Base.cp`
   copies with one `sendfile` call, whose byte count overflows (an IOError
