@@ -409,7 +409,9 @@ end
 end
 
 @inline function _depth_std_k!(i, a)
-    @inbounds a.cell_area[i] >= one(eltype(a.cell_area)) &&
+    # as the CPU run loop: every cell of positive area (NaN and 0 skipped).
+    # Until 0.24.0 `>= 1`, which skipped every cell of a mesh under 1 m²
+    @inbounds a.cell_area[i] > zero(eltype(a.cell_area)) &&
               (a.water_depth[i] = a.volume[i] / a.cell_area[i])
     return nothing
 end
