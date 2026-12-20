@@ -55,7 +55,7 @@ Bump PATCH for pure bug fixes with no behaviour/CLI change, MINOR for new
 features, flags, or intentional behaviour changes, and reserve 1.0.0 for
 the first release considered validated against real-world data.
 """
-const FLOODA5_VERSION = "0.22.0"
+const FLOODA5_VERSION = "0.23.0"
 
 # Guard against double-include when FloodModel.jl is included from a test
 # harness that has already loaded A5Grid or stubbed the vis modules.
@@ -1395,24 +1395,29 @@ function _print_timing_summary(tl      :: TimingLog,
     if tl.vol_added > 0.0 || tl.vol_domain > 0.0 || tl.vol_initial > 0.0
         println("Mass Balance")
         println(sep)
-        tl.vol_initial > 0.0 && _mb_row(w, "Initial volume", tl.vol_initial, "m³")
-        _mb_row(w, "Volume added",    tl.vol_added,   "m³")
-        _mb_row(w, "Volume removed",  tl.vol_removed, "m³")
-        _mb_row(w, "Volume in domain",tl.vol_domain,  "m³")
         abs_err = abs(tl.mb_err)
         v_in    = tl.vol_added + tl.vol_initial
         pct_err = v_in > 0.0 ? abs(tl.mb_err) / v_in * 100.0 : 0.0
-        println(rpad("Mass balance error", w) * "  " *
-                lpad(_si_fmt(abs_err, "m³"), 12) * "  " *
-                lpad("(" * string(round(pct_err, sigdigits=3)) * "%)", 8))
+        rows = [("Volume added", tl.vol_added), ("Volume removed", tl.vol_removed),
+                ("Volume in domain", tl.vol_domain), ("Mass balance error", abs_err)]
+        tl.vol_initial > 0.0 && pushfirst!(rows, ("Initial volume", tl.vol_initial))
+        # 0.23.0: one column for the values, as wide as the widest ("287.98 × 10³ m³" is
+        # 15 characters: in a 12-character column the rows did not line up)
+        vw = maximum(r -> textwidth(_si_fmt(r[2], "m³")), rows; init = 12)
+        for (label, v) in rows
+            line = _mb_row(w, label, v, "m³"; vw)
+            label == "Mass balance error" &&
+                (line *= "  " * lpad("(" * string(round(pct_err, sigdigits=3)) * "%)", 8))
+            println(line)
+        end
         println(sep)
     end
     println()
 end
 
-function _mb_row(w::Int, label::String, val::Float64, unit::String)
-    println(rpad(label, w) * "  " * lpad(_si_fmt(val, unit), 12))
-end
+"One row of the mass-balance table: the label (width `w`) and the value right-aligned in `vw` columns."
+_mb_row(w::Int, label::String, val::Float64, unit::String; vw::Int = 12) =
+    rpad(label, w) * "  " * lpad(_si_fmt(val, unit), vw)
 
 """Format a value for the mass-balance table: as is below 10³, else as
 `x × 10³` / `10⁶` / `10⁹` of the unit. (An SI prefix on a cubed unit would read
@@ -3595,7 +3600,9 @@ which is not always V/A: design §1.2), `qvec_u`, `qvec_v`, the ghost edges'
   - sgs: `flux_Q` (m³/s) and `face_A` (the faces' flow areas of the last
     step, which set the next Δt); under `--sgs-momentum advection` also
     `wet_cx`, `wet_cy` (the cells' wet centroids at the last step's start,
-    which its Δt reads: `_sgs_mom_speed_k`; 0.22.0);
+    which its Δt reads: `_sgs_mom_speed_k`; 0.22.0), and under
+    `--sgs-mom-dt area` `face_Astar` (the faces' flow areas of the last
+    step's pass A0, which that Δt reads instead of `face_A`; 0.23.0);
   - swe: `clamp_vol` (volume added by clamping, per cell);
 and `output` (`nothing` without one): `frame_count`, `last_write_t` (frames
 are due `output_interval` after it), `edge_series`, `last_stats_t`,
@@ -3627,6 +3634,9 @@ function _snapshot_state(state::FlowState, dev, loop::NamedTuple, output::Union{
     wet = fm === :sgs && state.sgs_mom !== nothing ?
           (wet_cx = length(state.ws.wcx) == nc ? copy(state.ws.wcx) : zeros(nc),
            wet_cy = length(state.ws.wcy) == nc ? copy(state.ws.wcy) : zeros(nc)) : (;)
+    # (--sgs-mom-dt area: the flow areas A* its Δt reads, 0.23.0)
+    fm === :sgs && state.sgs_mom !== nothing && state.sgs_mom.dt_area &&
+        (wet = merge(wet, (face_Astar = copy(state.sgs_mom.Astar),)))
     model = fm === :standard ? (flux = copy(state.edges.flux),) :
             fm === :sgs ? merge((flux_Q = copy(state.edges.flux_Q),
                                  face_A = length(state.ws.face_A) == ne ? copy(state.ws.face_A) : zeros(ne)), wet) :
@@ -3660,7 +3670,8 @@ depth). Returns the `resume` argument of `run_simulation!`.
 SGS: `_workspace!` zero-fills the face flow areas (and the wet centroids)
 when it sizes the workspace, so it runs first and `face_A` (and, for an
 advection run, `wet_cx`, `wet_cy`; a snapshot without them, from before
-0.22.0, leaves them zero) is copied in after it; and
+0.22.0, leaves them zero; and under `--sgs-mom-dt area`, `face_Astar` into
+`sgs_mom.Astar`, 0.23.0) is copied in after it; and
 `_cfl_dt_local` uses the faces only once the cell → edge index exists, which
 a run builds in its first step, so it is built here (`_cell_csr!`) — without
 either, the first Δt after a restart would differ. The active-edge set starts
@@ -3696,6 +3707,13 @@ function _restore_state!(state::FlowState, output::Union{SimOutput,Nothing}, sna
         _ckpt_copy!(ws.face_A, snap.face_A, :face_A)     # after _workspace! (it zero-fills them)
         if haskey(snap, :wet_cx)                         # advection: its Δt reads them (0.22.0)
             _ckpt_copy!(ws.wcx, snap.wet_cx, :wet_cx); _ckpt_copy!(ws.wcy, snap.wet_cy, :wet_cy)
+        end
+        sm = state.sgs_mom                               # --sgs-mom-dt area (0.23.0)
+        if sm !== nothing && sm.dt_area
+            haskey(snap, :face_Astar) ||
+                throw(ArgumentError("the checkpoint has no face_Astar, which --sgs-mom-dt area reads " *
+                                    "(it was written by a run without it)"))
+            _ckpt_copy!(sm.Astar, snap.face_Astar, :face_Astar)
         end
         _cell_csr!(state, ws)                           # the first Δt reads the faces through it
     else
@@ -4910,6 +4928,19 @@ function _sgs_path_mode(v::Union{Symbol,AbstractString})
 end
 
 """
+    _parse_sgs_residence(v) → Float64 or nothing
+
+The value of `--sgs-mom-residence` (0.23.0): absent or "off" 0.0 (off), "on"
+1.0, else a factor F > 0 (finite); `nothing` for anything else.
+"""
+function _parse_sgs_residence(v)
+    (v === nothing || v == "off") && return 0.0
+    v == "on" && return 1.0
+    x = tryparse(Float64, v)
+    return x !== nothing && isfinite(x) && x > 0 ? x : nothing
+end
+
+"""
     _note_dem_perturb!(mesh, dem_perturb)
 
 `--dem-perturb ε,seed` (0.17.0): the DEM about to be sampled onto `mesh` gets
@@ -4947,6 +4978,9 @@ function run_flood_model(;
     sgs_path         :: Union{Bool,Symbol} = :face,
     sgs_critical     :: Bool    = true,     # 0.8.0: critical-flow limit on SGS faces
     sgs_momentum     :: Symbol  = :none,    # Track M: momentum terms on SGS faces (:none | :advection)
+    sgs_mom_inflow   :: Symbol  = :projection,   # 0.23.0 (advection): :projection | :speedcap
+    sgs_mom_dt       :: Symbol  = :legacy,       # 0.23.0 (advection): :legacy | :area
+    sgs_mom_residence :: Float64 = 0.0,          # 0.23.0 (advection): 0 = off, else the factor F
     manning_n        :: Float64 = 0.03,
     friction_source             = nothing,
     friction_sampling :: Symbol  = :harmonic,  # 0.12.0: :harmonic (Wilson & Atkinson 2007, eq. 5) | :centroid
@@ -5444,7 +5478,9 @@ function run_flood_model(;
     flow_method === :swe && source_order_r === :post &&
         throw(ArgumentError("--source-order post is not available with --flow-model swe"))
     courant = courant !== nothing ? Float64(courant) : flow_method === :sgs ? SGS_DEFAULT_COURANT : 0.7
-    _check_sgs_momentum_run(sgs_momentum, flow_method, backend, q_centre_theta)
+    _check_sgs_momentum_run(sgs_momentum, flow_method, backend, q_centre_theta;
+                            inflow = sgs_mom_inflow, dt = sgs_mom_dt, residence = sgs_mom_residence,
+                            cfl_mode = cfl_mode)
     @info "Initialising flow model ($(flow_method)) on $(length(mesh)) cells..."
     t0 = time()
     init_opts = (q_centre_theta = q_centre_theta, q_centre_mode = q_centre_mode,
@@ -5771,6 +5807,10 @@ function run_flood_model(;
             "open_boundary" => open_boundary, "boundary_limiter" => boundary_limiter,
             "sgs_conveyance" => sgs_conveyance, "sgs_path" => String(_sgs_path_mode(sgs_path)), "sgs_critical" => sgs_critical,
             "sgs_momentum" => sgs_momentum,
+            # 0.23.0: the fixes under advection (recorded for SGS runs only)
+            "sgs_mom_inflow" => flow_method === :sgs ? sgs_mom_inflow : nothing,
+            "sgs_mom_dt" => flow_method === :sgs ? sgs_mom_dt : nothing,
+            "sgs_mom_residence" => flow_method === :sgs ? sgs_mom_residence : nothing,
             "swe_order" => swe_order, "swe_viscosity" => swe_viscosity,
             "manning_n" => manning_n, "friction" => friction_source,
             "friction_sampling" => friction_sampling, "friction_epsg" => friction_epsg,
@@ -5872,6 +5912,9 @@ function run_flood_model(;
     SGS_PATH[] = _sgs_path_mode(sgs_path) !== :off
     SGS_PATH_LEVEL[] = _sgs_path_mode(sgs_path) === :off ? SGS_PATH_LEVEL[] : _sgs_path_mode(sgs_path)
     SGS_CRITICAL[] = sgs_critical
+    # 0.23.0: the fixes of --sgs-momentum advection (before the state goes to a device)
+    _sgs_mom_options!(flow_state.sgs_mom; inflow = sgs_mom_inflow, dt = sgs_mom_dt,
+                      residence = sgs_mom_residence)
     limiter_stats && _lstats_reset!(flow_state.edges.n_edges)
     # --restart: the checkpoint's state, output position and statistics; a
     # branch's exact input from t0 (piecewise vol_added); the output records
@@ -6238,7 +6281,28 @@ Flow model options:
                      supercritical flow and forms hydraulic jumps; the
                      critical-flow limit counts the velocity head and
                      the time step the flow speed. Known limitation: it
-                     loses head where a channel crosses the cells obliquely.
+                     loses head where a channel crosses the cells obliquely
+                     (--sgs-mom-inflow speedcap removes most of it).
+  --sgs-mom-inflow projection|speedcap
+                     (SGS, with --sgs-momentum advection; 0.23.0, opt-in)
+                     the inflow velocity of a face whose flow path is a
+                     sub-grid channel. projection (default): the inflow
+                     momentum projected on the face's normal — a channel
+                     crossing the cells obliquely pays the velocity head of
+                     a turn at every face it crosses. speedcap: the inflow
+                     faces' own speeds, up to the face's velocity.
+  --sgs-mom-dt legacy|area
+                     (SGS, with --sgs-momentum advection; 0.23.0, opt-in)
+                     the face velocity that caps the time step's flow
+                     speed: |Q| over the faces' rate area (legacy, default)
+                     or over the kernel's own flow area (area), which a
+                     face-level flow path shortened on a steep reach.
+  --sgs-mom-residence off|on|F
+                     (SGS, with --sgs-momentum advection; 0.23.0, opt-in)
+                     a residence-time limit: dt <= F x courant x V/min(I, O)
+                     on wet cells through which water passes (on: F = 1),
+                     so that the positivity limiter never sets the depth of
+                     a steady throughflow (a steep chute). off (default).
   --manning-n N      Global Manning's roughness coefficient (default: 0.03);
                      the n of cells that --friction (or the mesh's own
                      friction column) gives no value.
@@ -7200,6 +7264,19 @@ function main(args=String[])
         (println("ERROR: --sgs-momentum requires 'none' or 'advection' (got '$sgs_mom_val')
 "); print_help(1))
     sgs_momentum = sgs_mom_val === nothing ? :none : Symbol(sgs_mom_val)
+    # 0.23.0: the fixes of --sgs-momentum advection (opt-in)
+    sgs_inflow_val, args = _pop_flag(args, "--sgs-mom-inflow")
+    sgs_inflow_val === nothing || sgs_inflow_val in ("projection", "speedcap") ||
+        (println("ERROR: --sgs-mom-inflow requires 'projection' or 'speedcap' (got '$sgs_inflow_val')\n"); print_help(1))
+    sgs_mom_inflow = sgs_inflow_val === nothing ? :projection : Symbol(sgs_inflow_val)
+    sgs_dt_val, args = _pop_flag(args, "--sgs-mom-dt")
+    sgs_dt_val === nothing || sgs_dt_val in ("legacy", "area") ||
+        (println("ERROR: --sgs-mom-dt requires 'legacy' or 'area' (got '$sgs_dt_val')\n"); print_help(1))
+    sgs_mom_dt = sgs_dt_val === nothing ? :legacy : Symbol(sgs_dt_val)
+    sgs_res_val, args = _pop_flag(args, "--sgs-mom-residence")
+    sgs_mom_residence = _parse_sgs_residence(sgs_res_val)
+    sgs_mom_residence === nothing &&
+        (println("ERROR: --sgs-mom-residence requires 'off', 'on' or a factor > 0 (got '$sgs_res_val')\n"); print_help(1))
     manning_n    = manning_n_val    !== nothing ? parse(Float64, manning_n_val) : 0.03
     # --friction-sampling harmonic|centroid, --friction-epsg CODE,
     # --friction-face harmonic|legacy (0.12.0)
@@ -7717,6 +7794,9 @@ function main(args=String[])
         sgs_path        = sgs_path,
         sgs_critical    = sgs_critical,
         sgs_momentum    = sgs_momentum,
+        sgs_mom_inflow  = sgs_mom_inflow,
+        sgs_mom_dt      = sgs_mom_dt,
+        sgs_mom_residence = sgs_mom_residence,
         manning_n       = manning_n,
         friction_source = friction_source,
         friction_sampling = friction_sampling,

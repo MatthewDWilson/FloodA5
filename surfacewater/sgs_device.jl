@@ -207,18 +207,21 @@ end
 end
 
 # local CFL rate (as _cfl_dt_local, SGS: the hydraulic depth, _sgs_cfl_depth;
-# --sgs-momentum advection: the flow speed added to the wave speed, 0.22.0)
+# --sgs-momentum advection: the flow speed added to the wave speed, 0.22.0;
+# --sgs-mom-residence: the residence-time rate, 0.23.0)
 @inline function _cfl_rate_sgs_k!(i, a)
     T = eltype(a.cfl)
     @fp T @inbounds begin
         r = 0.0
         h = a.water_depth[i]
         if h > 1e-4
-            ub = 0.0
+            ub = 0.0; rr = 0.0
             t = _tab(a.tables, i)
             if !isnan(t.z_min)
-                aw = max(wetted_area_from_wse(t, t.z_min + h), SGS_CFL_AREA_FLOOR * t.cell_area)
+                awt = wetted_area_from_wse(t, t.z_min + h)
+                aw = max(awt, SGS_CFL_AREA_FLOOR * t.cell_area)
                 r = _sgs_face_rate(i, a.cptr, a.cedge, a.face_A, a.L, aw)
+                rr = _sgs_cfl_res(a.opts, i, a, aw, awt)
                 ub = _sgs_cfl_speed(a.opts, i, a, aw)
                 h = _sgs_cfl_depth(t, a.volume[i], h)
             end
@@ -226,6 +229,8 @@ end
                 ℓ = a.cell_length[i]
                 ℓ > 0.0 && (r = max(r, _sgs_cfl_wave(a.opts, ub, sqrt(_G * h), ℓ)))
             end
+            # the residence rate (0 when off) at most SGS_RES_CAP times the cell's own rate r
+            rr = min(rr, SGS_RES_CAP * r); rr > r && (r = rr)
         end
         a.cfl[i] = r
     end

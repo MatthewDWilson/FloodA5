@@ -86,3 +86,28 @@ end
     @test _si_fmt(3.0e9, "m³") == "3.0 × 10⁹ m³"
     @test _si_fmt(-4000.0, "m³") == "-4.0 × 10³ m³"
 end
+
+@testset "I5 — mass-balance table: the values line up (0.23.0)" begin
+    tl = TimingLog()
+    tl.vol_added = 287_980.0; tl.vol_removed = 256_590.0; tl.vol_domain = 19_380.0; tl.mb_err = 32.24
+    tl.vol_initial = 1250.0; tl.total = 1.0
+    path, fio = mktemp()
+    redirect_stdout(fio) do
+        _print_timing_summary(tl, 10, 60.0)
+    end
+    close(fio)
+    out = read(path, String)
+    rm(path)
+    lines = split(out, '\n')
+    i = findfirst(l -> startswith(l, "Mass Balance"), lines)
+    @test i !== nothing
+    rows = filter(l -> occursin("m³", l), lines[i:end])
+    @test length(rows) == 5
+    @test startswith(rows[1], "Initial volume") && startswith(rows[2], "Volume added")
+    # each value ends in the same column (the error row then has its percentage)
+    ends = [textwidth(first(split(r, "m³"))) for r in rows]
+    @test all(==(ends[1]), ends)
+    @test occursin("287.98 × 10³ m³", rows[2]) && !occursin("km³", out)
+    @test occursin("(0.0111%)", rows[5])
+    @test _mb_row(4, "a", 1.0, "m³") == "a     " * lpad("1.0 m³", 12)
+end

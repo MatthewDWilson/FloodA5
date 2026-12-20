@@ -108,6 +108,7 @@ with a deliberate change were re-recorded, and the previous values kept:
 | `cases/expected/v0.8.16/` | 0.9.0 | SGS sources added after the flux update (`--source-order post`) |
 | `cases/expected/v0.9.9/` | 0.10.0 | Every case: no fixed length scales in the solver (cells under 1 m²); the channel cases close the valley upstream of the inflow |
 | `cases/expected/v0.16.0/` | SGS momentum | `channel_constriction` only: one more run (`--sgs-momentum advection`) and a metric; the existing runs did not move |
+| `cases/expected/v0.22.0/` | 0.23.0 | `channel_jump`: two more runs (`advection` with the chute's fixes, §2i); `dam_break_1d`: `mass_balance_rel` over the applied and initial volume (it divided by `eps()` when nothing was applied); no existing run moved |
 
 The values in force were recorded at 0.10.0 or later on one machine (Ryzen 9
 9950X3D with an RTX 4090; Julia 1.12.6). Another machine's round-off can
@@ -657,7 +658,10 @@ the flow down a chute stays near critical depth.
 *Terrain* (`cases/scripts/channel_jump_dem.jl`): a channel 20 m wide,
 $`n = 0.015`$, 40 m³/s ($`q = 2`$ m²/s): a pool, a chute at 0.05 from $`s = 200`$
 to 400 m (normal depth 0.30 m, Froude 3.9), a horizontal apron to 1000 m, a
-sill 0.20 m high, then a steep outlet. 2 h. Runs as §2h.
+sill 0.20 m high, then a steep outlet. 2 h. Runs as §2h, and (0.23.0) SGS
+`advection` with the chute's time-step fixes (`--sgs-mom-dt area
+--sgs-mom-residence on`, HYDRAULICS §9.8) at Courant 0.5 (`sgs25_adv_fix`)
+and 0.35 (`sgs25_adv_fix_c035`).
 
 *Answer* (`cases/scripts/channel_jump_1d.jl`): the supercritical profile from
 the brink and the subcritical profile from the sill meet where their
@@ -676,6 +680,8 @@ not the sheet's; the depth at its lowest pixel is what its faces carry.)
 | standard flow, 5 m | 0.862 | (388.8) | (−0.058) |
 | SGS 25 m, `none` | 1.148 | no jump | |
 | SGS 25 m, `advection` | 0.343 | **399.0** | −0.069 |
+| SGS 25 m, `advection` + fixes, Courant 0.5 | 0.285 | 426.0 | −0.071 |
+| SGS 25 m, `advection` + fixes, Courant 0.35 | 0.285 | 426.1 | −0.071 |
 | SWE, 5 m | 0.322 | 402.1 | +0.010 |
 
 Standard flow leaves the chute near critical depth (0.86 m; critical 0.74 m),
@@ -684,12 +690,20 @@ supercritical flow off the chute and jumps 5.5 m upstream of the answer; the dep
 below the jump is 0.90 of Bélanger's sequent depth for its own toe. Its
 chute stands 14% over normal depth with the flow path at the face's level
 (`--sgs-path face`, the default since 0.17.0); with `--sgs-path cell` it is
-0.313 m (toe 425.7 m, depth below 1.06 of Bélanger's). HYDRAULICS §9.8.
+0.313 m (toe 425.7 m, depth below 1.06 of Bélanger's). The cause is the
+time step: the face path's shorter flow path made the time step's face
+speed too low, $`Q\,\Delta t`$ passed a chute block's volume and the
+positivity limiter set the depth. With the fixes the chute is 0.285 m (5%
+under normal depth, the face path's shorter $`L`$ on the chute) at either
+Courant number, and the toe 426 m (21.5 m downstream of the answer, as
+with `--sgs-path cell`; the depth below it 1.06 of Bélanger's).
+HYDRAULICS §9.8.
 
-Checks: SWE and SGS `advection`: the chute depth within 10% of normal depth,
-the toe within 25 m of the 1-D answer and the depth below it within 10 cm of
-the 1-D profile; standard flow and SGS `none` are expected to fail
-the chute depth (xfail), and so is SGS `advection` (open, above).
+Checks: SWE, SGS `advection` and SGS `advection` with the fixes (both
+Courant numbers): the chute depth within 10% of normal depth, the toe within
+25 m of the 1-D answer and the depth below it within 10 cm of the 1-D
+profile; standard flow and SGS `none` are expected to fail the chute depth
+(xfail), and so is plain SGS `advection` (its time step, above).
 
 ### 2j. Dam breaks on a flat strip (`dam_break_1d`)
 

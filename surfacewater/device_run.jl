@@ -265,7 +265,9 @@ end
 (`_snapshot_state`): SGS's face flow areas of the last step (`ws.face_A`),
 which set the next Δt (`_cfl_rate_sgs_k!`) and are otherwise never read back;
 under `--sgs-momentum advection` also the wet centroids of the last step's
-start (`ws.wcx`, `ws.wcy`), which its Δt reads too (`_sgs_mom_speed_k`; 0.22.0).
+start (`ws.wcx`, `ws.wcy`), which its Δt reads too (`_sgs_mom_speed_k`; 0.22.0),
+and under `--sgs-mom-dt area` the faces' flow areas of the last step's pass A0
+(`sgs_mom.Astar`; 0.23.0).
 """
 _device_sync_ckpt!(dev::DeviceRun, state::FlowState) = _device_sync!(dev, state)
 function _device_sync_ckpt!(dev::DeviceRun{:sgs}, state::FlowState)
@@ -273,6 +275,7 @@ function _device_sync_ckpt!(dev::DeviceRun{:sgs}, state::FlowState)
     _pull!(state.ws.face_A, dev.a.face_A)    # (ws sized by _sgs_device_args)
     if state.sgs_mom !== nothing
         _pull!(state.ws.wcx, dev.a.wcx); _pull!(state.ws.wcy, dev.a.wcy)
+        state.sgs_mom.dt_area && _pull!(state.sgs_mom.Astar, dev.a.Astar)
     end
     return nothing
 end
