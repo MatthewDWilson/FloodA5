@@ -803,6 +803,27 @@ and the path length at least 0.2 L.
 end
 
 """
+    _sgs_path_blend(dx, dy, cxi, cyi, cxj, cyj, wfi, wfj) → s
+
+The blend s of `_sgs_path` as that function uses it: clamp(wfi + wfj − 1, 0, 1),
+and 1 wherever `_sgs_path` keeps the kernel's own geometry — a NaN wetted
+fraction (a table with no cell area) or no flow line (|u| ≤ 1e-9 m). Read by
+`--sgs-mom-inflow speedcap` (0.23.0), so that a face `_sgs_path` treats as
+fully wet is fully wet there too.
+"""
+@inline function _sgs_path_blend(dx::T, dy::T, cxi::T, cyi::T, cxj::T, cyj::T,
+                                 wfi::T, wfj::T)::T where {T<:AbstractFloat}
+    @fp T begin
+    s = wfi + wfj - 1.0
+    s = s < 0.0 ? 0.0 : (s > 1.0 ? 1.0 : s)
+    ux = dx + cxj - cxi; uy = dy + cyj - cyi
+    c = sqrt(ux * ux + uy * uy)
+    (s < 1.0 && c > 1e-9) || return 1.0                # as _sgs_path: fully wet, or no geometry (NaN)
+    return s
+    end
+end
+
+"""
     _sgs_ghost_area_radius(table, slot, wse, sill, width, twod) → (A, R)
 
 Flow area and hydraulic radius of an SGS open-boundary side at the boundary

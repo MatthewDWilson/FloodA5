@@ -5479,7 +5479,8 @@ function run_flood_model(;
         throw(ArgumentError("--source-order post is not available with --flow-model swe"))
     courant = courant !== nothing ? Float64(courant) : flow_method === :sgs ? SGS_DEFAULT_COURANT : 0.7
     _check_sgs_momentum_run(sgs_momentum, flow_method, backend, q_centre_theta;
-                            inflow = sgs_mom_inflow, dt = sgs_mom_dt, residence = sgs_mom_residence)
+                            inflow = sgs_mom_inflow, dt = sgs_mom_dt, residence = sgs_mom_residence,
+                            cfl_mode = cfl_mode)
     @info "Initialising flow model ($(flow_method)) on $(length(mesh)) cells..."
     t0 = time()
     init_opts = (q_centre_theta = q_centre_theta, q_centre_mode = q_centre_mode,

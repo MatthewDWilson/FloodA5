@@ -82,7 +82,10 @@ for `none` in file cell order. Diagnosis:
   `sgs_strip` q3 δ −0.094 → −0.253 m (analytic −0.267), storage 4.46 →
   3.62 m²/m (3.57); 0°, the Cartesian strip, the constriction (Borda
   +0.016 → +0.018 m), the transition, the jump and the dam breaks within
-  their marks.
+  their marks. Its blend is the flow path's own (`_sgs_path_blend`): a face
+  `_sgs_path` treats as fully wet — a cell whose table has no area (a NaN
+  wetted fraction) or a pair with no flow line between their water — is
+  fully wet here too, so no NaN reaches the face.
 - The three run on every backend from the shared bodies (`_sgs_mom_terms`,
   `_sgs_mom_speed_k`, the new `_sgs_mom_res_rate_k` called from the CPU's
   `_cfl_dt_local` and the device's `_cfl_rate_sgs_k!` through
@@ -93,7 +96,11 @@ for `none` in file cell order. Diagnosis:
   are recorded for SGS runs (`sgs_mom_inflow`, `sgs_mom_dt`,
   `sgs_mom_residence`) and are in the restart class `:scheme` (a restart
   that changes them is refused; outputs and checkpoints of earlier
-  versions read as the defaults). Without `advection` they are refused.
+  versions read as the defaults; a `--restart-mode branch` that switches
+  one is refused before any state is restored). Without `advection` they
+  are refused, and `--sgs-mom-dt area` and `--sgs-mom-residence` are
+  refused with `--cfl-mode legacy` (they act in the per-cell time step,
+  which the legacy one does not reach: they would do nothing).
 - `channel_jump`: runs `sgs25_adv_fix` and `sgs25_adv_fix_c035`
   (`--sgs-mom-dt area --sgs-mom-residence on`, Courant 0.5 and 0.35), whose
   chute, toe and below-toe checks must pass; plain `sgs25_adv` keeps its

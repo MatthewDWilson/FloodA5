@@ -30,13 +30,17 @@
 #       and leaves fully wet faces and expansions alone; `--sgs-mom-dt area`
 #       caps the time step's speed with |Q|/A*; the residence-time rate
 #       min(I, O)/(F·V), with the wetted-area floor, and none for a cell that
-#       only fills or only drains
+#       only fills or only drains; dt area and residence refused under
+#       --cfl-mode legacy; speedcap's blend is 1 wherever `_sgs_path` keeps the
+#       kernel's geometry (a degenerate cell with a NaN wetted fraction, no
+#       flow line), so no NaN reaches the face
 #   M10 (0.23.0) with every fix on, ka-cpu = the CPU threads bit for bit; the
 #       inflow speed and the residence limit change the run (and with all
 #       three off it is advection as before); the residence limit shortens Δt so that no cell with
 #       throughflow passes more than F·courant of its volume a step; a CLI
 #       run records the options, `--rerun` and `--restart` reproduce it, and a
-#       restart may not change them
+#       restart may not change them (a branch switching one on is refused before
+#       any state is restored); --cfl-mode legacy with dt area or residence refused
 #
 #   FLOODA5_NO_VIS=1 julia --project=. test/test_sgs_momentum.jl
 
@@ -507,6 +511,47 @@ end
     @test _sgs_mom_res_rate_k(1, merge(r, (volume = [0.05],)), 1.0, 1.0) == 2.5 / (0.5 * 0.05)
     @test _sgs_cfl_res(SGSOpts(st), 1, r, 1.0, 1.0) == 1.0 && _sgs_cfl_res(SGSOpts(st), 1, merge(r, (mom_res = 0.0,)), 1.0, 1.0) == 0.0
     @test _sgs_cfl_res(SGSOpts(_sgs_state(:none)), 1, r, 1.0, 1.0) == 0.0
+    # dt area and the residence limit act in the per-cell time step: refused under --cfl-mode legacy
+    @test_throws ArgumentError _check_sgs_momentum_run(:advection, :sgs, :cpu, 1.0; dt = :area, cfl_mode = :legacy)
+    @test_throws ArgumentError _check_sgs_momentum_run(:advection, :sgs, :cpu, 1.0; residence = 1.0,
+                                                       cfl_mode = :legacy)
+    @test _check_sgs_momentum_run(:advection, :sgs, :cpu, 1.0; inflow = :speedcap, cfl_mode = :legacy) === nothing
+    @test _check_sgs_momentum_run(:advection, :sgs, :cpu, 1.0; cfl_mode = :legacy) === nothing
+    # speedcap's blend is _sgs_path's: 1 wherever _sgs_path keeps the kernel's geometry —
+    # a degenerate cell (a table with no area: wetted fraction 0/0 = NaN) or no flow line
+    @test _sgs_path_blend(25.0, 0.0, 1.0, 0.0, -2.0, 0.0, 0.3, 0.4) == 0.0
+    @test _sgs_path_blend(25.0, 0.0, 1.0, 0.0, -2.0, 0.0, 0.8, 0.7) == 0.5
+    @test _sgs_path_blend(25.0, 0.0, 1.0, 0.0, -2.0, 0.0, NaN, 0.4) == 1.0
+    @test _sgs_path_blend(25.0, 0.0, 1.0, 0.0, -2.0, 0.0, Inf, 0.4) == 1.0
+    @test _sgs_path_blend(25.0, 10.0, 3.0, 1.0, -22.0, -9.0, 0.3, 0.4) == 1.0      # |u| = 0
+    for T in (Float64, Float32)
+        @test _sgs_path_blend(T(25), T(0), T(0), T(0), T(0), T(0), T(NaN), T(0.2)) === one(T)
+    end
+    for (wi, wj, cxj) in ((NaN, 0.4, -2.0), (0.3, 0.4, -24.0), (0.3, 0.4, -2.0), (0.9, 0.8, 5.0))
+        a_p, _ = _sgs_path(25.0, 0.0, 0.8, 0.6, 25.0, 1.0, 1.0, 0.0, cxj, 0.0, wi, wj)
+        s = _sgs_path_blend(25.0, 0.0, 1.0, 0.0, cxj, 0.0, wi, wj)
+        @test isfinite(s) && (s == 1.0) == (a_p == 1.0)
+    end
+    @test isnan(force(M(cap = true, sface = NaN)))                   # what a NaN blend did to the face
+    sN = _sgs_path_blend(25.0, 0.0, 1.0, 0.0, -2.0, 0.0, NaN, 0.4)
+    @test force(M(cap = true, sface = sN)) == force(M(cap = false, sface = sN))
+    # the same through the kernel's geometry, on a real face (flow path at the cells' level)
+    st2 = _sgs_state(:advection); _sgs_mom_options!(st2.sgs_mom; inflow = :speedcap)
+    for i in eachindex(st2.volume); st2.volume[i] = _vol_at(st2.sgs_tables[i], 0.45); end
+    _quiet() do; step_sgs!(st2, 0.5); end
+    Mg = _sgs_mom_arrays(st2, _workspace!(st2), st2.sgs_mom)
+    e = findfirst(k -> Mg.cj[k] > 0 && !isnan(Mg.elevation[Mg.ci[k]]) && !isnan(Mg.elevation[Mg.cj[k]]),
+                  eachindex(Mg.ci))
+    ci, cj = Mg.ci[e], Mg.cj[e]; ti = _tab(Mg.tables, ci); tj = _tab(Mg.tables, cj)
+    wse = Mg.wse[ci] + 0.1
+    geom() = _sgs_mom_geom(e, ti, tj, ci, cj, wse, Val(:cell), Val(true), Val(false), Mg)
+    Mg.wfrac[ci] = 0.3; Mg.wfrac[cj] = 0.4
+    @test geom()[7] == 0.0                                         # a sub-grid channel
+    Mg.wfrac[ci] = NaN
+    @test geom()[7] == 1.0 && geom()[5] == 1.0                     # a degenerate cell: fully wet in both
+    Mg.wfrac[ci] = 0.3
+    Mg.wcx[cj] = Mg.wcx[ci] - Mg.e_dx[e]; Mg.wcy[cj] = Mg.wcy[ci] - Mg.e_dy[e]
+    @test geom()[7] == 1.0 && geom()[5] == 1.0                     # no flow line: the kernel's geometry
 end
 
 const _FIXES = (inflow = :speedcap, dt = :area, residence = 1.0)
@@ -618,4 +663,22 @@ end
     # the fixes need advection
     @test_throws ArgumentError _run([replace(base, "advection" => "none"); "--sgs-mom-dt"; "area";
                                      "--output"; joinpath(DIR, "m10e.h5")])
+    # dt area and the residence limit need --cfl-mode local (under legacy they would do nothing)
+    for f in (["--sgs-mom-dt", "area"], ["--sgs-mom-residence", "on"])
+        err = try _run([base; f; "--cfl-mode"; "legacy"; "--output"; joinpath(DIR, "m10f.h5")]); nothing
+              catch ex; ex end
+        @test err isa ArgumentError && occursin("--cfl-mode local", sprint(showerror, err))
+    end
+    # a branch may not switch them on from a checkpoint without them (M6's): refused before any
+    # state is restored, as a scheme option
+    ck6 = joinpath(DIR, "m6c_t000300s.ckpt.h5")
+    for f in (["--sgs-mom-dt", "area"], ["--sgs-mom-residence", "on"], ["--sgs-mom-inflow", "speedcap"])
+        err = try _run(["--restart", ck6, "--restart-mode", "branch", f..., "--output", joinpath(DIR, "m10g.h5")])
+                  nothing
+              catch ex; ex end
+        msg = err === nothing ? "" : sprint(showerror, err)
+        @test err isa ArgumentError && occursin(replace(f[1][3:end], "-" => "_"), msg) &&
+              !occursin("face_Astar", msg)
+        @test !isfile(joinpath(DIR, "m10g.h5"))
+    end
 end

@@ -220,7 +220,8 @@ length and cosine the flux function takes, and `Lstar`, the length the
 pressure term acts over (L·max(ct, 0.1) for the two-point gradient; L for
 the corrected one) — exactly as `_face_flux_sgs!` computes them (`PG`, the
 flow-path option: `:face`, `:cell` or `:off`). `sb` is the flow-path blend s
-of `_sgs_path` (0 a sub-grid channel, 1 fully wet; 1 under `:off`), which
+of `_sgs_path` (0 a sub-grid channel, 1 fully wet; 1 under `:off`, and
+wherever `_sgs_path` keeps the kernel's geometry: `_sgs_path_blend`), which
 `--sgs-mom-inflow speedcap` reads (0.23.0). `wse_flow` is in cell i's
 datum (RelLevels: cell j's table is read at it moved into j's, `_sgs_i2j`).
 """
@@ -239,11 +240,12 @@ datum (RelLevels: cell j's table is read at it moved into j's, `_sgs_i2j`).
             wfj = wetted_area_from_wse(tj, wse_flow_j) / tj.cell_area
             a_p, L_g = _sgs_path(M.e_dx[e], M.e_dy[e], M.nf_x[e], M.nf_y[e], L_e, ct_e, cxi, cyi, cxj, cyj,
                                  wfi, wfj)
-            sb = clamp(wfi + wfj - 1.0, 0.0, 1.0)
+            sb = _sgs_path_blend(M.e_dx[e], M.e_dy[e], cxi, cyi, cxj, cyj, wfi, wfj)
         elseif PG === :cell
             a_p, L_g = _sgs_path(M.e_dx[e], M.e_dy[e], M.nf_x[e], M.nf_y[e], L_e, ct_e,
                                  M.wcx[ci], M.wcy[ci], M.wcx[cj], M.wcy[cj], M.wfrac[ci], M.wfrac[cj])
-            sb = clamp(M.wfrac[ci] + M.wfrac[cj] - 1.0, 0.0, 1.0)
+            sb = _sgs_path_blend(M.e_dx[e], M.e_dy[e], M.wcx[ci], M.wcy[ci], M.wcx[cj], M.wcy[cj],
+                                 M.wfrac[ci], M.wfrac[cj])
         end
         if PG !== :off
             A_edge *= a_p
@@ -775,21 +777,28 @@ _sgs_mom_res_rate(state::FlowState, ws::StepWorkspace, sm::SGSMomWork, i::Int, a
 @inline _sgs_cfl_res(::SGSOpts, i, a, aw, awt) = zero(aw)
 
 """
-    _check_sgs_momentum_run(mode, flow_method, backend, q_centre_theta; inflow, dt, residence)
+    _check_sgs_momentum_run(mode, flow_method, backend, q_centre_theta; inflow, dt, residence, cfl_mode)
 
 `run_flood_model`'s checks of `--sgs-momentum`: SGS only, and a warning with
 Q-centring (θ < 1: a second smoothing of the face momentum). Any backend
 (0.22.0: the device backends too, in Float64 and Float32; `backend` is no
 longer checked). The fixes of 0.23.0 (`--sgs-mom-inflow`, `--sgs-mom-dt`,
-`--sgs-mom-residence`) need `advection`.
+`--sgs-mom-residence`) need `advection`; `--sgs-mom-dt area` and the
+residence limit act in the per-cell time step and so need `--cfl-mode local`
+(under `legacy` they would do nothing: refused).
 """
 function _check_sgs_momentum_run(mode::Symbol, flow_method::Symbol, backend::Symbol, theta;
-                                 inflow::Symbol = :projection, dt::Symbol = :legacy, residence::Real = 0.0)
+                                 inflow::Symbol = :projection, dt::Symbol = :legacy, residence::Real = 0.0,
+                                 cfl_mode::Symbol = :local)
     _check_sgs_momentum(mode)
     _check_sgs_mom_options(inflow, dt, residence)
     mode === :advection || (inflow === :projection && dt === :legacy && residence == 0) ||
         throw(ArgumentError("--sgs-mom-inflow, --sgs-mom-dt and --sgs-mom-residence need " *
                             "--sgs-momentum advection"))
+    cfl_mode === :legacy && (dt === :area || residence > 0) &&
+        throw(ArgumentError("--sgs-mom-dt area and --sgs-mom-residence act in the per-cell time " *
+                            "step and need --cfl-mode local (got --cfl-mode legacy, where they " *
+                            "would do nothing)"))
     mode === :none && return nothing
     flow_method === :sgs ||
         throw(ArgumentError("--sgs-momentum $mode needs --flow-model sgs (got $flow_method)"))
