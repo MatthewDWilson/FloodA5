@@ -13,7 +13,9 @@
 # high, then a steep outlet. 2 h (steady after about 1 h).
 #
 # Runs: standard flow and SWE on the 5 m pixels; SGS on the exact 25 m blocks
-# (`--sgs-sampling pixels`) without and with `--sgs-momentum advection`.
+# (`--sgs-sampling pixels`) without and with `--sgs-momentum advection`, and
+# (0.23.0) with advection and the chute's time-step fixes (`--sgs-mom-dt area
+# --sgs-mom-residence on`) at Courant 0.5 and 0.35.
 # Metrics at 2 h, from each column's depth (cells' level less their lowest
 # bed — for an SGS block on the chute, the depth at its downstream end, which
 # is what its faces carry; a sloping block's level-pool volume is not the
@@ -26,9 +28,16 @@
 include(joinpath(@__DIR__, "..", "scripts", "channel_jump_1d.jl"))
 
 const _CJ_T = 7200.0
+# The chute's fixes (0.23.0, HYDRAULICS §9.8): the time step's face speed from the
+# kernel's flow area and the residence-time limit, so that the positivity limiter
+# never sets the chute's depth.
+const _CJ_FIX = ["--sgs-mom-dt", "area", "--sgs-mom-residence", "on"]
 const _CJ_JOBS = ("li5" => ("m5", "standard", String[]), "swe5" => ("m5", "swe", String[]),
                   "sgs25" => ("m25_sgs_px", "sgs", String[]),
-                  "sgs25_adv" => ("m25_sgs_px", "sgs", ["--sgs-momentum", "advection"]))
+                  "sgs25_adv" => ("m25_sgs_px", "sgs", ["--sgs-momentum", "advection"]),
+                  "sgs25_adv_fix" => ("m25_sgs_px", "sgs", vcat(["--sgs-momentum", "advection"], _CJ_FIX)),
+                  "sgs25_adv_fix_c035" => ("m25_sgs_px", "sgs", vcat(["--sgs-momentum", "advection"], _CJ_FIX,
+                                                                     ["--courant", "0.35"])))
 
 "The generator's inflow point (lat, lon): s = 20 m on the axis (15 m north of the origin)."
 function _cj_inflow(; P = 5.0, s_in = 20.0, OY = 15.0)
@@ -104,10 +113,14 @@ _cj_down_ok(m, j) = abs(_cjm(m, j, "down_minus_1d")) < 0.10
 const _CJ_LI_XFAIL = "local-inertial: the Froude cap (standard flow) and the critical-flow limit (SGS) " *
                      "keep the chute near critical depth, so there is no supercritical flow to jump"
 # 0.17.0's flow path at the face's level (`--sgs-path face`) deepens SGS advection's chute: 0.343 m
-# (+14%) against 0.313 m with `--sgs-path cell` (the toe 399.0 m against 425.7 m). Open (HYDRAULICS §9.8).
-const _CJ_ADV_XFAIL = "SGS advection with the flow path at the face's level (--sgs-path face, the default " *
-                      "since 0.17.0) leaves the chute 14% deep (0.343 m; 0.313 m with --sgs-path cell); " *
-                      "an open follow-up (HYDRAULICS §9.8)"
+# (+14%) against 0.313 m with `--sgs-path cell` (the toe 399.0 m against 425.7 m). The cause (0.23.0):
+# the time step read the face speed from the rate area, so Q·Δt passed a chute block's volume and the
+# positivity limiter set the depth. Fixed by `--sgs-mom-dt area --sgs-mom-residence on` (the
+# `sgs25_adv_fix*` runs, which must pass); plain advection keeps the expected failure.
+const _CJ_ADV_XFAIL = "SGS advection without the chute's time-step fixes (--sgs-mom-dt legacy, no residence " *
+                      "limit): with --sgs-path face Q·Δt passes a chute block's volume and the positivity " *
+                      "limiter sets the depth, 14% deep (0.343 m); fixed by --sgs-mom-dt area " *
+                      "--sgs-mom-residence on (HYDRAULICS §9.8)"
 
 let
     D = "{case}"
@@ -130,7 +143,9 @@ let
         Check("mass conserved in every run (|error| < 1e-6 of the volume added)",
               m -> all(_cjm(m, j, "mass_balance_rel") < 1e-6 for j in keys(m))),
     ]
-    for (j, who) in (("swe5", "SWE (5 m)"), ("sgs25_adv", "SGS advection (25 m)"))
+    for (j, who) in (("swe5", "SWE (5 m)"), ("sgs25_adv", "SGS advection (25 m)"),
+                     ("sgs25_adv_fix", "SGS advection with the chute's fixes (25 m)"),
+                     ("sgs25_adv_fix_c035", "SGS advection with the chute's fixes, Courant 0.35 (25 m)"))
         push!(checks, Check("$who: the chute depth within 10% of normal depth (0.30 m)", m -> _cj_chute_ok(m, j);
                             detail = _cj_detail(j), xfail = j == "sgs25_adv" ? _CJ_ADV_XFAIL : ""))
         push!(checks, Check("$who: the toe within 25 m of the 1-D answer (405 m)", m -> _cj_toe_ok(m, j);
@@ -153,7 +168,9 @@ let
         the toe where the sequent depth meets the subcritical profile) puts the
         toe at 404.5 m (h₁ 0.32 m, h₂ 1.43 m). Runs: standard flow and SWE on the
         5 m pixels; SGS on the exact 25 m blocks, without and with
-        --sgs-momentum advection. About 15 min.""",
+        --sgs-momentum advection, and with advection and the chute's
+        time-step fixes (--sgs-mom-dt area --sgs-mom-residence on) at
+        Courant 0.5 and 0.35. About 15 min.""",
         prep = prep, jobs = jobs, analyse = _cj_metrics, checks = checks,
         rtol = Dict("*" => 1e-6), atol = Dict("*" => 1e-9),
     ))

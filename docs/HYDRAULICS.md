@@ -992,7 +992,9 @@ Everything is computed from the start-of-step discharges and volumes in
 three passes before the face update (faces, cells, cells). The discharges
 stay in `flux_Q` and the last step's flow areas in `face_A`; the time step
 reads the cells' wet centroids from the last step's passes, so a checkpoint
-of an `advection` run holds them too (`wet_cx`, `wet_cy`; DATA_FORMATS §2b).
+of an `advection` run holds them too (`wet_cx`, `wet_cy`; DATA_FORMATS §2b),
+and under `--sgs-mom-dt area` the faces' flow areas of the last step
+(`face_Astar`, 0.23.0).
 
 **`advection`** — the advection of momentum in the face-velocity upwind form
 of Stelling and Duinmeijer (2003), as Kernkamp et al. (2011) and Volp et
@@ -1040,7 +1042,10 @@ al. (2013) use it on staggered sub-grid meshes:
 - *Critical-flow limit and time step.* The critical-flow limit (§9.2)
   measures the upstream energy as the level plus the larger of two velocity
   heads: that of the water entering the upstream cell, and the face's own.
-  The time-step limit of each cell uses $`(\lvert \bar{\mathbf u} \rvert + \sqrt{g h})/\ell`$.
+  The time-step limit of each cell uses $`(\lvert \bar{\mathbf u} \rvert + \sqrt{g h})/\ell`$,
+  with $`\lvert \bar{\mathbf u} \rvert`$ capped at twice the fastest face speed
+  $`\lvert Q \rvert / A`$ of the last step (`face_A`; the kernel's flow
+  area with `--sgs-mom-dt area`, below).
 
 A form-loss-only variant (local-inertial with a Borda–Carnot head loss on
 the faces leaving a cell whose flow spreads) was tried and dropped before
@@ -1077,9 +1082,16 @@ depth to compare there is the level less the block's lowest bed. This is a
 property of the geometry, not of the momentum terms. With the flow path at
 the face's level (`--sgs-path face`, the default since 0.17.0) the chute
 stands 0.343 m deep, 14% over normal depth, and the toe is at 399.0 m;
-with `--sgs-path cell` 0.313 m and 425.7 m. Why the face-level path slows
-the sheet is open (the chute-depth check of `channel_jump` is an expected
-failure until then).
+with `--sgs-path cell` 0.313 m and 425.7 m. The cause is the time step
+(0.23.0; `docs/notes/SGS_Momentum_Diagnosis_2026-12.md` §3): the cap on
+$`\lvert \bar{\mathbf u} \rvert`$ read the face speed from the rate area
+`face_A` $`= A^* L/L_e`$, and the face path shortens $`L_e`$ on the chute
+from 25 m to 18.4 m, so it understated the speed by 0.74. With the longer
+Δt, $`Q\,\Delta t`$ passed a chute block's volume, the positivity limiter
+emptied the block every step, and its depth was $`Q\,\Delta t`$ rather
+than the flow's. Two opt-in fixes remove it (below); with them the chute
+check of `channel_jump` passes (its runs `sgs25_adv_fix*`), and plain
+`advection` keeps the expected failure.
 
 At Carlisle (TEST_CASES §3, `carlisle_peak_fine`) `advection` is closer to
 the 5 m SWE benchmark than SGS without momentum at 49.5, 52.5 and 55.5 h
@@ -1088,20 +1100,115 @@ against 0.47–0.52 m), and stores what the 5 m standard-flow run stores
 (1.00–1.01). The SGS bar (no further from the benchmark than standard flow
 on the same mesh) is still not met in storage and rms.
 
-*Known limitation (open): head lost on channels oblique to the cells.*
+*Known limitation: head lost on channels oblique to the cells.*
 Where a straight channel runs across
 the cells rather than along their faces, `advection` loses head that the
-analytic answer does not have: on the A5 res-18 strip of `sgs_strip` in bank
-(TEST_CASES §2c) the channel stands about 0.14 m higher than without it
-(storage +23%), and in `oblique_channel` (§2f, 25 m blocks) the mean level
-rises by 0.16 m at 26.565° and 0.22 m at 45° (0° and the Cartesian strip:
-within 1–5 cm). The inflow momentum reaches each face at an angle to its
-normal, and the energy branch charges the difference, as 5 m SWE pays at
-the staircase banks of an oblique channel. In the other regression
-cases the rms level change is at most 2 cm (`planar_wall`,
-`planar_embankment`), and still water stays still to 1 mm (`sgs_pool`).
-Removing that oblique-channel loss is an open follow-up; until then
-`advection` stays opt-in.
+analytic answer does not have. Measured as each case's own metric, the
+mean level over the measuring reach less the analytic level: in
+`oblique_channel` (§2f, 25 m blocks) +0.444 m at 26.565° and +0.460 m at 45°
+(`none` +0.082 and +0.060; 0°: −0.031 with either), storage +19% and +25%;
+on the A5 res-18 strip of `sgs_strip` in bank (TEST_CASES §2c) the channel
+stands at −0.094 m against the analytic −0.267 m (`none` −0.277), storage
++27% (the Cartesian strip, aligned: −0.279 with either). (Until 0.23.0 this
+section quoted +0.16 m, +0.22 m and +0.14 m: the mean of
+η(`advection`) − η(`none`) over every cell wet in both runs, inflow pool
+and outlet included, not the reach against the answer; the runs have not
+changed.) The cause: the face term projects the upstream cell's inflow
+momentum on each face's normal, and a channel that crosses the cells
+obliquely leaves each cell alternately through x- and y-faces, so the
+projected inflow velocity is a fraction of the face velocity and the
+energy branch charges the velocity head of a turn the channel does not make.
+In the other regression cases the rms level change is at most 2 cm
+(`planar_wall`, `planar_embankment`), and still water stays still to 1 mm
+(`sgs_pool`). `--sgs-mom-inflow speedcap` (below) removes most of the loss;
+the remainder at 26.565° (+0.285 m) is the face velocity
+$`Q/(a_p A)`$ varying along a uniform channel, which needs a flow-path area
+consistent along the channel (a crossing-point column in the face tables;
+not done).
+
+*Fixes (0.23.0, opt-in; every backend, Float64 and Float32).*
+
+- `--sgs-mom-inflow speedcap` (problem: oblique channels). On faces that a
+  sub-grid channel crosses, with flow-path blend
+  $`s = \mathrm{clamp}(f_i + f_j - 1, 0, 1) < 1`$ ($`f`$ the cells' wetted
+  fractions, §9.2), the inflow velocity of the face term may also be the
+  inflow faces' own speed, up to the face's:
+  $`w = s\,w_p + (1 - s)\max\!\big(w_p, \min(w_s, \lvert u_f \rvert)\big)`$,
+  with $`w_p`$ the projection above and $`w_s = \sum \lvert Q_k \rvert \lvert u_k \rvert / \Phi_c`$.
+  A staircase turn then costs nothing, a lateral face stays neutral (the
+  inflow speed only lifts $`w`$ towards the face's own velocity), an
+  expansion ($`u_f < w_p`$) keeps the momentum form and so Borda, and a
+  real acceleration keeps Bernoulli. Fully wet face pairs ($`s = 1`$) are
+  unchanged. It treats a sub-grid channel as 1-D links: no bend or junction
+  loss.
+- `--sgs-mom-dt legacy|area` (problem: the chute). `area`: the time step's
+  face speed is $`\lvert Q \rvert / A^*`$, with the kernel's flow area of
+  the last step (carried, and in checkpoints), not the rate area.
+- `--sgs-mom-residence off|on|C` (the chute, independent of Δt). A
+  residence-time limit
+  $`\Delta t \le C \cdot \text{courant} \cdot V_i / \min(I_i, O_i)`$,
+  $`I`$ and $`O`$ the discharges into and out of the cell over its faces and
+  boundary sides, so that a cell the flow passes through keeps a margin of
+  its volume and the positivity limiter never sets a steady state. A cell
+  that only fills or only drains is not limited. Cells with less than 5 cm
+  of water over their wetted area are left to the limiter: a film (a
+  wetting front, or the thin level-pool water of a block a sheet crosses)
+  holds about $`I\,\Delta t`$ at any Δt, so a limit there only shortens Δt
+  step after step (it took `channel_jump` from 6 400 to 69 373 steps before
+  that guard). Each cell's residence rate is capped at twice its own CFL
+  rate (face and wave rates; `SGS_RES_CAP`), so the limit shortens Δt at
+  most twice: at Carlisle, without the cap, sub-grid streams across sloping
+  22 m cells (a level-pool volume of a few m³ against a throughflow of a few
+  m³/s) held Δt at its 0.1 s floor, 11 times the steps of `advection`.
+  `on` is $`C = 1`$; $`C = 2`$ (at Courant 0.5, $`Q\,\Delta t \le V`$)
+  leaves the limiter at the edge and the chute at 0.342 m.
+
+Evidence, 25 m SGS on pixel tables, the cases' own metrics (mark in
+brackets; runs by `test/diag_sgs_mom_ladder.jl`, 0.22.0's `advection`
+reproduced bit for bit):
+
+| metric (mark) | `advection` | `speedcap` | `dt area` | `residence on` | all three |
+|---|---|---|---|---|---|
+| constriction, level − Borda (±0.05 m) | +0.016 | +0.018 | +0.016 | +0.016 | +0.018 |
+| transition drawdown (−0.455 ±0.05 m) / above − Borda (±0.05 m) | −0.406 / −0.005 | −0.405 / −0.007 | −0.406 / −0.005 | −0.406 / −0.005 | −0.405 / −0.007 |
+| jump chute depth, Courant 0.5 (0.300 m ±10%) | **0.343** | **0.343** | 0.293 | 0.285 | 0.285 |
+| jump chute depth, Courant 0.35 | 0.285 | 0.285 | 0.285 | 0.285 | 0.285 |
+| jump toe (404.5 ±25 m) / below toe − 1-D (±0.10 m), Courant 0.5 | 399.0 / −0.069 | 399.0 / −0.069 | 425.7 / −0.071 | 425.9 / −0.071 | 426.0 / −0.071 |
+| jump steps, Courant 0.5 / 0.35 | 6 400 / 9 818 | 6 400 / 9 818 | 8 361 / 12 344 | 13 711 / 19 546 | 17 211 / 24 548 |
+| Stoker plateau / bore at 120 s (1.103 ±3% / 500 ±25 m); Ritter 0.1 m front (706.5) | 1.115 / 496.6; 576.3 | same | same | same | same |
+| oblique 0° / 26.565° / 45° (±0.10 m) | −0.031 / **+0.444** / **+0.460** | −0.031 / **+0.285** / +0.075 | as `advection` | as `advection` | −0.031 / **+0.285** / +0.075 |
+| A5 strip q3 δ (−0.267 m) / storage (3.57 m²/m) | −0.094 / 4.46 | −0.253 / 3.62 | −0.094 / 4.46 | −0.094 / 4.46 | −0.254 / 3.62 |
+| Cartesian strip q3 δ | −0.279 | −0.279 | −0.279 | −0.279 | −0.279 |
+| `sgs_pool` at rest, level − exact at 6 h, pixel / bilinear tables (`none` 0.10 / 2.34 mm) | 0.10 / 2.37 mm | 0.10 / 2.37 mm | 0.10 / 2.37 mm | 0.10 / 2.37 mm | 0.10 / 2.37 mm |
+
+`dt area` alone passes the chute at both Courant numbers (0.293 and
+0.285 m) for 1.3 times the steps of `advection`; with the residence limit
+the chute no longer depends on Δt (0.285 m at either Courant number), for
+2.1 times the steps (2.7 with all three). Elsewhere in the ladder the
+residence limit adds 0–8% to the steps (51% at 45° in `oblique_channel`).
+
+*Carlisle* (the `carlisle_peak` A5 res-18 SGS mesh, ~22 m, 55.5 h, GPU in
+Float64; `FA.compare_to_fine` against `carlisle_peak_fine`'s 5 m SWE and
+5 m standard flow at 49.5 / 52.5 / 55.5 h — stored volume ratio and rms
+level difference, m):
+
+| run | steps | storage ÷ 5 m SWE | rms vs SWE | storage ÷ 5 m standard | rms vs standard |
+|---|---|---|---|---|---|
+| `none` | 170 727 | 0.729 / 0.738 / 0.735 | 0.480 / 0.501 / 0.521 | 0.869 / 0.869 / 0.872 | 0.156 / 0.166 / 0.156 |
+| `advection` | 191 546 | 0.841 / 0.853 / 0.855 | 0.276 / 0.309 / 0.287 | 1.003 / 1.005 / 1.014 | 0.280 / 0.288 / 0.272 |
+| + `speedcap` | 208 734 | 0.826 / 0.843 / 0.847 | 0.288 / 0.326 / 0.303 | 0.985 / 0.992 / 1.004 | 0.271 / 0.285 / 0.268 |
+| + `dt area` | 201 856 | 0.841 / 0.853 / 0.854 | 0.276 / 0.310 / 0.288 | 1.003 / 1.005 / 1.013 | 0.279 / 0.288 / 0.272 |
+| + `residence on` | 345 216 | 0.843 / 0.856 / 0.857 | 0.274 / 0.308 / 0.288 | 1.006 / 1.008 / 1.017 | 0.280 / 0.288 / 0.272 |
+| + `speedcap`, `dt area` | 227 108 | 0.829 / 0.844 / 0.847 | 0.283 / 0.325 / 0.304 | 0.989 / 0.994 / 1.004 | 0.271 / 0.286 / 0.268 |
+| + all three | 461 169 | 0.829 / 0.846 / 0.849 | 0.285 / 0.325 / 0.302 | 0.989 / 0.996 / 1.006 | 0.270 / 0.285 / 0.268 |
+
+The fixes keep what `advection` gained at Carlisle: they move the stored
+volume by at most 2% (`speedcap` −1 to −2%, `dt area` and the residence
+limit < 0.3%), well inside the grid-alignment envelope (5 m standard flow
+stores 6.6% more or less as the grid turns, §15.16), and the rms level
+difference by at most 2 cm. Against `advection` they cost 1.05 times the
+steps (`dt area`), 1.09 (`speedcap`), 1.19 (both), 1.80 (residence) and
+2.41 (all three).
 
 *Cost* (Carlisle, A5 ~22 m, 55.5 h, 8 threads on a Ryzen 9 9950X3D):
 `none` 170 726 steps in 165 s (0.97 ms a step); `advection` 191 547 steps in
@@ -1114,7 +1221,11 @@ bit. On the GPU in Float64 the four cases of the table match the CPU to
 $`3 \cdot 10^{-11}`$ m in depth in every frame. In Float32 their metrics move by at most
 $`3 \cdot 10^{-6}`$ m, except at Stoker's bore (0.9 m on 25 m cells, the plateau 1.4 mm).
 Every check passes or fails as on the CPU (the `channel_jump` chute stays
-an expected failure). On the A5 res-18 SGS mesh of Carlisle (30 000 cells) the GPU takes
+an expected failure). With all three 0.23.0 fixes on, the GPU in Float64
+matches the CPU to $`4 \cdot 10^{-13}`$ m in depth with the same number of steps
+on every run of the ladder, and in Float32 to $`2.4 \cdot 10^{-5}`$ m (Stoker's
+bore aside, as above), with the `channel_jump` fix checks passing at Courant
+0.35 (chute 0.285 m, toe 426.1 m, 24 548 steps as on the CPU). On the A5 res-18 SGS mesh of Carlisle (30 000 cells) the GPU takes
 about 1.5 times as long with `advection` as without, compilation aside.
 
 ---

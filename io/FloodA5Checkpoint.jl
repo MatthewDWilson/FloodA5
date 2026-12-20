@@ -58,17 +58,18 @@ crc_hex(c::UInt32) = string(c; base = 16, pad = 8)
 # and every value is exactly a Float32 — always after a step; the host's
 # Float64 values before the first step usually are not, and stay Float64)
 const _CKPT_SOLVER_T = (:water_depth, :qvec_u, :qvec_v, :flux, :flux_Q, :face_A, :ghost_flux_prev,
-                        :wet_cx, :wet_cy)
+                        :wet_cx, :wet_cy, :face_Astar)
 # the state's datasets, in the snapshot's field order (per flow model, the
 # ones the snapshot has)
 const _CKPT_STATE = (:volume, :water_depth, :qvec_u, :qvec_v, :ghost_flux_prev, :ghost_is_Q,
-                     :flux, :flux_Q, :face_A, :wet_cx, :wet_cy, :clamp_vol)
-const _CKPT_MODEL = Dict(:standard => (:flux,), :sgs => (:flux_Q, :face_A, :wet_cx, :wet_cy),
+                     :flux, :flux_Q, :face_A, :wet_cx, :wet_cy, :face_Astar, :clamp_vol)
+const _CKPT_MODEL = Dict(:standard => (:flux,), :sgs => (:flux_Q, :face_A, :wet_cx, :wet_cy, :face_Astar),
                          :swe => (:clamp_vol,))
 # datasets a snapshot of its flow model may lack (0.22.0: SGS's wet centroids, in
 # an --sgs-momentum advection run only); written and read when present
-const _CKPT_OPTIONAL = (:wet_cx, :wet_cy)
-const _CKPT_PER_MODEL = (:flux, :flux_Q, :face_A, :wet_cx, :wet_cy, :clamp_vol)
+# and 0.23.0's face_Astar, in a run with --sgs-mom-dt area only
+const _CKPT_OPTIONAL = (:wet_cx, :wet_cy, :face_Astar)
+const _CKPT_PER_MODEL = (:flux, :flux_Q, :face_A, :wet_cx, :wet_cy, :face_Astar, :clamp_vol)
 const _CKPT_STATS_F32 = (:md, :tmax, :tfirst, :dur, :mv, :mdv, :mar, :mhr, :mhd)
 # the /inputs/applied ledger's scalars (FloodModel.jl `_ledger_raw`), attributes of /output/inputs
 const _CKPT_LEDGER_SCALARS = (:rain, :other, :cum_rain, :cum_other, :t_last, :removed_last, :domain_last,
@@ -341,14 +342,16 @@ FloodModel.jl's `_snapshot_state` — ready for `_restore_state!`: `t`,
 `qvec_u`, `qvec_v`, `ghost_flux_prev` (Vector{Float64}: Float32 datasets
 are widened exactly), `ghost_is_Q` (Vector{Bool}), per flow model `flux` |
 `flux_Q`, `face_A` (and `wet_cx`, `wet_cy` when the file has them: an SGS
-advection run, 0.22.0) | `clamp_vol`, and `output` (`nothing`, or the output
+advection run, 0.22.0; and `face_Astar`: one with `--sgs-mom-dt area`, 0.23.0)
+| `clamp_vol`, and `output` (`nothing`, or the output
 position with `stats` = `nothing` or the raw accumulator, `pending` a
 BitVector, the rest Float32 in file order; and `inputs` = `nothing` or the
 ledger of the output's `/inputs/applied`, `/output/inputs`: since 0.19.x).
 
 Refuses (`CheckpointError`) another format or format version, a file whose
-write did not finish (`complete ≠ 1`), a damaged dataset (CRC32c) and a
-`state_id` that does not match its datasets. The identity of the mesh and
+write did not finish (`complete ≠ 1`), a damaged dataset (CRC32c), a
+`state_id` that does not match its datasets and one of the wet centroids
+without the other (`wet_cx` without `wet_cy`, or the reverse). The identity of the mesh and
 the run are in `checkpoint_info`.
 """
 function read_checkpoint(path::AbstractString)
@@ -416,7 +419,11 @@ function read_checkpoint(path::AbstractString)
                   vol_removed = vol_removed, volume = arr[:volume], water_depth = arr[:water_depth],
                   qvec_u = arr[:qvec_u], qvec_v = arr[:qvec_v], ghost_flux_prev = arr[:ghost_flux_prev],
                   ghost_is_Q = arr[:ghost_is_Q])
+        haskey(arr, :wet_cx) == haskey(arr, :wet_cy) ||
+            throw(CheckpointError("$path: /state/$(haskey(arr, :wet_cx) ? "wet_cy" : "wet_cx") is missing " *
+                                  "(the wet centroids come in pairs)"))
         wet = haskey(arr, :wet_cx) ? (wet_cx = arr[:wet_cx], wet_cy = arr[:wet_cy]) : (;)
+        haskey(arr, :face_Astar) && (wet = merge(wet, (face_Astar = arr[:face_Astar],)))
         model = fm === :standard ? (flux = arr[:flux],) :
                 fm === :sgs ? merge((flux_Q = arr[:flux_Q], face_A = arr[:face_A]), wet) :
                 (clamp_vol = arr[:clamp_vol],)

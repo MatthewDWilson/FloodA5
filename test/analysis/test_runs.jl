@@ -19,6 +19,21 @@
     @test x[i] == 0.0 && y[i] == 0.0
 end
 
+@testset "A-runs — mass_balance_rel (0.23.0: the initial water counts)" begin
+    @test FA.mass_balance_rel(2.0, 100.0, 0.0) == 0.02
+    @test FA.mass_balance_rel(-2.0, 100.0, 100.0) == 0.01             # |err| / (applied + initial)
+    @test FA.mass_balance_rel(1e-12, 0.0, 5000.0) == 1e-12 / 5000.0      # a start depth, no inputs (dam_break_1d)
+    @test FA.mass_balance_rel(0.0, 0.0, 0.0) == 0.0 && FA.mass_balance_rel(1.0, 0.0, 0.0) == Inf
+    @test isnan(FA.mass_balance_rel(NaN, 1.0, 0.0)) && isnan(FA.mass_balance_rel(1.0, NaN, 0.0))
+    @test FA.mass_balance_rel(1.0, 10.0, NaN) == 0.1                   # no initial recorded: none
+    @test FA.mass_balance_rel(Dict("conservation_error_m3" => -3e-12, "vol_applied_m3" => 0.0,
+                                   "vol_initial_m3" => 3000.0)) ≈ 1e-15
+    @test FA.mass_balance_rel(Dict("conservation_error_m3" => 1.0, "vol_applied_m3" => 4.0)) == 0.25
+    @test isnan(FA.mass_balance_rel(Dict{String,Any}()))
+    s = FO.run_info(FIX_H5)["summary"]                                 # a run's own summary
+    @test FA.mass_balance_rel(s) == abs(s["conservation_error_m3"]) / s["vol_applied_m3"]
+end
+
 @testset "A-runs — storage of SGS runs is Σ volume" begin
     r = FA.load_run(FIX_H5)
     s = FA.Run(r.path, r.label, r.format, r.t, r.mesh, r.info, "sgs")   # the same file, read as SGS

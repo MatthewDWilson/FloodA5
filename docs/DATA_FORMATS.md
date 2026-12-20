@@ -634,7 +634,8 @@ and `/sources` the volume each source label has given by t (rain as
 /state       datasets (simulation order): volume (float64), water_depth,
              qvec_u, qvec_v, ghost_flux_prev, ghost_is_Q (uint8); standard flow
              flux; SGS flux_Q, face_A, and with --sgs-momentum advection
-             wet_cx, wet_cy (0.22.0); SWE clamp_vol (float64)
+             wet_cx, wet_cy (0.22.0), and with --sgs-mom-dt area also
+             face_Astar (0.23.0); SWE clamp_vol (float64)
              attrs: flow_model, precision (Float64 | Float32), vol_removed, levels
 /accounting  attrs: vol_applied, vol_removed, vol_domain, initial_volume,
              clamp_total (SWE), vol_added (when the writer gives it)
@@ -665,7 +666,9 @@ and `/sources` the volume each source label has given by t (rain as
   at the last step's start `wet_cx`, `wet_cy` (m from the cell centre: the
   flow speed in its Δt is taken from them; since 0.22.0 — an advection
   checkpoint of 0.19.0–0.21.0 has none, and its restart may take a
-  different first Δt), the cells' discharge vectors, the ghost edges' momentum and
+  different first Δt), with `--sgs-mom-dt area` also the faces' flow areas
+  `face_Astar` of the last step (the time step's face speed; since 0.23.0, a
+  restart refuses a file without them), the cells' discharge vectors, the ghost edges' momentum and
   kind, the outflow and SWE clamping totals, t (the exact sum of the steps),
   the step count, the applied source volume and the output's position
   (`frame_count`, `last_write_t`: the next frame is due `output_interval`

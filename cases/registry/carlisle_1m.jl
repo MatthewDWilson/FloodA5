@@ -34,9 +34,9 @@ const _C1M_SIZES = (5, 10, 20)                       # SGS / cell-mean cell size
 # (100 m³/s at t = 0, 1273 at the peak) leaves through 4 m of faces: its depth
 # swings by metres from step to step and Float32 standard flow goes to NaN from
 # there within 100 s (Float64 lasted the 40 s tried; 2026-12-21). With the
-# inflows spread, Float32 standard flow at 1 m still goes to NaN between t = 340
-# and 500 s (RTX PRO 6000 pilot, 2026-12-21; Float64 and 2 m Float32 stay
-# finite), so the 1 m reference runs in Float64 (14.8 GB of GPU memory).
+# inflows spread, Float32 standard flow at 1 m still went to NaN at t = 433 s
+# (the η filter's fit at a film of water; fixed in 0.23.1). The 1 m reference
+# runs in Float64 (14.8 GB of GPU memory).
 # --dt-max 0.25·K s: on the dry domain the first step is --dt-max long (10 s of
 # the inflows at once); 0.25·K s binds only while the deepest wet cell is under
 # ~0.8 m (Courant 0.7), i.e. on that first step.
@@ -170,7 +170,7 @@ let
         Needs a CUDA GPU with ≥ 16 GB (the 1 m run holds 14.8 GB); estimated
         ~7 h (1 m) and ~2 h (2 m) on an RTX PRO 6000 Blackwell, ~3 days (1 m)
         and ~10 h (2 m) on an RTX 4000 SFF Ada; ~4 h (5 m SWE). Mesh
-        preparation ~1 h. Float32 standard flow goes to NaN at 1 m (§3a).""",
+        preparation ~1 h.""",
         prep = prep,
         jobs = [Job("cart1_li", vcat(["--meshload", m1, "--flow-model", "standard"], _c1m_run_fine(1), _C1M_CKPT, _c1m_gpu("float64"));
                     threads = 2, mesh = "cart1", solver = "li"),

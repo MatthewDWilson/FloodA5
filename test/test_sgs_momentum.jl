@@ -25,6 +25,22 @@
 #       run frame for frame; and (FLOODA5_TEST_GPU=1 only) the GPU agrees with
 #       the CPU to 1e-9 (relative volume; FMA and the order of the device's
 #       reductions differ)
+#   M9  (0.23.0) the fixes' options and kernels by hand: `--sgs-mom-inflow
+#       speedcap` makes a turn of a sub-grid channel's staircase cost nothing
+#       and leaves fully wet faces and expansions alone; `--sgs-mom-dt area`
+#       caps the time step's speed with |Q|/A*; the residence-time rate
+#       min(I, O)/(F·V), with the wetted-area floor, and none for a cell that
+#       only fills or only drains; dt area and residence refused under
+#       --cfl-mode legacy; speedcap's blend is 1 wherever `_sgs_path` keeps the
+#       kernel's geometry (a degenerate cell with a NaN wetted fraction, no
+#       flow line), so no NaN reaches the face
+#   M10 (0.23.0) with every fix on, ka-cpu = the CPU threads bit for bit; the
+#       inflow speed and the residence limit change the run (and with all
+#       three off it is advection as before); the residence limit shortens Δt so that no cell with
+#       throughflow passes more than F·courant of its volume a step; a CLI
+#       run records the options, `--rerun` and `--restart` reproduce it, and a
+#       restart may not change them (a branch switching one on is refused before
+#       any state is restored); --cfl-mode legacy with dt area or residence refused
 #
 #   FLOODA5_NO_VIS=1 julia --project=. test/test_sgs_momentum.jl
 
@@ -351,15 +367,16 @@ A pond at level 0.45 m on the rough DEM with a point source upslope and rain,
 `open`: the boundary sides open (zero gradient: the pond drains), `pl` the
 flow path's level (`SGS_PATH_LEVEL`); run for `T` s on `backend`.
 """
-function _m8_run(backend; open = true, pl = :face, T = 600.0)
+function _m8_run(backend; open = true, pl = :face, T = 600.0, fix = (;), timing = TimingLog())
     st = _sgs_state(:advection)
+    _sgs_mom_options!(st.sgs_mom; fix...)                      # the fixes of 0.23.0 (M10)
     open && fill!(st.ghost_cell_bc, ZeroGradient)
     for i in eachindex(st.volume); st.volume[i] = _vol_at(st.sgs_tables[i], 0.45); end
     m = SGSMESH; xs = [c.center_lon for c in m.cells]
     k = argmax(xs .- 0.4 .* abs.([c.center_lat for c in m.cells] .- 0.0015))   # upslope (+x), mid-y
     src = InjectionPoint(k, st.cell_ids[k], 3.0, m.cells[k].center_lon, m.cells[k].center_lat)
     old = SGS_PATH_LEVEL[]; SGS_PATH_LEVEL[] = pl
-    tl = TimingLog()
+    tl = timing
     try
         _quiet(() -> run_simulation!(st, m, T, 10.0, nothing, :none; method = SGSFlow(), courant = 0.5,
                                      source_order = :post, rainfall_rate = 20e-3 / 3600,
@@ -430,5 +447,238 @@ if get(ENV, "FLOODA5_TEST_GPU", "") == "1"
         rel = maximum(abs.(s1.volume .- s2.volume) ./ max.(s1.volume, 1.0))
         @info "SGS advection ($bc): max relative volume difference GPU vs CPU $rel"
         @test rel < 1e-9
+    end
+end
+
+# ── M9, M10: the fixes of 0.23.0 ─────────────────────────────────────────────
+
+@testset "M9 — the fixes of 0.23.0 by hand: options, inflow speed, time-step area, residence rate" begin
+    st = _sgs_state(:advection); sm = st.sgs_mom
+    @test sm.inflow === :projection && !sm.dt_area && sm.residence == 0.0    # the 0.22.0 scheme
+    @test _sgs_mom_switches(sm) == (mom_cap = false, mom_dtA = false, mom_res = 0.0)
+    @test _sgs_mom_options!(sm; inflow = :speedcap, dt = :area, residence = 0.7) === sm
+    @test _sgs_mom_switches(sm) == (mom_cap = true, mom_dtA = true, mom_res = 0.7)
+    @test haskey(_sgs_mom_arrays(st, _workspace!(st), sm), :mom_cap)
+    @test_throws ArgumentError _sgs_mom_options!(sm; inflow = :speed)
+    @test_throws ArgumentError _sgs_mom_options!(sm; dt = :rate)
+    @test_throws ArgumentError _sgs_mom_options!(sm; residence = -1.0)
+    @test_throws ArgumentError _sgs_mom_options!(sm; residence = Inf)
+    @test_throws ArgumentError _sgs_mom_options!(nothing; inflow = :speedcap)   # none: no work arrays
+    @test _sgs_mom_options!(nothing) === nothing
+    @test_throws ArgumentError _check_sgs_momentum_run(:none, :sgs, :cpu, 1.0; dt = :area)
+    @test_throws ArgumentError _check_sgs_momentum_run(:none, :sgs, :cpu, 1.0; residence = 1.0)
+    @test _check_sgs_momentum_run(:advection, :sgs, :gpu, 1.0; inflow = :speedcap, dt = :area,
+                                  residence = 1.0) === nothing
+    @test _parse_sgs_residence(nothing) == 0.0 && _parse_sgs_residence("off") == 0.0
+    @test _parse_sgs_residence("on") == 1.0 && _parse_sgs_residence("0.5") == 0.5
+    @test all(v -> _parse_sgs_residence(v) === nothing, ("0", "-1", "Inf", "NaN", "x"))
+    # speedcap. One face, normal +x (cell 1 → cell 2); Q > 0 runs from cell 2 to 1, so
+    # cell 2 is upstream and the flow is along −x. Into cell 2 water entered along −y
+    # (a turn of the staircase): its projection on the face is 0, its speed 1 m/s.
+    A = 2.0; uf = 0.8; Q = A * uf; L = 25.0
+    M(; cap, sface, Mx = 0.0, Sin = 3.0) =
+        (ustar = [-uf], Phi = [3.0, 3.0], Mx = [0.0, Mx], My = [0.0, -3.0], mnx = [1.0], mny = [0.0],
+         alpha_i = [0.5], volume = [40.0, 40.0], mom_cap = cap, sface = [sface], Sin = [0.0, Sin])
+    force(m) = ((n, d) = _sgs_mom_terms(1, 1, 2, Q, A, L, 1.0, 1.0, Val(:advection), m); n - d * Q)
+    @test force(M(cap = false, sface = 0.0)) < -1e-3                 # projection: w = 0, the energy form charges u²/2
+    @test abs(force(M(cap = true, sface = 0.0))) < 1e-12              # speedcap: w = u, a turn costs nothing
+    @test force(M(cap = true, sface = 1.0)) == force(M(cap = false, sface = 1.0))   # fully wet: unchanged
+    f5 = force(M(cap = true, sface = 0.5))
+    @test force(M(cap = false, sface = 0.0)) < f5 < 0.0               # blended by the flow-path s
+    # an expansion (w_proj = 1.2 m/s > u): the momentum form, as before
+    @test force(M(cap = true, sface = 0.0, Mx = -3.0 * 1.2)) == force(M(cap = false, sface = 0.0, Mx = -3.0 * 1.2))
+    # w is never lifted above the face's own velocity (inflow speed 2 m/s > u)
+    @test abs(force(M(cap = true, sface = 0.0, Sin = 6.0))) < 1e-12
+    # dt area. One cell, one face out along +x (Q = 2 m³/s), V = 1 m³: the Perot speed
+    # (10 m/s) is capped at twice the face velocity, |Q|/face_A (2) or |Q|/A* (4)
+    a = (cptr = [1, 2], cedge = [1], ci = [1], flux_Q = [-2.0], mnx = [1.0], mny = [0.0],
+         rxi = [5.0], ryi = [0.0], rxj = [0.0], ryj = [0.0], gptr = [1, 1], gface = Int[], ghosts = [],
+         volume = [1.0], wcx = [0.0], wcy = [0.0], face_A = [1.0], Astar = [0.5], width = [10.0])
+    @test _sgs_mom_speed_k(1, a, 1.0) == 4.0
+    @test _sgs_mom_speed_k(1, merge(a, (mom_dtA = false,)), 1.0) == 4.0
+    @test _sgs_mom_speed_k(1, merge(a, (mom_dtA = true,)), 1.0) == 8.0
+    # residence. Cell 1: 3 m³/s in and 2 out over faces, 0.5 out over a boundary side; V = 5 m³
+    g = (is_Q_flux = true, flux_prev = 0.5, width = 1.0, nx = 0.0, ny = 1.0, rx = 0.0, ry = 5.0)
+    r = (cptr = [1, 3], cedge = [1, 2], ci = [1, 1], flux_Q = [3.0, -2.0], gptr = [1, 2], gface = [1],
+         ghosts = [g], volume = [5.0], mom_res = 0.5)
+    @test _sgs_mom_res_rate_k(1, r, 1.0, 1.0) == 2.5 / (0.5 * 5.0)          # min(3, 2.5)/(F V)
+    @test _sgs_mom_res_rate_k(1, r, 2.0, 1.0) == 2.5 / (0.5 * 10.0)         # wetted-area floor: V as if 2× wet
+    @test _sgs_mom_res_rate_k(1, merge(r, (flux_Q = [3.0, 0.0], ghosts = [merge(g, (flux_prev = 0.0,))])),
+                              1.0, 1.0) == 0.0                              # only fills
+    @test _sgs_mom_res_rate_k(1, merge(r, (flux_Q = [-3.0, -2.0],)), 1.0, 1.0) == 0.0   # only drains
+    @test _sgs_mom_res_rate_k(1, merge(r, (volume = [0.0],)), 1.0, 1.0) == 0.0
+    @test _sgs_mom_res_rate_k(1, merge(r, (volume = [0.04],)), 1.0, 1.0) == 0.0    # a film (V/a_wet < 5 cm)
+    @test _sgs_mom_res_rate_k(1, merge(r, (volume = [0.05],)), 1.0, 1.0) == 2.5 / (0.5 * 0.05)
+    @test _sgs_cfl_res(SGSOpts(st), 1, r, 1.0, 1.0) == 1.0 && _sgs_cfl_res(SGSOpts(st), 1, merge(r, (mom_res = 0.0,)), 1.0, 1.0) == 0.0
+    @test _sgs_cfl_res(SGSOpts(_sgs_state(:none)), 1, r, 1.0, 1.0) == 0.0
+    # dt area and the residence limit act in the per-cell time step: refused under --cfl-mode legacy
+    @test_throws ArgumentError _check_sgs_momentum_run(:advection, :sgs, :cpu, 1.0; dt = :area, cfl_mode = :legacy)
+    @test_throws ArgumentError _check_sgs_momentum_run(:advection, :sgs, :cpu, 1.0; residence = 1.0,
+                                                       cfl_mode = :legacy)
+    @test _check_sgs_momentum_run(:advection, :sgs, :cpu, 1.0; inflow = :speedcap, cfl_mode = :legacy) === nothing
+    @test _check_sgs_momentum_run(:advection, :sgs, :cpu, 1.0; cfl_mode = :legacy) === nothing
+    # speedcap's blend is _sgs_path's: 1 wherever _sgs_path keeps the kernel's geometry —
+    # a degenerate cell (a table with no area: wetted fraction 0/0 = NaN) or no flow line
+    @test _sgs_path_blend(25.0, 0.0, 1.0, 0.0, -2.0, 0.0, 0.3, 0.4) == 0.0
+    @test _sgs_path_blend(25.0, 0.0, 1.0, 0.0, -2.0, 0.0, 0.8, 0.7) == 0.5
+    @test _sgs_path_blend(25.0, 0.0, 1.0, 0.0, -2.0, 0.0, NaN, 0.4) == 1.0
+    @test _sgs_path_blend(25.0, 0.0, 1.0, 0.0, -2.0, 0.0, Inf, 0.4) == 1.0
+    @test _sgs_path_blend(25.0, 10.0, 3.0, 1.0, -22.0, -9.0, 0.3, 0.4) == 1.0      # |u| = 0
+    for T in (Float64, Float32)
+        @test _sgs_path_blend(T(25), T(0), T(0), T(0), T(0), T(0), T(NaN), T(0.2)) === one(T)
+    end
+    for (wi, wj, cxj) in ((NaN, 0.4, -2.0), (0.3, 0.4, -24.0), (0.3, 0.4, -2.0), (0.9, 0.8, 5.0))
+        a_p, _ = _sgs_path(25.0, 0.0, 0.8, 0.6, 25.0, 1.0, 1.0, 0.0, cxj, 0.0, wi, wj)
+        s = _sgs_path_blend(25.0, 0.0, 1.0, 0.0, cxj, 0.0, wi, wj)
+        @test isfinite(s) && (s == 1.0) == (a_p == 1.0)
+    end
+    @test isnan(force(M(cap = true, sface = NaN)))                   # what a NaN blend did to the face
+    sN = _sgs_path_blend(25.0, 0.0, 1.0, 0.0, -2.0, 0.0, NaN, 0.4)
+    @test force(M(cap = true, sface = sN)) == force(M(cap = false, sface = sN))
+    # the same through the kernel's geometry, on a real face (flow path at the cells' level)
+    st2 = _sgs_state(:advection); _sgs_mom_options!(st2.sgs_mom; inflow = :speedcap)
+    for i in eachindex(st2.volume); st2.volume[i] = _vol_at(st2.sgs_tables[i], 0.45); end
+    _quiet() do; step_sgs!(st2, 0.5); end
+    Mg = _sgs_mom_arrays(st2, _workspace!(st2), st2.sgs_mom)
+    e = findfirst(k -> Mg.cj[k] > 0 && !isnan(Mg.elevation[Mg.ci[k]]) && !isnan(Mg.elevation[Mg.cj[k]]),
+                  eachindex(Mg.ci))
+    ci, cj = Mg.ci[e], Mg.cj[e]; ti = _tab(Mg.tables, ci); tj = _tab(Mg.tables, cj)
+    wse = Mg.wse[ci] + 0.1
+    geom() = _sgs_mom_geom(e, ti, tj, ci, cj, wse, Val(:cell), Val(true), Val(false), Mg)
+    Mg.wfrac[ci] = 0.3; Mg.wfrac[cj] = 0.4
+    @test geom()[7] == 0.0                                         # a sub-grid channel
+    Mg.wfrac[ci] = NaN
+    @test geom()[7] == 1.0 && geom()[5] == 1.0                     # a degenerate cell: fully wet in both
+    Mg.wfrac[ci] = 0.3
+    Mg.wcx[cj] = Mg.wcx[ci] - Mg.e_dx[e]; Mg.wcy[cj] = Mg.wcy[ci] - Mg.e_dy[e]
+    @test geom()[7] == 1.0 && geom()[5] == 1.0                     # no flow line: the kernel's geometry
+end
+
+const _FIXES = (inflow = :speedcap, dt = :area, residence = 1.0)
+
+# (residence 0.05: the limit binds, and its cap at SGS_RES_CAP times a cell's own rate too)
+@testset "M10 — every fix on: ka-cpu = CPU threads bit for bit (flow path at the $pl level, residence $F)" for
+        pl in (:face, :cell), F in (1.0, 0.05)
+    fix = merge(_FIXES, (residence = F,))
+    s1, t1 = _m8_run(CPUThreads(); pl, fix)
+    s2, t2 = _m8_run(KACPU; pl, fix)
+    @test t1.n_steps == t2.n_steps && t1.n_steps > 50
+    @test s1.volume == s2.volume && s1.edges.flux_Q == s2.edges.flux_Q
+    @test s1.water_depth == s2.water_depth && s1.vol_removed == s2.vol_removed
+end
+
+@testset "M10 — each fix changes the run; off is advection as before; the residence limit holds" begin
+    s0, t0 = _m8_run(CPUThreads(); T = 300.0)
+    soff, toff = _m8_run(CPUThreads(); T = 300.0, fix = (inflow = :projection, dt = :legacy, residence = 0.0))
+    @test s0.volume == soff.volume && s0.edges.flux_Q == soff.edges.flux_Q && t0.n_steps == toff.n_steps
+    # (F = 0.05: on this short, gentle run the limit binds only well below F = 1)
+    for fix in ((inflow = :speedcap,), (dt = :area,), (residence = 0.05,))
+        s, t = _m8_run(CPUThreads(); T = 300.0, fix)
+        # (dt area: on these nearly square, mostly wet blocks L_e = L, so A* = face_A and
+        # nothing moves; M9 checks the kernel, channel_jump the run)
+        haskey(fix, :dt) || @test s.volume != s0.volume
+        @test sum(s.volume) + s.vol_removed ≈ sum(s0.volume) + s0.vol_removed rtol = 1e-9   # the same input
+        haskey(fix, :residence) && @test t.n_steps > t0.n_steps                  # a shorter Δt
+    end
+    # at every step: the limit shortens Δt, and at most SGS_RES_CAP times (each cell's
+    # residence rate is capped at that multiple of its own CFL rate); where a cell's own
+    # rate does not cap it, it passes at most F·courant of its volume (films, V below 5 cm
+    # over the wetted area, are left to the positivity limiter)
+    F = 0.05
+    let be = CPUThreads()
+        st, _ = _m8_run(be; T = 120.0, fix = (residence = F,))
+        nshort = 0; ok = true; worst = 0.0; nchk = 0
+        _quiet() do
+            for _ in 1:40
+                dt = _cfl_dt(st, SGSFlow(); courant = 0.5)
+                st.sgs_mom.residence = 0.0
+                dt0 = _cfl_dt(st, SGSFlow(); courant = 0.5)
+                st.sgs_mom.residence = F
+                ok &= dt0 / SGS_RES_CAP * (1 - 1e-12) <= dt <= dt0
+                nshort += dt < dt0
+                dt = min(dt, 10.0)
+                begin
+                    ws = st.ws; E = st.edges
+                    for i in eachindex(st.volume)
+                        st.water_depth[i] > 1e-4 || continue
+                        I = 0.0; O = 0.0
+                        for k in ws.cptr[i]:ws.cptr[i + 1] - 1
+                            e = ws.cedge[k]; qo = E.cell_i[e] == i ? -E.flux_Q[e] : E.flux_Q[e]
+                            qo > 0 ? (O += qo) : (I -= qo)
+                        end
+                        t = st.sgs_tables[i]            # (V counted with the wetted-area floor, as the CFL)
+                        awt = wetted_area_from_wse(t, t.z_min + st.water_depth[i])
+                        aw = max(awt, SGS_CFL_AREA_FLOOR * t.cell_area)
+                        st.volume[i] >= SGS_ADV_DEPTH * awt || continue
+                        Ve = awt > 0 && aw > awt ? st.volume[i] * aw / awt : st.volume[i]
+                        (Ve > 0 && min(I, O) > 0) || continue
+                        # uncapped where the cell's face rate alone is above rate/SGS_RES_CAP
+                        rf = _sgs_face_rate(i, ws.cptr, ws.cedge, ws.face_A, st.edges.L, aw)
+                        min(I, O) / (F * Ve) <= SGS_RES_CAP * rf || continue
+                        worst = max(worst, min(I, O) * dt / Ve); nchk += 1
+                    end
+                end
+                step_sgs!(st, dt)
+            end
+        end
+        @test ok
+        @test nshort > 10
+        @test nchk > 50 && 0.0 < worst <= F * 0.5 * (1 + 1e-12)
+    end
+end
+
+@testset "M10 — command line: the fixes recorded; --rerun, --restart bit for bit; scheme options" begin
+    _run(args) = with_logger(NullLogger()) do
+        redirect_stdout(devnull) do
+            main(copy(args))
+        end
+    end
+    hyd = joinpath(DIR, "hydro.csv")
+    fl = ["--sgs-mom-inflow", "speedcap", "--sgs-mom-dt", "area", "--sgs-mom-residence", "on"]
+    base = ["--meshload", joinpath(DIR, "m6.parquet"), "--flow-model", "sgs", "--sgs-momentum", "advection",
+            "--inflow-point", "0.00135,0.00135,$hyd", "--sim-duration", "600", "--output-interval", "120"]
+    o1 = joinpath(DIR, "m10a.h5"); o2 = joinpath(DIR, "m10b.h5"); o3 = joinpath(DIR, "m10c.h5")
+    _run([base; fl; "--output"; o1; "--checkpoint-at"; "300"])
+    ri = FO.run_info(o1)
+    @test ri["options"]["sgs_mom_inflow"] == "speedcap" && ri["options"]["sgs_mom_dt"] == "area"
+    @test ri["options"]["sgs_mom_residence"] == 1.0
+    @test FO.run_info(joinpath(DIR, "m6c.h5"))["options"]["sgs_mom_dt"] == "legacy"   # M6: the defaults
+    @test !all(v -> isequal(FO.read_var(o1, v), FO.read_var(joinpath(DIR, "m6c.h5"), v)), FO.frame_vars(o1))
+    _run(["--rerun", o1, "--output", o2])
+    @test all(v -> isequal(FO.read_var(o1, v), FO.read_var(o2, v)), FO.frame_vars(o1))
+    ck = joinpath(DIR, "m10a_t000300s.ckpt.h5")
+    @test haskey(FO.read_checkpoint(ck), :face_Astar)
+    t0 = FO.checkpoint_info(ck)["t"]
+    _run(["--restart", ck, "--output", o3])
+    after = FO.frame_times(o1) .> t0
+    @test count(after) > 0 && FO.frame_times(o3) == FO.frame_times(o1)[after]
+    @test all(v -> isequal(FO.read_var(o3, v), FO.read_var(o1, v)[:, after]), FO.frame_vars(o1))
+    for (k, v) in (("--sgs-mom-inflow", "projection"), ("--sgs-mom-dt", "legacy"), ("--sgs-mom-residence", "off"))
+        @test_throws ArgumentError _run(["--restart", ck, "--output", joinpath(DIR, "m10d.h5"), k, v])
+    end
+    # an older checkpoint (no options recorded) restarts as the defaults
+    @test _restart_option_value("sgs_mom_inflow", nothing) == "projection"
+    @test _restart_option_value("sgs_mom_dt", nothing) == "legacy"
+    @test _restart_option_value("sgs_mom_residence", nothing) == 0.0
+    # the fixes need advection
+    @test_throws ArgumentError _run([replace(base, "advection" => "none"); "--sgs-mom-dt"; "area";
+                                     "--output"; joinpath(DIR, "m10e.h5")])
+    # dt area and the residence limit need --cfl-mode local (under legacy they would do nothing)
+    for f in (["--sgs-mom-dt", "area"], ["--sgs-mom-residence", "on"])
+        err = try _run([base; f; "--cfl-mode"; "legacy"; "--output"; joinpath(DIR, "m10f.h5")]); nothing
+              catch ex; ex end
+        @test err isa ArgumentError && occursin("--cfl-mode local", sprint(showerror, err))
+    end
+    # a branch may not switch them on from a checkpoint without them (M6's): refused before any
+    # state is restored, as a scheme option
+    ck6 = joinpath(DIR, "m6c_t000300s.ckpt.h5")
+    for f in (["--sgs-mom-dt", "area"], ["--sgs-mom-residence", "on"], ["--sgs-mom-inflow", "speedcap"])
+        err = try _run(["--restart", ck6, "--restart-mode", "branch", f..., "--output", joinpath(DIR, "m10g.h5")])
+                  nothing
+              catch ex; ex end
+        msg = err === nothing ? "" : sprint(showerror, err)
+        @test err isa ArgumentError && occursin(replace(f[1][3:end], "-" => "_"), msg) &&
+              !occursin("face_Astar", msg)
+        @test !isfile(joinpath(DIR, "m10g.h5"))
     end
 end
