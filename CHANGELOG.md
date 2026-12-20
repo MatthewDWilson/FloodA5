@@ -33,6 +33,19 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+### Changed
+- Performance (wps13, bit-identical): the diamond face-gradient vertices are
+  numbered in the order the edge list first uses them
+  (`DIAMOND_VERTEX_ORDER[] = :edges`; `:sorted`, by vertex key, is the old
+  numbering). The key order is a sweep in longitude, which scattered every
+  vertex read on meshes whose vertices are not on grid columns (A5,
+  Voronoi, Delaunay): on the 1.16M-cell A5 square in spatial cell order the
+  vertex pass read cells a median 396 000 indices apart, now 1. Results are
+  unchanged on every mesh, cell order and backend
+  (`test/test_diamond_vertex_order.jl`); prepared files are rebuilt once (the
+  builder digest changes) and store their vertex keys in the new numbering
+  (DATA_FORMATS §8).
+
 ## [0.22.0] — 2026-12-20
 
 SGS momentum on the device backends (MINOR; plan P2 of the SGS GPU/momentum
