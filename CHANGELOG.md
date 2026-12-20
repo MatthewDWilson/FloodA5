@@ -33,6 +33,13 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+### Fixed
+- Mesh files of 4 GiB or more could not be saved on Windows: `Base.cp`
+  copies with one `sendfile` call, whose byte count overflows (an IOError
+  after the SGS tables of the 5 m Carlisle mesh from 1 m pixels, 4.1 GB, were
+  built). The GeoParquet writers copy in pieces (`A5Grid._copy_file`).
+  Meshes and results do not change.
+
 ## [0.22.0] — 2026-12-20
 
 SGS momentum on the device backends (MINOR; plan P2 of the SGS GPU/momentum

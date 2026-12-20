@@ -309,3 +309,18 @@ end
                                                     scheme_options(:recommended, :sgs)...))
     end
 end
+
+# 0.22.1: mesh files are copied into place in pieces (`A5Grid._copy_file`):
+# `Base.cp` fails on Windows for files of 4 GiB or more (one sendfile call)
+@testset "R5 — chunked copy of a written mesh file" begin
+    src = joinpath(DIR, "copy_src.bin"); dst = joinpath(DIR, "copy_dst.bin")
+    data = rand(MersenneTwister(5), UInt8, 10_000)
+    write(src, data)
+    write(dst, "an older file")
+    @test A5Grid._copy_file(src, dst; chunk = 4096) == dst       # three pieces, the last one short
+    @test read(dst) == data
+    @test !any(startswith("copy_dst.bin.tmp"), readdir(DIR))
+    write(src, UInt8[])
+    A5Grid._copy_file(src, dst)
+    @test isempty(read(dst))
+end
