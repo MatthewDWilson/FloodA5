@@ -1149,7 +1149,7 @@ at the end of the run, against the CPU run unless stated):
 | (582 012 cells; CPU 328 s) | | GPU Float32 | 94 | $`-2 \cdot 10^{-8}`$ | 0.9999 | $`9 \cdot 10^{-6}`$ | $`5 \cdot 10^{-4}`$ | $`1 \cdot 10^{-8}`$ |
 | Cartesian 5 m, 1 h | SWE | GPU Float64 | 893 | (reference) | | | | $`2 \cdot 10^{-14}`$ |
 | | | GPU Float32 | 388 | $`-9 \cdot 10^{-9}`$ | 0.9999 | $`2 \cdot 10^{-4}`$ | $`5 \cdot 10^{-2}`$ | $`9 \cdot 10^{-13}`$ |
-| A5 res 18 (SGS tables), 6 h | SGS | GPU Float64 | 127–143 | $`5 \cdot 10^{-6}`$ | 0.9911 | $`6.8 \cdot 10^{-3}`$ | 0.55 | $`1 \cdot 10^{-13}`$ |
+| A5 res 18 (SGS tables), 6 h | SGS | GPU Float64 | 127–149 | $`5 \cdot 10^{-6}`$ | 0.9911 | $`6.8 \cdot 10^{-3}`$ | 0.55 | $`1 \cdot 10^{-13}`$ |
 | (CPU, 4 threads: 752 s) | | GPU Float32 | 127 | $`-3 \cdot 10^{-7}`$ | 0.9905 | $`7.7 \cdot 10^{-3}`$ | 0.58 | $`1 \cdot 10^{-12}`$ |
 
 Float32 changes storage by at most $`10^{-5}`$ where the Float64 GPU run itself
@@ -1167,7 +1167,7 @@ should be measured per machine.
 The SGS rows were measured with 0.21.0 on another machine (RTX 4000 SFF Ada,
 `carlisle_a5_res18_sgs.parquet`, `--inflow-bci carlisle_wgs84.bci --rainfall 10
 --sim-duration 21600 --dt-max 10`; the GPU Float64 wall time over three
-runs). SGS behaves as standard flow on A5: the Float32 run differs from the
+runs, with other jobs on the machine). SGS behaves as standard flow on A5: the Float32 run differs from the
 CPU run as much as the Float64 GPU run does (2.5% and 2.1% of cells by over
 1 cm, at most 0.58 and 0.55 m at single cells), and from the Float64 GPU run
 by as much again. On the cases `sgs_pool` (6 h) and `channel_constriction`
