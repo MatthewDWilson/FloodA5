@@ -35,7 +35,8 @@ struct RelLevels end
 
 # Float64 constants that `@fp` converts along with the literals
 const _FP_NAMES = (:_G, :HFLOW_THRESHOLD, :FROUDE_LIMIT, :SWE_HDRY, :SWE_HVEL, :MOM_DAMP_HW,
-                   :ETA_FILTER_HW, :SGS_CFL_AREA_FLOOR, :NaN, :Inf)
+                   :ETA_FILTER_HW, :SGS_CFL_AREA_FLOOR, :SGS_ADV_DEPTH, :SGS_VEL_DEPTH, :SGS_ADV_BAND,
+                   :NaN, :Inf)
 
 _fp_rewrite(T, x) = x
 _fp_rewrite(T, x::Float64) = :(convert($T, $x))

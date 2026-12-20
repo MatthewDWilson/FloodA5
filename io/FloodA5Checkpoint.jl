@@ -57,12 +57,18 @@ crc_hex(c::UInt32) = string(c; base = 16, pad = 8)
 # The arrays held in the solver's precision (Float32 when the run is Float32
 # and every value is exactly a Float32 — always after a step; the host's
 # Float64 values before the first step usually are not, and stay Float64)
-const _CKPT_SOLVER_T = (:water_depth, :qvec_u, :qvec_v, :flux, :flux_Q, :face_A, :ghost_flux_prev)
+const _CKPT_SOLVER_T = (:water_depth, :qvec_u, :qvec_v, :flux, :flux_Q, :face_A, :ghost_flux_prev,
+                        :wet_cx, :wet_cy)
 # the state's datasets, in the snapshot's field order (per flow model, the
 # ones the snapshot has)
 const _CKPT_STATE = (:volume, :water_depth, :qvec_u, :qvec_v, :ghost_flux_prev, :ghost_is_Q,
-                     :flux, :flux_Q, :face_A, :clamp_vol)
-const _CKPT_MODEL = Dict(:standard => (:flux,), :sgs => (:flux_Q, :face_A), :swe => (:clamp_vol,))
+                     :flux, :flux_Q, :face_A, :wet_cx, :wet_cy, :clamp_vol)
+const _CKPT_MODEL = Dict(:standard => (:flux,), :sgs => (:flux_Q, :face_A, :wet_cx, :wet_cy),
+                         :swe => (:clamp_vol,))
+# datasets a snapshot of its flow model may lack (0.22.0: SGS's wet centroids, in
+# an --sgs-momentum advection run only); written and read when present
+const _CKPT_OPTIONAL = (:wet_cx, :wet_cy)
+const _CKPT_PER_MODEL = (:flux, :flux_Q, :face_A, :wet_cx, :wet_cy, :clamp_vol)
 const _CKPT_STATS_F32 = (:md, :tmax, :tfirst, :dur, :mv, :mdv, :mar, :mhr, :mhd)
 # the /inputs/applied ledger's scalars (FloodModel.jl `_ledger_raw`), attributes of /output/inputs
 const _CKPT_LEDGER_SCALARS = (:rain, :other, :cum_rain, :cum_other, :t_last, :removed_last, :domain_last,
@@ -211,7 +217,8 @@ function write_checkpoint(path::AbstractString, snap::NamedTuple;
                              "vol_removed" => Float64(snap.vol_removed)))
         isempty(levels) || (attributes(gs)["levels"] = String(levels))
         for name in _CKPT_STATE
-            name in (:flux, :flux_Q, :face_A, :clamp_vol) && !(name in _CKPT_MODEL[fm]) && continue
+            name in _CKPT_PER_MODEL && !(name in _CKPT_MODEL[fm]) && continue
+            name in _CKPT_OPTIONAL && !hasproperty(snap, name) && continue
             v = getfield(snap, name)
             _ckpt_dataset!(gs, entries, "state/", name, v, _ckpt_store_type(name, v, prec))
         end
@@ -333,7 +340,8 @@ FloodModel.jl's `_snapshot_state` — ready for `_restore_state!`: `t`,
 (Float64 or Float32: the solver's), `vol_removed`, `volume`, `water_depth`,
 `qvec_u`, `qvec_v`, `ghost_flux_prev` (Vector{Float64}: Float32 datasets
 are widened exactly), `ghost_is_Q` (Vector{Bool}), per flow model `flux` |
-`flux_Q`, `face_A` | `clamp_vol`, and `output` (`nothing`, or the output
+`flux_Q`, `face_A` (and `wet_cx`, `wet_cy` when the file has them: an SGS
+advection run, 0.22.0) | `clamp_vol`, and `output` (`nothing`, or the output
 position with `stats` = `nothing` or the raw accumulator, `pending` a
 BitVector, the rest Float32 in file order; and `inputs` = `nothing` or the
 ledger of the output's `/inputs/applied`, `/output/inputs`: since 0.19.x).
@@ -356,7 +364,8 @@ function read_checkpoint(path::AbstractString)
                throw(CheckpointError("$path: precision \"$ps\""))
         arr = Dict{Symbol,Any}()
         for name in _CKPT_STATE
-            name in (:flux, :flux_Q, :face_A, :clamp_vol) && !(name in _CKPT_MODEL[fm]) && continue
+            name in _CKPT_PER_MODEL && !(name in _CKPT_MODEL[fm]) && continue
+            name in _CKPT_OPTIONAL && !haskey(gs, String(name)) && continue
             haskey(gs, String(name)) || throw(CheckpointError("$path: /state/$name is missing"))
             x = _ckpt_read_dataset(gs[String(name)], path, entries)
             arr[name] = name === :ghost_is_Q ? Vector{Bool}(x .!= 0) : _f64(x)
@@ -407,8 +416,10 @@ function read_checkpoint(path::AbstractString)
                   vol_removed = vol_removed, volume = arr[:volume], water_depth = arr[:water_depth],
                   qvec_u = arr[:qvec_u], qvec_v = arr[:qvec_v], ghost_flux_prev = arr[:ghost_flux_prev],
                   ghost_is_Q = arr[:ghost_is_Q])
+        wet = haskey(arr, :wet_cx) ? (wet_cx = arr[:wet_cx], wet_cy = arr[:wet_cy]) : (;)
         model = fm === :standard ? (flux = arr[:flux],) :
-                fm === :sgs ? (flux_Q = arr[:flux_Q], face_A = arr[:face_A]) : (clamp_vol = arr[:clamp_vol],)
+                fm === :sgs ? merge((flux_Q = arr[:flux_Q], face_A = arr[:face_A]), wet) :
+                (clamp_vol = arr[:clamp_vol],)
         return merge(common, model, (output = out,))
     end
 end

@@ -13,15 +13,20 @@
 #       position, the raw statistics), the whole cell state, the accounting
 #       of the timing log, and the output files (every frame and /statistics).
 #       {standard recommended, SGS synthetic tables (legacy and positivity
-#       limiter), SWE} × {CPUThreads, KACPU Float64, KACPU Float32 (standard,
-#       SGS since 0.21.0, SWE)} × source order {pre, post} (SWE: pre) on A5 level 16 and a 30×30
+#       limiter; --sgs-momentum advection, with wet centroids off the cell
+#       centres), SWE} × {CPUThreads, KACPU Float64, KACPU Float32 (standard,
+#       SGS since 0.21.0, SGS advection since 0.22.0, SWE)} × source order
+#       {pre, post} (SWE: pre) on A5 level 16 and a 30×30
 #       Cartesian grid: a sloping bed, a lake in its lowest quarter, a point
 #       source, a rain point, open boundaries; most cells are dry, so the CPU
 #       solvers are in active-edge list mode at the snapshot.
 #   C2  SGS: the first Δt after a restore is the Δt the run would have taken —
 #       it needs the restored face flow areas (`_workspace!` zero-fills them)
 #       and the cell → edge index (`_cfl_dt_local` ignores the faces until
-#       `ws.cptr` exists; a run builds it in its first step).
+#       `ws.cptr` exists; a run builds it in its first step). Under
+#       --sgs-momentum advection also the wet centroids of the last step's
+#       start (its Δt reads them: `_sgs_mom_speed_k`; 0.22.0), on the CPU and
+#       on KACPU (Float64, Float32: `_device_sync_ckpt!` brings them back).
 #   C3  time-varying rain: a series (CPU, KACPU), a grid (CPU, KACPU, and SGS
 #       on KACPU Float32: the device's copies of the layers are uploaded again
 #       after a restart) and uniform rain; rain is a pure function of t (no
@@ -87,6 +92,19 @@ function _sgs_state(mesh; fA = 10.0, kw...)
     return m, s, srcs
 end
 
+# SGS with --sgs-momentum advection, its tables' wet centroids off the cell
+# centres (m east/north, shrinking as the cell fills: a partly wet cell's water
+# lies to one side), so that the time step's flow speed depends on them
+function _sgs_adv_state(mesh; kw...)
+    m, s, srcs = _sgs_state(mesh; kw...)
+    for (i, t) in enumerate(s.sgs_tables)
+        f = (t.z_max .- t.elev_bins) ./ (t.z_max - t.z_min)
+        t.wet_cx .= (3.0 + sin(i)) .* f; t.wet_cy .= -2.0 .* cos(0.7i) .* f
+    end
+    s.sgs_mom = _sgs_mom_work(_swe_face_geometry(m.cells, s.edges), s, :advection)
+    return m, s, srcs
+end
+
 # the configurations: (label, method, state builder, backends, source orders, courant, set-up)
 _std_opts = scheme_options(:recommended, :standard)
 _sgs_opts = scheme_options(:recommended, :sgs)
@@ -97,13 +115,11 @@ const _CONFIGS = [
      [CPUThreads(), KACPU, KAF32], (:pre, :post), 0.5, :none),
     ("sgs positivity", SGSFlow(), mesh -> _sgs_state(mesh; merge(_sgs_opts, (; limiter = :positivity))...),
      [CPUThreads(), KACPU, KAF32], (:pre, :post), 0.5, :none),
-    # --sgs-momentum advection (CPU only): its passes read the faces' flow
-    # areas of the last step (`face_A`), nothing of their own
-    ("sgs advection", SGSFlow(), mesh -> begin
-         m, s, srcs = _sgs_state(mesh; _sgs_opts...)
-         s.sgs_mom = _sgs_mom_work(_swe_face_geometry(m.cells, s.edges), s, :advection)
-         (m, s, srcs)
-     end, [CPUThreads()], (:pre, :post), 0.5, :none),
+    # --sgs-momentum advection: its passes read the faces' flow areas of the
+    # last step (`face_A`), its Δt the wet centroids of the last step's start
+    # (`wcx`, `wcy`); on the devices since 0.22.0
+    ("sgs advection", SGSFlow(), mesh -> _sgs_adv_state(mesh; _sgs_opts...),
+     [CPUThreads(), KACPU, KAF32], (:pre, :post), 0.5, :none),
     ("swe", SWEFlow(), mesh -> _state(mesh, SWEFlow()),
      [CPUThreads(), KACPU, KAF32], (:pre,), 0.7, :none)]
 
@@ -228,6 +244,8 @@ _want("C1") && @testset "C1 — continuation = the uninterrupted run ($lab, $nam
         end
         if method isa SGSFlow
             @test any(>(0.0), snap.face_A) && any(!=(0.0), snap.flux_Q)
+            @test haskey(snap, :wet_cx) == (name == "sgs advection")
+            name == "sgs advection" && @test any(!=(0.0), snap.wet_cx) && any(!=(0.0), snap.wet_cy)
         elseif method isa StandardFlow
             @test any(!=(0.0), snap.flux)
         else
@@ -251,6 +269,21 @@ _want("C2") && @testset "C2 — SGS: the first Δt after a restore ($lab)" for (
     @test dtnext(s1) != dt_run && dtnext(s2) != dt_run
     @test dtnext(s1) > dt_run                               # the faces limit Δt …
     @test dt_run < 10.0                                     # … below dt_max: the run's Δt
+end
+
+_want("C2") && @testset "C2 — SGS advection: the first Δt after a restore ($lab, $(_blab(be)))" for
+        (lab, mesh) in _MESHES, be in (CPUThreads(), KACPU, KAF32)
+    build = () -> _sgs_adv_state(mesh; _sgs_opts...)
+    # the Δt the run takes next (on a device: from the device's arrays, as the run does)
+    dtnext = s -> be isa CPUThreads ? _cfl_dt(s, SGSFlow(); courant = 0.5) :
+                  _device_cfl(DeviceRun(deepcopy(s), SGSFlow(), be, AbstractSource[]), 0.5)
+    snap, _ = _round_trip(build, SGSFlow(), be; courant = 0.5, tag = "c2adv_$(lab)_$(_blab(be))")
+    _, s, _ = build(); _restore_state!(s, nothing, snap)
+    @test s.ws.wcx == snap.wet_cx && s.ws.wcy == snap.wet_cy
+    # the trap: without the wet centroids (a snapshot of 0.19.0–0.21.0) Δt differs
+    _, s0, _ = build(); _restore_state!(s0, nothing, Base.structdiff(snap, NamedTuple{(:wet_cx, :wet_cy)}))
+    @test all(iszero, s0.ws.wcx)
+    @test dtnext(s0) != dtnext(s)
 end
 
 # --- C3: time-varying rain ----------------------------------------------------
