@@ -1,5 +1,5 @@
 ![Status: In Development](https://img.shields.io/badge/Status-In_Development-green)
-![Version 0.21.0](https://img.shields.io/badge/Version-0.21.0-lightgrey)
+![Version 0.22.0](https://img.shields.io/badge/Version-0.22.0-lightgrey)
 ![Julia 1.12+](https://img.shields.io/badge/Julia-1.12%2B-blue)
 ![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue)
 
@@ -272,7 +272,7 @@ The next developments, roughly in order (not a commitment):
 - **Benchmarks against other models**: LISFLOOD-FP on matched raster-aligned
   grids, and D-Flow FM; the Thacker (1981) analytic oscillation.
 - **Performance**: a Julia package with precompilation (start-up now dominates
-  short runs); the SGS momentum terms on the GPU.
+  short runs).
 - **Visualisation**: velocity arrows; geoid grids for the globe viewers'
   vertical offset.
 - **Longer term**: adaptive multi-resolution meshes; water-level (tidal)

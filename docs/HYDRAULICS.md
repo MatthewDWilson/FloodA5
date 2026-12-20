@@ -44,7 +44,7 @@ standard run. Use `sgs` where the mesh is much coarser than the DEM and
 sub-cell features decide where water goes; its geometry is exact, but with
 local-inertial hydraulics it does not lose the head that full shallow-water
 flow loses at constrictions (§9.7), so at the Carlisle peak it stores about
-0.74 of the 5 m SWE benchmark. `--sgs-momentum advection` (opt-in, CPU)
+0.74 of the 5 m SWE benchmark. `--sgs-momentum advection` (opt-in)
 adds the convective terms (§9.8).
 
 ### The defaults under `--scheme recommended`
@@ -901,8 +901,8 @@ later SGS checkerboard had another cause, §9.6).
 `--q-centre-theta` < 1 does apply, and stores far more water (§15.4, §15.15).
 `--precision float32` (device backends, 0.21.0) runs the R–A kernel on
 Float32 tables whose levels are relative to each cell's lowest ground, with
-the volumes in Float64 (ARCHITECTURE §6a); `--sgs-momentum advection` is CPU
-only.
+the volumes in Float64 (ARCHITECTURE §6a), with or without
+`--sgs-momentum advection` (0.22.0).
 
 ### 9.6 Sources and source order (`--source-order post`, default for SGS)
 
@@ -981,7 +981,7 @@ local-inertial hydraulics. In detail (§15.13–§15.16):
 
 `none` (the default) is §9.2: local-inertial, no convective term.
 `advection` adds terms to each face's R–A update (`surfacewater/sgs_momentum.jl`;
-CPU backend only, the device backends refuse it):
+any backend, Float64 or Float32, since 0.22.0):
 
 ```math
 Q^{n+1} = \frac{Q' - g A \Delta t \, \Delta\eta / L + N}{1 + g \Delta t\, n^2 \lvert Q \rvert / (R^{4/3} A) + D}
@@ -989,9 +989,10 @@ Q^{n+1} = \frac{Q' - g A \Delta t \, \Delta\eta / L + N}{1 + g \Delta t\, n^2 \l
 
 with $`N`$ and $`D`$ the explicit and implicit parts of the momentum terms.
 Everything is computed from the start-of-step discharges and volumes in
-three passes before the face update (faces, cells, cells), so the option
-carries no state of its own: the discharges stay in `flux_Q` and the last
-step's flow areas in `face_A`, both in the checkpoint.
+three passes before the face update (faces, cells, cells). The discharges
+stay in `flux_Q` and the last step's flow areas in `face_A`; the time step
+reads the cells' wet centroids from the last step's passes, so a checkpoint
+of an `advection` run holds them too (`wet_cx`, `wet_cy`; DATA_FORMATS §2b).
 
 **`advection`** — the advection of momentum in the face-velocity upwind form
 of Stelling and Duinmeijer (2003), as Kernkamp et al. (2011) and Volp et
@@ -1106,6 +1107,15 @@ Removing that oblique-channel loss is an open follow-up; until then
 `none` 170 726 steps in 165 s (0.97 ms a step); `advection` 191 547 steps in
 495 s (2.58 ms a step: three extra passes over faces and cells, and a time
 step shortened by the flow speed).
+
+*Backends.* The terms run on every backend from the same kernel bodies
+(ARCHITECTURE §6a). `--backend ka-cpu` in Float64 reproduces the CPU bit for
+bit. On the GPU in Float64 the four cases of the table match the CPU to
+$`3 \cdot 10^{-11}`$ m in depth in every frame. In Float32 their metrics move by at most
+$`3 \cdot 10^{-6}`$ m, except at Stoker's bore (0.9 m on 25 m cells, the plateau 1.4 mm).
+Every check passes or fails as on the CPU (the `channel_jump` chute stays
+an expected failure). On the A5 res-18 SGS mesh of Carlisle (30 000 cells) the GPU takes
+about 1.5 times as long with `advection` as without, compilation aside.
 
 ---
 

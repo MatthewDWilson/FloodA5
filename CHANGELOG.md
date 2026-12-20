@@ -33,7 +33,74 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
-## [0.21.0] â€” 2026-12-20
+## [0.22.0] — 2026-12-20
+
+SGS momentum on the device backends (MINOR; plan P2 of the SGS GPU/momentum
+plan). `--sgs-momentum none` (the default) does not change on any backend,
+and CPU `advection` runs are bit-identical to 0.21.0 (determinism
+fingerprints at 1 and 4 threads; the ladder cases frame by frame, in the
+default and in file cell order).
+
+### Added
+- **`--sgs-momentum advection` on `--backend gpu` and `ka-cpu`**, in Float64
+  and Float32 (it was refused). The CPU's kernel bodies are the device's
+  (`surfacewater/sgs_momentum.jl`): the three passes before Phase A
+  (`_sgs_mom_passes!`: faces, cell velocities, inflow momentum), the
+  `:advection` method of `_face_flux_sgs!` and the flow speed in the time
+  step (`_sgs_mom_speed_k`, called from the device CFL `_cfl_rate_sgs_k!`
+  through `_sgs_cfl_speed`) run through `foreach_index!` on every backend.
+  The device arrays come from `_sgs_mom_device_arrays` (merged into
+  `_sgs_device_args`), with the boundary sides as flat arrays (`g_nx`,
+  `g_ny`, `g_rx`, `g_ry`) read through `_sgs_mom_side`. The bodies are
+  generic in the float type (`@fp T`; `SGS_ADV_DEPTH`, `SGS_VEL_DEPTH`,
+  `SGS_ADV_BAND` in `_FP_NAMES`) and work on P1's relative levels (the flow
+  path's level in cell j's datum through `_sgs_i2j`, the sill and j's lowest
+  ground through `_sgs_sill`, `_sgs_j2i`); cell volumes stay Float64 and are
+  converted where they are read. `ka-cpu` in Float64 is bit-identical to the
+  CPU. On the GPU (RTX 4000 SFF Ada) in Float64, `channel_constriction`,
+  `channel_transition`, `channel_jump` and `dam_break_1d` match the CPU to
+  3e-11 m in depth in every frame. In Float32 their metrics move by at most
+  3e-6 m, except Stoker's bore (0.9 m on 25 m cells). Every check passes or
+  fails as on the CPU (the `channel_jump` chute under `--sgs-path face`
+  stays an expected failure). Cost on Carlisle's A5 res-18 SGS mesh (30 000
+  cells, 6 h): with compilation left out, the GPU takes about 1.5 times as
+  long as without momentum — Float64 141 against 88 s, Float32 138 against
+  94 s. Compilation takes 57–60 s against 45–48 s (ARCHITECTURE §6a,
+  HYDRAULICS §9.8).
+- Tests (CI, `ka-cpu`): `test/test_sgs_momentum.jl` M8 (ka-cpu = CPU bit for
+  bit, open and closed boundaries, both flow paths; the device time step
+  with the flow speed; the CLI on `ka-cpu` against the CPU's frames; a
+  Float32 CLI run; on a GPU, `FLOODA5_TEST_GPU=1`, M8d);
+  `test/test_precision.jl` P13 (advection on RelLevels against AbsLevels,
+  Float32 against Float64, datum independence, a lake at rest);
+  `test/test_checkpoint.jl` advection on the CPU, ka-cpu Float64 and
+  Float32 in C1 and C2; `test/test_checkpoint_file.jl` a Float32 advection
+  run through the file (F1) and its `wet_cx` datasets (C7).
+- `benchmarks/run.jl --models sgs_adv`: the Carlisle SGS rows with
+  `--sgs-momentum advection`. `benchmarks/results/c002it-windows.json` has
+  the `sgs` and `sgs_adv` rows of this machine (measured with other jobs
+  running).
+
+### Fixed
+- ⚠ A restart (or a restored snapshot) of an `advection` run took its first
+  time step from wet centroids that were not in the checkpoint: the CFL's
+  flow speed reads the cells' wet centroids (`ws.wcx`, `ws.wcy`), which the
+  passes of the step before set, and a restart started from zeros, so its
+  first Δt could differ from the uninterrupted run's (CPU too, since
+  0.19.0). The snapshot and the checkpoint file now hold them (`wet_cx`,
+  `wet_cy` in `/state`, advection runs only; `_device_sync_ckpt!` brings
+  them from a device), and the continuation is bit-identical. Checkpoints
+  without momentum do not change; an advection checkpoint written by 0.22.0
+  is refused by earlier versions (its `state_id` covers the new datasets),
+  and one written before 0.22.0 is read as before (without them).
+- CHANGELOG: the 0.21.0 section's mis-encoded characters (—, §, …, −, ·).
+
+### Changed
+- `DeviceRun` and `run_flood_model` accept SGS momentum on the device
+  backends (`_check_sgs_momentum_run` no longer refuses a backend; it is
+  kept for the checks that remain). `--help` and USER_GUIDE §2.3, §4.3 and §9 say so.
+
+## [0.21.0] — 2026-12-20
 
 SGS in Float32 on the device backends (MINOR; plan P1 of the SGS GPU/momentum
 plan). Float64 results do not change: SGS device runs (`ka-cpu`, `gpu`) are
@@ -43,12 +110,12 @@ determinism fingerprints are unchanged.
 ### Added
 - **`--precision float32` with `--flow-model sgs`** on `--backend gpu` and
   `ka-cpu` (it was refused). The design is the one standard flow and SWE use
-  since 0.6.0 (ARCHITECTURE.md Â§6a): depths, fluxes, the SGS tables'
+  since 0.6.0 (ARCHITECTURE.md §6a): depths, fluxes, the SGS tables'
   curves and face geometry are Float32; cell volumes, the rain and
   boundary volumes, the positivity totals and the mass sums stay Float64.
   Levels are relative: each cell's tables are stored about its own datum
   (`z_min`, subtracted in Float64 when the tables are packed,
-  `_sgs_flat(â€¦; rel = true)`), and a face sees cell j's levels in cell i's
+  `_sgs_flat(…; rel = true)`), and a face sees cell j's levels in cell i's
   datum through a per-edge Float64 offset taken before the cast
   (`dzji`, `sill_r`; ghosts `g_sill_r`, `g_dnb`, `g_zc`, `g_znb`;
   `_sgs_rel_offsets`). The level helpers `_sgs_sill`, `_sgs_j2i`,
@@ -60,13 +127,13 @@ determinism fingerprints are unchanged.
   `flow2d.jl` are generic in the float type (`@fp T`).
 - Positivity on the device sums each cell's outflow in the volume's type
   (`_pos_out_k!`; `pos_out` stays Float64), and a Float32 run scales by
-  `1 âˆ’ 8Â·eps(Float32)` less (`_pos_margin`) so a Float32 flux rounded up
+  `1 − 8·eps(Float32)` less (`_pos_margin`) so a Float32 flux rounded up
   cannot overdraw a cell; Float64 and standard-flow Float32 arithmetic are
   unchanged. Without it the gather's clamp at zero gained ~1e-11 of the
   volume per run.
 - `test/test_precision.jl` (CI, `ka-cpu`): SGS on a rough pool and an oblique
   channel (25 m cells of 1 m pixels, `--sgs-sampling pixels`), at datum 0 and
-  500 m â€” RelLevels in Float64 against AbsLevels (P9: levels to 1e-12 m),
+  500 m — RelLevels in Float64 against AbsLevels (P9: levels to 1e-12 m),
   Float32 against Float64 (P10: mass to 1e-15 of the volume, levels within
   1 cm, storage within 1e-5), datum independence (P11) and a lake at rest
   at 1000 m (P12); P6 checks the refusals that remain. `test/test_checkpoint.jl`:

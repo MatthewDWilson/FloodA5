@@ -190,7 +190,7 @@ a kernel over faces or cells (§6, §6a):
 | Phase | `step_standard!` | `step_sgs!` |
 |---|---|---|
 | 0 | WSE per cell; WSE gradients (with gradient correction); diamond vertex values; active-edge set; start-of-step momentum snapshot | WSE, wetted centroid and wetted fraction per cell from the tables (`_sgs_wse_k!`); active-edge set |
-| A | Face fluxes `_face_flux_std!` (`kernels.jl`): Bates (2010) local-inertial flux with the face gradient, friction, Froude cap and limiters; writes `edges.flux[e]` and the face's volume `edge_vol[e]` | Face fluxes `_face_flux_sgs!`: the same equation in discharge form on the face tables (flow area, 2-D conveyance), with the flow-path geometry and critical-flow limit; writes `edges.flux_Q[e]` |
+| A | Face fluxes `_face_flux_std!` (`kernels.jl`): Bates (2010) local-inertial flux with the face gradient, friction, Froude cap and limiters; writes `edges.flux[e]` and the face's volume `edge_vol[e]` | Face fluxes `_face_flux_sgs!`: the same equation in discharge form on the face tables (flow area, 2-D conveyance), with the flow-path geometry and critical-flow limit; writes `edges.flux_Q[e]`. With `--sgs-momentum advection`, three passes before it (faces, cell velocities, inflow momentum; `sgs_momentum.jl`) and the convective terms in the face update |
 | B | Positivity: one scale factor per donor cell (`_positivity_scale_gather!`) | same |
 | B+C | Per-cell gather of the face volumes and volume update (`_gather_apply!`) | same, depth from the tables |
 | D | Open-boundary outflow (`_apply_ghost_fluxes_standard!`) | `_apply_ghost_fluxes_sgs!` |
@@ -383,6 +383,7 @@ GeoParquet meshes in the contract; `a5_cell_geometry.py` and
 | `kernels.jl` | The face-flux passes as kernels: `StdOpts{…}` / `SGSOpts{…}` (options as type parameters), `_std_arrays` / `_sgs_arrays` (the arrays a pass reads, as a NamedTuple), `_face_flux_std!` / `_face_flux_sgs!` and their full-pass and active-list launchers, the level helpers (`_edge_levels`, `_diamond_dn`) |
 | `std_device.jl` | Every other standard-flow pass as a kernel body (WSE, gradients, diamond vertices, positivity, gather, η filter, cell vectors, momentum damping, ghost faces, CFL rate, depth), the device argument builder `_std_device_args` and driver `_std_step!`, the ghost-face dependency levels `_ghost_schedule` |
 | `sgs_device.jl` | The same for SGS: packed tables (`_sgs_flat`, `_tab`), `_sgs_wse_k!`, `_gather_sgs_k!`, `_ghost_sgs_k!`, `_sgs_device_args`, `_sgs_step!` |
+| `sgs_momentum.jl` | SGS momentum (`--sgs-momentum advection`, HYDRAULICS §9.8): the passes before Phase A (`_sgs_mom_passes!`: faces `_sgs_mom_face_k!`, cell velocities `_sgs_mom_perot_k!`, inflow momentum `_sgs_mom_inflow_k!`), the `:advection` method of `_face_flux_sgs!`, the flow speed in the time step (`_sgs_mom_speed_k`), the device arrays `_sgs_mom_device_arrays`; one set of bodies for every backend |
 | `swe_reference.jl`, `swe_types.jl` | The full shallow-water solver (`--flow-model swe`): `SWEWork`, `_build_swe_work`, HLLC (`_swe_hllc`), the stage kernels, `step_swe!`, `_swe_velocity!` |
 | `eta_filter.jl` | Conservative free-surface high-pass filter, `--eta-filter C_s` (standard flow; 0.05 under `--scheme recommended`) |
 | `momentum_damping.jl` | Divergence-free damping of circulating face discharges, `--momentum-damping C_m` (standard flow; off by default) |
@@ -1025,7 +1026,9 @@ run.
 (and `legacy` with `--cfl-mode local`): edge momentum, the local CFL, any
 Q-centring mode and face gradient; η filter, momentum damping, positivity
 at boundaries; the three source types (`InjectionPoint`, `RainPoint`,
-`InflowPoint`); open, closed and critical boundaries; both source orders.
+`InflowPoint`); open, closed and critical boundaries; both source orders;
+SGS momentum (`--sgs-momentum advection`, 0.22.0: the CPU's bodies, with the
+boundary sides as flat arrays read through `_sgs_mom_side`).
 Refused with an error: `--momentum-model cell|blend`, `--cfl-mode legacy`
 (it needs a sort), `--limiter-stats`, other source types.
 
@@ -1071,8 +1074,8 @@ upward. Rerun the suite on your own hardware (`benchmarks/`,
 
 **Float32** (`--precision float32`, 0.6.0, SGS since 0.21.0;
 `surfacewater/precision.jl`). For every solver on a device backend
-(`KADevice(ka; precision = Float32)`; not `--sgs-momentum advection`, which
-runs on the CPU only); the CPU-thread path is always Float64. The kernel bodies are generic in the float type: literals and
+(`KADevice(ka; precision = Float32)`; SGS momentum included since 0.22.0);
+the CPU-thread path is always Float64. The kernel bodies are generic in the float type: literals and
 physical constants inside `@fp T …` are converted to `T`, which is the
 identity for Float64, so the Float64 code is unchanged. Three things keep
 Float32 usable:
@@ -1100,7 +1103,12 @@ Float32 usable:
   at the face's level reads cell j's table at that level in j's datum, the
   critical limit the face table at the upstream level. The table lookups
   (`wse_from_volume`, `face_apk`, `face_crit`, `wet_centroid`,
-  `wetted_area_from_wse`) work in the table's float type and datum.
+  `wetted_area_from_wse`) work in the table's float type and datum. The SGS
+  momentum passes (`sgs_momentum.jl`) use the same helpers: the flow path's
+  level in cell j's datum through `_sgs_i2j`, the sill and j's lowest ground
+  in i's datum through `_sgs_sill` and `_sgs_j2i`; their velocities, inflow
+  momentum and lever arms are Float32, the cell volumes they divide by
+  Float64 converted at the read.
 - *Volumes and mass totals in Float64.* `_to_precision` converts the device
   arguments but keeps `volume`, the SWE stage volumes and the boundary and
   clamp totals (`_KEEP_F64`); sums run in `eltype(volume)`. Conservation in
@@ -1151,6 +1159,8 @@ at the end of the run, against the CPU run unless stated):
 | | | GPU Float32 | 388 | $`-9 \cdot 10^{-9}`$ | 0.9999 | $`2 \cdot 10^{-4}`$ | $`5 \cdot 10^{-2}`$ | $`9 \cdot 10^{-13}`$ |
 | A5 res 18 (SGS tables), 6 h | SGS | GPU Float64 | 127–149 | $`5 \cdot 10^{-6}`$ | 0.9911 | $`6.8 \cdot 10^{-3}`$ | 0.55 | $`1 \cdot 10^{-13}`$ |
 | (CPU, 4 threads: 752 s) | | GPU Float32 | 127 | $`-3 \cdot 10^{-7}`$ | 0.9905 | $`7.7 \cdot 10^{-3}`$ | 0.58 | $`1 \cdot 10^{-12}`$ |
+| A5 res 18 (SGS tables), 6 h | SGS `advection` | GPU Float64 | 201 | $`2 \cdot 10^{-5}`$ | 0.9880 | $`9.7 \cdot 10^{-3}`$ | 0.66 | $`2 \cdot 10^{-13}`$ |
+| (CPU, 16 threads: 899 s) | | GPU Float32 | 195 | $`3 \cdot 10^{-5}`$ | 0.9918 | $`8.3 \cdot 10^{-3}`$ | 0.48 | $`1 \cdot 10^{-12}`$ |
 
 Float32 changes storage by at most $`10^{-5}`$ where the Float64 GPU run itself
 reproduces the CPU (Cartesian meshes, SWE), with depth differences of
@@ -1175,6 +1185,22 @@ by as much again. On the cases `sgs_pool` (6 h) and `channel_constriction`
 within $`3 \cdot 10^{-6}`$ and $`5 \cdot 10^{-6}`$ m of them, storage within $`10^{-6}`$. At
 30 000 cells the GPU steps are bound by kernel launches, so Float32 gains no
 time; the Float64 GPU run of 0.21.0 is bit-identical to that of 0.20.3.
+
+The SGS `advection` rows (`--sgs-momentum advection`, the same command
+otherwise) were measured with 0.22.0 on the Xeon E-2278G and RTX 4000 SFF
+Ada, with other jobs on the machine (the CPU time most affected). The flow
+speed in the time step adds 3% steps (19 207 against 18 595). Compilation
+aside, the three extra passes and the longer face kernel take the GPU about
+1.5 times as long as without momentum: 141 against 88 s in Float64, 138
+against 94 s in Float32 (CPU, 16 threads: 895 against 587 s). Compilation
+takes 57–60 s against 45–48 s. As without momentum, Float32 and Float64 on
+the GPU differ from the CPU run by round-off amplified on A5, about equally
+(2.9% and 3.0% of cells by over 1 cm, storage within $`3 \cdot 10^{-5}`$). On the cases `channel_constriction`, `channel_transition`,
+`channel_jump` and `dam_break_1d` the GPU in Float64 matches the CPU to
+$`3 \cdot 10^{-11}`$ m in depth in every frame. In Float32 the channels' mean levels
+move by at most $`3 \cdot 10^{-6}`$ m (single cells by up to $`2 \cdot 10^{-4}`$ m). Stoker's bore moves by 0.9 m on 25 m cells and its
+plateau by up to 1.4 mm. Every check passes or fails as on the CPU
+(HYDRAULICS §9.8).
 
 **Adding a pass** (or a phase to an existing solver): write the body in the
 solver's `*_device.jl` (or `kernels.jl`), make the CPU function call it
