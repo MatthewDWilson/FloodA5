@@ -10,11 +10,14 @@
 #   F1  write → read → `_restore_state!` → on to T equals the uninterrupted
 #       run bit for bit: standard (CPU), SGS (CPU, statistics on their own
 #       cadence), SWE (KACPU Float32), SGS --sgs-momentum advection (KACPU
-#       Float32: its wet centroids `wet_cx`, `wet_cy`, 0.22.0); the read
-#       snapshot equals the one written.
+#       Float32: its wet centroids `wet_cx`, `wet_cy`, 0.22.0), and with the
+#       fixes of 0.23.0 (KACPU Float32: `face_Astar` under --sgs-mom-dt
+#       area); the read snapshot equals the one written.
 #   C4  atomic overwrite: a failure mid-write leaves the previous checkpoint
 #       readable and a `.partial`; the reader refuses complete = 0, a damaged
-#       dataset, another format version; a failed rename keeps the old file.
+#       dataset, another format version, one wet centroid without the other
+#       (a CheckpointError, 0.23.0; it was a KeyError); a failed rename keeps
+#       the old file.
 #   C7  Float32 runs store the solver's arrays as Float32 (volume, clamp
 #       Float64); a value that is not exactly a Float32 (a snapshot before
 #       the first step) keeps Float64. The wet centroids are written for an
@@ -79,6 +82,12 @@ function _sgs_adv_state(mesh; kw...)
     s.sgs_mom = _sgs_mom_work(_swe_face_geometry(m.cells, s.edges), s, :advection)
     return m, s, srcs
 end
+# … with the fixes of 0.23.0 (as test_checkpoint.jl): its Δt reads `Astar`
+function _sgs_fix_state(mesh; kw...)
+    m, s, srcs = _sgs_adv_state(mesh; kw...)
+    _sgs_mom_options!(s.sgs_mom; inflow = :speedcap, dt = :area, residence = 1.0)
+    return m, s, srcs
+end
 
 # isequal over nested NamedTuples / arrays (NaN = NaN, −0.0 ≠ 0.0): the fields that differ
 function _diff(a, b, path = "")
@@ -110,7 +119,8 @@ const CONFIGS = [
     ("standard", StandardFlow(), () -> _state(MESH, StandardFlow(); _STD...), CPUThreads(), :post, 0.7, NaN, 240.0),
     ("sgs", SGSFlow(), () -> _sgs_state(MESH; _SGS...), CPUThreads(), :post, 0.5, 7.0, 240.0),
     ("swe-f32", SWEFlow(), () -> _state(MESH, SWEFlow()), KAF32, :pre, 0.7, NaN, 120.0),
-    ("sgs-adv-f32", SGSFlow(), () -> _sgs_adv_state(MESH; _SGS...), KAF32, :post, 0.5, NaN, 240.0)]
+    ("sgs-adv-f32", SGSFlow(), () -> _sgs_adv_state(MESH; _SGS...), KAF32, :post, 0.5, NaN, 240.0),
+    ("sgs-fix-f32", SGSFlow(), () -> _sgs_fix_state(MESH; _SGS...), KAF32, :post, 0.5, NaN, 240.0)]
 
 # what PR 3 will pass: the run record, the mesh reference
 _meta(s, m) = (run = Dict{String,Any}("argv" => ["--flow-model", "x"], "options" => Dict("courant" => 0.7),
@@ -189,6 +199,14 @@ end
     h5open(joinpath(DIR, "sgs.ckpt.h5"), "r") do f
         @test !haskey(f["state"], "wet_cx") && haskey(f["state"], "face_A")
     end
+    # with --sgs-mom-dt area (0.23.0): the faces' flow areas of the last pass A0, Float32 too
+    h5open(joinpath(DIR, "sgs-fix-f32.ckpt.h5"), "r") do f
+        @test eltype(f["state/face_Astar"]) === Float32
+    end
+    h5open(joinpath(DIR, "sgs-adv-f32.ckpt.h5"), "r") do f
+        @test !haskey(f["state"], "face_Astar")
+    end
+    @test haskey(FO.read_checkpoint(joinpath(DIR, "sgs-fix-f32.ckpt.h5")), :face_Astar)
     @test !haskey(FO.read_checkpoint(joinpath(DIR, "sgs.ckpt.h5")), :wet_cx)
     # standard flow on Float32: its edge momentum too
     m, s, srcs = _state(MESH, StandardFlow(); _STD...)
@@ -334,6 +352,13 @@ end
     h5open(q, "r+") do f; delete_attribute(f, "format_version"); attributes(f)["format_version"] = 2; end
     e = try FO.read_checkpoint(q); nothing catch x; x end
     @test e isa FO.CheckpointError && occursin("version 2", e.msg)
+    # one wet centroid without the other (0.23.0: a CheckpointError, not a KeyError)
+    for drop in (:wet_cy, :wet_cx)
+        q1 = joinpath(DIR, "c4-$drop.ckpt.h5")
+        FO.write_checkpoint(q1, Base.structdiff(SNAPS["sgs-adv-f32"], NamedTuple{(drop,)}))
+        e = try FO.read_checkpoint(q1); nothing catch x; x end
+        @test e isa FO.CheckpointError && occursin(String(drop), e.msg)
+    end
     @test_throws FO.CheckpointError FO.read_checkpoint(joinpath(DIR, "standard_A.h5"))
     @test_throws FO.CheckpointError FO.read_checkpoint(joinpath(DIR, "nothing-here.h5"))
     @test_throws ArgumentError FO.write_checkpoint(q, a; kind = :sometimes)

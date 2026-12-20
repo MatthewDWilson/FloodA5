@@ -3,7 +3,7 @@
 export MeshGeom, Run, load_run, mesh_geometry, nframes, times, frame_at,
        matched_frames, field, has_field, series, depth, volume, speed, wse,
        storage, stored_volume, local_xy, source_cell, point_cells, point_value, point_series,
-       check_frame, print_frames,
+       check_frame, print_frames, mass_balance_rel,
        R_EARTH
 
 "Mean Earth radius (m), as `A5Grid._EARTH_R`."
@@ -340,3 +340,29 @@ function print_frames(io::IO, r::Run)
     end
 end
 print_frames(r::Run) = print_frames(stdout, r)
+
+"""
+    mass_balance_rel(err, applied, initial) -> Float64
+    mass_balance_rel(summary) -> Float64
+
+The mass-balance error relative to the water the run had to account for:
+|err| / (applied + initial), with `applied` the volume the stepping added
+(sources, rain, inflow) and `initial` the water at t = 0 (a start depth).
+`summary`: a run's `/summary` (`FO.run_info(p)["summary"]`: keys
+`conservation_error_m3`, `vol_applied_m3`, `vol_initial_m3`). A summary without
+`vol_initial_m3` (before 0.11.1) counts no initial water; NaN where the error
+or the applied volume is not recorded (before 0.4.2). A run with no water at
+all: 0 if the error is 0, else Inf. Until 0.23.0 the case runner divided by
+the applied volume alone, floored at `eps()`, so a run with a start depth and
+no inputs (`dam_break_1d`) gave |err|/2.2e-16 — round-off of 1e-12 m³ read
+as 4000 and moved from machine to machine.
+"""
+function mass_balance_rel(err::Real, applied::Real, initial::Real)
+    (isnan(err) || isnan(applied)) && return NaN
+    w = applied + (isnan(initial) ? 0.0 : initial)
+    w > 0 && return abs(err) / w
+    return err == 0 ? 0.0 : Inf
+end
+mass_balance_rel(s::AbstractDict) =
+    mass_balance_rel(Float64(get(s, "conservation_error_m3", NaN)), Float64(get(s, "vol_applied_m3", NaN)),
+                     Float64(get(s, "vol_initial_m3", 0.0)))

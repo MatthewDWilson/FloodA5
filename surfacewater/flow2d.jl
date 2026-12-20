@@ -972,30 +972,44 @@ function _cfl_dt_local(state::FlowState, method::FlowMethod, courant::Float64)::
     ws = state.ws                             # SGS: face areas of the last step, once a step has run
     faces = is_sgs && length(ws.face_A) == state.edges.n_edges &&
             length(ws.cptr) == length(state.cell_ids) + 1
-    # Track M: under --sgs-momentum advection limit (i) is (|ū| + √(g h))/ℓ
+    # Track M: under --sgs-momentum advection limit (i) is (|ū| + √(g h))/ℓ;
+    # 0.23.0: --sgs-mom-residence adds the residence-time rate (`_sgs_mom_res_rate_k`)
     sm = is_sgs ? state.sgs_mom : nothing
     adv = sm !== nothing && sm.mode === :advection && faces
+    res = adv && sm.residence > 0.0
     for i in eachindex(state.cell_ids)
         h = state.water_depth[i]
         h > 1e-4 || continue                  # also skips NaN
         ub = 0.0
+        rf = 0.0; rr = 0.0                    # the cell's face rate; its residence rate
         if is_sgs
             tbl = state.sgs_tables[i]
             if !isnan(tbl.z_min)
                 if faces
-                    aw = max(wetted_area_from_wse(tbl, tbl.z_min + h), SGS_CFL_AREA_FLOOR * tbl.cell_area)
+                    awt = wetted_area_from_wse(tbl, tbl.z_min + h)
+                    aw = max(awt, SGS_CFL_AREA_FLOOR * tbl.cell_area)
                     r = _sgs_face_rate(i, ws.cptr, ws.cedge, ws.face_A, state.edges.L, aw)
                     r > rate_max && (rate_max = r)
+                    rf = r
                     adv && (ub = _sgs_mom_speed(state, ws, sm, i, aw))
+                    res && (rr = _sgs_mom_res_rate(state, ws, sm, i, aw, awt))
                 end
                 h = _sgs_cfl_depth(tbl, state.volume[i], h)
             end
-            h > 1e-4 || continue
+            if !(h > 1e-4)
+                # the residence rate at most SGS_RES_CAP times the cell's own CFL rate
+                res && (rr = min(rr, SGS_RES_CAP * rf); rr > rate_max && (rate_max = rr))
+                continue
+            end
         end
         ℓ = has_len ? state.cell_length[i] : sqrt(state.cell_area[i])
-        ℓ > 0.0 || continue
+        if !(ℓ > 0.0)
+            res && (rr = min(rr, SGS_RES_CAP * rf); rr > rate_max && (rate_max = rr))
+            continue
+        end
         rate = adv ? (ub + sqrt(_G * h)) / ℓ : sqrt(_G * h) / ℓ
         rate > rate_max && (rate_max = rate)
+        res && (rr = min(rr, SGS_RES_CAP * max(rf, rate)); rr > rate_max && (rate_max = rr))
     end
     rate_max > 0.0 || return 60.0             # all cells dry — safe default
     return courant / rate_max

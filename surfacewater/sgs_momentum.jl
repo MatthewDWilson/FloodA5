@@ -19,7 +19,25 @@
 # Everything is a function of the start-of-step discharges and volumes: there
 # is no state of its own. The time step (`_sgs_mom_speed_k`) reads the wet
 # centroids of the last step's start (`ws.wcx`, `ws.wcy`), so a checkpoint of
-# an advection run holds them (0.22.0).
+# an advection run holds them (0.22.0); under `--sgs-mom-dt area` it reads the
+# faces' flow areas A* of the last step's A0 too (`Astar`, 0.23.0).
+#
+# 0.23.0: three opt-in fixes (docs/notes/SGS_Momentum_Diagnosis_2026-12.md §6;
+# HYDRAULICS §9.8), each a run-time switch in the kernels' arrays, so that
+# with all three off the arithmetic is the 0.22.0 one:
+#   --sgs-mom-inflow speedcap   on sub-grid channel faces (flow-path blend
+#       s < 1) the inflow velocity w is lifted towards the inflow faces' own
+#       speeds, up to the face's velocity: w = max(w_proj, min(w_speed, u_f))
+#       blended by 1 − s (`mom_cap`; `Sin`, `sface`). A turn of the staircase
+#       a channel takes across the cells then costs no velocity head.
+#   --sgs-mom-dt area           the time step's face velocity |Q|/A* with the
+#       kernel's own flow area, not the rate area `face_A` = A*·L/L_e
+#       (`mom_dtA`; `_sgs_mom_speed_k`).
+#   --sgs-mom-residence F       Δt ≤ F·courant·V/min(I, O) on wet cells with
+#       throughflow (`mom_res`; `_sgs_mom_res_rate_k`): the positivity
+#       limiter is then idle in a steady throughflow and never sets its depth.
+#       The callers cap each cell's residence rate at SGS_RES_CAP times its
+#       own CFL rate, so the limit shortens Δt at most that many times.
 #
 # 0.22.0: the same kernel bodies run on the device backends (sgs_device.jl
 # `_sgs_step!`, `_cfl_rate_sgs_k!`), as the R–A step's do. They are written for
@@ -41,6 +59,18 @@ const SGS_VEL_DEPTH = 0.01
 
 "Width of the blend between the momentum and the energy form, in |u|/w − 1."
 const SGS_ADV_BAND = 0.1
+
+"""
+The residence-time limit (`--sgs-mom-residence`, 0.23.0) shortens a cell's step
+at most this many times below the cell's own CFL step (its face and wave
+rates): it may move the limiter's margin, never collapse the global Δt.
+"""
+const SGS_RES_CAP = 2.0
+
+"The values of `--sgs-mom-inflow` (0.23.0)."
+const SGS_MOM_INFLOWS = (:projection, :speedcap)
+"The values of `--sgs-mom-dt` (0.23.0)."
+const SGS_MOM_DTS = (:legacy, :area)
 
 function _check_sgs_momentum(mode::Symbol)
     # `loss` (a form-loss-only variant) was in unreleased builds of Track M only
@@ -86,8 +116,51 @@ function _sgs_mom_work(faces, state::FlowState, mode::Symbol)::SGSMomWork
     z(k) = zeros(k)
     return SGSMomWork(mode, faces.nx, faces.ny, faces.rxi, faces.ryi, faces.rxj, faces.ryj, alpha,
                       gptr, gface, z(ne), z(ne), z(ne),
-                      z(n), z(n), z(n), z(n), z(n), z(n))
+                      z(n), z(n), z(n), z(n), z(n), z(n),
+                      :projection, false, 0.0, z(n), ones(ne))
 end
+
+"""
+    _sgs_mom_options!(sm; inflow = :projection, dt = :legacy, residence = 0.0) → sm
+
+Set the options of the 0.23.0 fixes on `sm` (an `SGSMomWork`; `nothing`
+passes through when every option is at its default): `inflow`
+(`--sgs-mom-inflow`, `SGS_MOM_INFLOWS`), `dt` (`--sgs-mom-dt`,
+`SGS_MOM_DTS`) and `residence` (`--sgs-mom-residence`; 0 = off, else the
+factor F > 0). The defaults are the 0.19.0–0.22.0 scheme, bit for bit. Call
+it before the state goes to a device (`DeviceRun`) or takes a step.
+"""
+function _sgs_mom_options!(sm::Union{Nothing,SGSMomWork}; inflow::Symbol = :projection,
+                           dt::Symbol = :legacy, residence::Real = 0.0)
+    _check_sgs_mom_options(inflow, dt, residence)
+    if sm === nothing
+        (inflow === :projection && dt === :legacy && residence == 0) ||
+            throw(ArgumentError("--sgs-mom-inflow, --sgs-mom-dt and --sgs-mom-residence need " *
+                                "--sgs-momentum advection"))
+        return nothing
+    end
+    sm.inflow = inflow; sm.dt_area = dt === :area; sm.residence = Float64(residence)
+    return sm
+end
+
+function _check_sgs_mom_options(inflow::Symbol, dt::Symbol, residence::Real)
+    inflow in SGS_MOM_INFLOWS ||
+        throw(ArgumentError("--sgs-mom-inflow takes $(join(SGS_MOM_INFLOWS, " or ")) (got $inflow)"))
+    dt in SGS_MOM_DTS || throw(ArgumentError("--sgs-mom-dt takes $(join(SGS_MOM_DTS, " or ")) (got $dt)"))
+    (isfinite(residence) && residence >= 0) ||
+        throw(ArgumentError("--sgs-mom-residence takes off or a factor > 0 (got $residence)"))
+    return nothing
+end
+
+# The switches in a kernel's arguments (hand-made argument tuples without
+# them: off, as `_lev`)
+@inline _mom_cap(a::NamedTuple{names}) where {names} = Base.sym_in(:mom_cap, names) ? a.mom_cap : false
+@inline _mom_dtA(a::NamedTuple{names}) where {names} = Base.sym_in(:mom_dtA, names) ? a.mom_dtA : false
+@inline _mom_res(a::NamedTuple{names}) where {names} = Base.sym_in(:mom_res, names) ? a.mom_res : 0.0
+
+"The options of `sm` as the kernels read them: run-time switches (isbits)."
+_sgs_mom_switches(sm::SGSMomWork) = (mom_cap = sm.inflow === :speedcap, mom_dtA = sm.dt_area,
+                                     mom_res = sm.residence)
 
 "The arrays the momentum passes and kernel read, merged into the SGS kernel's (`_sgs_arrays`)."
 function _sgs_mom_arrays(state::FlowState, ws::StepWorkspace, sm::SGSMomWork)
@@ -96,8 +169,8 @@ function _sgs_mom_arrays(state::FlowState, ws::StepWorkspace, sm::SGSMomWork)
                  (mnx = sm.nx, mny = sm.ny, rxi = sm.rxi, ryi = sm.ryi, rxj = sm.rxj, ryj = sm.ryj,
                   alpha_i = sm.alpha_i, gptr = sm.gptr, gface = sm.gface, ghosts = state.ghost_edges,
                   Astar = sm.Astar, Lstar = sm.Lstar, ustar = sm.ustar, ubx = sm.ubx, uby = sm.uby,
-                  Phi = sm.Phi, Mx = sm.Mx, My = sm.My, Ein = sm.Ein,
-                  cptr = cptr, cedge = cedge))
+                  Phi = sm.Phi, Mx = sm.Mx, My = sm.My, Ein = sm.Ein, Sin = sm.Sin, sface = sm.sface,
+                  cptr = cptr, cedge = cedge), _sgs_mom_switches(sm))
 end
 
 """
@@ -113,9 +186,10 @@ function _sgs_mom_device_arrays(state::FlowState, sm::SGSMomWork)
     return (mnx = sm.nx, mny = sm.ny, rxi = sm.rxi, ryi = sm.ryi, rxj = sm.rxj, ryj = sm.ryj,
             alpha_i = sm.alpha_i, gptr = sm.gptr, gface = sm.gface,
             Astar = sm.Astar, Lstar = sm.Lstar, ustar = sm.ustar, ubx = sm.ubx, uby = sm.uby,
-            Phi = sm.Phi, Mx = sm.Mx, My = sm.My, Ein = sm.Ein,
+            Phi = sm.Phi, Mx = sm.Mx, My = sm.My, Ein = sm.Ein, Sin = sm.Sin, sface = sm.sface,
             g_nx = Float64[g.nx for g in G], g_ny = Float64[g.ny for g in G],
-            g_rx = Float64[g.rx for g in G], g_ry = Float64[g.ry for g in G])
+            g_rx = Float64[g.rx for g in G], g_ry = Float64[g.ry for g in G],
+            _sgs_mom_switches(sm)...)
 end
 
 """
@@ -139,13 +213,15 @@ end
 # ── Shared geometry: the R–A kernel's flow area and lengths ─────────────────
 
 """
-    _sgs_mom_geom(e, ti, tj, ci, cj, wse_flow, PG, GC, K2D, M) → (A, R, L, ct, a_p, Lstar)
+    _sgs_mom_geom(e, ti, tj, ci, cj, wse_flow, PG, GC, K2D, M) → (A, R, L, ct, a_p, Lstar, sb)
 
 The flow area (after the flow-path factor `a_p`), hydraulic radius, the
 length and cosine the flux function takes, and `Lstar`, the length the
 pressure term acts over (L·max(ct, 0.1) for the two-point gradient; L for
 the corrected one) — exactly as `_face_flux_sgs!` computes them (`PG`, the
-flow-path option: `:face`, `:cell` or `:off`). `wse_flow` is in cell i's
+flow-path option: `:face`, `:cell` or `:off`). `sb` is the flow-path blend s
+of `_sgs_path` (0 a sub-grid channel, 1 fully wet; 1 under `:off`), which
+`--sgs-mom-inflow speedcap` reads (0.23.0). `wse_flow` is in cell i's
 datum (RelLevels: cell j's table is read at it moved into j's, `_sgs_i2j`).
 """
 @inline function _sgs_mom_geom(e::Int, ti, tj, ci::Int, cj::Int, wse_flow,
@@ -155,16 +231,19 @@ datum (RelLevels: cell j's table is read at it moved into j's, `_sgs_i2j`).
         A_edge, P_edge, K_edge = A5Grid.face_apk(ti, M.slot_i[e], wse_flow)
         R_edge = _sgs_radius(A_edge, P_edge, K_edge, K2D)
         L_e = M.L[e]; ct_e = M.cos_theta[e]
-        a_p = 1.0
+        a_p = 1.0; sb = 1.0
         if PG === :face
             wse_flow_j = _sgs_i2j(lev, M, e, wse_flow)
             cxi, cyi = wet_centroid(ti, wse_flow); cxj, cyj = wet_centroid(tj, wse_flow_j)
+            wfi = wetted_area_from_wse(ti, wse_flow) / ti.cell_area
+            wfj = wetted_area_from_wse(tj, wse_flow_j) / tj.cell_area
             a_p, L_g = _sgs_path(M.e_dx[e], M.e_dy[e], M.nf_x[e], M.nf_y[e], L_e, ct_e, cxi, cyi, cxj, cyj,
-                                 wetted_area_from_wse(ti, wse_flow) / ti.cell_area,
-                                 wetted_area_from_wse(tj, wse_flow_j) / tj.cell_area)
+                                 wfi, wfj)
+            sb = clamp(wfi + wfj - 1.0, 0.0, 1.0)
         elseif PG === :cell
             a_p, L_g = _sgs_path(M.e_dx[e], M.e_dy[e], M.nf_x[e], M.nf_y[e], L_e, ct_e,
                                  M.wcx[ci], M.wcy[ci], M.wcx[cj], M.wcy[cj], M.wfrac[ci], M.wfrac[cj])
+            sb = clamp(M.wfrac[ci] + M.wfrac[cj] - 1.0, 0.0, 1.0)
         end
         if PG !== :off
             A_edge *= a_p
@@ -172,7 +251,7 @@ datum (RelLevels: cell j's table is read at it moved into j's, `_sgs_i2j`).
             GC || (ct_e = 1.0)
         end
         Lstar = GC ? L_e : L_e * max(ct_e, 0.1)
-        return A_edge, R_edge, L_e, ct_e, a_p, Lstar
+        return A_edge, R_edge, L_e, ct_e, a_p, Lstar, sb
     end
 end
 
@@ -189,6 +268,7 @@ end
     T = eltype(M.ustar); lev = _lev(M)
     @fp T @inbounds begin
         M.Astar[e] = 0.0; M.Lstar[e] = M.L[e]; M.ustar[e] = 0.0
+        _mom_cap(M) && (M.sface[e] = 1.0)
         ci = M.ci[e]; cj = M.cj[e]
         (isnan(M.elevation[ci]) || isnan(M.elevation[cj])) && return nothing
         ti = _tab(M.tables, ci); tj = _tab(M.tables, cj)
@@ -200,9 +280,10 @@ end
         wse_ci_eff = M.volume[ci] > 0.0 ? M.wse[ci] : max(z_sill, ti.z_min)
         wse_cj_eff = M.volume[cj] > 0.0 ? _sgs_j2i(lev, M, e, M.wse[cj]) : max(z_sill, zmin_j)
         wse_flow = max(wse_ci_eff, wse_cj_eff)
-        A, _, L_e, _, _, Lstar = _sgs_mom_geom(e, ti, tj, ci, cj, wse_flow, Val(PG), Val(GC), Val(K2D), M)
+        A, _, L_e, _, _, Lstar, sb = _sgs_mom_geom(e, ti, tj, ci, cj, wse_flow, Val(PG), Val(GC), Val(K2D), M)
         (wse_flow - z_sill > HFLOW_THRESHOLD && A > 1e-6) || return nothing
         M.Astar[e] = A; M.Lstar[e] = Lstar
+        _mom_cap(M) && (M.sface[e] = sb)                     # --sgs-mom-inflow speedcap (0.23.0)
         # the face velocity: the stored Q over the area it was computed with
         # (the last step's, as `_sgs_mom_rescale`)
         A_u = M.face_A[e] * L_e / M.L[e]
@@ -275,13 +356,14 @@ end
 Over the faces through which water enters cell i (from cell b): Φ = Σ|Q|,
 M = Σ|Q|·v, Ein = Σ|Q|·|v|²/2, with v the velocity at the face — its own
 normal velocity u_k and the tangential part of the upstream cell's vector,
-v = ū_b + (u_k − ū_b·n̂)n̂ (= u in uniform flow).
+v = ū_b + (u_k − ū_b·n̂)n̂ (= u in uniform flow); under `--sgs-mom-inflow
+speedcap` also Sin = Σ|Q|·|u_k|, the inflow faces' own speeds (0.23.0).
 Open boundary sides are outflow only; sources are not counted.
 """
 @inline function _sgs_mom_inflow_k!(i::Int, a, ::Val{MOM}) where {MOM}
     T = eltype(a.Phi)
     @fp T @inbounds begin
-        Phi = 0.0; Mx = 0.0; My = 0.0; Ein = 0.0
+        Phi = 0.0; Mx = 0.0; My = 0.0; Ein = 0.0; Sin = 0.0
         for k in a.cptr[i]:a.cptr[i + 1] - 1
             e = a.cedge[k]; Q = a.flux_Q[e]
             if a.ci[e] == i
@@ -298,9 +380,11 @@ Open boundary sides are outflow only; sources are not counted.
                 vx = bx + dn * nx; vy = by + dn * ny
                 Mx += q * vx; My += q * vy
                 Ein += q * 0.5 * (vx * vx + vy * vy)
+                _mom_cap(a) && (Sin += q * abs(a.ustar[e]))
             end
         end
         a.Phi[i] = Phi; a.Mx[i] = Mx; a.My[i] = My; a.Ein[i] = Ein
+        _mom_cap(a) && (a.Sin[i] = Sin)
     end
     return nothing
 end
@@ -389,6 +473,13 @@ inflow velocity of the upstream cell along the face. Momentum form
 upwind form): V_u du/dt = Φ_c (w − u), implicit in u, V_u = α_i V_i + α_j V_j.
 Energy form (contraction, u > w): du/dt = −(u·u_f − w²)/(2 L*). Blended by
 β = clamp((u/w − 1)/0.1, 0, 1).
+
+`--sgs-mom-inflow speedcap` (0.23.0): on faces whose flow path is a sub-grid
+channel (blend s < 1, `sface`) w = s·w + (1 − s)·max(w, min(Sin_c/Φ_c, u)) —
+the inflow faces' own speeds instead of their projection on this face's
+normal, but never above the face's own velocity: a channel crossing the cells
+obliquely turns at every face of its staircase, a turn its straight sub-grid
+course does not take; an expansion (u < w) keeps the momentum form (Borda).
 """
 @inline function _sgs_mom_terms(e::Int, ci::Int, cj::Int, Qn, A, Lstar,
                                 h_flow, dt, ::Val{MOM}, M) where {MOM}
@@ -404,6 +495,10 @@ Energy form (contraction, u > w): du/dt = −(u·u_f − w²)/(2 L*). Blended by
         if Phi > 0.0
             w = -s * (M.Mx[c] * M.mnx[e] + M.My[c] * M.mny[e]) / Phi
             w = w > 0.0 ? w : 0.0
+            if _mom_cap(M)                       # --sgs-mom-inflow speedcap (0.23.0)
+                sb = M.sface[e]
+                w = sb * w + (1.0 - sb) * max(w, min(M.Sin[c] / Phi, uf))
+            end
         end
         beta = w > 0.0 ? clamp((uf / w - 1.0) / SGS_ADV_BAND, 0.0, 1.0) : 1.0
         ai = M.alpha_i[e]
@@ -478,7 +573,7 @@ kernel (0.22.0): T is M.flux_Q's.
             return nothing
         end
         wse_flow = max(wse_ci_eff, wse_cj_eff)
-        A_edge, R_edge, L_e, ct_e, a_p, Lstar =
+        A_edge, R_edge, L_e, ct_e, a_p, Lstar, _ =
             _sgs_mom_geom(e, ti, tj, ci, cj, wse_flow, Val(PG), Val(GC), Val(K2D), M)
         M.face_A[e] = wse_flow - z_sill > HFLOW_THRESHOLD ? A_edge * M.L[e] / L_e : 0.0
         Q_prev_eff = QCC ?
@@ -552,9 +647,11 @@ end
 `_cfl_rate_sgs_k!`): the Perot velocity of cell i from the stored discharges
 and volume (`aw` its wetted area, floored as in `_cfl_dt_local`), capped at
 twice the fastest face velocity |Q|/A with the face areas of the last step
-(`face_A`), as the step's cap. A function of the state alone (what a
-checkpoint holds: the wet centroids `wcx`, `wcy` are those of the last
-step's start). `a`: the arrays of `_sgs_mom_arrays` or a device's.
+(`face_A`, the rate area A*·L/L_e; under `--sgs-mom-dt area` the kernel's
+flow area A*, `Astar`, 0.23.0), as the step's cap. A function of the state
+alone (what a checkpoint holds: the wet centroids `wcx`, `wcy` are those of
+the last step's start, and so is `Astar`). `a`: the arrays of
+`_sgs_mom_arrays` or a device's.
 """
 @inline function _sgs_mom_speed_k(i::Int, a, aw)
     T = typeof(aw)
@@ -569,7 +666,7 @@ step's start). `a`: the arrays of `_sgs_mom_arrays` or a device's.
             else
                 Px += (a.rxj[e] - dn * nx) * Q; Py += (a.ryj[e] - dn * ny) * Q
             end
-            A = a.face_A[e]
+            A = _mom_dtA(a) ? a.Astar[e] : a.face_A[e]
             if A > 0.0
                 u = abs(_sgs_mom_vel(Q, A, a.width[e])); u > umax && (umax = u)
             end
@@ -598,7 +695,71 @@ _sgs_mom_speed(state::FlowState, ws::StepWorkspace, sm::SGSMomWork, i::Int, aw::
                          flux_Q = state.edges.flux_Q, ci = state.edges.cell_i, width = state.edges.width,
                          face_A = ws.face_A, mnx = sm.nx, mny = sm.ny, rxi = sm.rxi, ryi = sm.ryi,
                          rxj = sm.rxj, ryj = sm.ryj, gptr = sm.gptr, gface = sm.gface,
-                         ghosts = state.ghost_edges, volume = state.volume), aw)
+                         ghosts = state.ghost_edges, volume = state.volume, Astar = sm.Astar,
+                         mom_dtA = sm.dt_area), aw)
+
+"""
+    _sgs_mom_res_rate_k(i, a, aw, awt) → rate (s⁻¹)
+
+The residence-time limit of `--sgs-mom-residence F` (0.23.0) for cell i:
+Δt ≤ F·courant·V/min(I, O), as a rate min(I, O)/(F·V) (Δt = courant/rate),
+with I and O the discharges into and out of the cell over its faces and
+boundary sides (the stored discharges, `flux_Q`; sources not counted) and V
+its volume. The positivity limiter scales a cell's outflow so that it loses at
+most V in a step; with this limit a cell through which water passes keeps a
+margin of (1 − F·courant)·V, so the limiter is idle in a steady throughflow
+and does not set its depth (the 5% chute of `channel_jump`: an SGS block holds
+about one time step's throughflow). min(I, O): a cell that only fills or only
+drains is not limited (a draining cell may run dry — that is what the
+limiter is for). Nearly empty cells are left out: a cell whose hydraulic
+depth V/a_wet (`awt` its own wetted area) is below the depth over which the
+momentum terms ramp in (`SGS_ADV_DEPTH`, 5 cm) carries a film — a wetting
+front, or the thin level-pool water of a block a fast sheet crosses — whose
+volume the limiter sets at any Δt (it holds about I·Δt), so a limit on V/I
+there would only shorten Δt step after step. A sliver of a cell counts with
+the volume it would hold with the time step's wetted-area floor (`aw`,
+floored: `SGS_CFL_AREA_FLOOR`), as the face rate does. The callers
+(`_cfl_dt_local`, `_cfl_rate_sgs_k!`) cap the rate at `SGS_RES_CAP` times the
+cell's own CFL rate (face and wave rates): a cell whose level-pool volume is
+small against its throughflow (a sub-grid stream across a sloping cell, as
+at Carlisle) would otherwise hold the global Δt at a fraction of a second.
+A function of the state alone. `a`: the arrays of `_sgs_mom_speed` or a device's.
+"""
+@inline function _sgs_mom_res_rate_k(i::Int, a, aw, awt)
+    T = typeof(aw)
+    @fp T @inbounds begin
+        I = 0.0; O = 0.0
+        for k in a.cptr[i]:a.cptr[i + 1] - 1
+            e = a.cedge[k]; Q = a.flux_Q[e]
+            qo = a.ci[e] == i ? -Q : Q                      # out of cell i (Q > 0 runs j → i)
+            if qo > 0.0
+                O += qo
+            else
+                I -= qo
+            end
+        end
+        for k in a.gptr[i]:a.gptr[i + 1] - 1
+            q, _, _, _, _ = _sgs_mom_side(a, a.gface[k])
+            if q > 0.0
+                O += q
+            else
+                I -= q
+            end
+        end
+        th = min(I, O)
+        V = T(a.volume[i])
+        (th > 0.0 && awt > 0.0 && V >= SGS_ADV_DEPTH * awt) || return 0.0   # (a film: not limited)
+        Ve = aw > awt ? V * (aw / awt) : V
+        return th / (T(_mom_res(a)) * Ve)
+    end
+end
+
+"`_sgs_mom_res_rate_k` on the CPU state (`_cfl_dt_local`): `aw` floored, `awt` the cell's own wetted area."
+_sgs_mom_res_rate(state::FlowState, ws::StepWorkspace, sm::SGSMomWork, i::Int, aw::Float64, awt::Float64)::Float64 =
+    _sgs_mom_res_rate_k(i, (cptr = ws.cptr, cedge = ws.cedge, flux_Q = state.edges.flux_Q,
+                            ci = state.edges.cell_i, gptr = sm.gptr, gface = sm.gface,
+                            ghosts = state.ghost_edges, volume = state.volume, mom_res = sm.residence),
+                        aw, awt)
 
 # The time step's flow speed and wave rate of a device cell (`_cfl_rate_sgs_k!`):
 # |ū| (`_sgs_mom_speed_k`) and (|ū| + c)/ℓ under advection; 0 and c/ℓ under none
@@ -608,17 +769,27 @@ _sgs_mom_speed(state::FlowState, ws::StepWorkspace, sm::SGSMomWork, i::Int, aw::
 @inline _sgs_cfl_wave(::SGSOpts{GC, QCC, VF, POS, K2D, PG, CR, :advection}, ub, c, l) where
     {GC, QCC, VF, POS, K2D, PG, CR} = (ub + c) / l
 @inline _sgs_cfl_wave(::SGSOpts, ub, c, l) = c / l
+# and its residence-time rate (`--sgs-mom-residence`, 0.23.0; 0 when off)
+@inline _sgs_cfl_res(::SGSOpts{GC, QCC, VF, POS, K2D, PG, CR, :advection}, i, a, aw, awt) where
+    {GC, QCC, VF, POS, K2D, PG, CR} = _mom_res(a) > zero(_mom_res(a)) ? _sgs_mom_res_rate_k(i, a, aw, awt) : zero(aw)
+@inline _sgs_cfl_res(::SGSOpts, i, a, aw, awt) = zero(aw)
 
 """
-    _check_sgs_momentum_run(mode, flow_method, backend, q_centre_theta)
+    _check_sgs_momentum_run(mode, flow_method, backend, q_centre_theta; inflow, dt, residence)
 
 `run_flood_model`'s checks of `--sgs-momentum`: SGS only, and a warning with
 Q-centring (θ < 1: a second smoothing of the face momentum). Any backend
 (0.22.0: the device backends too, in Float64 and Float32; `backend` is no
-longer checked).
+longer checked). The fixes of 0.23.0 (`--sgs-mom-inflow`, `--sgs-mom-dt`,
+`--sgs-mom-residence`) need `advection`.
 """
-function _check_sgs_momentum_run(mode::Symbol, flow_method::Symbol, backend::Symbol, theta)
+function _check_sgs_momentum_run(mode::Symbol, flow_method::Symbol, backend::Symbol, theta;
+                                 inflow::Symbol = :projection, dt::Symbol = :legacy, residence::Real = 0.0)
     _check_sgs_momentum(mode)
+    _check_sgs_mom_options(inflow, dt, residence)
+    mode === :advection || (inflow === :projection && dt === :legacy && residence == 0) ||
+        throw(ArgumentError("--sgs-mom-inflow, --sgs-mom-dt and --sgs-mom-residence need " *
+                            "--sgs-momentum advection"))
     mode === :none && return nothing
     flow_method === :sgs ||
         throw(ArgumentError("--sgs-momentum $mode needs --flow-model sgs (got $flow_method)"))

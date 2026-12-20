@@ -26,7 +26,10 @@
 #       `ws.cptr` exists; a run builds it in its first step). Under
 #       --sgs-momentum advection also the wet centroids of the last step's
 #       start (its Δt reads them: `_sgs_mom_speed_k`; 0.22.0), on the CPU and
-#       on KACPU (Float64, Float32: `_device_sync_ckpt!` brings them back).
+#       on KACPU (Float64, Float32: `_device_sync_ckpt!` brings them back);
+#       with --sgs-mom-dt area also the faces' flow areas of the last step's
+#       pass A0 (`face_Astar`, 0.23.0). C1 runs the advection state with the
+#       three fixes of 0.23.0 on too (speedcap, dt area, residence limit).
 #   C3  time-varying rain: a series (CPU, KACPU), a grid (CPU, KACPU, and SGS
 #       on KACPU Float32: the device's copies of the layers are uploaded again
 #       after a restart) and uniform rain; rain is a pure function of t (no
@@ -105,6 +108,14 @@ function _sgs_adv_state(mesh; kw...)
     return m, s, srcs
 end
 
+# … with the fixes of 0.23.0 (--sgs-mom-inflow speedcap --sgs-mom-dt area
+# --sgs-mom-residence 1): the time step also reads the flow areas `Astar`
+function _sgs_fix_state(mesh; kw...)
+    m, s, srcs = _sgs_adv_state(mesh; kw...)
+    _sgs_mom_options!(s.sgs_mom; inflow = :speedcap, dt = :area, residence = 1.0)
+    return m, s, srcs
+end
+
 # the configurations: (label, method, state builder, backends, source orders, courant, set-up)
 _std_opts = scheme_options(:recommended, :standard)
 _sgs_opts = scheme_options(:recommended, :sgs)
@@ -120,6 +131,9 @@ const _CONFIGS = [
     # (`wcx`, `wcy`); on the devices since 0.22.0
     ("sgs advection", SGSFlow(), mesh -> _sgs_adv_state(mesh; _sgs_opts...),
      [CPUThreads(), KACPU, KAF32], (:pre, :post), 0.5, :none),
+    # and with the fixes of 0.23.0: the time step reads `Astar` too
+    ("sgs advection fixes", SGSFlow(), mesh -> _sgs_fix_state(mesh; _sgs_opts...),
+     [CPUThreads(), KACPU, KAF32], (:post,), 0.5, :none),
     ("swe", SWEFlow(), mesh -> _state(mesh, SWEFlow()),
      [CPUThreads(), KACPU, KAF32], (:pre,), 0.7, :none)]
 
@@ -244,8 +258,10 @@ _want("C1") && @testset "C1 — continuation = the uninterrupted run ($lab, $nam
         end
         if method isa SGSFlow
             @test any(>(0.0), snap.face_A) && any(!=(0.0), snap.flux_Q)
-            @test haskey(snap, :wet_cx) == (name == "sgs advection")
-            name == "sgs advection" && @test any(!=(0.0), snap.wet_cx) && any(!=(0.0), snap.wet_cy)
+            @test haskey(snap, :wet_cx) == startswith(name, "sgs advection")
+            startswith(name, "sgs advection") && @test any(!=(0.0), snap.wet_cx) && any(!=(0.0), snap.wet_cy)
+            @test haskey(snap, :face_Astar) == (name == "sgs advection fixes")
+            name == "sgs advection fixes" && @test any(>(0.0), snap.face_Astar)
         elseif method isa StandardFlow
             @test any(!=(0.0), snap.flux)
         else
@@ -284,6 +300,24 @@ _want("C2") && @testset "C2 — SGS advection: the first Δt after a restore ($l
     _, s0, _ = build(); _restore_state!(s0, nothing, Base.structdiff(snap, NamedTuple{(:wet_cx, :wet_cy)}))
     @test all(iszero, s0.ws.wcx)
     @test dtnext(s0) != dtnext(s)
+end
+
+_want("C2") && @testset "C2 — SGS advection, --sgs-mom-dt area: the first Δt after a restore ($lab, $(_blab(be)))" for
+        (lab, mesh) in _MESHES, be in (CPUThreads(), KACPU, KAF32)
+    build = () -> _sgs_fix_state(mesh; _sgs_opts...)
+    dtnext = s -> be isa CPUThreads ? _cfl_dt(s, SGSFlow(); courant = 0.5) :
+                  _device_cfl(DeviceRun(deepcopy(s), SGSFlow(), be, AbstractSource[]), 0.5)
+    snap, dt_run = _round_trip(build, SGSFlow(), be; courant = 0.5, tag = "c2fix_$(lab)_$(_blab(be))",
+                               probe = dtnext)
+    _, s, _ = build(); _restore_state!(s, nothing, snap)
+    @test s.sgs_mom.Astar == snap.face_Astar
+    @test dtnext(s) == dt_run
+    # the trap: the flow areas of the restored state's own A0 (zeros: never run) give another Δt
+    _, s0, _ = build(); _restore_state!(s0, nothing, snap); fill!(s0.sgs_mom.Astar, 0.0)
+    @test dtnext(s0) != dt_run
+    # a snapshot without them is refused (a run without --sgs-mom-dt area)
+    _, s1, _ = build()
+    @test_throws ArgumentError _restore_state!(s1, nothing, Base.structdiff(snap, NamedTuple{(:face_Astar,)}))
 end
 
 # --- C3: time-varying rain ----------------------------------------------------

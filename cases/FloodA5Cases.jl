@@ -369,8 +369,10 @@ const Metrics = Dict{String,Dict{String,Float64}}
 
 Load the case's completed runs and compute its metrics; also writes
 `{case}/metrics.toml`. Every job also gets, from its summary:
-- `mass_balance_rel`: |volume added by the stepping − stored − removed| /
-  volume added — conservation alone (0.4.2+ summaries; NaN before)
+- `mass_balance_rel`: |volume added by the stepping + initial − stored −
+  removed| / (volume added + initial) — conservation alone (0.4.2+ summaries;
+  NaN before; `FA.mass_balance_rel`; 0.23.0: relative to the initial water
+  too, which a run with a start depth and no inputs has alone)
 - `input_error_rel`: (volume added by the stepping − exact time integral of
   the inputs) / exact — the sources' first-order time integration
 """
@@ -386,7 +388,7 @@ function analyse(c::Case; io::IO = stdout)
         s = get(runs[j.name].info, "summary", Dict())
         num(k) = Float64(get(s, k, NaN))
         applied, added = num("vol_applied_m3"), num("vol_added_m3")
-        m[j.name] = Dict("mass_balance_rel" => abs(num("conservation_error_m3")) / max(applied, eps()),
+        m[j.name] = Dict("mass_balance_rel" => FA.mass_balance_rel(s),
                          "input_error_rel" => (applied - added) / max(added, eps()))
     end
     for (job, d) in c.analyse(ctx)
