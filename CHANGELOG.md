@@ -49,7 +49,8 @@ fully resolves the bias on its own.
   On the 1 m and 2 m grids each inflow enters over the 5 m pixel that holds
   it, as on the 5 m grid (`cases/scripts/spread_inflows.jl`): the Eden's
   inflow in one 1 m cell sent Float32 standard flow to NaN within 100 s.
-  Spread, it still does by t = 500 s (2 m Float32 stays finite), so the 1 m
+  Spread, it still did by t = 433 s (the η filter's fit at a film of water,
+  under Fixed: finite now; 2 m Float32 stayed finite), and the 1 m
   reference runs in Float64 (14.8 GB on the GPU; ~7 h on an RTX PRO 6000).
   Their `--dt-max` (0.25 s per metre of cell) caps only the first, dry step.
 
@@ -59,6 +60,20 @@ fully resolves the bias on its own.
   after the SGS tables of the 5 m Carlisle mesh from 1 m pixels, 4.1 GB, were
   built). The GeoParquet writers copy in pieces (`A5Grid._copy_file`).
   Meshes and results do not change.
+- Standard flow in Float32 went to NaN on the 1 m Carlisle mesh (GPU,
+  t ≈ 433 s, step 2562): the η filter's affine fit (`_eta_residual`) at a cell
+  holding a film of 3e-29 m — what positivity-limited drainage leaves when the
+  scaled outflows are rounded to Float32, each step about 1e-7 of the last.
+  The neighbours' fit weights are ∝ the face depth (6e-28), the normal
+  matrix's determinant ∝ their square (4e-55 in Float64), which is below
+  Float32's smallest subnormal: det = 0, and 0/0 = NaN, which the filter's
+  exchange carried to every cell. The fit now returns r = 0 when det = 0 (the
+  limit as the neighbours' weights vanish). det = 0 gave a non-finite r in
+  either precision, so every run that stayed finite is unchanged, bit for
+  bit, Float32 included. The 1 m run (spread inflows, GPU Float32) is now
+  finite to t = 1800 s, mass balance 0.00033 %. Test: P14 in
+  `test/test_precision.jl` (that cell's values, and a Float32 step on a
+  flat bed with a film in one cell).
 
 ## [0.22.0] — 2026-12-20
 
