@@ -35,7 +35,7 @@ struct RelLevels end
 
 # Float64 constants that `@fp` converts along with the literals
 const _FP_NAMES = (:_G, :HFLOW_THRESHOLD, :FROUDE_LIMIT, :SWE_HDRY, :SWE_HVEL, :MOM_DAMP_HW,
-                   :ETA_FILTER_HW, :NaN, :Inf)
+                   :ETA_FILTER_HW, :SGS_CFL_AREA_FLOOR, :NaN, :Inf)
 
 _fp_rewrite(T, x) = x
 _fp_rewrite(T, x::Float64) = :(convert($T, $x))
@@ -73,8 +73,9 @@ end
 @inline _fit_reg(::Type{Float64}) = 1e-10
 @inline _fit_reg(::Type{Float32}) = 1f-5
 
-# Device arrays that stay Float64 at any working precision (mass accounting)
-const _KEEP_F64 = (:volume, :V, :V0, :clamp, :removed, :g_dv)
+# Device arrays that stay Float64 at any working precision (mass accounting;
+# `pos_out`: SGS's positivity totals, std_device.jl `_pos_out_k!`)
+const _KEEP_F64 = (:volume, :V, :V0, :clamp, :removed, :g_dv, :pos_out)
 
 """
     _to_precision(T, a) → NamedTuple

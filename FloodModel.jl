@@ -55,7 +55,7 @@ Bump PATCH for pure bug fixes with no behaviour/CLI change, MINOR for new
 features, flags, or intentional behaviour changes, and reserve 1.0.0 for
 the first release considered validated against real-world data.
 """
-const FLOODA5_VERSION = "0.20.3"
+const FLOODA5_VERSION = "0.21.0"
 
 # Guard against double-include when FloodModel.jl is included from a test
 # harness that has already loaded A5Grid or stubbed the vis modules.
@@ -4809,8 +4809,8 @@ scheme_boundary_limiter(scheme::Symbol, flow_method::Symbol) =
     _check_precision(precision, backend, flow_method) → Float64 | Float32
 
 The float type of `--precision`, or an ArgumentError: Float32 runs on the
-device backends (gpu, ka_cpu) with standard flow or SWE; the CPU-thread path
-is the Float64 reference.
+device backends (gpu, ka_cpu) with every flow model (SGS since 0.21.0); the
+CPU-thread path is the Float64 reference.
 """
 function _check_precision(precision::Symbol, backend::Symbol, flow_method::Symbol)
     precision in (:float64, :float32) ||
@@ -4819,9 +4819,6 @@ function _check_precision(precision::Symbol, backend::Symbol, flow_method::Symbo
     backend === :cpu &&
         throw(ArgumentError("--precision float32 needs --backend gpu (or ka-cpu): " *
                             "the CPU-thread path is the Float64 reference"))
-    flow_method === :sgs &&
-        throw(ArgumentError("--precision float32 is not available for --flow-model sgs " *
-                            "(standard and swe only)"))
     return Float32
 end
 
@@ -4973,7 +4970,7 @@ function run_flood_model(;
     swe_order         :: Int     = 2,         # R1: 1 | 2 (--flow-model swe)
     swe_viscosity     :: Float64 = 0.0,       # R1: eddy viscosity C_E (0 = off)
     backend           :: Symbol  = :cpu,      # WP5: :cpu | :gpu (CUDA) | :ka_cpu (device path on the CPU)
-    precision         :: Symbol  = :float64,  # 0.6.0: :float64 | :float32 (gpu / ka_cpu; standard and swe)
+    precision         :: Symbol  = :float64,  # 0.6.0: :float64 | :float32 (gpu / ka_cpu; every flow model)
     rainfall_rate     :: Float64 = 0.0,
     rainfall_series   :: Union{String,Nothing} = nothing,  # 0.11.2: uniform rain series file (mm/h)
     rainfall_series_name :: Union{String,Nothing} = nothing, # its series (.bdy with several)
@@ -6476,14 +6473,16 @@ Flow model options:
   --precision float64|float32
                      (0.6.0) Working precision of the time steps. float64
                      (default). float32: with --backend gpu (or ka-cpu), for
-                     --flow-model standard and swe — fluxes and momentum in
-                     single precision, cell volumes and the mass totals in
-                     double, water levels taken relative to a local datum, so
-                     mass is conserved as in a float64 run and depths agree
-                     with it to about 1e-6 m over short runs (longer runs
-                     diverge as any two float64 runs with different round-off
-                     do). About twice the float64 speed on GPUs with slow
-                     double-precision arithmetic. Output files are float64.
+                     every flow model (sgs since 0.21.0) — fluxes, momentum
+                     and the SGS tables in single precision, cell volumes and
+                     the mass totals in double, water levels taken relative
+                     to a local datum, so mass is conserved as in a float64
+                     run and depths agree with it to about 1e-6 m over short
+                     runs (longer runs diverge as any two float64 runs with
+                     different round-off do). About twice the float64 speed
+                     on GPUs with slow double-precision arithmetic. Not with
+                     --sgs-momentum advection (CPU only). Output files are
+                     float64.
   --cell-order spatial|file
                      Order of cells in memory during the simulation.
                      spatial (default) sorts them along a Morton curve —

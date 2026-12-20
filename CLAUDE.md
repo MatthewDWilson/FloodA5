@@ -14,7 +14,7 @@ Physics plan of record: `projectinstructions/FloodA5_Review_and_ForwardPlan_2026
 and on pull requests, once per push; a branch without a PR runs on request,
 `gh workflow run ci.yml --ref BRANCH` — push a PR branch in few steps, a run is
 two jobs of ~80 min); every merged PR bumps the version and is tagged
-(`VERSIONING.md`). Status (2026-12-19): 0.20.3 — the default engine is
+(`VERSIONING.md`). Status (2026-12-20): 0.21.0 — the default engine is
 `--flow-model standard` (SGS opt-in; `swe` a full option). Before: WP0–WP5, the SWE engine, the
 Δt-consistent 0.3.0 scheme, CPU/GPU backends, the channel series, output
 format 2 (0.4.0). The **consolidation** phase
@@ -155,6 +155,7 @@ was smooth or checkerboarded by round-off until 0.17.0.)
 0.19.6: `/inputs` in the output — the resolved sources, rain and boundaries and the volumes applied per frame (`FO.read_inputs`, derived for older files; checkpoints carry the ledger; bit-identical) — and the viewers' *Inputs* box (`/api/inputs`, `inputsctl.js`).
 0.19.7: the layers of a local 3D tileset (3DGeo-Tiles: buildings, vegetation, …) switched on and off in the Basemap box (`viewer-common/js/tilelayers.js`).
 0.19.8: the globe viewers' panel sections open and close by their titles, the state kept in the browser (`viewer-common/js/fold.js`).
+0.21.0: `--precision float32` for SGS on the device backends (SGS/GPU plan P1) — each cell's tables packed relative to its own datum (its z_min: `_sgs_flat(…; rel = true)`), faces in cell i's datum through `dzji`/`sill_r` (`_sgs_rel_offsets`, helpers `_sgs_sill`/`_sgs_j2i`/`_sgs_i2j`, ghost `_sgs_gsill`/`_sgs_gnb`/`_sgs_gz`); the A5Grid lookups and the SGS flux helpers generic in the float type; positivity totals `pos_out` and rain in Float64 (mass to Float64 round-off); Float64 bit-identical. `--sgs-momentum advection` stays CPU only (P2).
 0.20.3: OpenStreetMap buildings fixes — a download only with the viewer's header `X-FloodA5: 1` (`osm_fetch_allowed`; a link on another site starts nothing), one job at a time (kept, told to stop, over a new mesh), kept per `wet` (live runs: found while frames arrive; the viewer reads the depths again as frames arrive, by time — `fetch=update`, cache only), splits only on Overpass timeouts, ≤ 40 requests and 30 min a job, `wet` ≥ 0.001, cache entries renamed into place (Windows), unreadable or malformed cache entries downloaded again, absurd height tags ignored, CSV cells guarded against formulas (`buildings.js` `csvText`).
 0.20.2: OpenStreetMap buildings for *Flooded buildings* over basemaps without their own (experimental): fetched from Overpass only on request (`/api/osm-buildings`, `visualisation/viewer_osm.jl`; cache `~/.flooda5/cache/osm/`, generic User-Agent), matched as a tileset's buildings, drawn extruded (`viewer-common/js/osm-buildings.js`, `<engine>/js/osmbuildings.js`).
 0.20.1: the globe viewers' feature popup — a left click on a feature of a local 3D tileset shows its metadata (`viewer-common/js/featureinfo.js`, pure; `featurepopup.js`; engines `pickFeature(x, y)` with `capabilities.featureInfo`).

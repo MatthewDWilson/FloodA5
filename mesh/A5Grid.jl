@@ -2534,27 +2534,32 @@ P = W, and K = W·(d + c)^(5/3) with d the height above the top level and c
 set by K at the top level (exact there and in the deep limit). Zeros at or
 below the sill and for a slot without a table.
 """
-@inline function face_apk(t, slot::Int, wse::Float64)::Tuple{Float64,Float64,Float64}   # SGSTable or a view
+@inline function face_apk(t, slot::Int, wse::Real)   # SGSTable or a view
+    # 0.21.0: in the table's float type T (a Float32 device table: SGS in
+    # --precision float32); the level is relative to the table's own datum,
+    # whatever it is (`face_z0` is in it). For T = Float64 the arithmetic is
+    # the original one.
+    T = eltype(t.face_zr); z = zero(T)
     @inbounds z0 = t.face_z0[slot]
-    d = wse - z0
-    d > 0.0 || return 0.0, 0.0, 0.0           # also a NaN sill (no table)
+    d = convert(T, wse) - z0
+    d > z || return z, z, z                   # also a NaN sill (no table)
     fA = t.face_A; fP = t.face_P; fK = t.face_K
     nf = size(fA, 1)
     @inbounds zr = t.face_zr[slot]
     @inbounds Pt = fP[nf, slot]
-    Pt > 0.0 || return 0.0, 0.0, 0.0
+    Pt > z || return z, z, z
     if d >= zr
         dd = d - zr
         @inbounds At = fA[nf, slot]
         @inbounds Kt = fK[nf, slot]
-        c = (Kt / Pt)^0.6
-        return At + Pt * dd, Pt, Pt * (dd + c)^(5 / 3)
+        c = (Kt / Pt)^T(0.6)
+        return At + Pt * dd, Pt, Pt * (dd + c)^T(5 / 3)
     end
     u  = sqrt(d / zr) * (nf - 1)
     lo = min(unsafe_trunc(Int, u), nf - 2)    # level index − 1 below wse
-    r0 = (lo / (nf - 1))^2; r1 = ((lo + 1) / (nf - 1))^2
+    r0 = (T(lo) / T(nf - 1))^2; r1 = (T(lo + 1) / T(nf - 1))^2
     f  = (d / zr - r0) / (r1 - r0)
-    f  = f < 0.0 ? 0.0 : (f > 1.0 ? 1.0 : f)
+    f  = f < z ? z : (f > one(T) ? one(T) : f)
     @inbounds begin
         A = fA[lo + 1, slot] + f * (fA[lo + 2, slot] - fA[lo + 1, slot])
         P = fP[lo + 1, slot] + f * (fP[lo + 2, slot] - fP[lo + 1, slot])
@@ -2575,15 +2580,16 @@ energy level `wse`, each strip of the face at its own critical depth
 (`_sgs_critical_q`, 0.8.0). Zero at or below the sill and for a slot without
 a table.
 """
-@inline function face_crit(t, slot::Int, wse::Float64)::Float64
+@inline function face_crit(t, slot::Int, wse::Real)    # (any float type, as face_apk)
+    T = eltype(t.face_zr); z = zero(T)
     @inbounds z0 = t.face_z0[slot]
-    d = wse - z0
-    d > 0.0 || return 0.0
+    d = convert(T, wse) - z0
+    d > z || return z
     fC = t.face_C; fP = t.face_P
     nf = size(fC, 1)
     @inbounds zr = t.face_zr[slot]
     @inbounds Pt = fP[nf, slot]
-    Pt > 0.0 || return 0.0
+    Pt > z || return z
     if d >= zr
         @inbounds Ct = fC[nf, slot]
         c = cbrt(Ct / Pt)^2
@@ -2592,9 +2598,9 @@ a table.
     end
     u  = sqrt(d / zr) * (nf - 1)
     lo = min(unsafe_trunc(Int, u), nf - 2)
-    r0 = (lo / (nf - 1))^2; r1 = ((lo + 1) / (nf - 1))^2
+    r0 = (T(lo) / T(nf - 1))^2; r1 = (T(lo + 1) / T(nf - 1))^2
     f  = (d / zr - r0) / (r1 - r0)
-    f  = f < 0.0 ? 0.0 : (f > 1.0 ? 1.0 : f)
+    f  = f < z ? z : (f > one(T) ? one(T) : f)
     @inbounds return fC[lo + 1, slot] + f * (fC[lo + 2, slot] - fC[lo + 1, slot])
 end
 
@@ -2647,16 +2653,21 @@ This preserves a positive driving head between neighbouring overfull cells and
 allows the SGS solver to propagate volume across a flat upstream basin even when
 individual cells have filled their hypsometric range.
 """
-@inline function wse_from_volume(t, V::Float64)::Float64      # SGSTable or a view of one (WP5)
-    V <= 0.0 && return t.z_min
-    V >= t.vol_curve[end] && return t.z_max + (V - t.vol_curve[end]) / t.cell_area
+@inline function wse_from_volume(t, V::Real)      # SGSTable or a view of one (WP5)
+    # 0.21.0: in the table's float type T (the volume, Float64 at any working
+    # precision, is rounded to it once); the level is in the table's datum
+    # (`elev_bins`, `z_min`, `z_max`). For T = Float64 the original arithmetic.
+    T = eltype(t.vol_curve)
+    V <= zero(V) && return t.z_min
+    v = convert(T, V)
+    v >= t.vol_curve[end] && return t.z_max + (v - t.vol_curve[end]) / t.cell_area
     # Binary search for bracketing interval
     lo, hi = 1, length(t.vol_curve)
     while hi - lo > 1
         mid = (lo + hi) >>> 1
-        t.vol_curve[mid] <= V ? lo = mid : hi = mid
+        t.vol_curve[mid] <= v ? lo = mid : hi = mid
     end
-    frac = (V - t.vol_curve[lo]) / (t.vol_curve[hi] - t.vol_curve[lo] + 1e-15)
+    frac = (v - t.vol_curve[lo]) / (t.vol_curve[hi] - t.vol_curve[lo] + T(1e-15))
     return t.elev_bins[lo] + frac * (t.elev_bins[hi] - t.elev_bins[lo])
 end
 
@@ -2667,8 +2678,9 @@ Centroid of the wetted area of the cell at level `wse` (m east / north of the
 cell centre), interpolated from `wet_cx`/`wet_cy`: the lowest point of the
 main basin for a dry cell, the polygon's centroid for a submerged one.
 """
-@inline function wet_centroid(t, wse::Float64)::Tuple{Float64,Float64}   # SGSTable or a view
+@inline function wet_centroid(t, w::Real)   # SGSTable or a view (any float type, as wse_from_volume)
     eb = t.elev_bins; n = length(eb)
+    wse = convert(eltype(eb), w)
     @inbounds begin
         wse <= eb[1] && return t.wet_cx[1], t.wet_cy[1]
         wse >= eb[n] && return t.wet_cx[n], t.wet_cy[n]
@@ -2677,7 +2689,7 @@ main basin for a dry cell, the polygon's centroid for a submerged one.
             mid = (lo + hi) >>> 1
             eb[mid] <= wse ? lo = mid : hi = mid
         end
-        f = (wse - eb[lo]) / (eb[hi] - eb[lo] + 1e-15)
+        f = (wse - eb[lo]) / (eb[hi] - eb[lo] + eltype(eb)(1e-15))
         return t.wet_cx[lo] + f * (t.wet_cx[hi] - t.wet_cx[lo]), t.wet_cy[lo] + f * (t.wet_cy[hi] - t.wet_cy[lo])
     end
 end
@@ -2687,15 +2699,16 @@ end
 
 Return the wetted plan area (m²) at a given WSE by interpolating area_curve.
 """
-@inline function wetted_area_from_wse(t, wse::Float64)::Float64   # SGSTable or a view (WP5)
-    wse <= t.z_min && return 0.0
+@inline function wetted_area_from_wse(t, w::Real)   # SGSTable or a view (WP5; any float type, as wse_from_volume)
+    T = eltype(t.elev_bins); wse = convert(T, w)
+    wse <= t.z_min && return zero(T)
     wse >= t.z_max && return t.cell_area
     lo, hi = 1, length(t.elev_bins)
     while hi - lo > 1
         mid = (lo + hi) >>> 1
         t.elev_bins[mid] <= wse ? lo = mid : hi = mid
     end
-    frac = (wse - t.elev_bins[lo]) / (t.elev_bins[hi] - t.elev_bins[lo] + 1e-15)
+    frac = (wse - t.elev_bins[lo]) / (t.elev_bins[hi] - t.elev_bins[lo] + T(1e-15))
     return t.area_curve[lo] + frac * (t.area_curve[hi] - t.area_curve[lo])
 end
 

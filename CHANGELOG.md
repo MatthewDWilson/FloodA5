@@ -33,6 +33,55 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+## [0.21.0] â€” 2026-12-20
+
+SGS in Float32 on the device backends (MINOR; plan P1 of the SGS GPU/momentum
+plan). Float64 results do not change: SGS device runs (`ka-cpu`, `gpu`) are
+bit-identical to 0.20.3 frame for frame, the CPU path is untouched, and the
+determinism fingerprints are unchanged.
+
+### Added
+- **`--precision float32` with `--flow-model sgs`** on `--backend gpu` and
+  `ka-cpu` (it was refused). The design is the one standard flow and SWE use
+  since 0.6.0 (ARCHITECTURE.md Â§6a): depths, fluxes, the SGS tables'
+  curves and face geometry are Float32; cell volumes, the rain and
+  boundary volumes, the positivity totals and the mass sums stay Float64.
+  Levels are relative: each cell's tables are stored about its own datum
+  (`z_min`, subtracted in Float64 when the tables are packed,
+  `_sgs_flat(â€¦; rel = true)`), and a face sees cell j's levels in cell i's
+  datum through a per-edge Float64 offset taken before the cast
+  (`dzji`, `sill_r`; ghosts `g_sill_r`, `g_dnb`, `g_zc`, `g_znb`;
+  `_sgs_rel_offsets`). The level helpers `_sgs_sill`, `_sgs_j2i`,
+  `_sgs_i2j` (kernels.jl) and `_sgs_gsill`, `_sgs_gnb`, `_sgs_gz`
+  (sgs_device.jl) are the identity under `AbsLevels`, so Float64 runs take
+  the same arithmetic as before. The SGS face kernel, the table look-ups
+  (`face_apk`, `face_crit`, `wse_from_volume`, `wet_centroid`,
+  `wetted_area_from_wse` in `mesh/A5Grid.jl`) and the SGS helpers in
+  `flow2d.jl` are generic in the float type (`@fp T`).
+- Positivity on the device sums each cell's outflow in the volume's type
+  (`_pos_out_k!`; `pos_out` stays Float64), and a Float32 run scales by
+  `1 âˆ’ 8Â·eps(Float32)` less (`_pos_margin`) so a Float32 flux rounded up
+  cannot overdraw a cell; Float64 and standard-flow Float32 arithmetic are
+  unchanged. Without it the gather's clamp at zero gained ~1e-11 of the
+  volume per run.
+- `test/test_precision.jl` (CI, `ka-cpu`): SGS on a rough pool and an oblique
+  channel (25 m cells of 1 m pixels, `--sgs-sampling pixels`), at datum 0 and
+  500 m â€” RelLevels in Float64 against AbsLevels (P9: levels to 1e-12 m),
+  Float32 against Float64 (P10: mass to 1e-15 of the volume, levels within
+  1 cm, storage within 1e-5), datum independence (P11) and a lake at rest
+  at 1000 m (P12); P6 checks the refusals that remain. `test/test_checkpoint.jl`:
+  Float32 SGS device runs in C1 (with and without positivity) and a
+  grid-rain round trip in C3.
+- `benchmarks/run.jl --models sgs` (re-runs only those Carlisle rows and keeps
+  the others; per-row provenance); the Carlisle section has an SGS row on
+  A5 res 18, the mesh with SGS tables; notebook 05 plots it.
+
+### Changed
+- `DeviceRun` itself refuses a state with SGS momentum (`--sgs-momentum
+  advection`, CPU only since 0.19.0): `run_flood_model` refused it already,
+  but a `DeviceRun` built directly ran the Float64 kernels without the terms.
+  Their device port is plan P2.
+
 ## [0.20.3] — 2026-12-19
 
 Globe viewers: OpenStreetMap buildings fixes (from a review of 0.20.2). Viewer only.

@@ -1069,10 +1069,10 @@ but are still visited on the GPU, so a mostly dry domain moves the crossover
 upward. Rerun the suite on your own hardware (`benchmarks/`,
 `notebooks/05_performance.ipynb`): FP64 throughput varies a lot between GPUs.
 
-**Float32** (`--precision float32`, 0.6.0; `surfacewater/precision.jl`).
-For the standard and SWE solvers on a device backend (`KADevice(ka;
-precision = Float32)`); the CPU-thread path is always Float64, and SGS is
-refused. The kernel bodies are generic in the float type: literals and
+**Float32** (`--precision float32`, 0.6.0, SGS since 0.21.0;
+`surfacewater/precision.jl`). For every solver on a device backend
+(`KADevice(ka; precision = Float32)`; not `--sgs-momentum advection`, which
+runs on the CPU only); the CPU-thread path is always Float64. The kernel bodies are generic in the float type: literals and
 physical constants inside `@fp T …` are converted to `T`, which is the
 identity for Float64, so the Float64 code is unchanged. Three things keep
 Float32 usable:
@@ -1084,13 +1084,32 @@ Float32 usable:
   bed differences (`zsi`, `zsj`, `dzadj`, `zva`, `zvb`, … from
   `_rel_offsets`; `dzadj`, `dzji`, `dsill`, `gdz` for SWE) computed once in
   Float64 and then stored in Float32. Results do not depend on the
-  elevation datum (`test/test_precision.jl` P5). Float64 keeps the original
+  elevation datum (`test/test_precision.jl` P4, P11). Float64 keeps the original
   arithmetic (`AbsLevels`); all level arithmetic goes through helpers that
   dispatch on the mode (`_edge_levels`, `_diamond_dn`, `_swe_face_z`, …).
+  SGS (`sgs_device.jl`): each cell's tables are packed relative to its own
+  datum $`d`$, its lowest ground `z_min` (`_sgs_flat(…; rel = true)`:
+  `elev_bins`, `z_min`, `z_max` and the faces' sills `face_z0` less $`d`$, in
+  Float64; the face tables' A, P, K, C are already functions of the height
+  above the sill, and the volume and area curves hold no level), so a
+  cell's level is its height above its lowest ground. A face works in cell
+  i's datum, with `dzji` $`= d_j - d_i`$ and `sill_r` $`=`$ sill $`- d_i`$; the WSE
+  gradient with `dzadj` $`= d_j - d_i`$; a boundary side with `g_sill_r`,
+  `g_dnb`, `g_zc`, `g_znb` (`_sgs_rel_offsets`; helpers `_sgs_sill`,
+  `_sgs_j2i`, `_sgs_i2j`, `_sgs_gsill`, `_sgs_gnb`, `_sgs_gz`). The flow path
+  at the face's level reads cell j's table at that level in j's datum, the
+  critical limit the face table at the upstream level. The table lookups
+  (`wse_from_volume`, `face_apk`, `face_crit`, `wet_centroid`,
+  `wetted_area_from_wse`) work in the table's float type and datum.
 - *Volumes and mass totals in Float64.* `_to_precision` converts the device
   arguments but keeps `volume`, the SWE stage volumes and the boundary and
   clamp totals (`_KEEP_F64`); sums run in `eltype(volume)`. Conservation in
-  Float32 runs is $`10^{-12}`$–$`10^{-8}`$ relative (Float64: $`10^{-14}`$).
+  Float32 runs is $`10^{-12}`$–$`10^{-8}`$ relative (Float64: $`10^{-14}`$). SGS also
+  keeps its rain areas and gridded rain rates in Float64 (`DeviceRun`), so
+  its Float32 runs conserve mass to Float64 round-off. The positivity
+  limiter's outflow totals (`pos_out`) are Float64 too, and in Float32 it
+  multiplies its scale by $`1 - 8\,\varepsilon_{32}`$ (`_pos_margin`), so a flux rounded up
+  cannot draw a cell below zero (the gather's clamp would then add volume).
 - *Round-off-scaled thresholds* where Float64 used $`10^{-10}`$
   (`_ghost_above`, `_fit_reg`).
 
@@ -1130,6 +1149,8 @@ at the end of the run, against the CPU run unless stated):
 | (582 012 cells; CPU 328 s) | | GPU Float32 | 94 | $`-2 \cdot 10^{-8}`$ | 0.9999 | $`9 \cdot 10^{-6}`$ | $`5 \cdot 10^{-4}`$ | $`1 \cdot 10^{-8}`$ |
 | Cartesian 5 m, 1 h | SWE | GPU Float64 | 893 | (reference) | | | | $`2 \cdot 10^{-14}`$ |
 | | | GPU Float32 | 388 | $`-9 \cdot 10^{-9}`$ | 0.9999 | $`2 \cdot 10^{-4}`$ | $`5 \cdot 10^{-2}`$ | $`9 \cdot 10^{-13}`$ |
+| A5 res 18 (SGS tables), 6 h | SGS | GPU Float64 | 127–143 | $`5 \cdot 10^{-6}`$ | 0.9911 | $`6.8 \cdot 10^{-3}`$ | 0.55 | $`1 \cdot 10^{-13}`$ |
+| (CPU, 4 threads: 752 s) | | GPU Float32 | 127 | $`-3 \cdot 10^{-7}`$ | 0.9905 | $`7.7 \cdot 10^{-3}`$ | 0.58 | $`1 \cdot 10^{-12}`$ |
 
 Float32 changes storage by at most $`10^{-5}`$ where the Float64 GPU run itself
 reproduces the CPU (Cartesian meshes, SWE), with depth differences of
@@ -1142,6 +1163,18 @@ kernels (`wall_first5_steps_s` in the run summary), which is most of the
 wall time of the small runs above; FP64 throughput varies a lot between GPUs
 (1/64 of FP32 on most workstation and consumer cards), so the Float32 gain
 should be measured per machine.
+
+The SGS rows were measured with 0.21.0 on another machine (RTX 4000 SFF Ada,
+`carlisle_a5_res18_sgs.parquet`, `--inflow-bci carlisle_wgs84.bci --rainfall 10
+--sim-duration 21600 --dt-max 10`; the GPU Float64 wall time over three
+runs). SGS behaves as standard flow on A5: the Float32 run differs from the
+CPU run as much as the Float64 GPU run does (2.5% and 2.1% of cells by over
+1 cm, at most 0.58 and 0.55 m at single cells), and from the Float64 GPU run
+by as much again. On the cases `sgs_pool` (6 h) and `channel_constriction`
+(4 h) on the GPU, where Float64 GPU and CPU agree to $`10^{-13}`$ m, Float32 is
+within $`3 \cdot 10^{-6}`$ and $`5 \cdot 10^{-6}`$ m of them, storage within $`10^{-6}`$. At
+30 000 cells the GPU steps are bound by kernel launches, so Float32 gains no
+time; the Float64 GPU run of 0.21.0 is bit-identical to that of 0.20.3.
 
 **Adding a pass** (or a phase to an existing solver): write the body in the
 solver's `*_device.jl` (or `kernels.jl`), make the CPU function call it

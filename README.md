@@ -1,5 +1,5 @@
 ![Status: In Development](https://img.shields.io/badge/Status-In_Development-green)
-![Version 0.20.3](https://img.shields.io/badge/Version-0.20.3-lightgrey)
+![Version 0.21.0](https://img.shields.io/badge/Version-0.21.0-lightgrey)
 ![Julia 1.12+](https://img.shields.io/badge/Julia-1.12%2B-blue)
 ![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue)
 
@@ -28,8 +28,8 @@ What it offers:
 - **Any mesh family** through one mesh contract (GeoParquet cells with
   neighbour lists). Meshes can be generated from an area of interest or a
   raster, or imported.
-- **CPU threads or an NVIDIA GPU** for every engine; Float32 on the GPU for
-  `standard` and `swe`. Results are deterministic across thread counts.
+- **CPU threads or an NVIDIA GPU** for every engine, in Float64 or Float32.
+  Results are deterministic across thread counts.
 - **Reproducible output.** Each HDF5 file records the version, commit, command
   line, resolved options, inputs and the mesh, and `--rerun` reproduces the run
   bit for bit. Statistics over the run (maximum depth, hazard classes, first
@@ -217,7 +217,7 @@ the visualisers in tests and batch runs.
 Each time step is multi-threaded (`julia --threads auto`) or runs on an NVIDIA
 GPU (`--backend gpu`, worthwhile from about $`10^5`$ cells;
 [docs/ARCHITECTURE.md §6a](docs/ARCHITECTURE.md)). On the GPU,
-`--precision float32` (standard and SWE) roughly doubles the step rate of large
+`--precision float32` (every engine) roughly doubles the step rate of large
 meshes, with volumes and mass totals kept in Float64. As a guide, a
 580 000-cell 5 m mesh of the Carlisle domain runs one simulated hour in about
 330 s on 16 CPU threads and about 100 s on a workstation GPU.
@@ -272,7 +272,7 @@ The next developments, roughly in order (not a commitment):
 - **Benchmarks against other models**: LISFLOOD-FP on matched raster-aligned
   grids, and D-Flow FM; the Thacker (1981) analytic oscillation.
 - **Performance**: a Julia package with precompilation (start-up now dominates
-  short runs); Float32 for the sub-grid engine.
+  short runs); the SGS momentum terms on the GPU.
 - **Visualisation**: velocity arrows; geoid grids for the globe viewers'
   vertical offset.
 - **Longer term**: adaptive multi-resolution meshes; water-level (tidal)

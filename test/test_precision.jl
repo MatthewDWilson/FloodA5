@@ -23,19 +23,37 @@
 #   P5  a lake at rest over an uneven bed at z ≈ 1000 m stays at rest in
 #       Float32 (SWE, and standard flow with the diamond gradient and the η
 #       filter)
-#   P6  refusals: Float32 with AbsLevels, with SGS, on the CPU-thread backend
+#   P6  refusals: Float32 with AbsLevels, on the CPU-thread backend; a device
+#       run with --sgs-momentum advection (CPU only)
 #   P7  the command line: --precision float32 --backend ka-cpu is recorded in
 #       the output and --rerun reproduces it bit for bit; float32 without a
 #       device backend is refused
 #   P8  (FLOODA5_TEST_GPU=1 only) the GPU in Float32 against the Float64 CPU
 #       run, as P3
 #
+# SGS (0.21.0): tables from the pixels of a 5 m DEM (`--sgs-sampling pixels`)
+# on a 25 m Cartesian mesh, at datums of 0 and 500 m: a pool on rough ground
+# filled from a point (closed), and a valley with a channel oblique to the
+# cells fed at its upper end, with rain (open boundaries). (Rain on the pool's
+# rough slopes makes it sensitive to round-off: a 1e-13 change of the rain
+# moves single levels by 2 mm in Float64 — so the pool has none here.)
+#   P6  refusals (SGS): a device run with --sgs-momentum advection
+#   P9  SGS RelLevels in Float64 = the original arithmetic to round-off
+#   P10 SGS Float32 against the Float64 CPU run: mass conserved to Float64
+#       round-off (volumes, the positivity totals, rain and sources in
+#       Float64); levels within 1 cm (the bar; the largest difference is
+#       2 mm, in a cell 4% wet, the median 1e-8 m), within 1e-4 m where
+#       deeper than 0.1 m; storage within 1e-5 (bar: 0.1%)
+#   P11 SGS Float32 does not depend on the datum (0 m against 500 m)
+#   P12 SGS Float32: a lake at rest over the rough ground at z ≈ 1000 m stays
+#       at rest
+#
 #   FLOODA5_NO_VIS=1 julia --project=. test/test_precision.jl
 
 ENV["FLOODA5_NO_VIS"] = "1"
 include(joinpath(@__DIR__, "..", "FloodModel.jl"))
 
-using Test, Logging
+using Test, Logging, Random, ArchGDAL
 
 _quiet(f) = with_logger(f, SimpleLogger(stderr, Logging.Error))
 const _R = A5Grid._EARTH_R
@@ -175,14 +193,12 @@ end
 @testset "P6 — refusals" begin
     @test_throws ArgumentError KADevice(KA; precision = Float32, levels = AbsLevels())
     @test_throws ArgumentError KADevice(KA; precision = Float16)
-    m, s, src = _state(_MESHES[2][2], StandardFlow(); scheme_options(:recommended, :sgs)...)
-    @test_throws ArgumentError DeviceRun(s, SGSFlow(), F32, AbstractSource[src])
-    @test_throws ArgumentError DeviceRun(s, SGSFlow(), REL64, AbstractSource[src])
     @test _check_precision(:float64, :cpu, :sgs) === Float64
     @test _check_precision(:float32, :gpu, :standard) === Float32
     @test _check_precision(:float32, :ka_cpu, :swe) === Float32
+    @test _check_precision(:float32, :gpu, :sgs) === Float32       # 0.21.0
     @test_throws ArgumentError _check_precision(:float32, :cpu, :standard)
-    @test_throws ArgumentError _check_precision(:float32, :gpu, :sgs)
+    @test_throws ArgumentError _check_precision(:float32, :cpu, :sgs)
     @test_throws ArgumentError _check_precision(:float16, :gpu, :standard)
 end
 
@@ -219,6 +235,155 @@ end
                                                sim_duration = 10.0)
 end
 
+# ── SGS (0.21.0) ────────────────────────────────────────────────────────────
+
+const _SDIR = mktempdir()
+const _SP, _SK = 5.0, 5                                   # 5 m pixels, 25 m cells
+function _tif(path, z, px)
+    ArchGDAL.create(path; driver = ArchGDAL.getdriver("GTiff"), width = size(z, 1), height = size(z, 2),
+                    nbands = 1, dtype = Float64) do ds
+        ArchGDAL.setgeotransform!(ds, [338500.0, px, 0.0, 557750.0, 0.0, -px])
+        ArchGDAL.setproj!(ds, ArchGDAL.toWKT(ArchGDAL.importEPSG(27700)))
+        ArchGDAL.write!(ds, z, 1)
+    end
+    return path
+end
+_blocks(z) = [sum(z[_SK*c+1:_SK*c+_SK, _SK*r+1:_SK*r+_SK]) / _SK^2
+              for c in 0:(size(z, 1) ÷ _SK - 1), r in 0:(size(z, 2) ÷ _SK - 1)]
+
+# the 5 m ground at datum z0 (800 × 600 m): `:pool` a rough bowl, `:channel` a
+# valley falling along x with a 20 m channel 1.5 m deep at 14° to the cells
+function _sgs_ground(kind, z0)
+    rng = Random.MersenneTwister(11)
+    z = zeros(160, 120)
+    for c in axes(z, 1), r in axes(z, 2)
+        x = (c - 0.5) * _SP; y = (r - 0.5) * _SP
+        z[c, r] = if kind === :pool
+            z0 + 4.0 * (((x - 400) / 300)^2 + ((y - 300) / 220)^2) + 0.6 * sin(x / 37) * cos(y / 23) + 0.4 * rand(rng)
+        else
+            dn = abs(y - 300 - 0.25 * (x - 400))
+            z0 + 3.0 - 0.004 * x + 0.01 * dn + (dn < 10 ? -1.5 : 0.0) + 0.3 * rand(rng)
+        end
+    end
+    return z
+end
+
+# the mesh with its SGS tables from the pixels, the state, the point source
+function _sgs_case(kind, z0)
+    zf = _sgs_ground(kind, z0)
+    fine = _tif(joinpath(_SDIR, "$(kind)_$(z0)_5.tif"), zf, _SP)
+    coarse = _tif(joinpath(_SDIR, "$(kind)_$(z0)_25.tif"), _blocks(zf), _SK * _SP)
+    m = _quiet(() -> generate_cartesian_mesh_raster(coarse))
+    _quiet(() -> build_sgs_tables!(m, fine; sampling = :pixels))
+    s = _quiet(() -> initialise_flow_model(m, SGSFlow(); manning_n = 0.035, scheme_options(:recommended, :sgs)...))
+    fill!(s.ghost_cell_bc, kind === :pool ? Closed : ZeroGradient)
+    x = [c.center_lon for c in m.cells]; y = [c.center_lat for c in m.cells]
+    k = kind === :pool ? argmin((x .- sum(x) / length(x)) .^ 2 .+ (y .- sum(y) / length(y)) .^ 2) :
+                         argmin(s.elevation .+ 1e3 .* (x .- minimum(x)))   # the channel's upper end
+    Q = kind === :pool ? 20.0 : 15.0
+    return m, s, InjectionPoint(k, s.cell_ids[k], Q, m.cells[k].center_lon, m.cells[k].center_lat), Q
+end
+_sgs_rain(kind) = kind === :pool ? 0.0 : RAIN
+const _SGS_CASES = Dict((k, z0) => _sgs_case(k, z0) for k in (:pool, :channel), z0 in (0.0, 500.0))
+
+const _ST = 1800.0
+function _sgs_run(kind, z0, backend)
+    m, s0, src, _ = _SGS_CASES[(kind, z0)]
+    s = deepcopy(s0)
+    BOUNDARY_POSITIVITY[] = true                            # (the SGS default, --scheme recommended)
+    try
+        _quiet(() -> run_simulation!(s, m, _ST, 10.0, nothing, :none; method = SGSFlow(), courant = 0.5,
+                                     source_order = :post, rainfall_rate = _sgs_rain(kind),
+                                     all_sources = AbstractSource[src], backend = backend))
+    finally
+        BOUNDARY_POSITIVITY[] = false
+    end
+    return s
+end
+_sgs_wse(s) = [s.volume[i] > 0.0 ? wse_from_volume(s.sgs_tables[i], s.volume[i]) : NaN for i in eachindex(s.volume)]
+function _sgs_mass_err(kind, z0, s)
+    _, s0, _, Q = _SGS_CASES[(kind, z0)]
+    vin = sum(s0.volume) + Q * _ST + _sgs_rain(kind) * _ST * sum(s0.cell_area)
+    return abs(sum(s.volume) + s.vol_removed - vin) / vin
+end
+# max |Δη| where both runs are wet (> `h` m), the relative storage difference, the wet cells
+function _sgs_diff(ref, s; h = 0.01)
+    wet = (ref.water_depth .> h) .& (s.water_depth .> h)
+    return maximum(abs.(_sgs_wse(s)[wet] .- _sgs_wse(ref)[wet]); init = 0.0), sum(s.volume) / sum(ref.volume) - 1,
+           count(wet)
+end
+const _SGS_REF = Dict(c => _sgs_run(c..., CPUThreads()) for c in keys(_SGS_CASES))
+
+@testset "P6 — refusals (SGS)" begin
+    m, s0, src, _ = _SGS_CASES[(:pool, 0.0)]
+    @test DeviceRun(deepcopy(s0), SGSFlow(), F32, AbstractSource[src]) isa DeviceRun{:sgs}
+    s = deepcopy(s0)
+    s.sgs_mom = _sgs_mom_work(_swe_face_geometry(m.cells, s.edges), s, :advection)
+    @test_throws ArgumentError DeviceRun(s, SGSFlow(), F32, AbstractSource[src])     # CPU only (P2 of the plan)
+    @test_throws ArgumentError DeviceRun(s, SGSFlow(), KADevice(KA), AbstractSource[src])
+end
+
+@testset "P9 — SGS: RelLevels in Float64 = AbsLevels to round-off ($kind, z0 = $z0)" for kind in (:pool, :channel),
+        z0 in (0.0, 500.0)
+    ref = _SGS_REF[(kind, z0)]
+    dev = _sgs_run(kind, z0, REL64)
+    dη, ds, nwet = _sgs_diff(ref, dev)
+    @info "SGS $kind, z0 = $z0 m: RelLevels vs AbsLevels (Float64) max |Δη| = $dη m over $nwet wet cells, " *
+          "storage $ds, max |Δh| $(_dh(ref, dev)) m"
+    @test nwet > 50
+    @test dη < 1e-10 && abs(ds) < 1e-12
+    @test _sgs_mass_err(kind, z0, dev) < 1e-12
+    @test kind === :pool || abs(dev.vol_removed - ref.vol_removed) <= 1e-9 * ref.vol_removed
+end
+
+@testset "P10 — SGS: Float32 against Float64 ($kind, z0 = $z0)" for kind in (:pool, :channel), z0 in (0.0, 500.0)
+    ref = _SGS_REF[(kind, z0)]
+    dev = _sgs_run(kind, z0, F32)
+    dη, ds, nwet = _sgs_diff(ref, dev)
+    dη_deep, _, ndeep = _sgs_diff(ref, dev; h = 0.1)
+    me = _sgs_mass_err(kind, z0, dev)
+    @info "SGS $kind, z0 = $z0 m: Float32 vs Float64 max |Δη| = $dη m over $nwet wet cells " *
+          "($dη_deep m over $ndeep deeper than 0.1 m), storage $ds, mass error $me " *
+          "(Float64 run: $(_sgs_mass_err(kind, z0, ref)))"
+    @test _sgs_mass_err(kind, z0, ref) < 1e-12
+    @test me < 1e-12                                       # volume, positivity totals, rain, sources in Float64
+    @test dη < 0.01 && dη_deep < 1e-4 && abs(ds) < 1e-5   # (proposed bar: 1 cm, 0.1 %)
+    @test _csi(ref, dev) > 0.99
+    @test all(isfinite, dev.volume) && all(>=(0.0), dev.volume)
+    @test kind === :pool || (dev.vol_removed > 0.0 && abs(dev.vol_removed / ref.vol_removed - 1) < 1e-4)
+end
+
+@testset "P11 — SGS: Float32 does not depend on the datum ($kind)" for kind in (:pool, :channel)
+    lo = _sgs_run(kind, 0.0, F32); hi = _sgs_run(kind, 500.0, F32)
+    # the tables are differenced in Float64 before they are rounded: the datum enters
+    # only through Float64 round-off of the ground (1e-13 m at 500 m)
+    @test _dh(lo, hi) < 1e-5
+end
+
+@testset "P12 — SGS: Float32 lake at rest at z ≈ 1000 m" begin
+    zf = _sgs_ground(:pool, 1000.0)
+    fine = _tif(joinpath(_SDIR, "lake_5.tif"), zf, _SP)
+    m = _quiet(() -> generate_cartesian_mesh_raster(_tif(joinpath(_SDIR, "lake_25.tif"), _blocks(zf), _SK * _SP)))
+    _quiet(() -> build_sgs_tables!(m, fine; sampling = :pixels))
+    s = _quiet(() -> initialise_flow_model(m, SGSFlow(); manning_n = 0.035, scheme_options(:recommended, :sgs)...))
+    fill!(s.ghost_cell_bc, Closed)
+    η = 1002.5                                              # partly wet cells around a deep middle
+    for (i, t) in enumerate(s.sgs_tables)                   # volume at η (the inverse of wse_from_volume)
+        s.volume[i] = η <= t.z_min ? 0.0 : η >= t.z_max ? t.vol_curve[end] + (η - t.z_max) * t.cell_area :
+            (k = clamp(searchsortedlast(t.elev_bins, η), 1, length(t.elev_bins) - 1);
+             t.vol_curve[k] + (η - t.elev_bins[k]) / (t.elev_bins[k+1] - t.elev_bins[k]) * (t.vol_curve[k+1] - t.vol_curve[k]))
+        s.water_depth[i] = s.volume[i] > 0.0 ? wse_from_volume(t, s.volume[i]) - t.z_min : 0.0
+    end
+    v0 = sum(s.volume); wet = s.volume .> 0.0
+    @test 50 < count(wet) < length(wet)
+    _quiet(() -> run_simulation!(s, m, 300.0, 10.0, nothing, :none; method = SGSFlow(), courant = 0.5,
+                                 source_order = :post, backend = F32))
+    w = _sgs_wse(s)
+    @test maximum(abs.(w[wet] .- η)) < 1e-5                 # round-off of the tables' levels in Float32
+    @test abs(sum(s.volume) - v0) < 1e-12 * v0
+    @test maximum(abs, s.edges.flux_Q) < 1e-3               # m³/s through 25 m faces: speeds < 1e-5 m/s
+end
+
 if get(ENV, "FLOODA5_TEST_GPU", "") == "1"
     gpu32 = _cuda_backend(; precision = Float32)
     @testset "P8 — GPU Float32 against Float64 CPU ($lab, $name)" for (lab, mesh) in _MESHES,
@@ -229,6 +394,14 @@ if get(ENV, "FLOODA5_TEST_GPU", "") == "1"
         @test _dh(ref, dev) < (amplifies ? 1e-3 : 1e-4)
         @test _mass_err(dev, v0, 300.0) < 1e-6
         @test _csi(ref, dev) > 0.99
+    end
+    @testset "P8 — GPU Float32 against Float64 CPU (SGS $kind, z0 = 500)" for kind in (:pool, :channel)
+        dev = Base.invokelatest(_sgs_run, kind, 500.0, gpu32)
+        dη, ds, _ = _sgs_diff(_SGS_REF[(kind, 500.0)], dev)
+        dη_deep, _, _ = _sgs_diff(_SGS_REF[(kind, 500.0)], dev; h = 0.1)
+        @info "SGS $kind: GPU Float32 vs CPU Float64 max |Δη| = $dη m ($dη_deep deeper than 0.1 m), storage $ds"
+        @test _sgs_mass_err(kind, 500.0, dev) < 1e-12
+        @test dη < 0.01 && dη_deep < 1e-4 && abs(ds) < 1e-5
     end
 end
 

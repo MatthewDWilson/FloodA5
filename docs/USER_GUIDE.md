@@ -229,7 +229,7 @@ The default changed from `sgs` to `standard` in 0.5.0 (see §10).
 |---|---|
 | `--backend cpu` (default) | CPU threads (`julia --threads auto`). The Float64 reference; thread-deterministic. |
 | `--backend gpu` | An NVIDIA GPU through CUDA.jl (full environment, `--project=.`), every flow model. The state stays on the GPU and is copied back for output and log lines; results agree with the CPU to round-off. In a continuous run the GPU overtakes the CPU at about $`10^{5}`$ cells (`ARCHITECTURE.md` §6a; `benchmarks/`, `notebooks/05_performance.ipynb`). Standard flow on a GPU needs edge momentum and the local CFL rule — the defaults. |
-| `--precision float32` | With `--backend gpu`, for `standard` and `swe` (not `sgs`): fluxes and momentum in single precision, volumes and mass totals in double, so mass is conserved as in Float64 and depths agree with it to about $`10^{-6}`$ m over short runs. About twice the Float64 rate on GPUs with slow double-precision arithmetic, from about $`10^{6}`$ cells (standard) and $`2.5 \cdot 10^{5}`$ cells (SWE) (`ARCHITECTURE.md` §6a). Output files stay Float64. |
+| `--precision float32` | With `--backend gpu`, for every flow model (`sgs` since 0.21.0, not with `--sgs-momentum advection`): fluxes, momentum and the SGS tables in single precision, volumes and mass totals in double, so mass is conserved as in Float64 and depths agree with it to about $`10^{-6}`$ m over short runs. About twice the Float64 rate on GPUs with slow double-precision arithmetic, from about $`10^{6}`$ cells (standard) and $`2.5 \cdot 10^{5}`$ cells (SWE) (`ARCHITECTURE.md` §6a). Output files stay Float64. |
 | `--backend ka-cpu` | The GPU code path on the CPU, for testing. |
 
 ### 2.4 The prepared mesh (`X.prep.h5`)
@@ -462,7 +462,7 @@ centres (a non-orthogonal mesh). Then add the DEM with `--meshload … --dem`
 | `--flow-model standard\|sgs\|swe` | `standard` | The hydraulic engine (§2.2). |
 | `--scheme recommended\|v0.2\|legacy` | `recommended` | The set of numerical options of the local-inertial engines (§4.3a). Leave it at the default. |
 | `--backend cpu\|gpu\|ka-cpu` | `cpu` | Where the time steps run (§2.3). |
-| `--precision float64\|float32` | `float64` | Working precision of the time steps; `float32` needs `--backend gpu` (or `ka-cpu`) and `standard` or `swe` (§2.3). |
+| `--precision float64\|float32` | `float64` | Working precision of the time steps; `float32` needs `--backend gpu` (or `ka-cpu`) (§2.3). |
 | `--manning-n N` | 0.03 | Global Manning's roughness coefficient ($`\text{s}/\text{m}^{1/3}`$). |
 | `--friction FILE` | — | Raster of Manning's n (§3.3): each cell the area-weighted harmonic mean of its pixels (Wilson and Atkinson 2007, eq. 5); `--manning-n` where it gives none. With mesh generation the n is saved in the mesh; at run time it replaces the mesh's own. |
 | `--friction-sampling harmonic\|centroid` | `harmonic` | How a cell gets its n from the raster: `harmonic`, the area-weighted harmonic mean over the exact cell ∩ pixel areas; `centroid`, the raster interpolated at the cell centre (before 0.12.0). |
@@ -971,7 +971,7 @@ julia --project=. FloodModel.jl \
     --inflow-bci my_domain.bci --sim-duration 21600 --dt-max 10 \
     --output gpu.h5 --output-interval 900
 
-# single precision on the GPU (standard or swe)
+# single precision on the GPU (any flow model)
 julia --project=. FloodModel.jl --meshload cart5.parquet --flow-model swe \
     --backend gpu --precision float32 \
     --inflow-bci my_domain.bci --sim-duration 21600 --dt-max 10 --output swe32.h5
@@ -2094,8 +2094,8 @@ the entry this replaces: `LEGACY.md §U9`.)
 
 **`--backend gpu needs CUDA.jl`.** Use the full environment
 (`--project=.`), and check `julia setup.jl`'s GPU step (or `nvidia-smi`).
-`--precision float32` needs a device backend and `standard` or `swe`;
-standard flow on a GPU needs `--momentum-model edge` and `--cfl-mode
+`--precision float32` needs a device backend (and SGS without
+`--sgs-momentum advection`, which runs on the CPU only); standard flow on a GPU needs `--momentum-model edge` and `--cfl-mode
 local` (the defaults).
 
 **`DomainError` or NaN in output.** Usually caused by very large initial fluxes
@@ -2132,3 +2132,4 @@ What changed for users, by version (details: `CHANGELOG.md`).
 | 0.12.0 | A friction raster gives each cell the area-weighted harmonic mean of its pixels (was: the value at the cell centre; `--friction-sampling centroid`), each face the harmonic mean of its two cells (was: per model; `--friction-face legacy`); saved in a generated mesh; the n used in the output (`/mesh/manning_n`). | §3.3, §4.3; `LEGACY.md §U3.3` |
 | 0.13.0 | One coordinate operation per CRS ↔ WGS 84 (`--crs-op pinned`; was per point: meshes of rasters whose CRS's datum shifts cover only part of them had a seam and a ~150 m shift — rebuild them). | §4.1; `LEGACY.md §G3` |
 | 0.17.0 | The pinned operations are evaluated in Julia (`--crs-eval julia`; was PROJ: meshes moved by round-off between machines); SGS flow paths at the face's flow level (`--sgs-path face`; was each cell's level, `cell`); `--dem-perturb`. | §4.1, §4.2, §4.3; `LEGACY.md §G4`, `§H15.17` |
+| 0.21.0 | `--precision float32` for `sgs` too. | §2.3 |

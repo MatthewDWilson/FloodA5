@@ -6,6 +6,8 @@
 #   julia --project=. benchmarks/run.jl --quick               # smoke test: small, not a benchmark
 #   julia --project=. benchmarks/run.jl --label NAME          # name this machine (default: host name + OS)
 #   julia --project=. benchmarks/run.jl --no-large            # leave out the 5 m Carlisle mesh
+#   julia --project=. benchmarks/run.jl --sections carlisle --models sgs   # these models' Carlisle
+#                                                               # rows only (they replace the old ones)
 #   julia --project=. benchmarks/run.jl --list                # the machines with results
 #
 # Results: benchmarks/results/<machine>.json (commit it). Use a machine that is
@@ -33,7 +35,8 @@ function main(args)
     end
     BS.run_suite(; sections = Symbol.(split(opt("--sections", join(BS.SECTIONS, ",")), ",")),
                  force = "--force" in args, quick = "--quick" in args,
-                 label = opt("--label", ""), large = !("--no-large" in args))
+                 label = opt("--label", ""), large = !("--no-large" in args),
+                 models = (m = opt("--models", nothing); m === nothing ? nothing : String.(split(m, ","))))
     return
 end
 

@@ -406,10 +406,11 @@ Antimeridian-crossing and polar AOIs are not supported (MESHES §1).
   flow model), or the GPU code path on the CPU (`ka-cpu`, for testing). The
   per-step passes are written once as kernels over cells, faces, boundary
   faces and vertices (ARCHITECTURE §6a).
-- **Precision** (`--precision`): Float64 by default. `float32` (0.6.0) runs
-  standard and SWE in single precision on the device backends, with cell
-  volumes and mass totals in double precision and levels relative to a local
-  datum; mass is conserved as in Float64.
+- **Precision** (`--precision`): Float64 by default. `float32` runs every
+  flow model in single precision on the device backends (standard and SWE
+  since 0.6.0, SGS since 0.21.0), with cell volumes and mass totals in double
+  precision and levels relative to a local datum (SGS: each cell's tables
+  relative to its lowest ground); mass is conserved as in Float64.
 - **Cell order** (`--cell-order`): cells are sorted along a Morton curve for
   the simulation (default `spatial`), which changes results only at
   round-off; output is written in the mesh file's order.
