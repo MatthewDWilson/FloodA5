@@ -2,10 +2,10 @@
 # Tolerances are in cases/registry (Case.rtol / Case.atol).
 [meta]
 flooda5_version = "0.23.0"
-git_commit = "2cba0d0de339e725f5a95c0e17b89db2debd27c0"
-git_dirty = true
+git_commit = "bcc4574c8e404174abf6fb2f3973f37454a1081d"
+git_dirty = false
 platform = "NT x86_64"
-recorded_utc = "2026-12-20T13:45:07Z"
+recorded_utc = "2026-12-20T17:37:57Z"
 
 [ritter_li5]
 L1_120 = 0.135813159700975
