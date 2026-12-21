@@ -328,17 +328,17 @@ $`\ell_i`$ is the hydraulic diameter of the cell ($`A_i`$ its area, $`P_i`$ its 
 including domain-edge sides): it equals $`\Delta x`$ on a square cell, so the Courant
 number keeps its LISFLOOD-FP meaning. The default Courant number is **0.7**
 (the LISFLOOD-FP / CAESAR value), **0.5 for SGS** (§9.4). If every cell is
-dry the step is 60 s, capped by `--dt-max` (default 60 s). The 0.1 s floor
-(shrunk in proportion on meshes whose smallest ℓ is under 1 m; `--dt-floor
-legacy`, the default) applies to standard flow and SGS, not to SWE, which
-keeps its own step and sub-steps (§10.3). The floor overrides the CFL step
+dry the step is 60 s, capped by `--dt-max` (default 60 s). There is no
+lower bound on the step (`--dt-floor none`, the default from 0.25.0). Before
+0.25.0 a 0.1 s floor (shrunk in proportion on meshes whose smallest ℓ is
+under 1 m; `--dt-floor legacy` keeps it) applied to standard flow and SGS,
+not to SWE, which keeps its own step and sub-steps (§10.3). The floor overrides the CFL step
 wherever $`\sqrt{g h}\cdot 0.1\ \text{s} > \text{courant}\cdot\min(\ell, 1\ \text{m})`$: on cells of
 1 m or less, in water deeper than about 5 m at Courant 0.7 (on 2 m cells
 20 m, on 5 m cells 125 m). There the step runs above the stability limit
 below, and deep water breaks into a checkerboard (the 1 m Carlisle mesh,
 §15.18). The run warns the first time the floor overrides the CFL step,
-with the Courant number it implies, and counts such steps at the end;
-`--dt-floor none` keeps the CFL step everywhere (no floor).
+with the Courant number it implies, and counts such steps at the end.
 
 Why it is stable: the local-inertial step is a forward–backward integration
 of the wave equation. For a mode with free-surface operator eigenvalue $`\lambda`$ and

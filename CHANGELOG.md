@@ -36,9 +36,11 @@ fully resolves the bias on its own.
 ## [0.25.0] — 2026-12-21
 
 The 1 m Carlisle checkerboard (MINOR: a result-changing fix and a new flag).
-Open sides drain on meshes whose cells are 1 m apart or closer, and
-`--dt-floor none` keeps the CFL step where the 0.1 s floor would override it.
-Meshes coarser than 1 m are bit-identical.
+Open sides drain on meshes whose cells are 1 m apart or closer, and the
+0.1 s floor on Δt is gone by default (`--dt-floor none`; `legacy`
+keeps it). Results change only where an open side's cells are 1 m apart or
+closer, or where the floor overrode the CFL step (water deeper than about
+5 ℓ² m on cells of ℓ m, ℓ ≥ 1; 5 m on finer cells).
 
 ### Fixed
 - ⚠ **Open sides drain on cells 1 m apart or closer** (HYDRAULICS §11.2,
@@ -52,15 +54,18 @@ Meshes coarser than 1 m are bit-identical.
   centres are ≤ 1 m apart (no registered case; the 2 m and coarser runs
   are bit-identical). Test: T-BC13 in `test/test_open_boundary.jl`.
 
-### Added
-- **`--dt-floor legacy|none`** (HYDRAULICS §5, §15.18). The 0.1 s floor
-  on Δt (`legacy`, the default, scaled down on meshes under 1 m) overrides
-  the CFL step in water deeper than ~5 m on cells of 1 m or less (20 m on
+### Changed
+- ⚠ **`--dt-floor none|legacy`, default `none`** (Matthew's decision,
+  2026-12-21; HYDRAULICS §5, §15.18). The 0.1 s floor on Δt (`legacy`, the
+  default before 0.25.0, scaled down on meshes under 1 m) overrides the CFL
+  step in water deeper than ~5 m on cells of 1 m or less (20 m on
   2 m cells); the step then runs above the stability limit (Courant
   0.85–0.9 with the η filter) and deep water checkerboards. The run now
   warns the first time the floor overrides the CFL step and counts such
-  steps at the end; `none` keeps the CFL step. Restart class `:numerics`.
-  Default results bit-identical. Test: `test/test_dt_floor.jl`.
+  steps at the end; `none` keeps the CFL step and is now the default.
+  Restart class `:numerics`; a checkpoint written before 0.25.0 restores as
+  `legacy` (the floor its run had). Results change only where the floor
+  bound. Test: `test/test_dt_floor.jl`.
 
 ## [0.24.0] — 2026-12-21
 

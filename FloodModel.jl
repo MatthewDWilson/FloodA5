@@ -4180,7 +4180,7 @@ function run_simulation!(state            :: FlowState,
                          output           :: SimOutput = SimOutput();
                          method           :: FlowMethod = StandardFlow(),
                          courant          :: Float64   = 0.7,
-                         dt_floor         :: Symbol    = :legacy,
+                         dt_floor         :: Symbol    = :none,
                          source_order     :: Symbol    = :pre,
                          rainfall_rate    :: Float64   = 0.0,
                          rainfall         :: Union{AbstractRainfall, Nothing} = nothing,
@@ -5031,7 +5031,7 @@ function run_flood_model(;
     sim_duration      :: Float64 = 3600.0,
     dt_max            :: Float64 = 60.0,
     courant           :: Union{Float64,Nothing} = nothing,  # nothing: 0.5 for SGS, else 0.7, as the CLI (0.9.8)
-    dt_floor          :: Symbol  = :legacy,   # :legacy (0.1 s × min(1, ℓ_min / 1 m)) | :none (0.25.0)
+    dt_floor          :: Symbol  = :none,     # :none (the CFL step; default from 0.25.0) | :legacy (0.1 s × min(1, ℓ_min / 1 m))
     source_order      :: Union{Symbol,Nothing}  = nothing,  # :pre | :post; nothing: the flow model's default
     limiter_stats     :: Bool    = false,     # D1b: record limiter/switch activity
     # D1b/D4/D6′ (0.3.0): `nothing` takes the scheme's value
@@ -6517,12 +6517,12 @@ Flow model options:
                      channel flow).
   --dt-floor legacy|none
                      The smallest adaptive timestep of standard flow and SGS.
-                     legacy (default): 0.1 s, scaled down in proportion on a
-                     mesh whose smallest cell is under 1 m. It overrides the
-                     CFL step in water deeper than about 5 m on cells of 1 m
-                     or less (Courant 0.7), above the scheme's stability limit
-                     (a warning says when). none: the CFL step only.
-                     (SWE has no floor.)
+                     none (default): the CFL step only. legacy: the floor
+                     before 0.25.0, 0.1 s, scaled down in proportion on a mesh
+                     whose smallest cell is under 1 m; it overrides the CFL
+                     step in water deeper than about 5 m on cells of 1 m or
+                     less (Courant 0.7), above the scheme's stability limit
+                     (a warning says when). (SWE has no floor.)
   --source-order pre|post
                      When rainfall and point sources (inflows, injections)
                      enter a step. pre: before the face fluxes are computed;
@@ -7600,7 +7600,7 @@ function main(args=String[])
                     (flow_method === :sgs ? SGS_DEFAULT_COURANT : 0.7)
     (0.0 < courant <= 1.0) ||
         (println("ERROR: --courant must be in (0, 1]\n"); print_help(1))
-    dt_floor = dt_floor_val === nothing ? :legacy :
+    dt_floor = dt_floor_val === nothing ? :none :
                dt_floor_val in ("legacy", "none") ? Symbol(dt_floor_val) :
                (println("ERROR: --dt-floor requires 'legacy' or 'none'\n"); print_help(1))
     source_order = source_order_val === nothing ? nothing :

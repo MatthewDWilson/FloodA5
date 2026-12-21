@@ -16,6 +16,7 @@
 #       round-off
 #   F2  the floor only where it binds: 1 m deep (CFL step 0.11 s > floor),
 #       `legacy` and `none` take the same steps, bit for bit
+#   F3  the default is `none` (Matthew's decision, 2026-12-21)
 #
 #   FLOODA5_NO_VIS=1 julia --project=. test/test_dt_floor.jl
 
@@ -67,6 +68,18 @@ end
     @test _cfl_dt(s1, StandardFlow(); courant = 0.7) > 0.05
     _quiet(() -> _run!(m1, s1, 3.0, :legacy)); _quiet(() -> _run!(m2, s2, 3.0, :none))
     @test s1.volume == s2.volume && s1.edges.flux == s2.edges.flux
+end
+
+@testset "F3 — the default is `none` (0.25.0)" begin
+    # the deep lake, where the floor binds: a run without dt_floor takes the
+    # CFL step, bit for bit as :none (and unlike :legacy)
+    m1, s1 = _lake(10.0); m2, s2 = _lake(10.0)
+    _quiet(() -> run_simulation!(s1, m1, 2.0, 1.0, nothing; method = StandardFlow(), courant = 0.7, info_steps = 10^9))
+    _quiet(() -> _run!(m2, s2, 2.0, :none))
+    @test s1.volume == s2.volume && s1.edges.flux == s2.edges.flux
+    m3, s3 = _lake(10.0)
+    _quiet(() -> _run!(m3, s3, 2.0, :legacy))
+    @test s3.volume != s1.volume
 end
 
 @info "test_dt_floor.jl: all tests complete"
