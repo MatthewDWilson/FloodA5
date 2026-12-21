@@ -33,7 +33,7 @@ const _FALLBACK_CODES = (:none, :distance_avg, :single, :degenerate)   # stored 
 adjacency `Dict` as cell indices in its iteration order (`adjacency/keys`,
 `offsets`, `values`; IDs that are not cells of the mesh, by negative index,
 in `adjacency/extra`); the diamond table under `diamond_table/` (its vertex
-Dict as the sorted vertex keys with each record's condition number and
+Dict as the vertex keys in the order of its vertices (`DIAMOND_VERTEX_ORDER`) with each record's condition number and
 fallback code — the cell indices and weights are its CSR arrays — and each
 edge's vertex keys as indices into them).
 """
@@ -92,19 +92,28 @@ end
 
 function _diamond_record(T::DiamondFluxTable)
     rec = Pair{String,Any}[]
-    keys_sorted = sort!(collect(keys(T.vertex_table)))       # = the order of T.vertices
-    nv = length(keys_sorted)
+    # the vertex keys in the order of T.vertices (any numbering, DIAMOND_VERTEX_ORDER):
+    # the key of each record, matched by identity (each key has its own record)
+    nv = length(T.vertex_table)
     nv == length(T.vertices) || error("diamond table: $(nv) vertex keys, $(length(T.vertices)) records")
-    push!(rec, "diamond_table/vkey_lon" => first.(keys_sorted))
-    push!(rec, "diamond_table/vkey_lat" => last.(keys_sorted))
+    vnum = IdDict{Any,Int}(r => v for (v, r) in enumerate(T.vertices))
+    keys_v = Vector{Tuple{Float64,Float64}}(undef, nv); found = falses(nv)
+    for (k, r) in T.vertex_table
+        v = get(vnum, r, 0)
+        (v == 0 || found[v]) && error("diamond table: the vertex records do not match the vertex keys")
+        keys_v[v] = k; found[v] = true
+    end
+    pos = Dict(k => v for (v, k) in enumerate(keys_v))
+    push!(rec, "diamond_table/vkey_lon" => first.(keys_v))
+    push!(rec, "diamond_table/vkey_lat" => last.(keys_v))
     push!(rec, "diamond_table/vcond" => [r.cond_number for r in T.vertices])
     push!(rec, "diamond_table/vfallback" =>
           [UInt8(findfirst(==(r.fallback), _FALLBACK_CODES) - 1) for r in T.vertices])
     for (name, ks) in (("va", T.va_key), ("vb", T.vb_key))
         idx = zeros(Int, length(ks)); miss = Int[]; mlon = Float64[]; mlat = Float64[]
         for e in eachindex(ks)
-            k = searchsortedfirst(keys_sorted, ks[e])
-            if k <= nv && isequal(keys_sorted[k], ks[e])
+            k = get(pos, ks[e], 0)
+            if k > 0
                 idx[e] = k
             else
                 push!(miss, e); push!(mlon, ks[e][1]); push!(mlat, ks[e][2])

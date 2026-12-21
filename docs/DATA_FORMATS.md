@@ -1705,7 +1705,7 @@ fields (`n_cells`, `max_neighbours`, `n_edges`, `n_boundary`, `has_sgs`,
 | `ghost_*` | The boundary sides: cell, width, `L`, outward normal, midpoint offset, the interior neighbour and its distance under both `--open-boundary` rules (`_in`, `_leg`), `nodata` (faced a dropped nodata pixel), SGS slot, outflow slope and sill (meshes with SGS tables) |
 | `swe_*` | The SWE interior-face geometry |
 | `adjacency/` | The neighbour lists by cell ID: `keys` and `values` (CSR, `offsets` 0-based) as cell indices; IDs that are not cells of the mesh as negative indices into `extra` |
-| `diamond_table/` | The diamond face-gradient table: its vertices (`vkey_lon`, `vkey_lat`, sorted; their stencils `vptr`/`vcell`/`vw`, `vcond`, `vfallback` 0–3 = none, distance_avg, single, degenerate) and per edge `c_i`, `c_va`, `c_j`, `c_vb`, `valid`, `va_idx`/`vb_idx`, the vertex keys `va_key`/`vb_key` as vertex indices (`*_key_missing*`: the few that are not vertices) |
+| `diamond_table/` | The diamond face-gradient table: its vertices (`vkey_lon`, `vkey_lat`, in the solver's vertex numbering, `DIAMOND_VERTEX_ORDER`: first use by the edges; their stencils `vptr`/`vcell`/`vw`, `vcond`, `vfallback` 0–3 = none, distance_avg, single, degenerate) and per edge `c_i`, `c_va`, `c_j`, `c_vb`, `valid`, `va_idx`/`vb_idx`, the vertex keys `va_key`/`vb_key` as vertex indices (`*_key_missing*`: the few that are not vertices) |
 
 **When it is used.** Only if all of these match; otherwise the run prepares
 the mesh, logs why (`prep_reason` in the output's run record) and writes

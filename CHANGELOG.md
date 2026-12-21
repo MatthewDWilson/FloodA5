@@ -33,6 +33,26 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+## [0.25.1] — 2026-12-22
+
+Faster diamond face gradients on A5 and other irregular meshes (PATCH: bit-identical).
+
+### Changed
+- Performance (wps13, bit-identical): the diamond face-gradient vertices are
+  numbered in the order the edge list first uses them
+  (`DIAMOND_VERTEX_ORDER[] = :edges`; `:sorted`, by vertex key, is the old
+  numbering). The key order is a sweep in longitude, which scattered every
+  vertex read on meshes whose vertices are not on grid columns (A5,
+  Voronoi, Delaunay): on the 1.16M-cell A5 square in spatial cell order the
+  vertex pass read cells a median 396 000 indices apart, now 1. The
+  standard step on the A5 square (T12 state, 8 threads, Xeon E-2278G) is
+  8–10 % faster at 1.16M cells (interleaved A/B) and ~15 % at 4.6M, 14 % on
+  one thread; Cartesian and hexagonal meshes stay within ±4 %, the GPU
+  within noise. Results are unchanged on every mesh, cell order and backend
+  (`test/test_diamond_vertex_order.jl`); prepared files are rebuilt once (the
+  builder digest changes) and store their vertex keys in the new numbering
+  (DATA_FORMATS §8).
+
 ## [0.25.0] — 2026-12-21
 
 The 1 m Carlisle checkerboard (MINOR: a result-changing fix and a new flag).

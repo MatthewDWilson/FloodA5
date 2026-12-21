@@ -248,10 +248,48 @@ struct DiamondFluxTable
     vnan         :: Vector{Bool}
 end
 
+"""
+    DIAMOND_VERTEX_ORDER[] :: Symbol
+
+How the 8-argument `DiamondFluxTable` constructor numbers the vertices
+(wps13, 2026-12): `:edges` (default) in the order the edge list first uses
+them — the edges follow the cell order, so with `--cell-order spatial` the
+per-step vertex pass and the face loop's `veta[va_idx[e]]` reads stay local
+in memory —, or `:sorted`, by vertex key (lon, lat): before wps13, a sweep in
+longitude that scatters every vertex read on meshes whose vertices do not sit
+on grid columns (A5, Voronoi, Delaunay). Only the numbering changes: every
+vertex value and every result is bit-identical.
+"""
+const DIAMOND_VERTEX_ORDER = Ref(:edges)
+
+"""
+    _diamond_vertex_keys(vertex_table, va_key, vb_key, valid; order) → keys
+
+The vertex keys in the numbering `order` (`DIAMOND_VERTEX_ORDER`): `:edges`
+— first use by the valid edges `e = 1, 2, …` (`va_key[e]`, then `vb_key[e]`),
+then the vertices no valid edge uses, sorted; `:sorted` — all sorted.
+"""
+function _diamond_vertex_keys(vertex_table, va_key, vb_key, valid; order::Symbol = DIAMOND_VERTEX_ORDER[])
+    order in (:edges, :sorted) || throw(ArgumentError("DIAMOND_VERTEX_ORDER must be :edges or :sorted (got :$order)"))
+    order === :sorted && return sort!(collect(keys(vertex_table)))
+    ks = Tuple{Float64,Float64}[]; sizehint!(ks, length(vertex_table))
+    seen = Set{Tuple{Float64,Float64}}(); sizehint!(seen, length(vertex_table))
+    for e in eachindex(valid)
+        valid[e] || continue
+        for k in (va_key[e], vb_key[e])
+            k in seen && continue
+            push!(seen, k); push!(ks, k)
+        end
+    end
+    length(ks) < length(vertex_table) &&
+        append!(ks, sort!([k for k in keys(vertex_table) if !(k in seen)]))
+    return ks
+end
+
 function DiamondFluxTable(vertex_table, va_key, vb_key, c_i, c_va, c_j, c_vb, valid)
-    keys_sorted = sort!(collect(keys(vertex_table)))
-    pos = Dict(k => v for (v, k) in enumerate(keys_sorted))
-    vertices = [vertex_table[k] for k in keys_sorted]
+    keys_v = _diamond_vertex_keys(vertex_table, va_key, vb_key, valid)
+    pos = Dict(k => v for (v, k) in enumerate(keys_v))
+    vertices = [vertex_table[k] for k in keys_v]
     ne = length(valid)
     va_idx = zeros(Int, ne); vb_idx = zeros(Int, ne)
     for e in 1:ne

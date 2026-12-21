@@ -28,6 +28,7 @@ TESTS=(
   test/test_default_scheme.jl
   test/test_qcentre.jl
   test/test_wp4_equivalence.jl
+  test/test_diamond_vertex_order.jl
   test/test_wp4_stage2.jl
   test/test_limiter_stats.jl
   test/test_eta_filter.jl
