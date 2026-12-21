@@ -33,6 +33,35 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+SGS crossing points (plan P4 of the SGS GPU/momentum plan;
+`docs/notes/SGS_Crossing_Point_2026-12.md`).
+
+### Added
+- **SGS table layout 5: the faces' crossing points.** Each face table also
+  holds the first moment of its conveyance along the face,
+  $`X = \sum \mathrm{d}x\,\sigma\,h^{5/3}`$ at its 64 levels (`sgs_face_X`),
+  and the face's unit tangent (`sgs_face_tx`, `sgs_face_ty`), so that
+  $`X/K`$ is where along the face it conveys (`A5Grid.face_cross`). Built in
+  the same pass as $`K`$; every layout-4 column is unchanged bit for bit
+  (checked on the 26.565° `oblique_channel` pixel mesh, the A5 `sgs_strip`
+  mesh and the Carlisle A5 res-18 mesh against meshes built by 0.23.1).
+  Mesh files grow by about a fifth (Carlisle A5 res 18: 368 → 446 MB).
+  Layout-4 meshes still run every option except the one below, which
+  refuses them and says how to rebuild (DATA_FORMATS §1).
+- `--sgs-mom-inflow crossing` (opt-in, with `--sgs-momentum advection`;
+  every backend, Float64 and Float32): the cells' Perot velocities take each
+  face's flow at its crossing point, and on faces a sub-grid channel crosses
+  the inflow velocity is the inflow momentum projected on the flow path (the
+  line between the two cells' wet centroids), not capped at the face's
+  velocity. With `--sgs-mom-dt area --sgs-mom-residence on`, `oblique_channel`
+  stands at −0.031 / +0.055 / −0.073 m at 0° / 26.565° / 45° (`speedcap`
+  −0.031 / +0.285 / +0.075; the case's check ±0.10 m); the constriction,
+  transition, jump, dam-break and `sgs_pool` metrics move by at most 3 mm.
+  Open: on the A5 res-18 strip of `sgs_strip` the channel stands 0.11 m
+  below its analytic level and stores 17% too little (`speedcap` +0.013 m,
+  +1%) (HYDRAULICS §9.8). Defaults and every other option are unchanged
+  bit for bit.
+
 ## [0.23.1] — 2026-12-21
 
 Carlisle on the EA 1 m LiDAR (PATCH): the large-mesh GPU benchmark cases, and

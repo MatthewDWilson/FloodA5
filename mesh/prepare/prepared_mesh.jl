@@ -338,7 +338,8 @@ end
 """
     _check_sgs_layout(mesh)
 
-Error unless the mesh holds SGS tables of the current layout (4, 0.8.0).
+Error unless the mesh holds SGS tables of layout 4 (0.8.0) or 5 (crossing
+points, which only `--sgs-mom-inflow crossing` reads: `_check_sgs_crossing_mesh`).
 """
 function _check_sgs_layout(mesh::AnyMesh)
     haskey(mesh.array_vars, "sgs_elev_bins") ||

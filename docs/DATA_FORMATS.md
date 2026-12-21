@@ -76,12 +76,12 @@ One float64 value per cell; `NaN` where not defined.
 | `sgs_z_min` | SGS build | Lowest ground of the cell, over its working grid and the profiles of its sides (m); the depth datum of SGS runs |
 | `sgs_z_max` | SGS build | Highest ground of the cell, likewise (m) |
 | `sgs_n_bins` | SGS build | Number of hypsometric levels (same for all cells) |
-| `sgs_layout` | SGS build | Table layout: **4** (since 0.8.0). Older layouts are refused: rebuild the tables (`LEGACY.md` §D1) |
+| `sgs_layout` | SGS build | Table layout: **5** (the faces' crossing points, `sgs_face_X`, `sgs_face_tx`, `sgs_face_ty`). Layout 4 (0.8.0–0.23.x, the same tables without them) runs every option but `--sgs-mom-inflow crossing`, which refuses it: rebuild the mesh (`--mesh-only`). Layouts 1–3 are refused: rebuild the tables (`LEGACY.md` §D1) |
 | `sgs_connectivity` | SGS build | 1: face activation levels from connectivity (`--sgs-connectivity on`, the default); 0: off |
 | `sgs_n_grid` | SGS build | Working-grid points used for the cell |
 | `sgs_sampling` | SGS build (0.9.2) | 0: tables sampled from a bilinear surface through the DEM's pixel centres (`--sgs-sampling bilinear`, the default); 1: from the DEM's pixels themselves (`--sgs-sampling pixels`, Cartesian meshes of whole pixel blocks only). Absent in tables built before 0.9.2 (bilinear). |
 
-### SGS array columns (layout 4)
+### SGS array columns (layout 5)
 
 Stored as Apache Arrow list columns, one 1-D array per row (cell). Built by
 `build_sgs_tables!` (`mesh/A5Grid.jl`); the formulation is in
@@ -106,11 +106,17 @@ polygon-side order. `NF` = 64 levels per face table
 | `sgs_face_K` | NF × n_slots | Conveyance integral $`\sum \mathrm{d}x \, h^{5/3}`$ of the face ($`\mathrm{m}^{8/3}`$), same layout |
 | `sgs_face_C` | NF × n_slots | Critical integral $`\sum \mathrm{d}x \, h^{3/2}`$ of the face ($`\mathrm{m}^{5/2}`$), same layout (`--sgs-critical`, `HYDRAULICS.md` §9.2) |
 | `sgs_face_raise` | n_slots | Sill minus the lowest point of the face's profile (m): what connectivity added (0 with `--sgs-connectivity off`) |
+| `sgs_face_X` | NF × n_slots | First moment of the conveyance along the face, $`\sum \mathrm{d}x \, \sigma \, h^{5/3}`$ ($`\mathrm{m}^{11/3}`$), $`\sigma`$ each profile point's offset (m) from the side's midpoint along (`sgs_face_tx`, `sgs_face_ty`); same layout as `sgs_face_K` (layout 5) |
+| `sgs_face_tx`, `sgs_face_ty` | n_slots | Unit tangent of the face (m east, m north), from its (lon, lat)-lexicographically lower vertex to the higher: the direction its profile is sampled in (layout 5) |
 
 The two cells of a face hold the same table. Above the top level the lookup
 (`A5Grid.face_apk`) continues A with the full width `sgs_face_P[NF]`, and K as
 $`P (d + c)^{5/3}`$ with $`c = (K_{N_F}/P_{N_F})^{3/5}`$; C likewise as
 $`P (d + c)^{3/2}`$ with $`c = (C_{N_F}/P_{N_F})^{2/3}`$ (`A5Grid.face_crit`).
+The face's crossing point at a level, where along it the face conveys, is
+its midpoint plus $`(X/K)\,\hat{\mathbf t}`$, X and K interpolated as A
+(above the top level the top level's ratio; `A5Grid.face_cross`, read by
+`--sgs-mom-inflow crossing`, `HYDRAULICS.md` §9.8).
 
 ### Mesh metadata
 
@@ -174,6 +180,7 @@ t = FA.load_sgs_tables("mesh.parquet")       # the SGS volume/area tables
 | 0.12.0 | `friction` saved at mesh generation (`--friction`), by the area-weighted harmonic mean; metadata `friction_source`, `friction_sampling`, `friction_epsg` | — |
 | 0.13.0 | `crs_operations`: the coordinate operation of each CRS the mesh was made or sampled with (one per CRS; before, PROJ chose per point) | §G3 |
 | 0.17.0 | `crs_operations` objects name their `evaluator`; `dem_perturb` | §G4 |
+| Unreleased | SGS table layout 5: the faces' crossing points (`sgs_face_X`, `sgs_face_tx`, `sgs_face_ty`), read only by `--sgs-mom-inflow crossing`; layout-4 meshes run every other option unchanged | — |
 
 ---
 

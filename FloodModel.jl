@@ -5481,6 +5481,8 @@ function run_flood_model(;
     _check_sgs_momentum_run(sgs_momentum, flow_method, backend, q_centre_theta;
                             inflow = sgs_mom_inflow, dt = sgs_mom_dt, residence = sgs_mom_residence,
                             cfl_mode = cfl_mode)
+    # --sgs-mom-inflow crossing reads the faces' crossing points (table layout 5)
+    flow_method === :sgs && sgs_mom_inflow === :crossing && _check_sgs_crossing_mesh(mesh)
     @info "Initialising flow model ($(flow_method)) on $(length(mesh)) cells..."
     t0 = time()
     init_opts = (q_centre_theta = q_centre_theta, q_centre_mode = q_centre_mode,
@@ -6282,8 +6284,9 @@ Flow model options:
                      critical-flow limit counts the velocity head and
                      the time step the flow speed. Known limitation: it
                      loses head where a channel crosses the cells obliquely
-                     (--sgs-mom-inflow speedcap removes most of it).
-  --sgs-mom-inflow projection|speedcap
+                     (--sgs-mom-inflow speedcap or crossing removes most of
+                     it).
+  --sgs-mom-inflow projection|speedcap|crossing
                      (SGS, with --sgs-momentum advection; 0.23.0, opt-in)
                      the inflow velocity of a face whose flow path is a
                      sub-grid channel. projection (default): the inflow
@@ -6291,6 +6294,11 @@ Flow model options:
                      crossing the cells obliquely pays the velocity head of
                      a turn at every face it crosses. speedcap: the inflow
                      faces' own speeds, up to the face's velocity.
+                     crossing (needs SGS tables of layout 5: older meshes
+                     rebuilt with --mesh-only): the inflow momentum
+                     projected on the flow path, and the cells' velocities
+                     taken at the faces' crossing points (where along each
+                     face the sub-grid channel conveys).
   --sgs-mom-dt legacy|area
                      (SGS, with --sgs-momentum advection; 0.23.0, opt-in)
                      the face velocity that caps the time step's flow
@@ -7266,8 +7274,8 @@ function main(args=String[])
     sgs_momentum = sgs_mom_val === nothing ? :none : Symbol(sgs_mom_val)
     # 0.23.0: the fixes of --sgs-momentum advection (opt-in)
     sgs_inflow_val, args = _pop_flag(args, "--sgs-mom-inflow")
-    sgs_inflow_val === nothing || sgs_inflow_val in ("projection", "speedcap") ||
-        (println("ERROR: --sgs-mom-inflow requires 'projection' or 'speedcap' (got '$sgs_inflow_val')\n"); print_help(1))
+    sgs_inflow_val === nothing || sgs_inflow_val in ("projection", "speedcap", "crossing") ||
+        (println("ERROR: --sgs-mom-inflow requires 'projection', 'speedcap' or 'crossing' (got '$sgs_inflow_val')\n"); print_help(1))
     sgs_mom_inflow = sgs_inflow_val === nothing ? :projection : Symbol(sgs_inflow_val)
     sgs_dt_val, args = _pop_flag(args, "--sgs-mom-dt")
     sgs_dt_val === nothing || sgs_dt_val in ("legacy", "area") ||

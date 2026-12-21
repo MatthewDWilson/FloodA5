@@ -218,8 +218,8 @@ const SGSMESH = _quiet() do
     m
 end
 
-function _sgs_state(mode)
-    st = _quiet(() -> initialise_flow_model(SGSMESH, SGSFlow(); limiter = :positivity,
+function _sgs_state(mode; mesh = SGSMESH)
+    st = _quiet(() -> initialise_flow_model(mesh, SGSFlow(); limiter = :positivity,
                                             friction_model = :vector, cfl_mode = :local,
                                             q_centre_theta = 1.0, sgs_momentum = mode))
     for k in eachindex(st.ghost_cell_bc); st.ghost_cell_bc[k] = Closed; end
@@ -367,12 +367,13 @@ A pond at level 0.45 m on the rough DEM with a point source upslope and rain,
 `open`: the boundary sides open (zero gradient: the pond drains), `pl` the
 flow path's level (`SGS_PATH_LEVEL`); run for `T` s on `backend`.
 """
-function _m8_run(backend; open = true, pl = :face, T = 600.0, fix = (;), timing = TimingLog())
-    st = _sgs_state(:advection)
+function _m8_run(backend; open = true, pl = :face, T = 600.0, fix = (;), timing = TimingLog(), mesh = SGSMESH,
+                 mode = :advection)
+    st = _sgs_state(mode; mesh)
     _sgs_mom_options!(st.sgs_mom; fix...)                      # the fixes of 0.23.0 (M10)
     open && fill!(st.ghost_cell_bc, ZeroGradient)
     for i in eachindex(st.volume); st.volume[i] = _vol_at(st.sgs_tables[i], 0.45); end
-    m = SGSMESH; xs = [c.center_lon for c in m.cells]
+    m = mesh; xs = [c.center_lon for c in m.cells]
     k = argmax(xs .- 0.4 .* abs.([c.center_lat for c in m.cells] .- 0.0015))   # upslope (+x), mid-y
     src = InjectionPoint(k, st.cell_ids[k], 3.0, m.cells[k].center_lon, m.cells[k].center_lat)
     old = SGS_PATH_LEVEL[]; SGS_PATH_LEVEL[] = pl
@@ -455,9 +456,9 @@ end
 @testset "M9 — the fixes of 0.23.0 by hand: options, inflow speed, time-step area, residence rate" begin
     st = _sgs_state(:advection); sm = st.sgs_mom
     @test sm.inflow === :projection && !sm.dt_area && sm.residence == 0.0    # the 0.22.0 scheme
-    @test _sgs_mom_switches(sm) == (mom_cap = false, mom_dtA = false, mom_res = 0.0)
+    @test _sgs_mom_switches(sm) == (mom_cap = false, mom_dtA = false, mom_res = 0.0, mom_xc = false)
     @test _sgs_mom_options!(sm; inflow = :speedcap, dt = :area, residence = 0.7) === sm
-    @test _sgs_mom_switches(sm) == (mom_cap = true, mom_dtA = true, mom_res = 0.7)
+    @test _sgs_mom_switches(sm) == (mom_cap = true, mom_dtA = true, mom_res = 0.7, mom_xc = false)
     @test haskey(_sgs_mom_arrays(st, _workspace!(st), sm), :mom_cap)
     @test_throws ArgumentError _sgs_mom_options!(sm; inflow = :speed)
     @test_throws ArgumentError _sgs_mom_options!(sm; dt = :rate)
@@ -681,4 +682,240 @@ end
               !occursin("face_Astar", msg)
         @test !isfile(joinpath(DIR, "m10g.h5"))
     end
+end
+
+# ── M11: crossing points (table layout 5, `--sgs-mom-inflow crossing`) ───────
+
+@testset "M11 — the crossing-point column by hand: face_table_from_profile, face_cross" begin
+    # four points 1 m apart, the second the lowest: only it conveys at first
+    z = [1.0, 0.0, 1.0, 1.0]
+    z0, zr, A, P, K, C, X = face_table_from_profile(z, 1.0; nf = 8)
+    @test z0 == 0.0 && X[1] == 0.0 && K[1] == 0.0
+    lv(k) = k == 8 ? z0 + zr : z0 + zr * ((k - 1) / 7)^2
+    pos = [-1.5, -0.5, 0.5, 1.5]                          # the default offsets: about the middle
+    for k in 2:8
+        h = max.(lv(k) .- z, 0.0)
+        @test X[k] ≈ sum(pos .* h .^ (5 / 3)) && K[k] ≈ sum(h .^ (5 / 3))
+    end
+    # the other outputs do not depend on the offsets
+    @test face_table_from_profile(z, 1.0; nf = 8, pos = [3.0, 1.0, -2.0, 7.0])[1:6] == (z0, zr, A, P, K, C)
+    t = (face_z0 = [z0], face_zr = [zr], face_K = reshape(K, :, 1), face_X = reshape(X, :, 1))
+    @test face_cross(t, 1, 0.3) ≈ -0.5                    # one point wet: its offset
+    @test face_cross(t, 1, 0.0) == 0.0 && face_cross(t, 1, -1.0) == 0.0   # at or below the sill
+    @test face_cross(t, 1, lv(5)) ≈ X[5] / K[5]           # at a level: X/K exactly
+    @test face_cross(t, 1, z0 + zr + 3.0) ≈ X[8] / K[8]   # above the top: the top level's
+    @test 0.0 < face_cross(t, 1, z0 + zr + 3.0) < 1.5     # wet across: toward the middle
+    # a symmetric profile crosses at its middle
+    s = face_table_from_profile([1.0, 0.0, 0.0, 1.0], 1.0; nf = 8)
+    @test all(abs.(s[7]) .< 1e-12)
+    # tables without the column (layouts ≤ 4: the 14-argument form) cross at the midpoint
+    tb = sgs_table(SGSMESH, 1)
+    t4 = SGSTable(tb.elev_bins, tb.vol_curve, tb.area_curve, tb.cell_area, tb.z_min, tb.z_max, tb.face_z0,
+                  tb.face_zr, tb.face_A, tb.face_P, tb.face_K, tb.wet_cx, tb.wet_cy, tb.face_C)
+    @test all(iszero, t4.face_X) && all(iszero, t4.face_tx)
+    @test all(face_cross(t4, s, tb.z_max + 1.0) == 0.0 for s in eachindex(tb.face_z0))
+    @test SGSMESH.static_vars["sgs_layout"][1] == 5.0
+end
+
+# A channel 6 m wide and 2 m deep at 26.565° to east (1:2) across the hex mesh
+const CHDEM = joinpath(DIR, "dem_channel.tif")
+const CH_ANGLE = 26.565
+const CH_C = (0.0015, 0.0015)                              # a point of the axis (lon, lat)
+const D2M = A5Grid._EARTH_R * π / 180
+_xy(lon, lat) = (lon * D2M, lat * D2M)                     # (lat ≈ 0: cos = 1 to 3e-10)
+_axisdist(x, y) = let (cx, cy) = _xy(CH_C...); abs(-(x - cx) * sind(CH_ANGLE) + (y - cy) * cosd(CH_ANGLE)) end
+let px = rad2deg(2.0 / A5Grid._EARTH_R), nx = 200, ny = 200
+    z = Float32[_axisdist(_xy(-0.0001 + (i + 0.5) * px, 0.0031 - (j + 0.5) * px)...) <= 3.0 ? 8.0 : 10.0
+                for i in 0:(nx-1), j in 0:(ny-1)]
+    ArchGDAL.create(CHDEM; driver = ArchGDAL.getdriver("GTiff"), width = nx, height = ny,
+                    nbands = 1, dtype = Float32) do ds
+        ArchGDAL.setgeotransform!(ds, [-0.0001, px, 0.0, 0.0031, 0.0, -px])
+        ArchGDAL.setproj!(ds, ArchGDAL.toWKT(ArchGDAL.importEPSG(4326)))
+        ArchGDAL.write!(ds, z, 1)
+    end
+end
+
+@testset "M11 — crossing points on a synthetic oblique channel (hex mesh): at the channel's axis" begin
+    m = _quiet() do
+        m = load_mesh_geoparquet(MESHFILES["hex"])
+        sample_dem!(m, CHDEM)
+        build_sgs_tables!(m, CHDEM; n_bins = 40, n_samples = 256)
+        m
+    end
+    st = _quiet(() -> initialise_flow_model(m, SGSFlow(); sgs_momentum = :advection))
+    ws = _workspace!(st); E = st.edges
+    rnd = [A5Grid._rounded_boundary(c.boundary) for c in m.cells]
+    d = (cosd(CH_ANGLE), sind(CH_ANGLE)); c0 = _xy(CH_C...)
+    n_on = 0; n_off = 0; worst = 0.0; same = true; along = true; dry = true
+    for e in 1:E.n_edges
+        i = E.cell_i[e]; j = E.cell_j[e]
+        ti = st.sgs_tables[i]; tj = st.sgs_tables[j]; si = ws.slot_i[e]; sj = ws.slot_j[e]
+        same &= ti.face_X[:, si] == tj.face_X[:, sj] && ti.face_tx[si] == tj.face_tx[sj] &&
+                ti.face_ty[si] == tj.face_ty[sj]
+        sh = A5Grid._shared_edge(m.cells[i].boundary, rnd[i], m.cells[j].boundary, rnd[j])
+        sh === nothing && continue
+        a = _xy(sh[1], sh[2]); b = _xy(sh[3], sh[4])
+        mid = 0.5 .* (a .+ b); half = 0.5 * hypot((b .- a)...)
+        t = (ti.face_tx[si], ti.face_ty[si])
+        along &= abs(abs(t[1] * (b[1] - a[1]) + t[2] * (b[2] - a[2])) / (2half) - 1.0) < 1e-6   # along the side
+        # where the axis meets the face's line: mid + τ t̂ = c0 + λ d
+        den = t[1] * d[2] - t[2] * d[1]
+        abs(den) > 0.2 || continue
+        τ = ((c0[1] - mid[1]) * d[2] - (c0[2] - mid[2]) * d[1]) / den
+        reach = 3.0 / abs(den)                             # the channel's half-width along the face
+        σ = face_cross(ti, si, 9.0)                         # banks dry: only the channel conveys
+        if abs(τ) + reach < half - 2.0
+            n_on += 1; worst = max(worst, abs(σ - τ))
+        elseif abs(τ) - reach > half + 2.0
+            n_off += 1
+            dry &= σ == 0.0 && face_apk(ti, si, 9.0)[3] == 0.0
+        end
+    end
+    @test same                                             # both cells of a face hold one table
+    @test along                                            # the tangent runs along the side
+    @test dry                                              # faces the channel misses: no flow, σ = 0
+    @test n_on >= 6 && n_off > 50
+    @test worst < 1.5                                      # within a pixel of the axis (2 m pixels)
+end
+
+# the layout-4 tables of SGSMESH: the crossing column removed
+const SGSMESH4 = let m = deepcopy(SGSMESH)
+    foreach(k -> delete!(m.array_vars, k), ("sgs_face_X", "sgs_face_tx", "sgs_face_ty"))
+    m.static_vars["sgs_layout"] = fill(4.0, length(m.cells))
+    m
+end
+
+@testset "M11 — off, the column changes nothing: layout 5 = layout 4 bit for bit ($(isempty(fix) ? mode : fix.inflow))" for
+        (mode, fix) in ((:none, (;)), (:advection, (;)), (:advection, _FIXES))
+    s5, t5 = _m8_run(CPUThreads(); T = 300.0, mode, fix)
+    s4, t4 = _m8_run(CPUThreads(); T = 300.0, mode, fix, mesh = SGSMESH4)
+    @test t5.n_steps == t4.n_steps && t5.n_steps > 20
+    @test s5.volume == s4.volume && s5.edges.flux_Q == s4.edges.flux_Q && s5.vol_removed == s4.vol_removed
+end
+
+const _XFIX = merge(_FIXES, (inflow = :crossing,))
+
+@testset "M11 — crossing: ka-cpu = CPU threads bit for bit (flow path at the $pl level)" for pl in (:face, :cell)
+    s1, t1 = _m8_run(CPUThreads(); pl, fix = _XFIX)
+    s2, t2 = _m8_run(KACPU; pl, fix = _XFIX)
+    @test t1.n_steps == t2.n_steps && t1.n_steps > 50
+    @test s1.volume == s2.volume && s1.edges.flux_Q == s2.edges.flux_Q
+    @test s1.water_depth == s2.water_depth && s1.vol_removed == s2.vol_removed
+end
+
+@testset "M11 — crossing changes the run, conserves mass; the switches; scratch only" begin
+    st = _sgs_state(:advection); sm = st.sgs_mom
+    _sgs_mom_options!(sm; inflow = :crossing)
+    @test _sgs_mom_switches(sm) == (mom_cap = true, mom_dtA = false, mom_res = 0.0, mom_xc = true)
+    s0, _ = _m8_run(CPUThreads(); T = 300.0, fix = _FIXES)
+    s1, _ = _m8_run(CPUThreads(); T = 300.0, fix = _XFIX)
+    @test s1.volume != s0.volume
+    @test sum(s1.volume) + s1.vol_removed ≈ sum(s0.volume) + s0.vol_removed rtol = 1e-9
+    @test any(!iszero, s1.sgs_mom.xcx) && all(isfinite, s1.sgs_mom.xcx) && all(isfinite, s1.sgs_mom.pdx)
+    # the path directions are unit vectors; the crossing points lie on their faces
+    @test all(e -> abs(hypot(s1.sgs_mom.pdx[e], s1.sgs_mom.pdy[e]) - 1.0) < 1e-9, eachindex(s1.sgs_mom.pdx))
+    @test maximum(e -> hypot(s1.sgs_mom.xcx[e], s1.sgs_mom.xcy[e]) / s1.edges.width[e],
+                  eachindex(s1.sgs_mom.xcx)) <= 0.5 + 1e-9
+end
+
+if get(ENV, "FLOODA5_TEST_GPU", "") == "1"
+    @testset "M11 — crossing: the GPU agrees with the CPU" begin
+        gpu = _cuda_backend()
+        s1, _ = _m8_run(CPUThreads(); T = 60.0, fix = _XFIX)
+        s2, _ = Base.invokelatest(_m8_run, gpu; T = 60.0, fix = _XFIX)
+        rel = maximum(abs.(s1.volume .- s2.volume) ./ max.(s1.volume, 1.0))
+        @info "SGS advection, crossing: max relative volume difference GPU vs CPU $rel"
+        @test rel < 1e-9
+    end
+end
+
+@testset "M11 — command line: recorded, --rerun and --restart bit for bit, float32; a layout-4 mesh refused" begin
+    _run(args) = with_logger(NullLogger()) do
+        redirect_stdout(devnull) do
+            main(copy(args))
+        end
+    end
+    hyd = joinpath(DIR, "hydro.csv")
+    fl = ["--sgs-mom-inflow", "crossing", "--sgs-mom-dt", "area", "--sgs-mom-residence", "on"]
+    base = ["--meshload", joinpath(DIR, "m6.parquet"), "--flow-model", "sgs", "--sgs-momentum", "advection",
+            "--inflow-point", "0.00135,0.00135,$hyd", "--sim-duration", "600", "--output-interval", "120"]
+    o1 = joinpath(DIR, "m11a.h5"); o2 = joinpath(DIR, "m11b.h5"); o3 = joinpath(DIR, "m11c.h5")
+    _run([base; fl; "--output"; o1; "--checkpoint-at"; "300"])
+    ri = FO.run_info(o1)
+    @test ri["options"]["sgs_mom_inflow"] == "crossing" && ri["summary"]["completed"] == true
+    @test !all(v -> isequal(FO.read_var(o1, v), FO.read_var(joinpath(DIR, "m10a.h5"), v)), FO.frame_vars(o1))
+    _run(["--rerun", o1, "--output", o2])
+    @test all(v -> isequal(FO.read_var(o1, v), FO.read_var(o2, v)), FO.frame_vars(o1))
+    ck = joinpath(DIR, "m11a_t000300s.ckpt.h5")
+    t0 = FO.checkpoint_info(ck)["t"]
+    _run(["--restart", ck, "--output", o3])
+    after = FO.frame_times(o1) .> t0
+    @test count(after) > 0 && FO.frame_times(o3) == FO.frame_times(o1)[after]
+    @test all(v -> isequal(FO.read_var(o3, v), FO.read_var(o1, v)[:, after]), FO.frame_vars(o1))
+    @test_throws ArgumentError _run(["--restart", ck, "--output", joinpath(DIR, "m11d.h5"),
+                                     "--sgs-mom-inflow", "speedcap"])
+    # ka-cpu equals the CPU frame for frame; float32 runs and conserves
+    o5 = joinpath(DIR, "m11e.h5"); o6 = joinpath(DIR, "m11f.h5")
+    _run([base; fl; "--output"; o5; "--backend"; "ka-cpu"])
+    @test all(v -> isequal(FO.read_var(o5, v), FO.read_var(o1, v)), FO.frame_vars(o1))
+    _run([base; fl; "--output"; o6; "--backend"; "ka-cpu"; "--precision"; "float32"])
+    r6 = FO.run_info(o6)
+    @test r6["summary"]["completed"] == true
+    @test abs(r6["summary"]["conservation_error_m3"]) < 1e-9 * r6["summary"]["vol_added_m3"]
+    @test isapprox(sum(FO.read_frame(o6, "volume")), sum(FO.read_frame(o1, "volume")); rtol = 1e-5)
+    # a mesh with layout-4 tables: crossing refused, saying how to rebuild; the other options run
+    m4 = _quiet(() -> load_mesh_geoparquet(joinpath(DIR, "m6.parquet")))
+    @test haskey(m4.array_vars, "sgs_face_X") && m4.static_vars["sgs_layout"][1] == 5.0
+    foreach(k -> delete!(m4.array_vars, k), ("sgs_face_X", "sgs_face_tx", "sgs_face_ty"))
+    m4.static_vars["sgs_layout"] = fill(4.0, length(m4.cells))
+    p4 = joinpath(DIR, "m11_layout4.parquet")
+    _quiet(() -> save_mesh_geoparquet(m4, p4))
+    b4 = replace(base, joinpath(DIR, "m6.parquet") => p4)
+    err = try _run([b4; fl; "--output"; joinpath(DIR, "m11g.h5")]); nothing catch ex; ex end
+    @test err isa ArgumentError && occursin("layout 4", err.msg) && occursin("Rebuild", err.msg)
+    @test !isfile(joinpath(DIR, "m11g.h5"))
+    o8 = joinpath(DIR, "m11h.h5")
+    _run([b4; "--sgs-mom-inflow"; "speedcap"; "--sgs-mom-dt"; "area"; "--sgs-mom-residence"; "on"; "--output"; o8])
+    @test all(v -> isequal(FO.read_var(o8, v), FO.read_var(joinpath(DIR, "m10a.h5"), v)), FO.frame_vars(o8))
+end
+
+@testset "M11 — oblique_channel at 26.565°: crossing within the case's 10 cm check" begin
+    # the case's 26.565° channel (cases/registry/oblique_channel.jl), SGS on the 25 m
+    # blocks with tables from the pixels, advection with every fix and crossing
+    D = joinpath(DIR, "oblique"); mkpath(D)
+    for (script, args) in (("oblique_channel_dem.jl", [D, "26.565"]),
+                           ("block_dem.jl", [joinpath(D, "dem5.tif"), joinpath(D, "dem25.tif"), "5"]))
+        empty!(ARGS); append!(ARGS, args)
+        redirect_stdout(devnull) do
+            Base.include(Module(), joinpath(@__DIR__, "..", "cases", "scripts", script))
+        end
+    end
+    empty!(ARGS)
+    _run(args) = with_logger(NullLogger()) do
+        redirect_stdout(devnull) do
+            main(copy(args))
+        end
+    end
+    mp = joinpath(D, "m25_sgs_px.parquet")
+    _run(["--meshgen-cartesian", joinpath(D, "dem25.tif"), "--dem", joinpath(D, "dem5.tif"), "--meshout", mp,
+          "--flow-model", "sgs", "--sgs-sampling", "pixels", "--mesh-only"])
+    p = FO.JSON3.read(read(joinpath(D, "params.json"), String), Dict{String,Any})
+    θ = Float64(p["angle_deg"])
+    out = joinpath(D, "oc.h5")
+    _run(["--meshload", mp, "--flow-model", "sgs",
+          "--inflow-point", "$(p["inflow_lat"]),$(p["inflow_lon"]),$(joinpath(D, "inflow.csv"))",
+          "--manning-n", "0.035", "--sim-duration", "5400", "--dt-max", "2", "--output-interval", "1800",
+          "--sgs-momentum", "advection", "--sgs-mom-inflow", "crossing", "--sgs-mom-dt", "area",
+          "--sgs-mom-residence", "on", "--output", out])
+    mesh = _quiet(() -> load_mesh_geoparquet(mp))
+    v = FO.read_frame(out, "volume")
+    x = ([c.center_lon for c in mesh.cells] .- Float64(p["lon0"])) .* Float64(p["m_per_deg_lon"])
+    y = ([c.center_lat for c in mesh.cells] .- Float64(p["lat0"])) .* Float64(p["m_per_deg_lat"])
+    s = x .* cosd(θ) .- y .* sind(θ); n = x .* sind(θ) .+ y .* cosd(θ)
+    hn = Float64(p["h_normal"]); S = Float64(p["S"]); Z0 = Float64(p["Z0"])
+    err = [wse_from_volume(sgs_table(mesh, i), v[i]) - (Z0 - S * s[i] + hn)
+           for i in eachindex(s) if 400 <= s[i] <= 1000 && abs(n[i]) < 12.5 && v[i] > 0]
+    @info "oblique_channel 26.565°, crossing (5400 s): mean level − analytic $(sum(err) / length(err)) m"
+    @test length(err) > 15
+    @test abs(sum(err) / length(err)) < 0.10
 end

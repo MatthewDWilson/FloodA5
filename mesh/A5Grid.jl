@@ -85,7 +85,7 @@ export mesh_to_geojson_string
 export sample_dem!, sample_dem_centroid!, sample_dem_mean!, check_dem_coverage
 export build_sgs_tables!, SGSTable
 export wse_from_volume, wetted_area_from_wse, wet_centroid, sgs_table
-export face_apk, face_crit, face_table_from_profile, SGS_FACE_LEVELS, boundary_side_slots
+export face_apk, face_crit, face_cross, face_table_from_profile, SGS_FACE_LEVELS, boundary_side_slots
 export cell_to_boundary, cell_to_lonlat, lonlat_to_cell
 export cell_to_children, cell_to_parent, get_resolution, grid_disk_neighbours
 export load_aoi, mesh_summary
@@ -2489,10 +2489,24 @@ struct SGSTable
     wet_cx  :: Vector{Float64}   # (n_bins)
     wet_cy  :: Vector{Float64}   # (n_bins)
     face_C  :: Matrix{Float64}   # (NF × n_slots), layout 4 (see above)
+    # Crossing points (layout 5): where each face conveys. face_X[k, s] is
+    # the first moment of the conveyance along the face, Σ dx·σ_p·h_p^(5/3)
+    # (m^(11/3)), σ_p the point's offset (m) from the face's midpoint along
+    # the unit tangent (face_tx[s], face_ty[s]; m east / north, the profile's
+    # own direction): the crossing point is midpoint + (X/K)·t̂ (`face_cross`).
+    # Zeros (layouts ≤ 4, fixtures): the midpoint.
+    face_X  :: Matrix{Float64}   # (NF × n_slots)
+    face_tx :: Vector{Float64}   # (n_slots)
+    face_ty :: Vector{Float64}   # (n_slots)
 end
 SGSTable(elev_bins, vol_curve, area_curve, cell_area, z_min, z_max, face_z0, face_zr, face_A, face_P, face_K) =
     SGSTable(elev_bins, vol_curve, area_curve, cell_area, z_min, z_max, face_z0, face_zr, face_A, face_P, face_K,
              zeros(length(elev_bins)), zeros(length(elev_bins)))
+"Layout-4 form (no crossing points): every face conveys at its midpoint."
+SGSTable(elev_bins, vol_curve, area_curve, cell_area, z_min, z_max, face_z0, face_zr, face_A, face_P, face_K,
+         wet_cx, wet_cy, face_C) =
+    SGSTable(elev_bins, vol_curve, area_curve, cell_area, z_min, z_max, face_z0, face_zr, face_A, face_P, face_K,
+             wet_cx, wet_cy, face_C, zeros(size(face_A)), zeros(length(face_z0)), zeros(length(face_z0)))
 """
 Layout-3 form (no `face_C`): the critical integral is approximated from A and
 P as if the wet part of the face had a uniform depth, C ≈ P·(A/P)^(3/2) — a
@@ -2515,12 +2529,14 @@ const SGS_FACE_LEVELS = 64
 @inline _face_level(k::Int, nf::Int) = ((k - 1) / (nf - 1))^2
 
 """
-    face_table_from_profile(z, dx; nf = SGS_FACE_LEVELS) → (z0, zr, A, P, K, C)
+    face_table_from_profile(z, dx; nf = SGS_FACE_LEVELS, act = z, pos) → (z0, zr, A, P, K, C, X)
 
 The face table of a profile: elevations `z` (m) of points that each stand for
 a width `dx` (m) of the face. `A`, `P`, `K`, `C` are the flow area, wetted
 width, conveyance integral Σ dx·h^(5/3) and critical integral Σ dx·h^(3/2)
-(0.8.0) at the `nf` levels
+(0.8.0), `X` the first moment of the conveyance Σ dx·σ·h^(5/3) with σ = `pos`
+the points' offsets (m) along the face from its midpoint (layout 5; default:
+the points evenly spaced `dx` apart about the middle), at the `nf` levels
 z0 + zr·((k−1)/(nf−1))². z0 is the lowest point; the range zr is the relief
 of the profile plus max(2·relief, 0.5 m), so that the tabulated part covers
 the levels at which the shape of the profile still matters to K (a channel in
@@ -2532,23 +2548,66 @@ With `act` (same length as `z`) a point conveys only at levels ≥ act[p]
 then taken over the activation levels.
 """
 function face_table_from_profile(z::AbstractVector{<:Real}, dx::Real;
-                                 act::AbstractVector{<:Real} = z, nf::Int = SGS_FACE_LEVELS)
-    A = zeros(nf); P = zeros(nf); K = zeros(nf); C = zeros(nf)
-    isempty(z) && return NaN, 0.0, A, P, K, C
+                                 act::AbstractVector{<:Real} = z, nf::Int = SGS_FACE_LEVELS,
+                                 pos::AbstractVector{<:Real} = _profile_offsets(length(z), dx))
+    A = zeros(nf); P = zeros(nf); K = zeros(nf); C = zeros(nf); X = zeros(nf)
+    isempty(z) && return NaN, 0.0, A, P, K, C, X
     z0 = Float64(minimum(act)); relief = Float64(maximum(act)) - z0
     zr = relief + max(2.0 * relief, 0.5)
     for k in 1:nf
         η = k == nf ? z0 + zr : z0 + zr * _face_level(k, nf)
-        a = 0.0; w = 0.0; c = 0.0; q = 0.0
+        a = 0.0; w = 0.0; c = 0.0; q = 0.0; x = 0.0
         for i in eachindex(z)
             act[i] <= η || continue
             h = η - Float64(z[i])
             w += 1.0
-            h > 0.0 && (a += h; c += h^(5 / 3); q += h * sqrt(h))
+            if h > 0.0
+                h53 = h^(5 / 3)
+                a += h; c += h53; q += h * sqrt(h); x += Float64(pos[i]) * h53
+            end
         end
-        A[k] = a * dx; P[k] = w * dx; K[k] = c * dx; C[k] = q * dx
+        A[k] = a * dx; P[k] = w * dx; K[k] = c * dx; C[k] = q * dx; X[k] = x * dx
     end
-    return z0, zr, A, P, K, C
+    return z0, zr, A, P, K, C, X
+end
+
+"Offsets (m) from the middle of `m` points spaced `dx` apart (the default `pos` of `face_table_from_profile`)."
+_profile_offsets(m::Int, dx::Real) = [(q - 0.5 * (m + 1)) * Float64(dx) for q in 1:m]
+
+"""
+    face_cross(table, slot, wse) → σ
+
+The crossing point of the face in adjacency `slot` at level `wse` (layout 5,
+`face_X`): the conveyance-weighted offset σ = Σ dx·σ_p·h_p^(5/3) / Σ dx·h_p^(5/3)
+(m) of the face's flow from its midpoint along its tangent (`face_tx`,
+`face_ty`) — where a face that a sub-grid channel crosses conveys. Linear
+between levels as `face_apk` (X and K apart, then the ratio); above the top
+level the top level's σ (the profile is wet across, the deep limit of σ
+moves little from it). 0 at or below the sill, for a slot without a table,
+and for tables without crossing points (layouts ≤ 4).
+"""
+@inline function face_cross(t, slot::Int, wse::Real)   # (any float type, as face_apk)
+    T = eltype(t.face_zr); z = zero(T)
+    @inbounds z0 = t.face_z0[slot]
+    d = convert(T, wse) - z0
+    d > z || return z
+    fX = t.face_X; fK = t.face_K
+    nf = size(fX, 1)
+    @inbounds zr = t.face_zr[slot]
+    if d >= zr
+        @inbounds Kt = fK[nf, slot]
+        @inbounds return Kt > z ? fX[nf, slot] / Kt : z
+    end
+    u  = sqrt(d / zr) * (nf - 1)
+    lo = min(unsafe_trunc(Int, u), nf - 2)
+    r0 = (T(lo) / T(nf - 1))^2; r1 = (T(lo + 1) / T(nf - 1))^2
+    f  = (d / zr - r0) / (r1 - r0)
+    f  = f < z ? z : (f > one(T) ? one(T) : f)
+    @inbounds begin
+        K = fK[lo + 1, slot] + f * (fK[lo + 2, slot] - fK[lo + 1, slot])
+        X = fX[lo + 1, slot] + f * (fX[lo + 2, slot] - fX[lo + 1, slot])
+    end
+    return K > z ? X / K : z
 end
 
 """
@@ -3080,6 +3139,24 @@ function _polygon_sides(boundary)
     return [(boundary[k], boundary[mod1(k + 1, n)]) for k in 1:n]
 end
 
+"""
+    _side_tangent((va, vb)) → (tx, ty)
+
+Unit tangent (m east, m north) of a polygon side in its canonical direction,
+from the (lon, lat)-lexicographically lower vertex to the higher — the
+direction `build_sgs_tables!` samples a side's profile in, so that the two
+cells of a face hold the same table (layout 5: the crossing points' frame).
+"""
+function _side_tangent(side)
+    va, vb = side
+    a1, a2, b1, b2 = Float64(va[1]), Float64(va[2]), Float64(vb[1]), Float64(vb[2])
+    (a1, a2) > (b1, b2) && ((a1, a2, b1, b2) = (b1, b2, a1, a2))
+    d2m = _EARTH_R * π / 180.0
+    tx = (b1 - a1) * d2m * cosd(0.5 * (a2 + b2)); ty = (b2 - a2) * d2m
+    l = hypot(tx, ty)
+    return l > 0.0 ? (tx / l, ty / l) : (0.0, 0.0)
+end
+
 "Whether the side va–vb is one of the `shared` edges (lon1, lat1, lon2, lat2), in either direction."
 function _side_is_shared(va, vb, shared)
     near(a, b) = abs(a - b) < 1e-8
@@ -3403,8 +3480,9 @@ end
                       connectivity=true)
 
 Pre-compute the sub-grid (SGS) tables of every cell and face and store them
-in `mesh.array_vars` / `mesh.static_vars` (layout 4, 0.8.0: the DEM sampled
-at pixel centres, and the faces' critical integrals `sgs_face_C`).
+in `mesh.array_vars` / `mesh.static_vars` (layout 5: the faces' crossing
+points `sgs_face_X`, `sgs_face_tx`, `sgs_face_ty`; layout 4, 0.8.0: the DEM
+sampled at pixel centres, and the faces' critical integrals `sgs_face_C`).
 
 **Working grid.** Each cell is covered by a regular grid in a local metric
 frame, spaced min(DEM pixel, √(bounding box / `n_samples`)), and the DEM is
@@ -3459,6 +3537,10 @@ Output arrays in `mesh.array_vars`:
   "sgs_face_A", "sgs_face_P", "sgs_face_K", "sgs_face_C" — (NF·n_slots × n_cells) face tables
                       (see `SGSTable`), column-major (level fastest)
   "sgs_face_raise"  — (n_slots × n_cells) sill − lowest point of the profile (m)
+  "sgs_face_X"      — (NF·n_slots × n_cells) first moment of the conveyance along the
+                      face, Σ dx·σ·h^(5/3) (layout 5; `face_cross`)
+  "sgs_face_tx", "sgs_face_ty" — (n_slots × n_cells) unit tangent of each face (m east /
+                      north), the direction σ is measured in (layout 5)
 
 Slot k of a cell is the k-th entry of its neighbour list `mesh.adjacency[id]`
 (the order `initialise_flow_model` uses for `adj_matrix`); boundary sides
@@ -3468,7 +3550,7 @@ mesh has no adjacency, it is computed with `grid_disk_neighbours` (A5 only;
 for any other mesh that is an error).
 
 Output scalars in `mesh.static_vars`: "sgs_cell_area", "sgs_z_min",
-"sgs_z_max", "sgs_n_bins", "sgs_layout" (4), "sgs_connectivity" (1 or 0),
+"sgs_z_max", "sgs_n_bins", "sgs_layout" (5), "sgs_connectivity" (1 or 0),
 "sgs_n_grid" (grid points used per cell).
 """
 function build_sgs_tables!(mesh::A5Mesh, dem_source::DEMSource;
@@ -3557,6 +3639,9 @@ function build_sgs_tables!(mesh::A5Mesh, dem_source::DEMSource;
     face_P_mat     = zeros(Float64, nf, n_slots, n)
     face_K_mat     = zeros(Float64, nf, n_slots, n)
     face_C_mat     = zeros(Float64, nf, n_slots, n)
+    face_X_mat     = zeros(Float64, nf, n_slots, n)       # layout 5: crossing points
+    face_tx_mat    = zeros(Float64, n_slots, n)
+    face_ty_mat    = zeros(Float64, n_slots, n)
     cell_areas     = Vector{Float64}(undef, n)
     z_mins         = fill(NaN, n)
     z_maxs         = fill(NaN, n)
@@ -3716,10 +3801,17 @@ function build_sgs_tables!(mesh::A5Mesh, dem_source::DEMSource;
     end
     # index of the polygon side of cell c that is the edge (lon1, lat1, lon2, lat2)
     _side_of(c, edge) = findfirst(s -> _side_is_shared(s[1], s[2], (edge,)), _polygon_sides(mesh.cells[c].boundary))
-    function _store!(slot, ci, z, act, W)
+    function _store!(slot, ci, z, act, W, k)
         ok = [q for q in eachindex(z) if isfinite(z[q])]
         length(ok) >= 2 || return false
-        z0, zr, fa, fp, fk, fc = face_table_from_profile(z[ok], W / length(ok); act = act[ok], nf = nf)
+        # (layout 5) each point's offset from the side's midpoint, along the
+        # side in the profile's canonical direction, and that direction
+        m = length(z)
+        pos = [((q - 0.5) / m - 0.5) * W for q in ok]
+        z0, zr, fa, fp, fk, fc, fx = face_table_from_profile(z[ok], W / length(ok); act = act[ok], nf = nf,
+                                                             pos = pos)
+        face_tx_mat[slot, ci], face_ty_mat[slot, ci] = _side_tangent(_polygon_sides(mesh.cells[ci].boundary)[k])
+        face_X_mat[:, slot, ci] .= fx
         edge_sills_mat[slot, ci] = z0
         face_zr_mat[slot, ci]    = zr
         face_raise_mat[slot, ci] = z0 - minimum(z[ok])
@@ -3757,6 +3849,8 @@ function build_sgs_tables!(mesh::A5Mesh, dem_source::DEMSource;
                 face_P_mat[:, slot, ci] .= view(face_P_mat, :, slot_nb, cj)
                 face_K_mat[:, slot, ci] .= view(face_K_mat, :, slot_nb, cj)
                 face_C_mat[:, slot, ci] .= view(face_C_mat, :, slot_nb, cj)
+                face_X_mat[:, slot, ci] .= view(face_X_mat, :, slot_nb, cj)
+                face_tx_mat[slot, ci] = face_tx_mat[slot_nb, cj]; face_ty_mat[slot, ci] = face_ty_mat[slot_nb, cj]
                 continue
             end
             z  = side_z[ci][ki]; ai = side_act[ci][ki]; aj = side_act[cj][kj]
@@ -3767,7 +3861,7 @@ function build_sgs_tables!(mesh::A5Mesh, dem_source::DEMSource;
                 a = max(ai[q], isfinite(aj[qj]) ? aj[qj] : ai[q])
                 act[q] = isfinite(z[q]) ? max(z[q], a) : NaN
             end
-            if _store!(slot, ci, z, act, side_W[ci][ki])
+            if _store!(slot, ci, z, act, side_W[ci][ki], ki)
                 n_faces += 1
                 r = face_raise_mat[slot, ci]
                 r > 0.05 && (n_raised += 1); r > max_raise && (max_raise = r)
@@ -3781,9 +3875,9 @@ function build_sgs_tables!(mesh::A5Mesh, dem_source::DEMSource;
             b += 1
             b > length(free) && break
             if pix === nothing
-                _store!(free[b], ci, side_z[ci][k], side_act[ci][k], side_W[ci][k])
+                _store!(free[b], ci, side_z[ci][k], side_act[ci][k], side_W[ci][k], k)
             else
-                _store!(free[b], ci, side_zin[ci][k], side_actin[ci][k], side_W[ci][k])
+                _store!(free[b], ci, side_zin[ci][k], side_actin[ci][k], side_W[ci][k], k)
             end
         end
     end
@@ -3802,12 +3896,15 @@ function build_sgs_tables!(mesh::A5Mesh, dem_source::DEMSource;
     mesh.array_vars["sgs_face_P"]     = reshape(face_P_mat, nf*n_slots, n)
     mesh.array_vars["sgs_face_K"]     = reshape(face_K_mat, nf*n_slots, n)
     mesh.array_vars["sgs_face_C"]     = reshape(face_C_mat, nf*n_slots, n)
+    mesh.array_vars["sgs_face_X"]     = reshape(face_X_mat, nf*n_slots, n)
+    mesh.array_vars["sgs_face_tx"]    = face_tx_mat
+    mesh.array_vars["sgs_face_ty"]    = face_ty_mat
 
     mesh.static_vars["sgs_cell_area"]    = cell_areas
     mesh.static_vars["sgs_z_min"]        = z_mins
     mesh.static_vars["sgs_z_max"]        = z_maxs
     mesh.static_vars["sgs_n_bins"]       = fill(Float64(n_bins), n)
-    mesh.static_vars["sgs_layout"]       = fill(4.0, n)   # 4 (0.8.0): + critical integral, pixel-centre DEM; 3: face tables; 2: per-cell edge curves
+    mesh.static_vars["sgs_layout"]       = fill(5.0, n)   # 5: + crossing points; 4 (0.8.0): + critical integral, pixel-centre DEM; 3: face tables; 2: per-cell edge curves
     mesh.static_vars["sgs_connectivity"] = fill(connectivity ? 1.0 : 0.0, n)
     mesh.static_vars["sgs_n_grid"]       = n_grid
     mesh.static_vars["sgs_sampling"]     = fill(pix === nothing ? 0.0 : 1.0, n)   # 1: pixels (0.9.2)
@@ -3862,6 +3959,10 @@ function sgs_table(mesh::AnyMesh, i::Int)::SGSTable
         haskey(mesh.array_vars, "sgs_wet_cy") ? mesh.array_vars["sgs_wet_cy"][:, i] : zeros(n_bins),
         haskey(mesh.array_vars, "sgs_face_C") ? fcol("sgs_face_C") :
             _face_C_uniform(fcol("sgs_face_A"), fcol("sgs_face_P")),
+        # layout 5: crossing points (absent: every face at its midpoint)
+        haskey(mesh.array_vars, "sgs_face_X") ? fcol("sgs_face_X") : zeros(nf, n_slots),
+        haskey(mesh.array_vars, "sgs_face_tx") ? mesh.array_vars["sgs_face_tx"][:, i] : zeros(n_slots),
+        haskey(mesh.array_vars, "sgs_face_ty") ? mesh.array_vars["sgs_face_ty"][:, i] : zeros(n_slots),
     )
 end
 

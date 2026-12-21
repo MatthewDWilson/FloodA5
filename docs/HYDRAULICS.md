@@ -1122,11 +1122,14 @@ In the other regression cases the rms level change is at most 2 cm
 (`planar_wall`, `planar_embankment`), and still water stays still to 1 mm
 (`sgs_pool`). `--sgs-mom-inflow speedcap` (below) removes most of the loss;
 the remainder at 26.565° (+0.285 m) is the face velocity
-$`Q/(a_p A)`$ varying along a uniform channel, which needs a flow-path area
-consistent along the channel (a crossing-point column in the face tables;
-not done).
+$`Q/(a_p A)`$ varying along a uniform channel. `--sgs-mom-inflow crossing`
+(below) takes most of that out of the momentum terms (+0.055 m) but not
+out of the face velocity: the saw is in the faces' cuts of a staircase
+channel (on pixel tables each face sees the channel as wide as its own
+pixels, and the cuts around a cell are not consistent with each other),
+which are the tables' geometry.
 
-*Fixes (0.23.0, opt-in; every backend, Float64 and Float32).*
+*Fixes (0.23.0 and later, opt-in; every backend, Float64 and Float32).*
 
 - `--sgs-mom-inflow speedcap` (problem: oblique channels). On faces that a
   sub-grid channel crosses, with flow-path blend
@@ -1162,6 +1165,26 @@ not done).
   m³/s) held Δt at its 0.1 s floor, 11 times the steps of `advection`.
   `on` is $`C = 1`$; $`C = 2`$ (at Courant 0.5, $`Q\,\Delta t \le V`$)
   leaves the limiter at the edge and the chute at 0.342 m.
+- `--sgs-mom-inflow crossing` (problem: oblique channels, the remainder;
+  needs SGS tables of layout 5, DATA_FORMATS §1;
+  `docs/notes/SGS_Crossing_Point_2026-12.md`). Each face table also holds
+  the first moment of its conveyance along the face,
+  $`X = \sum \mathrm{d}x\,\sigma\,h^{5/3}`$ ($`\sigma`$ the profile point's
+  offset from the side's midpoint along its tangent $`\hat{\mathbf t}`$), so
+  that the face conveys at its crossing point
+  $`\mathbf x_{\text{mid}} + (X/K)\,\hat{\mathbf t}`$: where a sub-grid
+  channel crosses it. Two changes to the terms, nothing else: the cells'
+  Perot velocities take each side's lever arm at its crossing point (in
+  place of the move to the wet centroid's level), and on faces with
+  $`s < 1`$
+  $`w = s\,w_p + (1 - s)\max\!\big(w_c, \min(w_s, \lvert u_f \rvert)\big)`$,
+  $`w_c = \max(0, \mathbf M_c \cdot \hat{\mathbf p} / \Phi_c)`$ the inflow
+  momentum projected on the flow path $`\hat{\mathbf p}`$ (the line between
+  the two cells' wet centroids at the face's flow level, along the flow),
+  not capped at the face's velocity: on a channel's course the inflow
+  velocity is the channel's speed, and the momentum branch pulls a face
+  whose cut makes it slow back towards it. A flat bed's crossing point is
+  the face's midpoint, and fully wet face pairs ($`s = 1`$) are unchanged.
 
 Evidence, 25 m SGS on pixel tables, the cases' own metrics (mark in
 brackets; runs by `test/diag_sgs_mom_ladder.jl`, 0.22.0's `advection`

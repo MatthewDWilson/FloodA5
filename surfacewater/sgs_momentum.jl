@@ -67,8 +67,8 @@ rates): it may move the limiter's margin, never collapse the global Δt.
 """
 const SGS_RES_CAP = 2.0
 
-"The values of `--sgs-mom-inflow` (0.23.0)."
-const SGS_MOM_INFLOWS = (:projection, :speedcap)
+"The values of `--sgs-mom-inflow` (0.23.0; `crossing`: table layout 5)."
+const SGS_MOM_INFLOWS = (:projection, :speedcap, :crossing)
 "The values of `--sgs-mom-dt` (0.23.0)."
 const SGS_MOM_DTS = (:legacy, :area)
 
@@ -117,7 +117,7 @@ function _sgs_mom_work(faces, state::FlowState, mode::Symbol)::SGSMomWork
     return SGSMomWork(mode, faces.nx, faces.ny, faces.rxi, faces.ryi, faces.rxj, faces.ryj, alpha,
                       gptr, gface, z(ne), z(ne), z(ne),
                       z(n), z(n), z(n), z(n), z(n), z(n),
-                      :projection, false, 0.0, z(n), ones(ne))
+                      :projection, false, 0.0, z(n), ones(ne), z(ne), z(ne), z(ne), z(ne))
 end
 
 """
@@ -157,10 +157,11 @@ end
 @inline _mom_cap(a::NamedTuple{names}) where {names} = Base.sym_in(:mom_cap, names) ? a.mom_cap : false
 @inline _mom_dtA(a::NamedTuple{names}) where {names} = Base.sym_in(:mom_dtA, names) ? a.mom_dtA : false
 @inline _mom_res(a::NamedTuple{names}) where {names} = Base.sym_in(:mom_res, names) ? a.mom_res : 0.0
+@inline _mom_xc(a::NamedTuple{names}) where {names} = Base.sym_in(:mom_xc, names) ? a.mom_xc : false
 
 "The options of `sm` as the kernels read them: run-time switches (isbits)."
-_sgs_mom_switches(sm::SGSMomWork) = (mom_cap = sm.inflow === :speedcap, mom_dtA = sm.dt_area,
-                                     mom_res = sm.residence)
+_sgs_mom_switches(sm::SGSMomWork) = (mom_cap = sm.inflow in (:speedcap, :crossing), mom_dtA = sm.dt_area,
+                                     mom_res = sm.residence, mom_xc = sm.inflow === :crossing)
 
 "The arrays the momentum passes and kernel read, merged into the SGS kernel's (`_sgs_arrays`)."
 function _sgs_mom_arrays(state::FlowState, ws::StepWorkspace, sm::SGSMomWork)
@@ -170,7 +171,8 @@ function _sgs_mom_arrays(state::FlowState, ws::StepWorkspace, sm::SGSMomWork)
                   alpha_i = sm.alpha_i, gptr = sm.gptr, gface = sm.gface, ghosts = state.ghost_edges,
                   Astar = sm.Astar, Lstar = sm.Lstar, ustar = sm.ustar, ubx = sm.ubx, uby = sm.uby,
                   Phi = sm.Phi, Mx = sm.Mx, My = sm.My, Ein = sm.Ein, Sin = sm.Sin, sface = sm.sface,
-                  cptr = cptr, cedge = cedge), _sgs_mom_switches(sm))
+                  xcx = sm.xcx, xcy = sm.xcy, pdx = sm.pdx, pdy = sm.pdy, cptr = cptr, cedge = cedge),
+                 _sgs_mom_switches(sm))
 end
 
 """
@@ -187,6 +189,7 @@ function _sgs_mom_device_arrays(state::FlowState, sm::SGSMomWork)
             alpha_i = sm.alpha_i, gptr = sm.gptr, gface = sm.gface,
             Astar = sm.Astar, Lstar = sm.Lstar, ustar = sm.ustar, ubx = sm.ubx, uby = sm.uby,
             Phi = sm.Phi, Mx = sm.Mx, My = sm.My, Ein = sm.Ein, Sin = sm.Sin, sface = sm.sface,
+            xcx = sm.xcx, xcy = sm.xcy, pdx = sm.pdx, pdy = sm.pdy,
             g_nx = Float64[g.nx for g in G], g_ny = Float64[g.ny for g in G],
             g_rx = Float64[g.rx for g in G], g_ry = Float64[g.ry for g in G],
             _sgs_mom_switches(sm)...)
@@ -233,6 +236,7 @@ datum (RelLevels: cell j's table is read at it moved into j's, `_sgs_i2j`).
         R_edge = _sgs_radius(A_edge, P_edge, K_edge, K2D)
         L_e = M.L[e]; ct_e = M.cos_theta[e]
         a_p = 1.0; sb = 1.0
+        px = 0.0; py = 0.0                     # the flow path i → j (`_sgs_path`'s u; 0: none)
         if PG === :face
             wse_flow_j = _sgs_i2j(lev, M, e, wse_flow)
             cxi, cyi = wet_centroid(ti, wse_flow); cxj, cyj = wet_centroid(tj, wse_flow_j)
@@ -241,11 +245,13 @@ datum (RelLevels: cell j's table is read at it moved into j's, `_sgs_i2j`).
             a_p, L_g = _sgs_path(M.e_dx[e], M.e_dy[e], M.nf_x[e], M.nf_y[e], L_e, ct_e, cxi, cyi, cxj, cyj,
                                  wfi, wfj)
             sb = _sgs_path_blend(M.e_dx[e], M.e_dy[e], cxi, cyi, cxj, cyj, wfi, wfj)
+            px = M.e_dx[e] + cxj - cxi; py = M.e_dy[e] + cyj - cyi
         elseif PG === :cell
             a_p, L_g = _sgs_path(M.e_dx[e], M.e_dy[e], M.nf_x[e], M.nf_y[e], L_e, ct_e,
                                  M.wcx[ci], M.wcy[ci], M.wcx[cj], M.wcy[cj], M.wfrac[ci], M.wfrac[cj])
             sb = _sgs_path_blend(M.e_dx[e], M.e_dy[e], M.wcx[ci], M.wcy[ci], M.wcx[cj], M.wcy[cj],
                                  M.wfrac[ci], M.wfrac[cj])
+            px = M.e_dx[e] + M.wcx[cj] - M.wcx[ci]; py = M.e_dy[e] + M.wcy[cj] - M.wcy[ci]
         end
         if PG !== :off
             A_edge *= a_p
@@ -253,7 +259,7 @@ datum (RelLevels: cell j's table is read at it moved into j's, `_sgs_i2j`).
             GC || (ct_e = 1.0)
         end
         Lstar = GC ? L_e : L_e * max(ct_e, 0.1)
-        return A_edge, R_edge, L_e, ct_e, a_p, Lstar, sb
+        return A_edge, R_edge, L_e, ct_e, a_p, Lstar, sb, px, py
     end
 end
 
@@ -270,7 +276,8 @@ end
     T = eltype(M.ustar); lev = _lev(M)
     @fp T @inbounds begin
         M.Astar[e] = 0.0; M.Lstar[e] = M.L[e]; M.ustar[e] = 0.0
-        _mom_cap(M) && (M.sface[e] = 1.0)
+        (_mom_cap(M) || _mom_xc(M)) && (M.sface[e] = 1.0)
+        _mom_xc(M) && (M.xcx[e] = 0.0; M.xcy[e] = 0.0; M.pdx[e] = M.mnx[e]; M.pdy[e] = M.mny[e])
         ci = M.ci[e]; cj = M.cj[e]
         (isnan(M.elevation[ci]) || isnan(M.elevation[cj])) && return nothing
         ti = _tab(M.tables, ci); tj = _tab(M.tables, cj)
@@ -282,10 +289,21 @@ end
         wse_ci_eff = M.volume[ci] > 0.0 ? M.wse[ci] : max(z_sill, ti.z_min)
         wse_cj_eff = M.volume[cj] > 0.0 ? _sgs_j2i(lev, M, e, M.wse[cj]) : max(z_sill, zmin_j)
         wse_flow = max(wse_ci_eff, wse_cj_eff)
-        A, _, L_e, _, _, Lstar, sb = _sgs_mom_geom(e, ti, tj, ci, cj, wse_flow, Val(PG), Val(GC), Val(K2D), M)
+        A, _, L_e, _, _, Lstar, sb, px, py = _sgs_mom_geom(e, ti, tj, ci, cj, wse_flow, Val(PG), Val(GC), Val(K2D), M)
         (wse_flow - z_sill > HFLOW_THRESHOLD && A > 1e-6) || return nothing
         M.Astar[e] = A; M.Lstar[e] = Lstar
-        _mom_cap(M) && (M.sface[e] = sb)                     # --sgs-mom-inflow speedcap (0.23.0)
+        (_mom_cap(M) || _mom_xc(M)) && (M.sface[e] = sb)     # --sgs-mom-inflow speedcap (0.23.0), crossing
+        if _mom_xc(M)                                       # --sgs-mom-inflow crossing (layout 5)
+            sl = M.slot_i[e]                                # the crossing point, cell i's copy of the table
+            sg = A5Grid.face_cross(ti, sl, wse_flow)
+            M.xcx[e] = sg * ti.face_tx[sl]; M.xcy[e] = sg * ti.face_ty[sl]
+            pl = sqrt(px * px + py * py)                    # the flow path's direction i → j (n̂ without one)
+            if pl > 1e-9
+                M.pdx[e] = px / pl; M.pdy[e] = py / pl
+            else
+                M.pdx[e] = M.mnx[e]; M.pdy[e] = M.mny[e]
+            end
+        end
         # the face velocity: the stored Q over the area it was computed with
         # (the last step's, as `_sgs_mom_rescale`)
         A_u = M.face_A[e] * L_e / M.L[e]
@@ -311,16 +329,28 @@ strip several times over, and the advection of that velocity downstream
 grows a cross-channel oscillation (channel_constriction, 25 m blocks). Capped at twice the fastest of its faces' normal velocities (a convex
 polygon has a side whose normal is within 60° of any direction, so uniform
 flow is never capped; the cap bounds nearly empty cells).
+
+Under `--sgs-mom-inflow crossing` r_k is the side's crossing point less the
+centre (its midpoint moved by σ_k along the side, `A5Grid.face_cross`, A0;
+table layout 5): the point the side's flow crosses taken where the profile
+conveys, in place of the wet centroid's level.
 """
 @inline function _sgs_mom_perot_k!(i::Int, a)
     T = eltype(a.ubx)
     @fp T @inbounds begin
         Px = 0.0; Py = 0.0; umax = 0.0
-        dx = a.wcx[i]; dy = a.wcy[i]           # wetted area's centroid − centre
+        xc = _mom_xc(a)                        # --sgs-mom-inflow crossing: the faces' crossing points
+        dx = xc ? 0.0 : a.wcx[i]; dy = xc ? 0.0 : a.wcy[i]   # wetted area's centroid − centre
         for k in a.cptr[i]:a.cptr[i + 1] - 1
             e = a.cedge[k]; Q = a.flux_Q[e]
             nx = a.mnx[e]; ny = a.mny[e]; dn = nx * dx + ny * dy
-            if a.ci[e] == i                    # outward = along n̂ = −Q
+            if xc
+                if a.ci[e] == i
+                    Px -= (a.rxi[e] + a.xcx[e]) * Q; Py -= (a.ryi[e] + a.xcy[e]) * Q
+                else
+                    Px += (a.rxj[e] + a.xcx[e]) * Q; Py += (a.ryj[e] + a.xcy[e]) * Q
+                end
+            elseif a.ci[e] == i                # outward = along n̂ = −Q
                 Px -= (a.rxi[e] - dn * nx) * Q; Py -= (a.ryi[e] - dn * ny) * Q
             else
                 Px += (a.rxj[e] - dn * nx) * Q; Py += (a.ryj[e] - dn * ny) * Q
@@ -482,6 +512,14 @@ the inflow faces' own speeds instead of their projection on this face's
 normal, but never above the face's own velocity: a channel crossing the cells
 obliquely turns at every face of its staircase, a turn its straight sub-grid
 course does not take; an expansion (u < w) keeps the momentum form (Borda).
+
+`--sgs-mom-inflow crossing` (table layout 5; docs/notes/SGS_Crossing_Point_2026-12.md):
+on those faces w = s·w + (1 − s)·max(w_p, min(Sin_c/Φ_c, u)), w_p = max(0,
+−s·(M_c·p̂)/Φ_c) the inflow momentum projected on the flow path p̂ (the
+line between the two cells' wet centroids, `pdx`/`pdy` from A0) and not
+capped at the face's velocity: the channel's own speed along its course,
+which the momentum form pulls a slow face towards. The cell velocities it
+reads are taken at the faces' crossing points (A1).
 """
 @inline function _sgs_mom_terms(e::Int, ci::Int, cj::Int, Qn, A, Lstar,
                                 h_flow, dt, ::Val{MOM}, M) where {MOM}
@@ -497,7 +535,12 @@ course does not take; an expansion (u < w) keeps the momentum form (Borda).
         if Phi > 0.0
             w = -s * (M.Mx[c] * M.mnx[e] + M.My[c] * M.mny[e]) / Phi
             w = w > 0.0 ? w : 0.0
-            if _mom_cap(M)                       # --sgs-mom-inflow speedcap (0.23.0)
+            if _mom_xc(M)                        # --sgs-mom-inflow crossing: projected on the flow path
+                sb = M.sface[e]
+                wp = -s * (M.Mx[c] * M.pdx[e] + M.My[c] * M.pdy[e]) / Phi
+                wp = wp > 0.0 ? wp : 0.0
+                w = sb * w + (1.0 - sb) * max(wp, min(M.Sin[c] / Phi, uf))
+            elseif _mom_cap(M)                   # --sgs-mom-inflow speedcap (0.23.0)
                 sb = M.sface[e]
                 w = sb * w + (1.0 - sb) * max(w, min(M.Sin[c] / Phi, uf))
             end
@@ -575,7 +618,7 @@ kernel (0.22.0): T is M.flux_Q's.
             return nothing
         end
         wse_flow = max(wse_ci_eff, wse_cj_eff)
-        A_edge, R_edge, L_e, ct_e, a_p, Lstar, _ =
+        A_edge, R_edge, L_e, ct_e, a_p, Lstar, _, _, _ =
             _sgs_mom_geom(e, ti, tj, ci, cj, wse_flow, Val(PG), Val(GC), Val(K2D), M)
         M.face_A[e] = wse_flow - z_sill > HFLOW_THRESHOLD ? A_edge * M.L[e] / L_e : 0.0
         Q_prev_eff = QCC ?
@@ -775,6 +818,23 @@ _sgs_mom_res_rate(state::FlowState, ws::StepWorkspace, sm::SGSMomWork, i::Int, a
 @inline _sgs_cfl_res(::SGSOpts{GC, QCC, VF, POS, K2D, PG, CR, :advection}, i, a, aw, awt) where
     {GC, QCC, VF, POS, K2D, PG, CR} = _mom_res(a) > zero(_mom_res(a)) ? _sgs_mom_res_rate_k(i, a, aw, awt) : zero(aw)
 @inline _sgs_cfl_res(::SGSOpts, i, a, aw, awt) = zero(aw)
+
+"""
+    _check_sgs_crossing_mesh(mesh)
+
+`--sgs-mom-inflow crossing` reads the faces' crossing points (`A5Grid.face_cross`),
+which SGS tables hold from layout 5: refuse a mesh whose tables are older,
+saying how to rebuild them (layout-4 meshes run every other option as before).
+"""
+function _check_sgs_crossing_mesh(mesh)
+    haskey(mesh.array_vars, "sgs_face_X") && haskey(mesh.array_vars, "sgs_face_tx") && return nothing
+    layout = haskey(mesh.static_vars, "sgs_layout") ? round(Int, first(mesh.static_vars["sgs_layout"])) : 1
+    throw(ArgumentError("--sgs-mom-inflow crossing needs the faces' crossing points, which SGS tables " *
+                        "hold from layout 5; this mesh's tables are layout $layout. Rebuild them " *
+                        "(--meshgen … --flow-model sgs --mesh-only, with the mesh's own --sgs-sampling; " *
+                        "a case: cases/run.jl prep CASE --force), or run with --sgs-mom-inflow " *
+                        "projection|speedcap, which layout 4 serves as before."))
+end
 
 """
     _check_sgs_momentum_run(mode, flow_method, backend, q_centre_theta; inflow, dt, residence, cfl_mode)

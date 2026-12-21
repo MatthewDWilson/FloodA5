@@ -46,7 +46,8 @@ _tab(T::AbstractVector, i) = @inbounds T[i]
             face_z0 = view(T.fz0, :, i), face_zr = view(T.fzr, :, i),
             face_A = view(T.fA, :, :, i), face_P = view(T.fP, :, :, i), face_K = view(T.fK, :, :, i),
             face_C = view(T.fC, :, :, i),
-            wet_cx = view(T.wcx, 1:nb, i), wet_cy = view(T.wcy, 1:nb, i))
+            wet_cx = view(T.wcx, 1:nb, i), wet_cy = view(T.wcy, 1:nb, i),
+            face_X = view(T.fX, :, :, i), face_tx = view(T.ftx, :, i), face_ty = view(T.fty, :, i))
 end
 
 """
@@ -72,6 +73,7 @@ function _sgs_flat(tables; rel::Bool = false)
     wcx = zeros(nb, n); wcy = zeros(nb, n)
     fz0 = fill(NaN, ns, n); fzr = zeros(ns, n)
     fA = zeros(nf, ns, n); fP = zeros(nf, ns, n); fK = zeros(nf, ns, n); fC = zeros(nf, ns, n)
+    fX = zeros(nf, ns, n); ftx = zeros(ns, n); fty = zeros(ns, n)     # layout 5: crossing points
     nbins = zeros(Int, n); ca = zeros(n); zmin = zeros(n); zmax = zeros(n)
     for (i, t) in enumerate(tables)
         d = rel ? _sgs_datum(t) : 0.0
@@ -83,6 +85,7 @@ function _sgs_flat(tables; rel::Bool = false)
         fzr[1:s, i] .= t.face_zr
         fA[:, 1:s, i] .= t.face_A; fP[:, 1:s, i] .= t.face_P; fK[:, 1:s, i] .= t.face_K
         fC[:, 1:s, i] .= t.face_C
+        fX[:, 1:s, i] .= t.face_X; ftx[1:s, i] .= t.face_tx; fty[1:s, i] .= t.face_ty
         ca[i] = t.cell_area
         if rel
             elev[1:k, i] .= t.elev_bins .- d; fz0[1:s, i] .= t.face_z0 .- d
@@ -94,6 +97,7 @@ function _sgs_flat(tables; rel::Bool = false)
     end
     return (elev = elev, vol = vol, area = area, wcx = wcx, wcy = wcy,
             fz0 = fz0, fzr = fzr, fA = fA, fP = fP, fK = fK, fC = fC,
+            fX = fX, ftx = ftx, fty = fty,
             nbins = nbins,
             ca = ca, zmin = zmin, zmax = zmax)
 end

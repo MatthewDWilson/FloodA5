@@ -39,7 +39,11 @@ built by `_sgs_mom_work` when the state is assembled; `FlowState.sgs_mom`,
   on wet cells with throughflow).
 - Per cell, this step, `:speedcap` only: `Sin`, the inflow faces' own speeds
   Σ|Q_k|·|u_k| (m⁴/s²); per face `sface`, the flow-path blend s of
-  `_sgs_path` (0 a sub-grid channel, 1 fully wet).
+  `_sgs_path` (0 a sub-grid channel, 1 fully wet; also under `:crossing`).
+- Per face, this step, `:crossing` only (`--sgs-mom-inflow crossing`, table
+  layout 5): `xcx`, `xcy`, the face's crossing point less its midpoint (m
+  east / north; `A5Grid.face_cross` at the face's flow level along the face's
+  tangent), the lever arm the cell velocity takes for the face.
 """
 mutable struct SGSMomWork
     mode    :: Symbol
@@ -66,4 +70,8 @@ mutable struct SGSMomWork
     residence :: Float64
     Sin     :: Vector{Float64}
     sface   :: Vector{Float64}
+    xcx     :: Vector{Float64}       # layout 5, `:crossing`
+    xcy     :: Vector{Float64}
+    pdx     :: Vector{Float64}       # `:crossing`
+    pdy     :: Vector{Float64}
 end
