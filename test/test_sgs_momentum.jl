@@ -41,6 +41,14 @@
 #       run records the options, `--rerun` and `--restart` reproduce it, and a
 #       restart may not change them (a branch switching one on is refused before
 #       any state is restored); --cfl-mode legacy with dt area or residence refused
+#   M11 crossing points (table layout 5, `--sgs-mom-inflow crossing`;
+#       docs/notes/SGS_Crossing_Point_2026-12.md): the column by hand; on a
+#       synthetic oblique channel across a hexagon mesh the crossing points lie
+#       on the channel's axis; off, a layout-5 mesh runs as the same mesh
+#       without the column, bit for bit; on, ka-cpu = CPU threads bit for bit
+#       (GPU to 1e-9 with FLOODA5_TEST_GPU=1); recorded, --rerun and --restart
+#       bit for bit, float32; a layout-4 mesh refused with how to rebuild; the
+#       case's 26.565° oblique channel within its 0.10 m check
 #
 #   FLOODA5_NO_VIS=1 julia --project=. test/test_sgs_momentum.jl
 
@@ -704,7 +712,7 @@ end
     @test face_cross(t, 1, 0.0) == 0.0 && face_cross(t, 1, -1.0) == 0.0   # at or below the sill
     @test face_cross(t, 1, lv(5)) ≈ X[5] / K[5]           # at a level: X/K exactly
     @test face_cross(t, 1, z0 + zr + 3.0) ≈ X[8] / K[8]   # above the top: the top level's
-    @test 0.0 < face_cross(t, 1, z0 + zr + 3.0) < 1.5     # wet across: toward the middle
+    @test -0.5 < face_cross(t, 1, z0 + zr + 3.0) < 0.0    # wet across: between the deep point and the middle
     # a symmetric profile crosses at its middle
     s = face_table_from_profile([1.0, 0.0, 0.0, 1.0], 1.0; nf = 8)
     @test all(abs.(s[7]) .< 1e-12)
@@ -743,7 +751,7 @@ end
         m
     end
     st = _quiet(() -> initialise_flow_model(m, SGSFlow(); sgs_momentum = :advection))
-    ws = _workspace!(st); E = st.edges
+    ws = _edge_slots!(st, _workspace!(st)); E = st.edges
     rnd = [A5Grid._rounded_boundary(c.boundary) for c in m.cells]
     d = (cosd(CH_ANGLE), sind(CH_ANGLE)); c0 = _xy(CH_C...)
     n_on = 0; n_off = 0; worst = 0.0; same = true; along = true; dry = true
@@ -764,7 +772,7 @@ end
         τ = ((c0[1] - mid[1]) * d[2] - (c0[2] - mid[2]) * d[1]) / den
         reach = 3.0 / abs(den)                             # the channel's half-width along the face
         σ = face_cross(ti, si, 9.0)                         # banks dry: only the channel conveys
-        if abs(τ) + reach < half - 2.0
+        if abs(τ) + reach < half && ti.face_z0[si] < 8.5      # crossed whole, at the channel's bed (not a sill connectivity raised)
             n_on += 1; worst = max(worst, abs(σ - τ))
         elseif abs(τ) - reach > half + 2.0
             n_off += 1
@@ -774,8 +782,8 @@ end
     @test same                                             # both cells of a face hold one table
     @test along                                            # the tangent runs along the side
     @test dry                                              # faces the channel misses: no flow, σ = 0
-    @test n_on >= 6 && n_off > 50
-    @test worst < 1.5                                      # within a pixel of the axis (2 m pixels)
+    @test n_on >= 4 && n_off > 50
+    @test worst < 1.0                                      # within half a pixel of the axis (2 m pixels)
 end
 
 # the layout-4 tables of SGSMESH: the crossing column removed

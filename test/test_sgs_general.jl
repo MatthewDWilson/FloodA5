@@ -4,7 +4,7 @@
 # 2026-10 — see build_sgs_tables!). Builds SGS tables on a hexagonal mesh
 # (6 neighbours; mesh/mesh_families.py) over a small synthetic GeoTIFF.
 #
-#   S1  layout: 6 edge slots, sgs_layout = 2
+#   S1  layout: 6 edge slots, sgs_layout = 5 (crossing points)
 #   S2  slot order: slot k of cell i is its k-th neighbour. Checked through a
 #       property the old grid_disk-order layout broke: the sill a cell stores
 #       for neighbour j equals the sill j stores for it (same edge), and a
@@ -69,12 +69,13 @@ const MESH = _quiet() do
 end
 
 @testset "S1 — layout" begin
-    @test MESH.static_vars["sgs_layout"][1] == 4.0          # face tables (0.7.0) + critical integral (0.8.0)
+    @test MESH.static_vars["sgs_layout"][1] == 5.0          # face tables (0.7.0) + critical integral (0.8.0) + crossing points
     @test size(MESH.array_vars["sgs_edge_sills"], 1) == 6
     @test size(MESH.array_vars["sgs_face_zr"], 1) == 6
-    for k in ("sgs_face_A", "sgs_face_P", "sgs_face_K", "sgs_face_C")
+    for k in ("sgs_face_A", "sgs_face_P", "sgs_face_K", "sgs_face_C", "sgs_face_X")
         @test size(MESH.array_vars[k], 1) == A5Grid.SGS_FACE_LEVELS * 6
     end
+    @test size(MESH.array_vars["sgs_face_tx"], 1) == 6 && size(MESH.array_vars["sgs_face_ty"], 1) == 6
     @test !haskey(MESH.array_vars, "sgs_edge_area_curve")   # the per-cell edge curves are gone
 end
 
@@ -324,7 +325,7 @@ end
         m
     end
     @test M.id_scheme == fam
-    @test M.static_vars["sgs_layout"][1] == 4.0
+    @test M.static_vars["sgs_layout"][1] == 5.0
     @test size(M.array_vars["sgs_edge_sills"], 1) == valence
     @test size(M.array_vars["sgs_face_A"], 1) == A5Grid.SGS_FACE_LEVELS * valence
     @test all(isfinite, M.static_vars["sgs_z_min"])            # the DEM covers every cell
@@ -355,7 +356,7 @@ end
         end
     end
     m = _quiet(() -> load_mesh_geoparquet(out))
-    @test m.static_vars["sgs_layout"][1] == 4.0 && size(m.array_vars["sgs_edge_sills"], 1) == 6
+    @test m.static_vars["sgs_layout"][1] == 5.0 && size(m.array_vars["sgs_edge_sills"], 1) == 6
     @test m.id_scheme == "polygon" && m.meta["mesh_family"] == "hex"
     # the same tables as built in-process (S1: same mesh, DEM, bins, samples)
     @test m.array_vars["sgs_vol_curve"] == MESH.array_vars["sgs_vol_curve"]

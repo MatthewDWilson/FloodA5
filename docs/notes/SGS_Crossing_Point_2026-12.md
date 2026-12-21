@@ -6,7 +6,11 @@ Plan: `FloodA5_SGS_GPU_Momentum_Plan_2026-12.md` (branch `plan-sgs-gpu` of
 §9.8 summary in HYDRAULICS left the oblique channel at 26.565° at +0.285 m
 with every 0.23.0 fix on and named "a crossing-point column in the face
 tables" as the next step. This note is the design and the record of what was
-tried. Status: implemented behind an opt-in flag; default results unchanged.
+tried. Status: implemented behind an opt-in flag (`--sgs-mom-inflow crossing`);
+default results unchanged bit for bit. It brings the 26.565° oblique channel
+within its check (+0.285 → +0.055 m) but costs the A5 strip 0.13 m and, at
+Carlisle, 13–17% of the storage and 4 times the steps (§5, §7): not ready
+for natural A5 terrain.
 
 ## 1. What the column stores
 
@@ -142,7 +146,8 @@ $`u_f = Q/(a_p A)`$ but brings back the staircase turn.
 ## 5. Results (`crossing` with `--sgs-mom-dt area --sgs-mom-residence on`)
 
 25 m SGS on pixel tables, the cases' own metrics (runs by
-`test/diag_sgs_mom_ladder.jl`, tags `xpathF` and `xpath`; the 0.23.0
+`test/diag_sgs_mom_ladder.jl` with `--sgs-mom-inflow crossing --sgs-mom-dt
+area --sgs-mom-residence on`, tag `final` on the branch's code; the 0.23.0
 column is HYDRAULICS §9.8's "all three"):
 
 | metric (mark) | 0.23.0 all three | `crossing` | capped $`w_p`$ (not adopted) |
@@ -163,39 +168,83 @@ fully wet pairs or their crossing points sit on the axis. At 26.565° the
 oblique channel passes the case's check; 0° is unchanged and 45° moves from
 +0.075 to −0.073 m. **On the A5 res-18 strip the channel now stands 0.11 m
 below the analytic level and stores 17% too little** (0.23.0 −0.254 m,
-+1%): on the irregular pentagons the path line between the two cells' wet
-centroids is not the channel's direction everywhere, $`w_p`$ exceeds the
-face velocity, and the momentum branch gains head. This is the open
-question of `crossing` (§8).
-
-Carlisle: see §7.
++1%), and it takes 1.34 times the steps (45 373 against 33 858): on the
+irregular pentagons the path line between the two cells' wet centroids is
+not the channel's direction everywhere, $`w_p`$ exceeds the face velocity,
+and the momentum branch accelerates the flow. The capped variant keeps the
+strip (−0.291 m, 3.43 m²/m) but leaves 26.565° outside the check.
 
 ## 6. Reduction to today's behaviour
 
 - **Tables.** Layout-5 tables equal layout-4 tables in every layout-4
-  column. Evidence: a branch-built mesh against a `main`-built one (the
-  oblique channel's 26.565° 25 m pixel mesh and the A5 res-18 `sgs_strip`
-  mesh): every layout-4 array identical. Layout-4 meshes still run every
-  option except `crossing`, which refuses them, saying how to rebuild.
+  column, bit for bit: meshes built by this branch against the same meshes
+  built by `main` (0.23.1, a detached worktree) — the 26.565° oblique
+  channel's 25 m pixel mesh, the A5 res-18 `sgs_strip` mesh and the
+  Carlisle A5 res-18 SGS mesh (29 902 cells): identical elevations and
+  identical `sgs_*` arrays, only `sgs_layout` (4 → 5) and the three new
+  columns differ. Layout-4 meshes still run every option except
+  `crossing`, which refuses them, saying how to rebuild.
 - **Kernel, flag off.** `crossing` is a run-time switch in the kernels'
   arguments (`mom_xc`, as `mom_cap`); off, the new arrays are not read and
-  the code paths are those of 0.23.0. Evidence: §9.
+  the code paths are those of 0.23.0. Evidence, frame by frame, every
+  output variable, `--no-prep`, branch against `main`: the oblique channel
+  at 26.565° (3600 s) with `none`, `advection` and
+  `advection` + `speedcap` + `dt area` + `residence on`, on the CPU and on
+  the GPU in Float64 and in Float32; the A5 strip (7200 s) with `none` and with the three
+  fixes; and the branch on the layout-4 meshes `main` built (oblique, A5
+  strip, three fixes): all identical. In the tests (M11): a layout-5 mesh
+  and the same mesh with the column removed give the same run bit for bit
+  under `none`, `advection` and the three fixes.
 - **`crossing` on aligned channels.** On a fully wet face pair ($`s = 1`$)
   $`w = w_n`$ as in every other option. On a flat bed the crossing point is
   the midpoint ($`\sigma = 0`$), and Perot is exact for uniform flow as
   before.
 
-## 7. Carlisle
+## 7. Carlisle (A5 res 18, ~22 m, 29 902 cells; the inflows only; flags as §5)
 
-See the end of this note (§10) for the run, if made.
+Not run to the peak. With `crossing` the GPU run (Float64) took time steps
+of 0.14–0.18 s where `speedcap` took 0.53–0.68 s, about 4 times the steps,
+which put the 55.5 h event out of reach in this session; it was stopped at
+t = 17 400 s. A CPU run of the first 18 000 s repeats it (103 018 steps
+against `speedcap`'s 27 433; 1 036 100 m³ at 17 997 s). Early in the event,
+on the same layout-5 mesh (`speedcap` and `crossing` from the GPU runs, the
+capped variant on the CPU from a prototype switch, not in the branch):
+
+| t (s) | `speedcap`: Δt / storage (m³) | `crossing`: Δt / storage | capped $`w_p`$: Δt / storage |
+|---|---|---|---|
+| ≈ 2 100 | 0.66 s / 372 400 | 0.14 s / 342 900 (t = 2 026) | 0.43 s / 371 900 |
+| ≈ 5 800 | 0.53 s / 898 800 | 0.18 s / 783 900 | 0.52 s / 860 400 (t = 5 958) |
+| ≈ 9 600 | 0.61 s / 1 065 200 | 0.15 s / 887 600 (t = 9 526) | 0.43 s / 967 700 (t = 9 386) |
+| ≈ 13 200 | 0.68 s / 1 151 200 | 0.17 s / 959 000 | 0.60 s / 1 046 000 (t = 13 345) |
+| ≈ 17 300 | 0.62 s / 1 239 000 (t = 17 123) | 0.18 s / 1 030 600 (t = 17 423) | 0.61 s / 1 122 300 (t = 17 455) |
+
+`crossing` stores 13–17% less than `speedcap` through these 5 h and the
+capped variant 9–10% less (36 051 steps to 18 000 s against 27 433). At
+the peak, 0.23.0's `speedcap` already stores 0.83–0.85 of the 5 m SWE
+benchmark (HYDRAULICS §9.8); less storage moves further from it. Both
+variants share the crossing-point Perot velocities, so part of the loss is
+there; the uncapped inflow adds the rest and the short time step (faster
+flow everywhere on the sub-grid streams, and with it the residence and
+speed limits). **As it stands `crossing` is not an improvement on natural
+A5 terrain**; it is the right direction only on Cartesian staircases.
+
+**Backends** (oblique channel 26.565°, 3600 s, `crossing` with the two
+other fixes): `--backend ka-cpu` equals the CPU threads bit for bit; the
+GPU in Float64 agrees to $`7 \cdot 10^{-15}`$ m in depth and in Float32 to
+$`6 \cdot 10^{-7}`$ m (`ka-cpu` Float32 $`7 \cdot 10^{-7}`$ m), all with the
+CPU's 2 822 steps and conservation errors below $`4 \cdot 10^{-15}`$ of the
+volume added. A first prototype read its variant switch from a host global
+inside the kernel and failed on the GPU with an illegal address; the
+branch has no such switch.
 
 ## 8. Open
 
-- The A5 strip (§5). The likely remedy is the same idea one step further:
-  the path direction from the crossing points of the cell's inflow and
-  outflow faces (the channel's course through the cell) rather than from
-  the wet centroids, which on irregular polygons need not lie on the
-  channel. Not tried.
+- The A5 strip and Carlisle (§5, §7). A likely next step is the same idea
+  one step further: the path direction from the crossing points of the
+  cell's inflow and outflow faces (the channel's course through the cell)
+  rather than from the wet centroids, which on irregular polygons need not
+  lie on the channel; and a check of the crossing-point Perot velocities on
+  their own at Carlisle. Not tried.
 - The saw in $`u_f`$ remains (the cuts). A table-level remedy would make the
   cuts of an oblique channel consistent around a cell (the cut measured
   normal to the channel, not along the face), which changes $`A`$ and
@@ -203,4 +252,47 @@ See the end of this note (§10) for the run, if made.
 
 ## 9. Costs
 
-See the end of this note (§10).
+- **Tables.** One more NF × n_slots array per cell and two n_slots arrays:
+  mesh files grow by 12–23% (oblique 25 m pixel mesh 6.46 → 7.24 MB, A5
+  strip 9.08 → 11.13 MB, Carlisle A5 res 18 368 → 446 MB), and the SGS
+  tables in memory (and on a device) by about a quarter. Build time: no
+  measurable change (the column is summed in the loop that sums $`K`$;
+  Carlisle's tables took 259 s on the branch and 356–439 s on `main` under
+  other load).
+- **Step.** `crossing` adds one `face_cross` lookup and a normalisation per
+  wet face (A0) and a dot product per face term; the Perot pass is
+  unchanged in cost. Measured in one process, alternating, 4 threads on a
+  Xeon E-2278G shared with other runs (`test/wp1_runs/wps17/scr/bench.jl`, not
+  committed): oblique 26.565° 0.61–0.74 ms a step with `speedcap`, 0.64–0.88
+  with `crossing`; A5 strip 0.57–0.59 against 0.57–0.59. Within the noise,
+  at most about 5% a step.
+- **Steps.** The time step is unchanged in form, but the flow it sees is
+  not: oblique 26.565° 9 549 steps (`speedcap` 9 540), 45° 10 352 (9 846),
+  0° 6 820 (6 405); the A5 strip 1.34 times; Carlisle about 4 times (§7).
+
+## 10. Tests (M11 in `test/test_sgs_momentum.jl`)
+
+- The column by hand: $`X`$ and $`K`$ of `face_table_from_profile` at every
+  level, the other outputs independent of the offsets, `face_cross` at,
+  between and above the levels and 0 below the sill; layout-4 tables (the
+  14-argument form) cross at the midpoint.
+- A synthetic oblique channel (6 m wide at 26.565°, 2 m pixels) across a
+  hexagon mesh with sampled tables: where a face is crossed whole at the
+  channel's bed, the crossing point lies within 1 m of the axis (0.39 m at
+  worst); faces the channel misses convey nothing; both cells of a face
+  hold one table; the tangent runs along the side.
+- Flag off: the layout-5 mesh and the same mesh with the column removed
+  run bit for bit alike under `none`, `advection` and the three 0.23.0
+  fixes.
+- `crossing` on: `ka-cpu` = CPU threads bit for bit (flow path at the face
+  and at the cell level); it changes the run and conserves mass; the path
+  directions are unit vectors and the crossing points lie on their faces;
+  the GPU agrees to $`10^{-9}`$ (with `FLOODA5_TEST_GPU=1`).
+- The command line: the option recorded, `--rerun` and `--restart` bit for
+  bit, a restart may not change it, `ka-cpu` frame for frame, Float32 runs
+  and conserves; a layout-4 mesh is refused with how to rebuild it, and
+  runs `speedcap` as the layout-5 mesh does.
+- The 26.565° oblique channel (the case's generator, 25 m pixel tables,
+  5400 s): `crossing` within the case's 0.10 m check.
+- `test/test_sgs_general.jl` S1, S8, S9: layout 5 (and in S1 the new
+  columns' shapes).

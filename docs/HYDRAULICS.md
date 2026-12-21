@@ -1210,6 +1210,20 @@ the chute no longer depends on Δt (0.285 m at either Courant number), for
 2.1 times the steps (2.7 with all three). Elsewhere in the ladder the
 residence limit adds 0–8% to the steps (51% at 45° in `oblique_channel`).
 
+With `--sgs-mom-inflow crossing` in place of `speedcap` (and `dt area`,
+`residence on`; same runs and metrics, `docs/notes/SGS_Crossing_Point_2026-12.md`):
+constriction +0.020, transition −0.402 / −0.010, jump 0.285 / 426.0 /
+−0.071 (17 211 steps), Stoker and Ritter unchanged, `sgs_pool` 0.10 /
+2.37 mm, the Cartesian strip −0.279; **oblique 0° / 26.565° / 45°
+−0.031 / +0.055 / −0.073** (all inside ±0.10 m); but the **A5 strip q3
+δ −0.381 m, storage 2.97 m²/m** (analytic −0.267 m, 3.57 m²/m; 1.34 times
+the steps). At Carlisle (A5 res 18, the first 5 h of the event; not run to
+the peak) it stores 13–17% less than `speedcap` with about 4 times the
+steps. It is the right correction on Cartesian staircases and not yet on
+irregular polygons: the path line between the cells' wet centroids is not
+the channel's course there, and the uncapped inflow velocity then
+accelerates the flow.
+
 *Carlisle* (the `carlisle_peak` A5 res-18 SGS mesh, ~22 m, 55.5 h, GPU in
 Float64; `FA.compare_to_fine` against `carlisle_peak_fine`'s 5 m SWE and
 5 m standard flow at 49.5 / 52.5 / 55.5 h — stored volume ratio and rms

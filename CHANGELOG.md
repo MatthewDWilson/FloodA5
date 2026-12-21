@@ -59,7 +59,10 @@ SGS crossing points (plan P4 of the SGS GPU/momentum plan;
   transition, jump, dam-break and `sgs_pool` metrics move by at most 3 mm.
   Open: on the A5 res-18 strip of `sgs_strip` the channel stands 0.11 m
   below its analytic level and stores 17% too little (`speedcap` +0.013 m,
-  +1%) (HYDRAULICS §9.8). Defaults and every other option are unchanged
+  +1%), and at Carlisle (A5 res 18, the first 5 h; not run to the peak) it
+  stores 13–17% less than `speedcap` with about 4 times the steps: not yet
+  for natural terrain on irregular meshes (HYDRAULICS §9.8). Defaults and
+  every other option are unchanged
   bit for bit.
 
 ## [0.23.1] — 2026-12-21
