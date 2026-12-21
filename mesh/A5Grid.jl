@@ -1516,7 +1516,7 @@ function mesh_for_aoi(geojson_path_or_str::String, resolution::Int;
         mesh = load_mesh_from_file(tmp_out, geojson_str, resolution)
 
         if output_path !== nothing
-            cp(tmp_out, output_path; force=true)
+            _copy_file(tmp_out, output_path)
             endswith(output_path, ".parquet") && _write_prj_sidecar(output_path)
         end
 
@@ -2139,6 +2139,33 @@ end
 _finite_or_nan(v) = [isfinite(x) ? Float64(x) : NaN for x in v]
 
 """
+    _copy_file(src, dst; chunk = 64 MiB) -> dst
+
+Copy a file in pieces of `chunk` bytes to a temporary name beside `dst`, then
+rename it over `dst`. `Base.cp` copies with one `sendfile` call, whose byte
+count overflows for files of 4 GiB or more on Windows (an IOError, "Unknown
+system error"; a 4.1 GB SGS mesh of 582 624 cells from 1 m pixels, 0.22.1).
+"""
+function _copy_file(src::AbstractString, dst::AbstractString; chunk::Integer = 64 * 2^20)
+    tmp = string(dst, ".tmp-", getpid())
+    try
+        open(src, "r") do io
+            open(tmp, "w") do out
+                buf = Vector{UInt8}(undef, chunk)
+                while !eof(io)
+                    n = readbytes!(io, buf)
+                    write(out, view(buf, 1:n))
+                end
+            end
+        end
+        mv(tmp, dst; force = true)
+    finally
+        isfile(tmp) && rm(tmp; force = true)
+    end
+    return dst
+end
+
+"""
     _save_mesh_geoparquet_columnar(mesh, path)
 
 The GeoParquet writer: the mesh's columns as raw arrays, written by
@@ -2197,7 +2224,7 @@ function _save_mesh_geoparquet_columnar(mesh::A5Mesh, path::String)
         write(joinpath(dir, "manifest.json"), JSON3.write(man))
         tmp_out = joinpath(dir, "out.parquet")
         _run_mesh_io(["write", dir, tmp_out], "Writing GeoParquet")
-        cp(tmp_out, path; force = true)
+        _copy_file(tmp_out, path)
     finally
         rm(dir; recursive = true, force = true)
     end
@@ -2298,7 +2325,7 @@ print('ok')
             isfile(tmp_script) && rm(tmp_script)
         end
 
-        cp(tmp_out, path; force=true)
+        _copy_file(tmp_out, path)
         endswith(path, ".parquet") && _write_prj_sidecar(path)
         info_parts = String[]
         !isempty(mesh.static_vars) &&

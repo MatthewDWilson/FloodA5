@@ -33,6 +33,54 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+## [0.23.1] — 2026-12-21
+
+Carlisle on the EA 1 m LiDAR (PATCH): the large-mesh GPU benchmark cases, and
+Float32 standard flow kept finite at a film of water. No result changes for
+runs that stayed finite.
+
+### Added
+- Carlisle on the Environment Agency's 1 m LiDAR (docs/TEST_CASES.md §3a,
+  `cases/registry/carlisle_1m.jl`): the large-mesh benchmark for the GPU
+  backends and SGS. `carlisle_peak_1m` runs the `carlisle_peak` event with
+  standard flow on the 1 m pixels (14 565 600 cells) and 2 m blocks and SWE on
+  5 m blocks; `carlisle_peak_1m_sgs` runs SGS with tables from the 1 m pixels
+  (`--sgs-sampling pixels`), without and with `--sgs-momentum advection`, and
+  cell-mean standard flow at 5, 10 and 20 m, against them. Data: the EA LIDAR
+  Composite DTM 2022, fetched by `cases/scripts/fetch_ea_dtm.py` into
+  `test/carlisle/ea_dtm_1m/` (README there; Open Government Licence) and cut
+  and mosaicked by `cases/scripts/mosaic_dem.jl`; the 5 m DEM's Eden bed,
+  ~2 m below the DTM's water surface, is burnt in by
+  `cases/scripts/burn_channels.jl`. GPU runs; no expected values yet.
+  On the 1 m and 2 m grids each inflow enters over the 5 m pixel that holds
+  it, as on the 5 m grid (`cases/scripts/spread_inflows.jl`): the Eden's
+  inflow in one 1 m cell sent Float32 standard flow to NaN within 100 s.
+  Spread, it still did by t = 433 s (the η filter's fit at a film of water,
+  under Fixed: finite now; 2 m Float32 stayed finite), and the 1 m
+  reference runs in Float64 (14.8 GB on the GPU; ~7 h on an RTX PRO 6000).
+  Their `--dt-max` (0.25 s per metre of cell) caps only the first, dry step.
+
+### Fixed
+- Mesh files of 4 GiB or more could not be saved on Windows: `Base.cp`
+  copies with one `sendfile` call, whose byte count overflows (an IOError
+  after the SGS tables of the 5 m Carlisle mesh from 1 m pixels, 4.1 GB, were
+  built). The GeoParquet writers copy in pieces (`A5Grid._copy_file`).
+  Meshes and results do not change.
+- Standard flow in Float32 went to NaN on the 1 m Carlisle mesh (GPU,
+  t ≈ 433 s, step 2562): the η filter's affine fit (`_eta_residual`) at a cell
+  holding a film of 3e-29 m — what positivity-limited drainage leaves when the
+  scaled outflows are rounded to Float32, each step about 1e-7 of the last.
+  The neighbours' fit weights are ∝ the face depth (6e-28), the normal
+  matrix's determinant ∝ their square (4e-55 in Float64), which is below
+  Float32's smallest subnormal: det = 0, and 0/0 = NaN, which the filter's
+  exchange carried to every cell. The fit now returns r = 0 when det = 0 (the
+  limit as the neighbours' weights vanish). det = 0 gave a non-finite r in
+  either precision, so every run that stayed finite is unchanged, bit for
+  bit, Float32 included. The 1 m run (spread inflows, GPU Float32) is now
+  finite to t = 1800 s, mass balance 0.00033 %. Test: P14 in
+  `test/test_precision.jl` (that cell's values, and a Float32 step on a
+  flat bed with a film in one cell).
+
 ## [0.23.0] — 2026-12-21
 
 SGS momentum fixes (MINOR; plan P3, items 1–3 and 5, of the SGS GPU/momentum

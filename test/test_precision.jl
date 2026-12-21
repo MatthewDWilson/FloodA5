@@ -29,6 +29,10 @@
 #       device backend is refused
 #   P8  (FLOODA5_TEST_GPU=1 only) the GPU in Float32 against the Float64 CPU
 #       run, as P3 (and as P10, P13 for SGS)
+#   P14 the η filter's fit at a cell holding a film of 3e-29 m stays finite
+#       in Float32 (its determinant underflows to 0: NaN before the fix,
+#       wps14); that cell's values from the 1 m Carlisle run, and a Float32
+#       step on a flat bed with a film in one cell
 #
 # SGS (0.21.0): tables from the pixels of a 5 m DEM (`--sgs-sampling pixels`)
 # on a 25 m Cartesian mesh, at datums of 0 and 500 m: a pool on rough ground
@@ -193,6 +197,47 @@ end
     # Float32 round-off of the heads (1e-7 m on a 1–2 m depth) drives discharges of
     # order 1e-5 m²/s on A5 — velocities of 1e-5 m/s; Float64 gives exactly none
     @test q < 1e-4
+end
+
+# The η filter's fit at a cell holding a film of ~1e-29 m (the residue that
+# positivity-limited drainage leaves in Float32): the neighbours' weights are
+# ∝ the face depth, the normal matrix's determinant ∝ its square (≈ 1e-55)
+# underflows Float32 to 0, and the fit gave 0/0 = NaN — the first non-finite
+# value of the 1 m Carlisle run in Float32 (wps14: cell 13894262, step 2562,
+# t = 432.6 s; the values below are that cell's and its neighbours').
+function _film_cell(::Type{T}) where {T}
+    a = (volume = [3.155443583268228e-29, 0.0, 5.603979465803463e-14, 1.3005905576371162, 0.0],
+         water_depth = T[3.167604f-29, 0, 5.625576f-14, 1.3056029f0, 0],
+         adj = reshape([2, 3, 4, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4, 5),
+         cei = reshape([1, 2, 3, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4, 5),
+         ci = [2, 1, 4, 1], zsi = T[0, 0, -1.304719f0, 0], zsj = T[0, 0, 0, -0.00399971f0],
+         dzadj = T[0 0 0 0 0; 0 0 0 0 0; -1.304719f0 0 0 0 0; -0.00399971f0 0 0 0 0],
+         f_dx = T[0.012761273f0 0 0 0 0; -0.012761281f0 0 0 0 0; -0.9968872f0 0 0 0 0; 0.9968872f0 0 0 0 0],
+         f_dy = T[-0.9991077f0 0 0 0 0; 0.9991077f0 0 0 0 0; -0.012789812f0 0 0 0 0; 0.012789591f0 0 0 0 0],
+         f_r = zeros(T, 5))
+    return a
+end
+
+@testset "P14 — Float32 η filter at a film of water: finite (wps14)" begin
+    r32 = _eta_residual(RelLevels(), 1, _film_cell(Float32))
+    @test isfinite(r32) && r32 == 0.0f0                       # NaN before the fix
+    r64 = _eta_residual(RelLevels(), 1, _film_cell(Float64))  # Float64 resolves it: unchanged
+    @test isfinite(r64) && abs(r64) < 1e-30
+    # a whole step: a flat bed under a 0.5 mm sheet (dry faces: below
+    # HFLOW_THRESHOLD, so only the filter acts) with one cell at 3e-29 m
+    method, opts, bpos = _std(:recommended)
+    m = deepcopy(_MESHES[2][2]); xm, ym = _xn(m)
+    m.static_vars["elevation"] = fill(10.0, length(m.cells))
+    s = _quiet(() -> initialise_flow_model(m, method; manning_n = 0.03, opts...))
+    @test s.eta_filter_cs > 0.0
+    fill!(s.ghost_cell_bc, Closed)
+    k = argmin(abs.(xm .- 0.5) .+ abs.(ym .- 0.5))
+    s.water_depth .= 5e-4; s.water_depth[k] = 3e-29
+    s.volume .= s.water_depth .* s.cell_area
+    v0 = sum(s.volume)
+    _quiet(() -> run_simulation!(s, m, 30.0, 10.0, nothing, :none; method = method, backend = F32))
+    @test all(isfinite, s.volume) && all(isfinite, s.water_depth)   # NaN everywhere before the fix
+    @test abs(sum(s.volume) - v0) < 1e-9 * v0
 end
 
 @testset "P6 — refusals" begin
