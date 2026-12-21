@@ -329,8 +329,16 @@ including domain-edge sides): it equals $`\Delta x`$ on a square cell, so the Co
 number keeps its LISFLOOD-FP meaning. The default Courant number is **0.7**
 (the LISFLOOD-FP / CAESAR value), **0.5 for SGS** (§9.4). If every cell is
 dry the step is 60 s, capped by `--dt-max` (default 60 s). The 0.1 s floor
-(shrunk in proportion on meshes whose smallest ℓ is under 1 m) applies to standard flow and SGS, not to SWE, which keeps its own step and
-sub-steps (§10.3).
+(shrunk in proportion on meshes whose smallest ℓ is under 1 m; `--dt-floor
+legacy`, the default) applies to standard flow and SGS, not to SWE, which
+keeps its own step and sub-steps (§10.3). The floor overrides the CFL step
+wherever $`\sqrt{g h}\cdot 0.1\ \text{s} > \text{courant}\cdot\min(\ell, 1\ \text{m})`$: on cells of
+1 m or less, in water deeper than about 5 m at Courant 0.7 (on 2 m cells
+20 m, on 5 m cells 125 m). There the step runs above the stability limit
+below, and deep water breaks into a checkerboard (the 1 m Carlisle mesh,
+§15.18). The run warns the first time the floor overrides the CFL step,
+with the Courant number it implies, and counts such steps at the end;
+`--dt-floor none` keeps the CFL step everywhere (no floor).
 
 Why it is stable: the local-inertial step is a forward–backward integration
 of the wave equation. For a mode with free-surface operator eigenvalue $`\lambda`$ and
@@ -339,7 +347,10 @@ the stiffest mode, the $`2\Delta x`$ checkerboard, reaches $`\kappa = 4`$ at Cou
 $`1/\sqrt{2} = 0.707`$, so 0.7 sits at 98% of the limit; A5's cell graph has no
 checkerboard and its limit is higher (0.85–0.88) (§15.4, §15.8). The scheme
 itself has no numerical dissipation; friction and the $`\eta`$ filter (§8.1)
-provide it.
+provide it. With the default $`\eta`$ filter (0.05) the limit of the whole step on
+squares is between 0.85 and 0.9 for a lake at rest (`test/diag_step_spectrum.jl
+--mesh cart`: largest $`\lvert\mu\rvert`$ 1.000 at 0.85, 1.149 at 0.9, 1.94 at 1.0; without
+the filter 3.46 at 0.85).
 
 `--cfl-mode legacy` (the 0.1.0 rule, $`\sqrt{\text{smallest cell area}}`$ with the
 99th-percentile wet depth) remains selectable (`LEGACY.md §H5`). On triangles it
@@ -1371,6 +1382,11 @@ discharge as momentum) between the cell and the ghost:
   leading to the lowest boundary cell within five cell sizes, at least
   10⁻⁴), because the slope between two cells' mean elevations is dominated by
   sub-grid relief.
+- **Cell size:** the extrapolation needs only the two centres apart
+  ($`L > 0`$). Until 0.25.0 it needed them more than 1 m apart, and on a finer
+  mesh every open side fell back to the flat level, which gives no outflow
+  at all: the 1 m Carlisle mesh (0.998 m) let no water out (§15.18; test
+  T-BC13).
 - **Critical:** $`\eta_g = z_s + \tfrac{2}{3}(\eta_i - z_s)`$.
 - **Limit:** the outflow of a step is at most the boundary cell's volume
   (`--boundary-limiter positivity`, §6.4).
@@ -1697,3 +1713,4 @@ and 15.11 for SWE and standard flow in §10.4 and §1.
 | 15.15 | 0.9.0 | SGS checkerboard | Sources added before the fluxes, with the adaptive $`\Delta t`$, seeded a checkerboard at inflow cells; adding them after the flux update makes every mesh family smooth. | §H15.15 |
 | 15.16 | 0.9.2 | Geometry, grid, equations | SGS's volumes are exact (pixel tables); its gap to 5 m SWE is the head lost at constrictions, which needs convective momentum or form losses. | §H15.16 |
 | 15.17 | 0.17.0 | SGS round-off checkerboard; deterministic meshes | On rHEALPix the flow-path geometry, taken at each cell's own level, let a nearly empty sub-grid pit swing the global time step every few steps, which pumped weakly damped modes into a checkerboard decided by round-off; taken at the face's flow level, Δt is steady and every perturbed bed stays smooth. Coordinate operations evaluated in Julia make a mesh the same on every CPU. | §H15.17 |
+| 15.18 | 0.25.0 | The 1 m Carlisle checkerboard | On cells 1 m apart open sides let no water out (a fixed 1 m guard in the ghost level), the domain filled to 8.8 m and the 0.1 s floor on Δt ran the step at Courant 0.93, above the limit (0.85–0.9); a checkerboard began in the deepest water at the closed edge and spread 4 km to the inflow. Open sides now drain on any cell size; `--dt-floor` warns and can be switched off. | §H15.18 |

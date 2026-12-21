@@ -33,6 +33,28 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+### Fixed
+- ⚠ **Open sides drain on cells 1 m apart or closer** (HYDRAULICS §11.2,
+  §15.18). The zero-gradient ghost level (`_ghost_wse`) extrapolated the
+  interior slope only if the two centres were more than 1 m apart, a fixed
+  length scale that 0.10.0 missed; on finer meshes every open side fell
+  back to the flat level, which gives no outflow. The 1 m Carlisle mesh
+  (0.998 m) let no water out in 9 h (`vol_removed` 0, 8.55e6 m³ held, water
+  8.8 m deep at the west edge) and checkerboarded from 7.5 h (below). The
+  guard is now L > 0. Results change only where an open side's interior
+  centres are ≤ 1 m apart (no registered case; the 2 m and coarser runs
+  are bit-identical). Test: T-BC13 in `test/test_open_boundary.jl`.
+
+### Added
+- **`--dt-floor legacy|none`** (HYDRAULICS §5, §15.18). The 0.1 s floor
+  on Δt (`legacy`, the default, scaled down on meshes under 1 m) overrides
+  the CFL step in water deeper than ~5 m on cells of 1 m or less (20 m on
+  2 m cells); the step then runs above the stability limit (Courant
+  0.85–0.9 with the η filter) and deep water checkerboards. The run now
+  warns the first time the floor overrides the CFL step and counts such
+  steps at the end; `none` keeps the CFL step. Restart class `:numerics`.
+  Default results bit-identical. Test: `test/test_dt_floor.jl`.
+
 ## [0.23.0] — 2026-12-21
 
 SGS momentum fixes (MINOR; plan P3, items 1–3 and 5, of the SGS GPU/momentum
