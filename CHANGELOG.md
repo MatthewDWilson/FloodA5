@@ -33,6 +33,35 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+## [0.24.0] — 2026-12-21
+
+The device backends on cells under 1 m² (MINOR: a result-changing fix).
+Results on meshes whose cells are all at least 1 m² do not change: the
+determinism fingerprints are identical to 0.23.0, and `test/test_backend.jl`
+passes (K1–K5, and K4 on the GPU).
+
+### Fixed
+- ⚠ The device backends' depth sync skipped every cell under 1 m²: the
+  depth after the sources (`_depth_std_k!`, standard flow) and after a step
+  (`_swe_depth_k!`, SWE) was set only where `cell_area >= 1`, a fixed length
+  scale that 0.10.0 removed everywhere else (the CPU run loop: `> 0`). Both
+  now take every cell of positive area (NaN and zero areas are still
+  skipped, as on the CPU). On a mesh under 1 m² — the 1 m Carlisle mesh,
+  whose cells are 0.99616 m², included — a source cell's depth lagged its
+  volume by a step. Standard flow read it in the diamond's wetness test
+  (Float64; the device path then differed from the CPU on triangles) and,
+  in Float32, in every level of the cell (RelLevels: 5 mm at the source on
+  0.95 m squares in 60 s, 2.3 cm on the triangles of the test). SWE's
+  dynamics do not read it, but its depth output (and velocities and
+  statistics from it) stayed at the start of the step on any backend, CPU
+  included, and was never updated on a device. Results change on such
+  meshes only: standard flow on a device, SWE on every backend. No
+  registered case has cells under 1 m² on a device (`carlisle_peak_fine`:
+  5 m), so none is re-recorded. Test: D in `test/test_scale_invariance.jl`
+  (a point source on triangles under 1 m²: the device path on the CPU
+  against the CPU threads, standard flow in Float64 and Float32 and SWE;
+  fails before the fix).
+
 ## [0.23.1] — 2026-12-21
 
 Carlisle on the EA 1 m LiDAR (PATCH): the large-mesh GPU benchmark cases, and
