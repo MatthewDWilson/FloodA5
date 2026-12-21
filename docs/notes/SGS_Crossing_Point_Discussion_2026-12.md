@@ -22,7 +22,54 @@ summary, §3's caveat, §4.3, §4.4, §6 and §8 are revised in their light. Eac
 revision is marked *[second batch]*, and the first version's text is kept
 where the revision only adds to it. §1, §2, §4.1, §4.2 and §5 are unchanged.
 
+**Third batch (2026-12-22, D3).** §10 traces, step by step, the shallow
+cells where `crossing`'s runaway at Carlisle starts. It tries three more
+prototype bits: the critical-flow limit at the still-water level, the same
+limit with the approach velocity head only, and the cell velocity capped at
+its fastest face. The summary, §6 and §8 gain *[third batch]* blocks; the
+earlier text is kept. §9 is unchanged except for pointers to §10.
+
 ## Summary
+
+*[third batch]* What D3 established (§10):
+- **Partly wet cells on steep beds have Perot velocities far above their
+  faces' speeds, under both `crossing` and `speedcap`.** On the traced chain the Perot speed
+  about the wet centroid is 3–45 m/s, against faces of 0–2.5 m/s, and the
+  cap at twice the fastest face binds. In a census of flowing cells the cap
+  binds in 27% of those less than a quarter wet under `crossing` (`speedcap`
+  22%), and in 3% (0%) of those more than 60% wet. **Measured.** It is not
+  a loop within one cell: the traced cell's net flux stays small while its
+  Perot speed stays at 30–35 m/s. The level-pool volume of a steep cell is a
+  pond at its low side, not the water running across it, and the Perot
+  velocity divides the whole cell's momentum flux by that pond.
+  **Interpretation.**
+- **`crossing` passes that speed on.** The capped cell velocity becomes the
+  next face's inflow velocity $`w`$: 4.4–7.8 m/s on faces whose own speed is
+  0–2.5 m/s. There the momentum term accelerates the flow at 1.9–15 m/s²,
+  against a pressure gradient of 0.06–0.50 m/s². By 600 s, 395 cells have
+  passed 3 m/s (`speedcap`: 67). **Measured.** The runaway is a cascade down
+  the wetting fronts, from a capped cell to a face to the next shallow cell.
+  **Interpretation.** Under `speedcap` the same cells exist, but $`w`$ is
+  capped at the face's speed and its fast faces decelerate (momentum term
+  −0.10 m/s², median). **Measured.**
+- **The critical-flow limit as written for momentum does not bound it.** It
+  holds 2% of the traced face-steps under either option, and switching it
+  off changes Carlisle little (`crossing`: storage −1.7%, steps +1%).
+  Leaving the face's own velocity head out of the limit (bit 64) does not
+  stop the runaway either (3.93 times `speedcap`'s steps), and it holds
+  `channel_jump`'s chute back part of the way (depth 0.84 m against the
+  1-D 0.30 m). At the still-water level (bit 16) the runaway does not
+  start: 0.84 times the steps, storage −0.5%. But that limit holds back `channel_jump`'s
+  supercritical chute, and no jump forms, under both schemes. **Measured.**
+- **Capping the cell velocity at its fastest face, not twice it** (bit 32),
+  removes most of the runaway: 1.15 times `speedcap`'s steps, storage
+  −0.8%, one cell still at 19 m/s. It moves no ladder case by more than
+  0.016 m and leaves the strip 0.11 m low. **Measured.**
+- **Next** (§6, re-ranked again): the cell velocity of a partly wet cell
+  needs a bound before any inflow velocity is built from it (bit 32 is the
+  cheapest so far). The critical limit's energy level under momentum needs a
+  form that bounds a face accelerated by $`w > u_f`$ but lets a genuine
+  chute through. `crossing` stays unreleased.
 
 *[second batch]* What the second batch established (§9):
 - **Removing the frame mixing restores the A5 strip, and removes the oblique
@@ -622,6 +669,64 @@ A candidate is worth a release (even experimental) when all of these hold:
   is not below it;
 - the rest of the ladder is unchanged.
 
+*[third batch]* **Status after the third batch** (§10):
+- **D3 — done.** The excess cell velocities are a property of partly wet
+  cells on steep beds, under both options; `crossing` turns them into a
+  runaway by passing them on as $`w`$. The critical limit as written for
+  momentum does not stop it (§10.2–10.4, §10.7).
+- **Two new candidates follow from it**, B1 and C1 below. Both are
+  measured only as prototype bits so far.
+
+**B1 (new). Bound the cell velocity of partly wet cells** before any inflow
+velocity is built from it.
+- *Tests:* whether the runaway goes when its source is bounded, with the
+  inflow left uncapped.
+- *How:* the cheapest form is bit 32: the cell velocity capped at its
+  fastest face's speed, not twice it. Measured (§10.5): Carlisle 1.15 times
+  `speedcap`'s steps, storage −0.8%, one cell left at 19 m/s; the ladder
+  moves by at most 0.016 m; the strip stays 0.11 m low. A form with more
+  physics: divide the momentum flux by the volume of the water crossing the
+  cell (a sheet along the flow path) instead of the pond's.
+- *Cost:* the cap, an hour beyond what is on the branch (trace the
+  remaining fast cell as in §10.6). The volume-based form, a day.
+- *Risk:* the cap is a limiter, not a velocity of the water. It leaves
+  `crossing`'s other errors (the strip, §9.3) where they were.
+
+**C1 (new). A critical-flow limit that bounds the accelerated faces.**
+- *Tests:* whether the limit can stop a face being pulled past critical by
+  $`w > u_f`$ and still let a genuine supercritical chute through.
+- *How:* measured so far (§10.4): the limit as written binds on 2% of the
+  traced face-steps; the approach head alone (bit 64) does not stop
+  `crossing`'s runaway; the still-water level (bit 16) stops it and blocks
+  `channel_jump`'s chute. Bit 64 also holds the chute back (0.84 m),
+  under `speedcap` too, so it is not a candidate on its own. Candidates:
+  the still-water level only on faces where $`w > u_f`$, and the velocity
+  head elsewhere; or the velocity head of the upstream inflow faces' own
+  $`Q/A`$, not of the cell's mixture.
+- *Cost:* half a day each, on `channel_jump`, the `sgs_strip` outlet and
+  Carlisle.
+- *Risk:* the limit is a safeguard. Tuned on three cases, it may bind
+  somewhere else.
+
+*[third batch]* **Recommended order, re-ranked:**
+1. **Do not release `crossing`** (unchanged). D3 adds a reason: its inflow
+   velocity carries the capped velocities of partly wet cells to the next
+   face.
+2. **B1**, the bound on the cell velocity. Any variant that builds $`w`$
+   from cell velocities (`crossing`, N1a, N2′) needs it, and the cap is
+   cheap and nearly neutral on the ladder.
+3. **C1**, the critical limit under momentum. It concerns the released
+   scheme too: under `speedcap` the limit binds as rarely (2% of the traced
+   face-steps), and switching it off changes almost nothing (§10.4).
+4. **T1**, the test bed, as before.
+5. **N2′** on T1, with B1 as the bound on $`U_c`$ in shallow cells that it
+   needs.
+6. **N6**, then N3, N4, N5, as before.
+
+The release criteria above are unchanged. Bit 32 alone does not meet them:
+the strip stays 0.11 m low, the 26.6° gain is still compensation (§9.3), and
+Carlisle stores 0.8% less than `speedcap`.
+
 ## 7. Evidence for §4 (new in this document)
 
 - **Scripts.** The runs of §4.2–4.4 are in the branch's git-ignored run
@@ -674,19 +779,44 @@ A candidate is worth a release (even experimental) when all of these hold:
 
 ## 8. Not verified
 
+*[third batch]* Added by D3:
+- **The traced cells are not a sample.** They were chosen as the fastest:
+  eleven cells under `crossing` (0–330 s), eight under `speedcap`
+  (0–1250 s) and N1b's one. The census is one state per run, at different
+  times (`crossing` 600 s, `speedcap` 3600 s).
+- **Relief.** The relief classes (mean bed less lowest bed) did not
+  separate the cells as clearly as the wet fraction; other measures of
+  steepness were not tried.
+- **The fast cell left under bit 32** (19 m/s from 1212 s) was not
+  identified or traced.
+- **Combinations not run:** N1b with bits 32 or 64; N1b + 16 on the ladder;
+  Carlisle on any mesh but A5 res 18.
+- **GPU.** Bits 16, 32 and 64 were run on the KernelAbstractions CPU
+  backend (M12) and the CPU, not on the GPU. With the switch unset the GPU
+  was checked bit-identical again (§10.8).
+- **Test suite.** `test/test_sgs_momentum.jl` was run; the whole CI suite
+  (`ci/run_tests.sh`) was not.
+- **Repeatability.** One run per variant on one machine, as before.
+
 *[second batch]* Revised list:
 - **The critical-flow limit at Carlisle.** That it cannot bind on a face
   whose own velocity head is in its energy level is read from the code
-  (§9.5). No run tests it (D3).
+  (§9.5). No run tests it (D3). *[third batch] Answered (§10.4): it binds
+  on 2% of the traced face-steps, and switching it off changes little; the
+  face's own head is not the reason (bit 64).*
 - **The feedback in shallow cells.** That a faster face drains a shallow
   cell and so raises its Perot velocity is an interpretation (D3).
+  *[third batch] Answered (§10.2): not so. The traced cell's net flux stays
+  small while its Perot speed stays high; the excess is the pond volume of a
+  partly wet cell, passed on by `crossing` from cell to face.*
 - **N1b at `channel_constriction`.** Why N1b moves the constriction from
   +0.018 to +0.086 m against Borda was not diagnosed. The constriction is
   aligned with the cells, so the change is not a direction effect, but the
   case was not inspected.
-- **N1b's single fast cell at Carlisle.** Cell 27592 (lon −2.94488,
-  lat 54.90180, bed 7.9 m) runs at about 24 m/s from 1500 s, at depth
-  0.09 m (`speedcap`: 0.79 m). Not diagnosed.
+- **N1b's single fast cell at Carlisle.** Cell 27592 of the output file
+  (16548 in the model's own cell order; lon −2.94488, lat 54.90180, bed
+  7.9 m) runs at about 24 m/s from 1500 s, at depth 0.09 m (`speedcap`:
+  0.79 m). Not diagnosed. *[third batch]* Traced in §10.6.
 - **Direction on natural channels.** D1 recorded the angle between
   $`\hat{\mathbf n}`$ and $`\hat{\mathbf p}`$ on the runaway faces, not the
   angle of $`\hat{\mathbf p}`$ to the course through the crossing points.
@@ -872,7 +1002,8 @@ The fastest cell and the cells above 3 m/s, frame by frame (m/s / count):
 
 The frame times differ between runs by up to 3 s (frames are written at the
 first step past each 300 s mark). N1b's fast cell from 1500 s is cell 27592
-(lon −2.94488, lat 54.90180, bed 7.9 m), at depth 0.09 m, where `speedcap`
+of the output file (lon −2.94488, lat 54.90180, bed 7.9 m; the output numbers
+the cells differently from the model's own order in memory: 16548 there), at depth 0.09 m, where `speedcap`
 has 0.79 m; it is also `speedcap`'s fastest cell at 3600 s.
 
 ![Carlisle: steps and storage against speedcap](img/crossing_fig8_carlisle.svg)
@@ -1005,5 +1136,303 @@ git-ignored run folder `test/wp1_runs/wps17/` and are not committed.
   gradient is taken from absolute water levels. The output is
   `diag/carl_d1.txt`.
 - **Bit identity** (§9.1): `bitid/p0/run.sh`, `-t 4`, `--no-prep`, compared
-  frame by frame with `scr/cmp_h5.jl`.
+  frame by frame with `scr/cmp_h5.jl`. *[third batch]* Repeated with bits
+  16, 32 and 64 in the code as `bitid/p1/run.sh`.
 - **Figures** 7 and 8: `scr/fig78.jl`, from the numbers above.
+
+## 10. Third batch: D3, the shallow cells and the critical-flow limit (2026-12-22)
+
+Everything in this section is new in the third batch. §10.1–10.6 are
+measurements; §10.7 is the interpretation. Cell numbers here are the
+model's own cell order in memory, as in §9.5. The output file numbers the
+cells differently (§9.4's cell 27592 is 16548 here).
+
+### 10.1 What was run
+
+- **A step-by-step tracer.** `scr/d3_trace.jl` runs the model in-process
+  with two hooks patched into the step loop of `run_simulation!` (in memory
+  only; no committed code changes for it):
+  - before each physics step, the levels and face geometry of chosen cells
+    and their faces;
+  - after it, the step's own terms on those faces: $`u_f`$, $`w`$, the
+    residence rate, the momentum term's acceleration, the pressure gradient's,
+    friction's, and the critical-limit flag (`--limiter-stats`, which does
+    not change results).
+  - For each chosen cell: depth, wet fraction, the Perot speed as the
+    kernel uses it (capped), the Perot speed about the wet centroid without
+    the cap, and the fastest face $`u_{max}`$.
+  - Every step, for the whole domain: the fastest Perot cell, and the first
+    time each cell passes 3 m/s.
+
+  **Measured:** the hooks do not change the run. The per-step log of a
+  traced run and of an untraced scan agree line for line over the 700 steps
+  compared, and both have 215 cells past 3 m/s by 330 s.
+- **A census** at the end of a run: for every wet cell with a face faster
+  than 0.05 m/s, the uncapped Perot speed about the wet centroid over
+  $`u_{max}`$, with its relief (mean bed less lowest bed), wet fraction and
+  depth.
+- **Three new prototype bits** under `FLOODA5_SGS_MOM_PROTO` (§9.1; still
+  read only under `crossing`, still not recorded):
+
+  | bit | what it changes |
+  |---|---|
+  | 16 | the critical-flow limit at the upstream cell's still-water level, with no velocity head (as under `--sgs-momentum none`) |
+  | 32 | the cell velocity capped at its fastest face's speed, not twice it |
+  | 64 | the critical-flow limit with the approach velocity head $`E_{in}/\Phi`$ only, not the face's own $`u_f^2/2g`$ |
+
+  3 is `speedcap`, so 19 is `speedcap` + 16, 35 is `speedcap` + 32 and 67 is
+  `speedcap` + 64. Unset, every run is bit-identical: test M12 checks this,
+  and that 16 and 64 do nothing with `--sgs-critical off`; the bits conserve
+  mass and run alike on `ka-cpu`. **Measured** as well: with the switch
+  unset, the oblique channel at 26.565° (`none`, `advection`, `speedcap`,
+  `crossing`, on the CPU and the GPU) and the A5 strip (`none`, `speedcap`)
+  are identical frame by frame to the runs of §9.1, and 3 is still
+  `speedcap` bit for bit.
+
+### 10.2 Where the excess starts and how it travels (`crossing`)
+
+**Measured.**
+- **The first steps.** At step 3 (t = 13.8 s) the fastest Perot cell is
+  29202, at 4.88 m/s, with 9 cells past 3 m/s. These are the cells around
+  the three inflows (main: cell 29204; `cummersdale`: 1971; `harraby`: 7695).
+  Under `speedcap` the first three steps are identical (same time steps,
+  same fastest cell, 7 cells past 3 m/s).
+- **The fronts.** From there the fast cells move downstream with the wetting
+  fronts. Under `crossing`, 395 cells pass 3 m/s by 600 s; under `speedcap`,
+  67.
+- **One chain, step by step** (cells 5858 → 5851 → 5893 → 5894 → 5892;
+  the last four are steep, lowest bed 11.07–11.13 m and mean bed
+  12.6–13.6 m; Figure 9):
+  - In its first seconds wet, each cell holds a few m³ (depth 0.02–0.14 m,
+    wet fraction 0.005–0.12) while 1–7 m³/s pass through it.
+  - Its Perot speed about the wet centroid is 3–45 m/s, so the cap at
+    $`2u_{max}`$ binds. Cell 5851 runs at exactly $`2u_{max}`$ at every
+    step from its first wet step (226.6 s) to the end of the trace (238 s).
+  - The face into the next cell gets $`w`$ from that capped velocity. At
+    each face's first step with $`Q > 0.05`$ m³/s, $`w`$ is 4.4, 4.8, 7.8
+    and 7.1 m/s on the faces into 5851, 5893, 5894 and 5892, while their own
+    $`u_f`$ is 0–2.5 m/s.
+  - On those faces, at the same steps, the momentum term accelerates the flow
+    at 1.9–15 m/s², and the pressure gradient at 0.06–0.50 m/s².
+  - Cell 5851 is not filling or draining much: from 232.5 s to 237 s its net
+    flux stays within ±0.45 m³/s, and its Perot speed about the wet centroid
+    is still 30–35 m/s (Figure 9).
+- **Over the eleven traced cells** (0–330 s, 3273 wet cell-steps, 10 263
+  face-steps with $`Q > 0.05`$ m³/s):
+
+  | | `crossing` (11 cells, 0–330 s) | `speedcap` (8 cells, 0–1250 s) |
+  |---|---|---|
+  | cell-steps with $`\lvert\bar{\mathbf u}\rvert`$ > 3 m/s | 3095 of 3273 | 2390 of 6944 |
+  | … of them at the cap $`2u_{max}`$ | 2360 (76%) | 1842 (77%) |
+  | … their depth, wet fraction (medians) | 0.26 m, 0.30 | 0.34 m, 0.20 |
+  | … uncapped Perot about the wet centroid over $`u_{max}`$, median (p90) | 4.7 (16.8) | 9.1 (9.1) |
+  | faces: $`w/u_f`$, median (p90) | 1.28 (3.72) | 1.00 (1.94) |
+  | faces with $`u_f`$ > 3 m/s: $`w/u_f`$, median | 1.20 | 0.78 |
+  | faces with $`u_f`$ > 3 m/s: momentum / pressure / friction accelerations, medians (m/s²) | +0.62 / +0.16 / −0.55 | −0.10 / +0.29 / −0.18 |
+  | face-steps held at the critical limit | 211 of 10 263 (2%) | 377 of 18 820 (2%) |
+
+  The traced cells are not a sample: they were chosen as the fastest. The
+  `speedcap` cells include four of the `crossing` cells (5851, 5893, 5894,
+  5328: dry or deep under `speedcap` at those times), three of its own fastest
+  (16503, 16508, 7939), and 5698.
+
+![A shallow cell on a steep bed: the Perot speed against its faces](img/crossing_fig9_shallow_cell.svg)
+
+*Figure 9. Cell 5851 under `crossing`, from its first wet step. Left: its
+Perot speed about the wet centroid without the cap (dashed), the speed the
+kernel uses (capped at twice the fastest face), and the fastest face. Right:
+its outflow face 14624, whose inflow velocity $`w`$ comes from the cells
+upstream of 5851. On that face the momentum term accelerates the flow at
+4.6–33.8 m/s², while the pressure gradient gives −0.09 to +0.11 m/s².*
+
+### 10.3 Which cells: a census
+
+The uncapped Perot speed about the wet centroid over $`u_{max}`$, for every
+wet cell with a face faster than 0.05 m/s. **Measured.**
+
+| | `crossing` at 600 s | `speedcap` at 3600 s |
+|---|---|---|
+| flowing wet cells | 628 | 1618 |
+| … with the ratio above 2 (the cap binds) | 92 (14.6%) | 81 (5.0%) |
+| wet fraction below 0.25: cells, ratio above 2 | 225, 60 (27%) | 361, 78 (22%) |
+| wet fraction 0.25–0.6 | 160, 24 (15%) | 361, 3 (1%) |
+| wet fraction 0.6 and above | 243, 8 (3%) | 896, 0 |
+| median ratio, all flowing cells | 1.15 | 0.98 |
+
+In both runs the cells whose Perot speed passes the cap are the partly wet
+ones; in cells more than 60% wet the Perot speed is within the faces' speeds
+(`speedcap`: median 0.89–1.04 by relief class). Relief does not separate
+them as clearly (the classes are in `d3/stats.txt`).
+
+### 10.4 The critical-flow limit
+
+**Measured**, the momentum ladder (as §9.2) and Carlisle to 3600 s (as §9.4):
+
+| variant | 0° | 26.6° | 45° | A5 strip δ | A5 strip storage | constriction − Borda | `channel_jump` chute / toe / downstream − 1-D |
+|---|---|---|---|---|---|---|---|
+| `speedcap` | −0.031 | +0.285 | +0.075 | −0.254 | 3.62 | +0.018 | 0.285 / 426 / −0.071 |
+| `speedcap`, `--sgs-critical off` | −0.031 | +0.285 | +0.075 | −0.254 | 3.619 | +0.015 | 0.285 / 426 / −0.071 |
+| `speedcap` + still-water limit (19) | −0.026 | +0.294 | +0.077 | −0.253 | 3.62 | +0.028 | **1.142 / none / none** |
+| `speedcap` + approach head only (67) | −0.029 | +0.287 | +0.075 | −0.254 | 3.619 | +0.024 | **0.839 / 372 / +0.024** |
+| `crossing` | −0.031 | +0.055 | −0.073 | −0.381 | 2.969 | +0.020 | 0.285 / 426 / −0.071 |
+| `crossing`, `--sgs-critical off` | −0.031 | +0.055 | −0.073 | −0.381 | 2.969 | +0.017 | 0.285 / 426 / −0.071 |
+| `crossing` + still-water limit (16) | −0.026 | +0.061 | −0.072 | −0.381 | 2.972 | +0.031 | **1.142 / none / none** |
+| `crossing` + approach head only (64) | −0.029 | +0.056 | −0.073 | −0.382 | 2.969 | +0.025 | **0.839 / 372 / +0.024** |
+
+With the still-water limit no jump forms on `channel_jump`: the limit holds
+the supercritical chute back (depth 1.14 m against the 1-D 0.30 m). With the
+approach head only, the chute is held back part of the way (0.84 m) and the
+jump forms 55 m further upstream than without it (the 1-D toe is at
+404.5 m). Bit 64 also moves `channel_transition`'s drawdown from −0.405
+(`speedcap`) and −0.402 (`crossing`) to −0.375 and −0.371 m (Borda −0.423,
+energy −0.454). The Cartesian strip is −0.279 m in every row.
+
+| Carlisle to 3600 s | steps | storage (m³) | cells > 3 m/s (> 5) at 3600 s | fastest at 3600 s (m/s) | fastest in any frame (m/s) |
+|---|---|---|---|---|---|
+| `speedcap` | 5222 | 615 432 | 0 (0) | 2.81 | 5.22 |
+| `speedcap`, `--sgs-critical off` | 5248 | 615 424 | 0 (0) | 2.77 | 5.61 |
+| `speedcap` + still-water limit (19) | 4136 | 616 205 | 0 (0) | 1.78 | 1.91 |
+| `speedcap` + approach head only (67) | 4265 | 616 127 | 0 (0) | 2.36 | 2.51 |
+| `crossing` | 18 982 | 578 449 | 40 (25) | 46.9 | 69.4 |
+| `crossing`, `--sgs-critical off` | 19 144 | 568 875 | 57 (28) | 44.2 | 69.1 |
+| `crossing` + still-water limit (16) | **4391** | **612 067** | **0 (0)** | 2.01 | 2.01 |
+| `crossing` + approach head only (64) | 20 514 | 593 915 | 36 (22) | 58.2 | 58.2 |
+| N1b (8) | 5790 | 616 301 | 2 (1) | 25.4 | 25.4 |
+| N1b + still-water limit (24) | 4110 | 616 615 | 0 (0) | 1.80 | 1.91 |
+
+Frame by frame, `crossing` + 16 stays at 1.9–2.0 m/s and N1b + 16 at
+1.7–1.9 m/s from 300 s on (`d3/carl_series_1.txt`). `crossing` + 64 has
+13–40 cells above 3 m/s in every frame from 310 s (`d3/carl_series_2.txt`).
+
+![Carlisle: steps and storage for the D3 variants](img/crossing_fig10_d3_carlisle.svg)
+
+*Figure 10. Carlisle to 3600 s: steps over `speedcap`'s, and storage change
+against `speedcap`, for each scheme with the critical limit as released
+(base), switched off, at the still-water level (16), with the approach head
+only (64), and with the cell velocity capped at its fastest face (32).*
+
+### 10.5 The cell velocity capped at its fastest face (bit 32)
+
+**Measured.**
+
+The ladder (as §10.4; `channel_transition`: drawdown / upstream level −
+Borda, m) and Carlisle to 3600 s:
+
+| variant | 0° | 26.6° | 45° | A5 strip δ | A5 strip storage | constriction − Borda | transition | `channel_jump` |
+|---|---|---|---|---|---|---|---|---|
+| `speedcap` | −0.031 | +0.285 | +0.075 | −0.254 | 3.62 | +0.018 | −0.405 / −0.007 | 0.285 / 426 / −0.071 |
+| `speedcap` + cap at $`u_{max}`$ (35) | −0.031 | +0.285 | +0.075 | −0.253 | 3.619 | +0.019 | −0.405 / −0.007 | 0.285 / 426 / −0.071 |
+| `crossing` | −0.031 | +0.055 | −0.073 | −0.381 | 2.969 | +0.020 | −0.402 / −0.010 | 0.285 / 426 / −0.071 |
+| `crossing` + cap at $`u_{max}`$ (32) | −0.031 | +0.055 | −0.057 | −0.373 | 3.007 | +0.021 | −0.402 / −0.010 | 0.285 / 426 / −0.071 |
+
+| Carlisle to 3600 s | steps | storage (m³) | cells > 3 m/s (> 5) at 3600 s | fastest at 3600 s (m/s) | fastest in any frame (m/s) |
+|---|---|---|---|---|---|
+| `speedcap` + cap at $`u_{max}`$ (35) | 4725 | 616 916 | 0 (0) | 2.23 | 2.43 |
+| `crossing` + cap at $`u_{max}`$ (32) | 5985 | 610 238 | 1 (1) | 18.9 | 19.3 |
+
+- On the ladder the cap changes `speedcap` by at most 0.001 m, and
+  `crossing` by 0.016 m at 45° and 0.008 m on the strip, which stays 0.11 m
+  below the analytic level.
+- At Carlisle it takes `crossing` from 3.64 to 1.15 times `speedcap`'s steps
+  and from −6.0% to −0.8% of its storage. One cell is still fast: above
+  3 m/s in the frames from 310 s, 14–19 m/s from 1212 s
+  (`d3/carl_series_2.txt`). Which cell it is was not looked up.
+- Under `speedcap` the cap cuts the steps by 10% and leaves the storage
+  within 0.3%.
+
+### 10.6 N1b's fast cell
+
+Cell 16548 (the output's 27592), N1b, traced 1300–1560 s. **Measured.**
+- It is a slowly draining pond: depth 0.146 m at 1300 s, falling to
+  0.086 m by 1410 s and then steady; wet fraction 0.67 to 0.60.
+- Its Perot speed is at the cap ($`2u_{max}`$, 7.5–8.5 m/s) at every traced
+  step; uncapped about the wet centroid it is 20–47 m/s (median 11 times
+  $`u_{max}`$).
+- Its fastest face runs at 3.7–4.3 m/s. On the slower faces
+  $`w/u_f`$ is 1.93 (median, from N1b's face speeds: 2.04), the momentum
+  term gives +1.1 m/s² against an adverse pressure gradient of −0.34 m/s²,
+  and every one of those face-steps (878) is held at the critical limit.
+
+### 10.7 Interpretation of the third batch
+
+**Interpretation** throughout, from §10.2–10.6:
+- **Why shallow cells' velocities exceed their faces' speeds.** The SGS cell
+  stores its water at one level: on a steep cell that is a pond at the low
+  side, a few m³. The water running across the cell from its inflow face
+  to its outflow face is not in that volume. The Perot velocity divides the
+  momentum flux through the whole cell, $`\sum \mathbf r_k Q_k`$, by the
+  pond's volume, so it is the speed water would need to cross the cell in
+  that volume: 3–45 m/s. That is a geometric property of partly wet cells
+  on slopes, present under both options (§10.3), not a feedback.
+  HYDRAULICS §9.8 records the same property on `channel_jump`'s chute: a
+  25 m block holds 38 m³ where the sheet of water on it holds 150 m³. The cap at
+  $`2u_{max}`$ is what bounds it, and in those cells the cap, not the flow,
+  sets the cell velocity.
+- **What turns it into a runaway.** Any inflow velocity built from the cell
+  velocities (`crossing`, P1, N1a) passes the capped value, about twice the
+  fastest face, to the next face. Where that face is slower, the momentum
+  term pulls it up at rates 10–100 times the pressure gradient. As the next
+  cell wets it is partly wet too, its cap binds at twice its now faster
+  face, and so on down the front. This is the feedback suspected in §6:
+  it runs downstream through the cap, not round a loop in one cell.
+  `speedcap` caps $`w`$ at the face's own speed, so on its fast faces the
+  momentum term decelerates (−0.10 m/s²) and the same capped cell velocities
+  do no harm beyond the time step.
+- **The critical-flow limit.** Most of the runaway faces leave shallow cells
+  steeply. At the still-water level the critical limit holds them back, and
+  the runaway does not start (`crossing` + 16: fewer steps than `speedcap`,
+  storage −0.5%). With the velocity head in the limit's energy level, the
+  limit rises with the speed it should bound, and binds on 2% of the traced
+  face-steps; switching it off changes almost nothing. So the limit as
+  written for momentum (0.19.0, HYDRAULICS §9.8) does not bound the flow it
+  was meant to. The still-water limit has its own cost: it holds back
+  genuinely supercritical flow: `channel_jump`'s chute, under both schemes.
+  HYDRAULICS §9.2 notes the same on the steep outlet reach of `sgs_strip`.
+  Bit 64 shows that the face's own velocity head is what lets the chute
+  through, and that it is not what lets `crossing` run away: without it the
+  approach head, fed by the same fast faces upstream, lifts the limit just
+  as well. A limit on these lines cannot tell a chute from a runaway; the
+  difference is whether the face is being accelerated by $`w > u_f`$.
+- **N1b.** Its fast cell is the same picture with a different source: the
+  face speed of one fast inflow, carried as $`w`$ onto the slower outflow
+  faces of a pond, against the gradient, with the critical limit binding.
+- **What it says about the inflow velocity.** In partly wet cells the cell
+  velocity is not a velocity of the water, so no inflow velocity should be
+  built from it there without a bound. Bit 32 bears this out: bounding the
+  cell velocity at its fastest face, with the inflow still uncapped, removes
+  most of the runaway without touching the ladder (§10.5). It is a limiter,
+  though: it says how fast the water cannot be, not how fast it is.
+
+### 10.8 Commands of the third batch
+
+Xeon E-2278G, 2026-12-22, branch `wps17-sgs-crossing` on `96914ff` plus the
+prototype bits 16, 32 and 64 (the code of the commit that adds this
+section). Scripts in `test/wp1_runs/wps17/` (git-ignored):
+- **Traces and censuses** (`scr/d3_trace.jl TAG INFLOW TEND scan|trace
+  [CELLS] [T_FROM]`, with `FLOODA5_SGS_MOM_PROTO`; Carlisle A5 res 18,
+  `--sgs-mom-dt area --sgs-mom-residence on --limiter-stats`, as §9.7):
+
+  ```
+  julia --project=. -t 4 test/wp1_runs/wps17/scr/d3_trace.jl xc_scan crossing 600 scan
+  julia --project=. -t 4 test/wp1_runs/wps17/scr/d3_trace.jl sc_scan speedcap 3600 scan
+  julia --project=. -t 4 test/wp1_runs/wps17/scr/d3_trace.jl xc_tr crossing 330 trace 7874,2889,5851,5892,5893,5894,5271,5283,5285,5288,5328 0
+  julia --project=. -t 4 test/wp1_runs/wps17/scr/d3_trace.jl sc_tr speedcap 1250 trace 16503,16508,7939,5698,5851,5893,5894,5328 0
+  FLOODA5_SGS_MOM_PROTO=8 julia --project=. -t 2 test/wp1_runs/wps17/scr/d3_trace.jl n1b_tr2 crossing 1560 trace 16548 1300
+  julia --project=. -t 2 test/wp1_runs/wps17/scr/d3_trace.jl xc_cen crossing 600 scan
+  julia --project=. -t 2 test/wp1_runs/wps17/scr/d3_trace.jl sc_cen speedcap 3600 scan
+  ```
+
+  Summaries: `scr/d3_stats.jl`, `scr/d3_census.jl`, `scr/d3_show.jl`; their
+  output is `d3/stats.txt`.
+- **Ladder** (`d3/ladder.sh`, `ladder2.sh`, `ladder3.sh`):
+  `test/diag_sgs_mom_ladder.jl` on `oblique_channel`, `sgs_strip`,
+  `channel_constriction`, `channel_jump` (and `channel_transition` for bits
+  32 and 64), with `--sgs-mom-dt area --sgs-mom-residence on` and either
+  `--sgs-critical off` or `FLOODA5_SGS_MOM_PROTO` = 16, 19, 32, 35, 64, 67.
+- **Carlisle** (`d3/carl.sh`, `carl2.sh`, `carl3.sh`): the command of §9.7
+  with `--sgs-critical off` or the prototype bits; metrics by
+  `d3/carl_metrics.jl` and `d3/carl_series.jl`.
+- **Figures** 9 and 10: `scr/fig910.jl`, from the `xc_tr` trace and the
+  Carlisle numbers above.
+- **Tests:** `FLOODA5_NO_VIS=1 julia --project=. -t 4 test/test_sgs_momentum.jl`
+  (M1–M12) passes.

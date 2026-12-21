@@ -51,7 +51,11 @@ built by `_sgs_mom_work` when the state is assembled; `FlowState.sgs_mom`,
   velocity of `speedcap` (not the uncapped one on the flow path), 4 the inflow
   velocity on the flow path from the upstream cells' velocities alone (`Mpx`,
   `Mpy` = Σ|Q|·ū_b), 8 from the inflow faces' own speeds along their flow
-  paths (Σ|Q|·|u_k|·p̂_k).
+  paths (Σ|Q|·|u_k|·p̂_k), 16 the critical-flow limit at the upstream cell's
+  still-water level (no velocity head, as under `none`), 32 the cell velocity
+  capped at its fastest face's speed (not twice it), 64 the critical-flow
+  limit with the approach velocity head only (not the face's own). 3 is
+  `speedcap`, so 19 is `speedcap` with the still-water limit.
 """
 mutable struct SGSMomWork
     mode    :: Symbol

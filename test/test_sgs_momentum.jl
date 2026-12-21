@@ -52,7 +52,10 @@
 #   M12 the crossing prototype switch (FLOODA5_SGS_MOM_PROTO; the discussion
 #       note): 0 by default and absent from the kernels' arguments, crossing
 #       only, out of range refused; 3 is speedcap bit for bit; 4 changes the
-#       run, conserves, ka-cpu = CPU threads
+#       run, conserves, ka-cpu = CPU threads; 16 (critical limit at the
+#       still-water level) conserves, ka-cpu = CPU, and is a no-op with the
+#       limit off (64, the approach velocity head only, likewise); 32 (the
+#       cell velocity capped at its fastest face) conserves, ka-cpu = CPU
 #
 #   FLOODA5_NO_VIS=1 julia --project=. test/test_sgs_momentum.jl
 
@@ -945,7 +948,7 @@ end
         @test keys(_sgs_mom_proto_args(sm)) == (:mom_proto, :Mpx, :Mpy)
         _sgs_mom_options!(sm; inflow = :speedcap); @test sm.proto == 0    # crossing only
     end
-    withenv("FLOODA5_SGS_MOM_PROTO" => "16") do
+    withenv("FLOODA5_SGS_MOM_PROTO" => "128") do
         @test_throws ArgumentError _sgs_mom_options!(sm; inflow = :crossing)
     end
     # 3: the 0.23.0 lever arms and speedcap's inflow — speedcap, bit for bit
@@ -964,4 +967,32 @@ end
     sx, _ = _m8_run(CPUThreads(); T = 300.0, fix = _XFIX)
     @test s4.volume != sx.volume && s4.volume == s4k.volume
     @test sum(s4.volume) + s4.vol_removed ≈ sum(sx.volume) + sx.vol_removed rtol = 1e-9
+    # 16 (the critical-flow limit at the still-water level): ka-cpu = CPU threads,
+    # mass kept; with the limit off it changes nothing, bit for bit
+    p16(be) = withenv("FLOODA5_SGS_MOM_PROTO" => "16") do
+        _quiet(() -> _m8_run(be; T = 300.0, fix = _XFIX))
+    end
+    s16, _ = p16(CPUThreads()); s16k, _ = p16(KACPU)
+    @test s16.volume == s16k.volume
+    @test sum(s16.volume) + s16.vol_removed ≈ sum(sx.volume) + sx.vol_removed rtol = 1e-9
+    crit0 = SGS_CRITICAL[]
+    try
+        SGS_CRITICAL[] = false
+        a, ta = _m8_run(CPUThreads(); T = 300.0, fix = _XFIX); b, tb = p16(CPUThreads())
+        @test ta.n_steps == tb.n_steps && a.volume == b.volume && a.edges.flux_Q == b.edges.flux_Q
+        c, tc = withenv("FLOODA5_SGS_MOM_PROTO" => "64") do        # 64 likewise
+            _quiet(() -> _m8_run(CPUThreads(); T = 300.0, fix = _XFIX))
+        end
+        @test ta.n_steps == tc.n_steps && a.volume == c.volume && a.edges.flux_Q == c.edges.flux_Q
+    finally
+        SGS_CRITICAL[] = crit0
+    end
+    # 32 (the cell velocity capped at its fastest face, not twice it): ka-cpu = CPU
+    # threads, mass kept
+    p32(be) = withenv("FLOODA5_SGS_MOM_PROTO" => "32") do
+        _quiet(() -> _m8_run(be; T = 300.0, fix = _XFIX))
+    end
+    s32, _ = p32(CPUThreads()); s32k, _ = p32(KACPU)
+    @test s32.volume == s32k.volume
+    @test sum(s32.volume) + s32.vol_removed ≈ sum(sx.volume) + sx.vol_removed rtol = 1e-9
 end

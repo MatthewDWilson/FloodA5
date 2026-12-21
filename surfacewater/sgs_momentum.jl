@@ -171,7 +171,7 @@ recorded in the output, and `--rerun` and `--restart` do not see it.
 """
 function _sgs_mom_proto()
     p = parse(Int, get(ENV, "FLOODA5_SGS_MOM_PROTO", "0"))
-    (0 <= p <= 15) || throw(ArgumentError("FLOODA5_SGS_MOM_PROTO takes a bit mask 0–15 (got $p)"))
+    (0 <= p <= 127) || throw(ArgumentError("FLOODA5_SGS_MOM_PROTO takes a bit mask 0–127 (got $p)"))
     p != 0 && @warn "SGS momentum prototype FLOODA5_SGS_MOM_PROTO = $p (not recorded in the output)"
     return p
 end
@@ -396,8 +396,9 @@ conveys, in place of the wet centroid's level.
         if V > 0.0 && den > 0.0
             ux = Px * V / den; uy = Py * V / den
             s = sqrt(ux * ux + uy * uy)
-            if s > 2.0 * umax
-                f = s > 0.0 ? 2.0 * umax / s : 0.0
+            cf = (_mom_proto(a) & 32) != 0 ? 1.0 : 2.0   # prototype 32: the fastest face, not twice it
+            if s > cf * umax
+                f = s > 0.0 ? cf * umax / s : 0.0
                 ux *= f; uy *= f
             end
         end
@@ -695,7 +696,10 @@ kernel (0.22.0): T is M.flux_Q's.
             # speeds up, a supercritical face keeps its energy)
             kin = M.Phi[up] > 0.0 ? M.Ein[up] / M.Phi[up] : 0.0
             kf = 0.5 * M.ustar[e]^2
-            E_up += (kf > kin ? kf : kin) / _G
+            # (prototype 16: the still-water level alone, as under `none`; 64: the
+            # approach velocity head alone, not the face's own)
+            pc = _mom_proto(M)
+            (pc & 16) == 0 && (E_up += ((pc & 64) != 0 ? kin : (kf > kin ? kf : kin)) / _G)
             Q_c = _sgs_critical_q(A5Grid.face_crit(ti, M.slot_i[e], E_up)) * a_p
             if abs(Q_new) > Q_c
                 Q_new = copysign(Q_c, Q_new); crit = true

@@ -69,7 +69,10 @@ SGS crossing points (plan P4 of the SGS GPU/momentum plan;
   `--sgs-mom-inflow crossing`). It is not an option: it warns when set and is
   not recorded in the output, so `--rerun` does not reproduce it. Unset, every
   run is unchanged bit for bit (test M12). Results:
-  `docs/notes/SGS_Crossing_Point_Discussion_2026-12.md` §9.
+  `docs/notes/SGS_Crossing_Point_Discussion_2026-12.md` §9; bits 16, 32 and
+  64 (the critical-flow limit at the still-water level or with the approach
+  head only, the cell velocity capped at its fastest face) and the shallow
+  cells of D3 in §10.
 
 ## [0.23.1] — 2026-12-21
 
