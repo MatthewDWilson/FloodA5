@@ -2,7 +2,7 @@
 
 The other documents describe FloodA5 as it is now (0.9.8). This one keeps what they no longer carry: the full
 description of earlier formulations, defaults and layouts, superseded results, and the development record behind
-the current choices (above all `HYDRAULICS.md` §15, whose sections 15.1–15.17 are here in full as §H15.1–§H15.17).
+the current choices (above all `HYDRAULICS.md` §15, whose sections 15.1–15.18 are here in full as §H15.1–§H15.18).
 
 Each part holds the material moved out of one document, under an ID that begins with that document's letter:
 H — HYDRAULICS.md, M — METHODS.md, G — MESHES.md, Q — A5_QUIRKS.md, U — USER_GUIDE.md, A — ARCHITECTURE.md,
@@ -50,6 +50,7 @@ document keeps a line pointing to it.
   - H15.15 The SGS checkerboard: sources and the adaptive time step (0.9.0)
   - H15.16 What separates SGS from the 5 m runs: geometry, the grid, the equations (0.9.2)
   - H15.17 The SGS round-off checkerboard on rHEALPix: the flow path at the face's level; deterministic meshes (0.17.0)
+  - H15.18 The 1 m Carlisle checkerboard: closed open sides and the Δt floor (0.25.0)
 - **M — material from METHODS.md**
   - M1 The A5 pentagonal grid as the model's basis (≤ 0.7.0; presentation superseded from 0.7.1)
   - M2 A5 mesh generation as first described (≤ 0.8.x documentation)
@@ -2073,6 +2074,88 @@ $`\le 3.6 \cdot 10^{-9}`$ m to the CRS and $`\le 3.1 \cdot 10^{-9}`$ m to lon/la
 and on the 9950X3D is now the same in every column (cell IDs, geometry,
 elevations, all SGS tables; per-column hashes), and so is a digest of 2,000
 BNG coordinates (test E5).
+
+### H15.18 The 1 m Carlisle checkerboard: closed open sides and the Δt floor (0.25.0)
+
+Recorded in 0.25.0 (investigation of the `carlisle_peak_1m` case, branch
+`wps12-carlisle-1m`). The boundary rule is in HYDRAULICS.md §11.2, the floor in §5.
+
+*Symptom.* Standard flow, GPU, Float64, on the 1 m Cartesian Carlisle mesh
+(14,565,600 cells of 0.996 m², centres 0.998 m apart; the River Eden inflow
+spread over a 5 × 5 block, 1/25 per cell, 10.5 m³/s per cell at 7.5 h, a
+smooth hydrograph). The run was smooth for 7.5 h, then the largest depth
+jumped (log every 1000 steps: 255,000 t = 27,132 s 8.77 m; 256,000 t = 27,232 s
+25.2 m; 267,000 t = 28,330 s 93.9 m) and the inflow block became a
+checkerboard of 100–200 m and 0 m cells. Mass stayed conserved and Δt stayed
+at 0.0998 s throughout.
+
+*Experiments* (checkpoint of the run at 26,400 s, `--checkpoint-at`; restarts
+with `--restart CK`, branches with `--restart-mode branch`; a probe that
+recorded every step's largest depth on the device):
+
+| Run from 26,400 s | Checkerboard | First jump |
+|---|---|---|
+| unchanged continuation | yes (bit for bit as the full run) | 27,135 s, 938 m S, 4.1 km W of the inflow, 45 m from the west edge |
+| `--source-order post` | yes | 27,139 s, same place |
+| η filter off | yes, at once | 26,405 s, west |
+| Δt sub-stepped to the CFL step (no floor) | no, to 28,396 s | — |
+| CPU backend (32 threads) | yes: 112,088 cells by 27,300 s, all 3.0–4.2 km W of the inflow; at 27,001 s within 1.6e-8 m of the GPU run, the largest difference at the cell where the GPU run broke first | between 27,001 and 27,300 s (not logged) |
+| 2 m mesh, same code, 0–9 h | no | — |
+| 1 m, open sides fixed (ab748ba), 0–9 h | no: 0 checkerboarded cells at 27,001, 28,801, 32,400 s; 7.12e6 m³ out, 1.43e6 m³ held, at most 4.35 m deep (the floor never binds: the CFL step at 4.35 m is 0.107 s) | — |
+
+*Diagnosis.* (i) No water left the 1 m domain: `vol_removed` was 0 for the
+whole 9 h (8.55e6 m³ held at 9 h); the same run on the 2 m mesh had let out
+7.16e6 m³ by 32,377 s, held 1.38e6 m³ and was at most 3.84 m deep. The
+zero-gradient ghost level extrapolated the interior slope only if
+the two centres were more than 1 m apart (`_ghost_wse`, `L_ci_nb > 1.0`);
+at 0.998 m every open side took the flat level, the cell's own, and passed
+nothing. The domain filled (frames of the full run: 1.01e6 m³ and at most 3.9 m at
+5,400 s, 2.20e6 m³ and 7.1 m at 10,800 s, 6.70e6 m³ and 8.8 m at 27,001 s,
+when 289,008 cells were deeper than 5 m); the deepest water lay against the
+closed west edge. (ii) The 0.1 s
+floor on Δt (×min(1, ℓ_min/1 m) = 0.0998 s) held the step from ~6,600 s on,
+once the water was deeper than ~5 m: the CFL step at 8.8 m is 0.075 s, so the
+floor ran the step at Courant 0.93. (iii) The linear spectrum of the full
+step on squares (`test/diag_step_spectrum.jl --mesh cart`, 4 m lake at
+rest, the default scheme and η filter 0.05): largest $`\lvert\mu\rvert`$ 1.000 at
+Courant 0.85–0.88, 1.149 at 0.90, 1.413 at 0.93, 1.94 at 1.0 (without the
+filter 3.46 at 0.85); flowing (slope 1e-3, 4.4 m) stable to 0.85, 1.288 at 0.9.
+
+*Mechanism.* At Courant 0.93 the $`2\Delta x`$ checkerboard grows ×1.4 per step.
+It started in the deepest water at the west edge (27,135 s), where the
+largest depth went 9.0 → 20.6 m in 5 steps. Once saturated (alternate cells
+full and empty, held by the positivity limiter) the η filter no longer
+exchanges water between them (it needs both levels above the sill), so
+nothing damps it, and it spread east as a front at ~4 m/s: 0 cells with
+$`\lvert h - \bar h_{4}\rvert > 2`$ m at 27,001 s, 453,891 at 28,801 s in bands from
+4.15 km west to 0.3 km east of the inflow, 465,576 at 32,400 s. It reached
+the inflow block at 28,228 s; in ~3 s the block was checkerboarded and the
+inflow (≈1 m of depth per step on each 1 m² cell) piled into cells that no
+longer conveyed water, to 60–100 m. The inflow was the victim, not the
+cause; spreading or concentrating it, or adding it after the fluxes, could
+not help. Δt did not react because it was floored.
+
+*Change.* `_ghost_wse` extrapolates for any $`L > 0`$ (⚠; T-BC13 in
+`test/test_open_boundary.jl`: a 0.5 m mesh now drains). `--dt-floor
+legacy|none`: the floor stays the default (bit-identical), warns the first
+time it overrides the CFL step with the implied Courant number and counts
+such steps at the end of the run; `none` keeps the CFL step
+(`test/test_dt_floor.jl`: a 10 m lake on 0.5 m cells checkerboards by more
+than 1 m in 2 s under `legacy`, stays within 1e-5 m under `none`).
+
+*Runs.* Checkpoint run (af60586, branch `wps15-device-area-guard`; GPU, Float64):
+
+```
+julia --project=. --threads 4 FloodModel.jl --meshload carlisle_cart1.parquet --prep off \
+  --flow-model standard --inflow-bci carlisle_inflows_1m.bci --bc-epsg 27700 \
+  --sim-duration 26400 --dt-max 0.25 --output-interval 1800 --info-steps 1000 \
+  --backend gpu --precision float64 --checkpoint-at 25200,26400 --output ck1m.h5
+```
+
+Branches: `--restart ck1m_t026400s.ckpt.h5 [--restart-mode branch …]`. The
+open-side run is the same command with ab748ba to 32,400 s (278,529 steps,
+1 h 16 min on the GPU; the 2 m run, like the 1 m one with open sides, holds
+1.4e6 m³ at 9 h).
 
 ## M. Material from METHODS.md
 

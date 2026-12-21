@@ -169,7 +169,7 @@ const RESTART_OPTION_CLASSES = Dict{Symbol,Vector{String}}(
                 "precision", "crs_op", "crs_eval"],
     :mesh => ["mesh_source", "dem", "dem_method", "dem_samples", "halton_seed", "sgs_bins", "sgs_samples",
               "dem_perturb"],
-    :numerics => ["courant", "dt_max", "source_order"],
+    :numerics => ["courant", "dt_max", "dt_floor", "source_order"],
     :scenario => ["manning_n", "friction", "friction_sampling", "friction_epsg", "friction_face",
                   "rainfall_rate_m_per_s", "rainfall_series", "rainfall_series_name", "rainfall_grid",
                   "rainfall_grid_var", "rainfall_units", "rainfall_quantity", "rainfall_interp",
@@ -230,6 +230,8 @@ function _restart_option_value(key::AbstractString, v)
     key == "sgs_mom_inflow" && v === nothing && return "projection"
     key == "sgs_mom_dt" && v === nothing && return "legacy"
     key == "sgs_mom_residence" && v === nothing && return 0.0
+    # and dt_floor not recorded (before 0.25.0): the floor every run had
+    key == "dt_floor" && v === nothing && return "legacy"
     if key == "inflow_points" && v isa AbstractVector
         return [[x for (k, x) in enumerate(p) if k != 3] for p in v]
     end
