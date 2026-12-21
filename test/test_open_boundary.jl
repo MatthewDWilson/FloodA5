@@ -303,8 +303,8 @@ end
 # boundary); --open-boundary normal takes the bed slope from the inward
 # neighbour at the cell's own depth (a normal-depth free outflow).
 # ---------------------------------------------------------------------------
-function _bc_slope(nx, ny; ob)
-    dx = 20.0; d = rad2deg(dx / A5Grid._EARTH_R)
+function _bc_slope(nx, ny; ob, dx = 20.0)
+    d = rad2deg(dx / A5Grid._EARTH_R)
     mesh = generate_cartesian_mesh_bounds(0.0, 0.0, (nx - 0.5) * d, (ny - 0.5) * d, dx; lat_ref = 0.0)
     x = [c.center_lon for c in mesh.cells] ./ d .* dx; x .-= minimum(x)
     mesh.static_vars["elevation"] = 1e-3 .* (maximum(x) .- x)
@@ -357,6 +357,30 @@ end
     else
         @test e_mid < -0.25                            # the old outlet drains the slope too fast
     end
+end
+
+# ---------------------------------------------------------------------------
+# T-BC13 (0.24.1): open sides on cells 1 m or less apart. `_ghost_wse` took
+# the interior neighbour's slope only when the centres were more than 1 m
+# apart (a fixed length scale): on a finer mesh every open side fell back to
+# the flat level and let no water out (the 1 m Carlisle mesh, 0.998 m: the
+# domain filled for 9 h with vol_removed = 0). The same tilted pond drains
+# through its open sides on 20 m and on 0.5 m squares.
+# ---------------------------------------------------------------------------
+@testset "T-BC13: the extrapolation at 0.5 m" begin
+    @test _ghost_wse(3.7, 0.0, ZeroGradient, 3.5, 0.5, 0.5) ≈ 3.9     # extrapolated, not flat
+end
+@testset "T-BC13: open sides drain on sub-metre cells (dx = $dx m, $ob)" for dx in (20.0, 0.5),
+                                                                          ob in (:normal, :legacy)
+    s, x, _ = _bc_slope(12, 8; ob = ob, dx = dx)
+    s.water_depth .= 0.5 .* dx; s.volume .= s.water_depth .* s.cell_area   # 0.5 cell sizes deep
+    v0 = sum(s.volume)
+    for _ in 1:50
+        dt = _cfl_dt(s, StandardFlow())
+        step_standard!(s, dt)
+    end
+    @test s.vol_removed > 1e-3 * v0                  # before 0.24.1, 0.0 on the 0.5 m mesh
+    @test isapprox(sum(s.volume) + s.vol_removed, v0; rtol = 1e-12)
 end
 
 @info "test_open_boundary.jl: all tests complete"

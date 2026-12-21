@@ -152,8 +152,11 @@ Water surface elevation to assign to the virtual ghost cell.
     bc === Critical && return sill + (2.0/3.0) * max(0.0, wse_ci - sill)
 
     if bc === ZeroGradient
-        # Gradient extrapolation when an interior neighbour is available
-        if !isnan(wse_nb) && L_ci_nb > 1.0 && L_ghost > 0.0
+        # Gradient extrapolation when an interior neighbour is available.
+        # 0.24.1: L_ci_nb > 0 (was > 1 m, a fixed length scale that 0.10.0
+        # missed: on a mesh whose centres are 1 m apart or closer every open
+        # side fell back to the flat level below, which gives no outflow at all)
+        if !isnan(wse_nb) && L_ci_nb > 0.0 && L_ghost > 0.0
             slope      = (wse_ci - wse_nb) / L_ci_nb
             wse_extrap = wse_ci + slope * L_ghost
             # Clamp: ghost WSE must be ≥ sill (no below-bed ghost cell)
