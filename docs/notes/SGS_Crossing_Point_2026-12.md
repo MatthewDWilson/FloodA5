@@ -12,6 +12,9 @@ within its check (+0.285 → +0.055 m) but costs the A5 strip 0.13 m and, at
 Carlisle, 13–17% of the storage and 4 times the steps (§5, §7): not ready
 for natural A5 terrain.
 
+Discussion and next steps (2026-12-22, with new diagnostics that revise the
+reading of §5 and §7): [`SGS_Crossing_Point_Discussion_2026-12.md`](SGS_Crossing_Point_Discussion_2026-12.md).
+
 ## 1. What the column stores
 
 A face table (layout 4) holds, at `SGS_FACE_LEVELS` = 64 levels
@@ -173,6 +176,10 @@ irregular pentagons the path line between the two cells' wet centroids is
 not the channel's direction everywhere, $`w_p`$ exceeds the face velocity,
 and the momentum branch accelerates the flow. The capped variant keeps the
 strip (−0.291 m, 3.43 m²/m) but leaves 26.565° outside the check.
+(Revised 2026-12-22: the path line is within 3° of the channel on the
+median face; what is measured instead is an inflow velocity above the face
+velocity even at the right level, mostly from mixing two frames: see the
+discussion document, §4.)
 
 ## 6. Reduction to today's behaviour
 
@@ -239,6 +246,8 @@ branch has no such switch.
 
 ## 8. Open
 
+- Superseded in part by the discussion document (§6 there): the next steps
+  are ordered there, with the diagnostics behind them.
 - The A5 strip and Carlisle (§5, §7). A likely next step is the same idea
   one step further: the path direction from the crossing points of the
   cell's inflow and outflow faces (the channel's course through the cell)
