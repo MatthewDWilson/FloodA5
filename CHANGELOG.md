@@ -33,6 +33,10 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+## [0.25.1] — 2026-12-22
+
+Faster diamond face gradients on A5 and other irregular meshes (PATCH: bit-identical).
+
 ### Changed
 - Performance (wps13, bit-identical): the diamond face-gradient vertices are
   numbered in the order the edge list first uses them
@@ -48,6 +52,235 @@ fully resolves the bias on its own.
   (`test/test_diamond_vertex_order.jl`); prepared files are rebuilt once (the
   builder digest changes) and store their vertex keys in the new numbering
   (DATA_FORMATS §8).
+
+## [0.25.0] — 2026-12-21
+
+The 1 m Carlisle checkerboard (MINOR: a result-changing fix and a new flag).
+Open sides drain on meshes whose cells are 1 m apart or closer, and the
+0.1 s floor on Δt is gone by default (`--dt-floor none`; `legacy`
+keeps it). Results change only where an open side's cells are 1 m apart or
+closer, or where the floor overrode the CFL step (water deeper than about
+5 ℓ² m on cells of ℓ m, ℓ ≥ 1; 5 m on finer cells).
+
+### Fixed
+- ⚠ **Open sides drain on cells 1 m apart or closer** (HYDRAULICS §11.2,
+  §15.18). The zero-gradient ghost level (`_ghost_wse`) extrapolated the
+  interior slope only if the two centres were more than 1 m apart, a fixed
+  length scale that 0.10.0 missed; on finer meshes every open side fell
+  back to the flat level, which gives no outflow. The 1 m Carlisle mesh
+  (0.998 m) let no water out in 9 h (`vol_removed` 0, 8.55e6 m³ held, water
+  8.8 m deep at the west edge) and checkerboarded from 7.5 h (below). The
+  guard is now L > 0. Results change only where an open side's interior
+  centres are ≤ 1 m apart (no registered case; the 2 m and coarser runs
+  are bit-identical). Test: T-BC13 in `test/test_open_boundary.jl`.
+
+### Changed
+- ⚠ **`--dt-floor none|legacy`, default `none`** (Matthew's decision,
+  2026-12-21; HYDRAULICS §5, §15.18). The 0.1 s floor on Δt (`legacy`, the
+  default before 0.25.0, scaled down on meshes under 1 m) overrides the CFL
+  step in water deeper than ~5 m on cells of 1 m or less (20 m on
+  2 m cells); the step then runs above the stability limit (Courant
+  0.85–0.9 with the η filter) and deep water checkerboards. The run now
+  warns the first time the floor overrides the CFL step and counts such
+  steps at the end; `none` keeps the CFL step and is now the default.
+  Restart class `:numerics`; a checkpoint written before 0.25.0 restores as
+  `legacy` (the floor its run had). Results change only where the floor
+  bound. Test: `test/test_dt_floor.jl`.
+
+## [0.24.0] — 2026-12-21
+
+The device backends on cells under 1 m² (MINOR: a result-changing fix).
+Results on meshes whose cells are all at least 1 m² do not change: the
+determinism fingerprints are identical to 0.23.0, and `test/test_backend.jl`
+passes (K1–K5, and K4 on the GPU).
+
+### Fixed
+- ⚠ The device backends' depth sync skipped every cell under 1 m²: the
+  depth after the sources (`_depth_std_k!`, standard flow) and after a step
+  (`_swe_depth_k!`, SWE) was set only where `cell_area >= 1`, a fixed length
+  scale that 0.10.0 removed everywhere else (the CPU run loop: `> 0`). Both
+  now take every cell of positive area (NaN and zero areas are still
+  skipped, as on the CPU). On a mesh under 1 m² — the 1 m Carlisle mesh,
+  whose cells are 0.99616 m², included — a source cell's depth lagged its
+  volume by a step. Standard flow read it in the diamond's wetness test
+  (Float64; the device path then differed from the CPU on triangles) and,
+  in Float32, in every level of the cell (RelLevels: 5 mm at the source on
+  0.95 m squares in 60 s, 2.3 cm on the triangles of the test). SWE's
+  dynamics do not read it, but its depth output (and velocities and
+  statistics from it) stayed at the start of the step on any backend, CPU
+  included, and was never updated on a device. Results change on such
+  meshes only: standard flow on a device, SWE on every backend. No
+  registered case has cells under 1 m² on a device (`carlisle_peak_fine`:
+  5 m), so none is re-recorded. Test: D in `test/test_scale_invariance.jl`
+  (a point source on triangles under 1 m²: the device path on the CPU
+  against the CPU threads, standard flow in Float64 and Float32 and SWE;
+  fails before the fix).
+
+## [0.23.1] — 2026-12-21
+
+Carlisle on the EA 1 m LiDAR (PATCH): the large-mesh GPU benchmark cases, and
+Float32 standard flow kept finite at a film of water. No result changes for
+runs that stayed finite.
+
+### Added
+- Carlisle on the Environment Agency's 1 m LiDAR (docs/TEST_CASES.md §3a,
+  `cases/registry/carlisle_1m.jl`): the large-mesh benchmark for the GPU
+  backends and SGS. `carlisle_peak_1m` runs the `carlisle_peak` event with
+  standard flow on the 1 m pixels (14 565 600 cells) and 2 m blocks and SWE on
+  5 m blocks; `carlisle_peak_1m_sgs` runs SGS with tables from the 1 m pixels
+  (`--sgs-sampling pixels`), without and with `--sgs-momentum advection`, and
+  cell-mean standard flow at 5, 10 and 20 m, against them. Data: the EA LIDAR
+  Composite DTM 2022, fetched by `cases/scripts/fetch_ea_dtm.py` into
+  `test/carlisle/ea_dtm_1m/` (README there; Open Government Licence) and cut
+  and mosaicked by `cases/scripts/mosaic_dem.jl`; the 5 m DEM's Eden bed,
+  ~2 m below the DTM's water surface, is burnt in by
+  `cases/scripts/burn_channels.jl`. GPU runs; no expected values yet.
+  On the 1 m and 2 m grids each inflow enters over the 5 m pixel that holds
+  it, as on the 5 m grid (`cases/scripts/spread_inflows.jl`): the Eden's
+  inflow in one 1 m cell sent Float32 standard flow to NaN within 100 s.
+  Spread, it still did by t = 433 s (the η filter's fit at a film of water,
+  under Fixed: finite now; 2 m Float32 stayed finite), and the 1 m
+  reference runs in Float64 (14.8 GB on the GPU; ~7 h on an RTX PRO 6000).
+  Their `--dt-max` (0.25 s per metre of cell) caps only the first, dry step.
+
+### Fixed
+- Mesh files of 4 GiB or more could not be saved on Windows: `Base.cp`
+  copies with one `sendfile` call, whose byte count overflows (an IOError
+  after the SGS tables of the 5 m Carlisle mesh from 1 m pixels, 4.1 GB, were
+  built). The GeoParquet writers copy in pieces (`A5Grid._copy_file`).
+  Meshes and results do not change.
+- Standard flow in Float32 went to NaN on the 1 m Carlisle mesh (GPU,
+  t ≈ 433 s, step 2562): the η filter's affine fit (`_eta_residual`) at a cell
+  holding a film of 3e-29 m — what positivity-limited drainage leaves when the
+  scaled outflows are rounded to Float32, each step about 1e-7 of the last.
+  The neighbours' fit weights are ∝ the face depth (6e-28), the normal
+  matrix's determinant ∝ their square (4e-55 in Float64), which is below
+  Float32's smallest subnormal: det = 0, and 0/0 = NaN, which the filter's
+  exchange carried to every cell. The fit now returns r = 0 when det = 0 (the
+  limit as the neighbours' weights vanish). det = 0 gave a non-finite r in
+  either precision, so every run that stayed finite is unchanged, bit for
+  bit, Float32 included. The 1 m run (spread inflows, GPU Float32) is now
+  finite to t = 1800 s, mass balance 0.00033 %. Test: P14 in
+  `test/test_precision.jl` (that cell's values, and a Float32 step on a
+  flat bed with a film in one cell).
+
+## [0.23.0] — 2026-12-21
+
+SGS momentum fixes (MINOR; plan P3, items 1–3 and 5, of the SGS GPU/momentum
+plan). Three opt-in flags of `--sgs-momentum advection`, on every backend
+(CPU, `ka-cpu`, GPU; Float64 and Float32) through the shared kernel
+bodies. No default changes: with the new flags off, results are
+bit-identical to 0.22.0 — determinism fingerprints at 1 and 4 threads,
+and the ladder cases (`channel_constriction`, `channel_transition`,
+`channel_jump`, `dam_break_1d`, `oblique_channel`, `sgs_strip`, `sgs_pool`)
+frame by frame for `advection` in the default and in file cell order, and
+for `none` in file cell order. Diagnosis:
+`docs/notes/SGS_Momentum_Diagnosis_2026-12.md`; HYDRAULICS §9.8.
+
+### Added
+- **`--sgs-mom-dt legacy|area`** (the `channel_jump` chute). `area`: the
+  time step's face speed |Q|/A* from the kernel's flow area of the
+  last step, not the rate area `face_A` = A*·L/L_e. The face path
+  (`--sgs-path face`) shortens L_e on the chute, so the rate area
+  understated the speed by 0.74, Δt let Q·Δt pass a chute block's
+  volume, and the positivity limiter set the chute's depth (0.343 m, 14%
+  deep). With `area` the chute is 0.293 m at Courant 0.5 and 0.285 m at
+  0.35 (1-D 0.300), the toe 425.7 m (1-D 404.5); 1.3 times the steps of
+  `advection` there. The areas are carried from step to step, so a
+  checkpoint of such a run holds them (`/state/face_Astar`, DATA_FORMATS
+  §2b; `_snapshot_state`, `_device_sync_ckpt!`).
+- **`--sgs-mom-residence off|on|C`** (the chute, independently of Δt): a
+  residence-time limit Δt ≤ C·courant·V/min(I, O) on each cell, I and O
+  its discharges in and out over faces and boundary sides, so the
+  positivity limiter never sets a throughflow's depth. Cells that only fill
+  or only drain are not limited, nor films (V below 5 cm over the wetted
+  area: their volume is I·Δt at any Δt, and a limit there shortened Δt
+  without end — 69 373 steps instead of 6 400 at `channel_jump` before the
+  guard), and each cell's residence rate is capped at twice its own CFL
+  rate (`SGS_RES_CAP`), so the limit costs at most twice the steps (at
+  Carlisle, uncapped, sub-grid streams across sloping cells held Δt at its
+  0.1 s floor: 11 times the steps). `on` is C = 1 (C = 2 leaves the chute
+  at 0.342 m). The chute is 0.285 m at Courant 0.5 and 0.35 alike, for 2.1
+  times the steps of `advection` on that case (0–8% more elsewhere in the
+  ladder, 51% on the 45° oblique channel).
+- **`--sgs-mom-inflow projection|speedcap`** (oblique channels). `speedcap`:
+  on faces a sub-grid channel crosses (flow-path blend s < 1) the face
+  term's inflow velocity may be the inflow's own speed, up to the face's
+  (w = s·w_p + (1 − s)·max(w_p, min(w_s, |u_f|))), so a channel that leaves
+  each cell through a face at an angle to its course is not charged the
+  velocity head of a turn. `oblique_channel` (reach metric, ±0.10 m):
+  26.565° +0.444 → +0.285 m (still fails), 45° +0.460 → +0.075 m; A5
+  `sgs_strip` q3 δ −0.094 → −0.253 m (analytic −0.267), storage 4.46 →
+  3.62 m²/m (3.57); 0°, the Cartesian strip, the constriction (Borda
+  +0.016 → +0.018 m), the transition, the jump and the dam breaks within
+  their marks. Its blend is the flow path's own (`_sgs_path_blend`): a face
+  `_sgs_path` treats as fully wet — a cell whose table has no area (a NaN
+  wetted fraction) or a pair with no flow line between their water — is
+  fully wet here too, so no NaN reaches the face.
+- The three run on every backend from the shared bodies (`_sgs_mom_terms`,
+  `_sgs_mom_speed_k`, the new `_sgs_mom_res_rate_k` called from the CPU's
+  `_cfl_dt_local` and the device's `_cfl_rate_sgs_k!` through
+  `_sgs_cfl_res`), as run-time switches in the kernels' arrays
+  (`_sgs_mom_switches`: `mom_cap`, `mom_dtA`, `mom_res`; read through
+  accessors that take a missing switch as off). `run_flood_model`
+  keywords `sgs_mom_inflow`, `sgs_mom_dt`, `sgs_mom_residence`; the options
+  are recorded for SGS runs (`sgs_mom_inflow`, `sgs_mom_dt`,
+  `sgs_mom_residence`) and are in the restart class `:scheme` (a restart
+  that changes them is refused; outputs and checkpoints of earlier
+  versions read as the defaults; a `--restart-mode branch` that switches
+  one is refused before any state is restored). Without `advection` they
+  are refused, and `--sgs-mom-dt area` and `--sgs-mom-residence` are
+  refused with `--cfl-mode legacy` (they act in the per-cell time step,
+  which the legacy one does not reach: they would do nothing).
+- `channel_jump`: runs `sgs25_adv_fix` and `sgs25_adv_fix_c035`
+  (`--sgs-mom-dt area --sgs-mom-residence on`, Courant 0.5 and 0.35), whose
+  chute, toe and below-toe checks must pass; plain `sgs25_adv` keeps its
+  expected failure (TEST_CASES §2i). Their expected values are recorded;
+  the case's other runs did not move.
+- The diagnosis note and its scripts (`test/diag_sgs_mom_{lib,oblique,chute,ladder}.jl`,
+  from the wps10 diagnosis, on the 0.23.0 flags; the ladder also runs
+  `sgs_pool`).
+- Tests (CI): `test/test_sgs_momentum.jl` M9 (each switch by hand: the
+  speedcap force, the dt area speed, the residence rate with its film
+  guard and sliver floor) and M10 (every fix on: `ka-cpu` = CPU bit for bit
+  on both flow paths; off is `advection`; each fix changes the run; the
+  residence bound holds at every step; the CLI records them, `--rerun` and
+  `--restart` bit for bit, a restart that changes one refused);
+  `test/test_checkpoint.jl` and `test/test_checkpoint_file.jl` an
+  `advection` run with every fix on the CPU, `ka-cpu` and Float32 through
+  the snapshot and the file (`face_Astar`).
+- Carlisle (`carlisle_peak` mesh, GPU, Float64; HYDRAULICS §9.8): stored
+  volume ÷ 5 m SWE at 55.5 h `advection` 0.855, + `speedcap` 0.847,
+  + `dt area` 0.854, + residence 0.857, all three 0.849 (`none` 0.735); the
+  steps 1.09, 1.05, 1.80 and 2.41 times `advection`'s. Every difference is
+  inside the grid-alignment envelope.
+
+### Fixed
+- `mass_balance_rel` (case metrics) divided the conservation error by
+  `max(volume applied, eps())`, so a run with nothing applied
+  (`dam_break_1d`: an initial volume, no inflow) gave 32768 for a round-off
+  error and `cases/run.jl check dam_break_1d` failed 7 checks. It is now
+  `FA.mass_balance_rel`: |error| / (applied + initial volume), 0 for no
+  error and no volume (`test/analysis/test_runs.jl`). `dam_break_1d`'s
+  expected `mass_balance_rel` values are re-recorded (`cases/expected/`);
+  no run moved.
+- A checkpoint file with `/state/wet_cx` but not `wet_cy` (or the other way
+  round) raised a `KeyError`; it is a `CheckpointError` naming the missing
+  dataset (`test/test_checkpoint_file.jl` C4).
+- The run summary's mass-balance table lines its values up: a volume of
+  "287.98 × 10³ m³" was wider than the column (plan item 5; the "km³"
+  display of the plan was fixed in 0.15.2). `test/test_info_steps.jl` I5.
+
+### Changed
+- Docs: HYDRAULICS §9.8 says which metric it quotes for oblique channels —
+  the reach (each case's own metric: mean level over the measuring reach
+  less the analytic level): `advection` +0.444 m at 26.565° and +0.460 m at
+  45° in `oblique_channel`, and δ −0.094 m (analytic −0.267) with storage
+  +27% on the A5 strip. The 0.19.0 entry below (+0.16 / +0.22 m, +0.14 m,
+  +23%) quoted the mean of η(`advection`) − η(`none`) over every cell wet in
+  both runs, inflow pool and outlet included; it is history and is left as
+  written (the runs have not changed; the note's §2.1a).
+- `test/diag_sgs_mom_ladder.jl` reads `sgs_pool`'s own 5 m reference run.
 
 ## [0.22.0] — 2026-12-20
 

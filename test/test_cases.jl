@@ -12,6 +12,9 @@
 #     case; an ordinary failing check still fails it
 # C5  the planar_wall case (a wall with no gap; SGS hops it) is registered,
 #     well formed and carries its expected-failure marks — without running it
+# C6  channel_jump (0.23.0): the runs with the chute's time-step fixes are
+#     registered with their flags and their checks are ordinary checks; plain
+#     advection keeps its expected failure — without running it
 
 ENV["FLOODA5_NO_VIS"] = "1"
 include(joinpath(@__DIR__, "..", "cases", "FloodA5Cases.jl"))
@@ -191,6 +194,29 @@ end
     @test ch.test(Dict(job => Dict("v_down_end" => 0.0)))
     @test !ch.test(Dict(job => Dict("v_down_end" => 5.0)))
     @test !ch.test(Dict{String,Dict{String,Float64}}())          # no metrics: not a pass
+end
+
+@testset "C6 — channel_jump: the chute's fix runs must pass; plain advection stays xfail (0.23.0)" begin
+    c = FC.case("channel_jump")
+    names = [j.name for j in c.jobs]
+    @test "sgs25_adv_fix" in names && "sgs25_adv_fix_c035" in names
+    for (name, courant) in (("sgs25_adv_fix", nothing), ("sgs25_adv_fix_c035", "0.35"))
+        argv = FC.job_argv(c, c.jobs[findfirst(==(name), names)])
+        val(f) = (i = findfirst(==(f), argv); i === nothing ? nothing : argv[i+1])
+        @test val("--sgs-momentum") == "advection" && val("--sgs-mom-dt") == "area" &&
+              val("--sgs-mom-residence") == "on" && val("--courant") == courant
+    end
+    chute = [ch for ch in c.checks if occursin("chute depth", ch.name)]
+    fix = [ch for ch in chute if occursin("chute's fixes", ch.name)]
+    @test length(fix) == 2 && all(ch -> isempty(ch.xfail), fix)
+    plain = only(ch for ch in chute if startswith(ch.name, "SGS advection (25 m)"))
+    @test !isempty(plain.xfail)
+    # the check itself: 0.285 m passes, the limiter's 0.343 m does not (normal depth 0.2996 m)
+    m(d) = Dict("sgs25_adv_fix" => Dict("chute_depth" => d, "chute_depth_1d" => 0.2996))
+    ch = only(ch for ch in fix if !occursin("0.35", ch.name))
+    @test ch.test(m(0.285)) && !ch.test(m(0.343))
+    # every SGS fix run's toe and below-toe checks are ordinary checks
+    @test count(ch -> occursin("chute's fixes", ch.name) && isempty(ch.xfail), c.checks) == 6
 end
 
 println("\nTest-case registry tests complete.")

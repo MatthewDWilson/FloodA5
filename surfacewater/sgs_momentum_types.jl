@@ -4,10 +4,11 @@
 # momentum terms on SGS faces (surfacewater/sgs_momentum.jl; HYDRAULICS §9.8).
 # Included before FlowState so that FlowState.sgs_mom can be concretely typed.
 #
-# Struct of arrays: face geometry built once from the cell polygons, and
-# per-step scratch. Nothing here carries over from one step to the next (the
-# discharges `edges.flux_Q` stay the state), so a checkpoint needs nothing
-# from it.
+# Struct of arrays: face geometry built once from the cell polygons, the
+# options of the fixes of 0.23.0, and per-step scratch. Nothing here carries
+# over from one step to the next (the discharges `edges.flux_Q` stay the
+# state), except `Astar` under `--sgs-mom-dt area` (0.23.0): the next time
+# step reads it, so a checkpoint of such a run holds it (`face_Astar`).
 
 """
     SGSMomWork
@@ -29,6 +30,16 @@ built by `_sgs_mom_work` when the state is assembled; `FlowState.sgs_mom`,
 - Per cell, this step: the cell velocity (`ubx`, `uby`; Perot, volume
   weighted), the inflow discharge `Phi` (m³/s), the inflow momentum
   `Mx`, `My` (m⁴/s²) and the inflow kinetic energy `Ein` (m⁵/s³; Σ Q·|v|²/2).
+- Options (0.23.0; `_sgs_mom_options!`, defaults the 0.19.0–0.22.0 scheme):
+  `inflow` (`--sgs-mom-inflow`: `:projection`, or `:speedcap` — on sub-grid
+  channel faces the inflow velocity is lifted towards the inflow faces' own
+  speeds), `dt_area` (`--sgs-mom-dt area`: the time step's face velocity
+  |Q|/A* with the kernel's flow area `Astar`, not the rate area `face_A`)
+  and `residence` (`--sgs-mom-residence F`, 0 = off: Δt ≤ F·courant·V/min(I, O)
+  on wet cells with throughflow).
+- Per cell, this step, `:speedcap` only: `Sin`, the inflow faces' own speeds
+  Σ|Q_k|·|u_k| (m⁴/s²); per face `sface`, the flow-path blend s of
+  `_sgs_path` (0 a sub-grid channel, 1 fully wet).
 """
 mutable struct SGSMomWork
     mode    :: Symbol
@@ -50,4 +61,9 @@ mutable struct SGSMomWork
     Mx      :: Vector{Float64}
     My      :: Vector{Float64}
     Ein     :: Vector{Float64}
+    inflow    :: Symbol            # 0.23.0: :projection | :speedcap
+    dt_area   :: Bool
+    residence :: Float64
+    Sin     :: Vector{Float64}
+    sface   :: Vector{Float64}
 end

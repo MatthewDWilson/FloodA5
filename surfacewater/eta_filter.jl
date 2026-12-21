@@ -103,6 +103,15 @@ end
         cxx = sxx / W - mx * mx + λ; cyy = syy / W - my * my + λ; cxy = sxy / W - mx * my
         cxd = sxd / W - mx * md;     cyd = syd / W - my * md
         det = cxx * cyy - cxy * cxy
+        # A film of water: every neighbour's weight is ∝ its face depth, so the
+        # normal matrix and det are ∝ w and w². With a cell holding ~1e-29 m (the
+        # residue of positivity-limited drainage in Float32) det ≈ 1e-55, below
+        # Float32's smallest subnormal (1.4e-45): it is exactly 0, and the fit
+        # gave 0/0 = NaN, which the exchange spread over the domain (wps14, the
+        # 1 m Carlisle run). r → 0 as the neighbours' weights vanish (the cell
+        # alone is fitted exactly), so r = 0 there. det = 0 made r non-finite in
+        # either precision: every finite result is unchanged, bit for bit.
+        iszero(det) && return 0.0
         gx = (cyy * cxd - cxy * cyd) / det
         gy = (cxx * cyd - cxy * cxd) / det
         return -(md - gx * mx - gy * my)              # η_i − (η_i + fitted δ at d = 0)
