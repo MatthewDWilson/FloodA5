@@ -4180,6 +4180,7 @@ function run_simulation!(state            :: FlowState,
                          output           :: SimOutput = SimOutput();
                          method           :: FlowMethod = StandardFlow(),
                          courant          :: Float64   = 0.7,
+                         dt_floor         :: Symbol    = :legacy,
                          source_order     :: Symbol    = :pre,
                          rainfall_rate    :: Float64   = 0.0,
                          rainfall         :: Union{AbstractRainfall, Nothing} = nothing,
@@ -4205,6 +4206,8 @@ function run_simulation!(state            :: FlowState,
     use_swe = method isa SWEFlow
     source_order in (:pre, :post) ||
         throw(ArgumentError("source_order must be :pre or :post (got :$source_order)"))
+    dt_floor in (:legacy, :none) ||
+        throw(ArgumentError("dt_floor must be :legacy or :none (got :$dt_floor)"))
     use_swe && source_order === :post &&
         throw(ArgumentError("--source-order post is not available with --flow-model swe"))
     post_sources = source_order === :post
@@ -4277,10 +4280,18 @@ function run_simulation!(state            :: FlowState,
     length(merged_sources) > 20 && @info "  … $(length(merged_sources) - 20) more sources"
     n_src_log = 8      # the step lines below list the first n_src_log sources
 
-    # Smallest step of the local-inertial models: 0.1 s, scaled down with the
-    # smallest cell (hydraulic length ℓ = 4A/P) below 1 m, so small cells keep a
-    # CFL step (0.10.0, F1; 0.1 s on every mesh with ℓ ≥ 1 m, as before).
-    dt_floor = 0.1 * min(1.0, minimum((l for l in state.cell_length if isfinite(l) && l > 0); init = 1.0))
+    # Smallest step of the local-inertial models (`--dt-floor legacy`): 0.1 s,
+    # scaled down with the smallest cell (hydraulic length ℓ = 4A/P) below 1 m
+    # (0.10.0, F1; 0.1 s on every mesh with ℓ ≥ 1 m, as before). It holds Δt
+    # above the CFL step wherever √(g h)·0.1 s > courant·min(ℓ, 1 m), i.e. in
+    # water deeper than about 5 m on cells of 1 m or less at Courant 0.7: the
+    # step then runs at a Courant number above the scheme's limit (0.707 on
+    # squares, about 0.87 with the η filter), and deep water breaks into a
+    # checkerboard (HYDRAULICS §5, §15.18). `--dt-floor none`: no floor.
+    # (The floor's log counters below are not state: a restart starts them again.)
+    dt_floor_s = dt_floor === :none || use_swe ? 0.0 :
+                 0.1 * min(1.0, minimum((l for l in state.cell_length if isfinite(l) && l > 0); init = 1.0))
+    floor_steps = 0; floor_courant = 0.0; floor_warned = false
     # the time loop starts: a checkpoint plan starts its wall-clock interval here
     checkpoint === nothing || _checkpoint_start!(checkpoint, t, clock())
     while t < sim_duration
@@ -4292,9 +4303,22 @@ function run_simulation!(state            :: FlowState,
         end
 
         # Adaptive dt
-        dt = min(dev === nothing ? _cfl_dt(state, method; courant = courant) : _device_cfl(dev, courant),
-                 dt_max, sim_duration - t)
-        use_swe || (dt = max(dt, dt_floor))  # R1: the reference solver keeps its CFL step
+        dt_cfl = dev === nothing ? _cfl_dt(state, method; courant = courant) : _device_cfl(dev, courant)
+        dt = min(dt_cfl, dt_max, sim_duration - t)
+        dt = max(dt, dt_floor_s)             # R1: the reference solver keeps its CFL step (dt_floor_s = 0)
+        if dt_floor_s > dt_cfl               # the floor overrides the CFL step (log only)
+            floor_steps += 1
+            c_eff = courant * dt_floor_s / dt_cfl
+            floor_courant = max(floor_courant, c_eff)
+            if !floor_warned
+                floor_warned = true
+                @warn "Δt held at its floor ($(round(dt_floor_s, sigdigits = 4)) s) above the CFL step " *
+                      "($(round(dt_cfl, sigdigits = 4)) s) at t = $(round(t, digits = 1)) s: Courant number " *
+                      "$(round(c_eff, digits = 3)) instead of $(courant). The local-inertial step is unstable " *
+                      "above 0.707 on squares (about 0.87 with the η filter): deep water can break into a " *
+                      "checkerboard. --dt-floor none keeps the CFL step (HYDRAULICS §5)."
+            end
+        end
 
         # ── Apply all water sources (before routing; --source-order pre) ────
         if !post_sources
@@ -4499,6 +4523,9 @@ function run_simulation!(state            :: FlowState,
         timing.mb_err      = vol_initial + timing.vol_added - timing.vol_domain - timing.vol_removed
         timing.vol_applied = vol_applied
     end
+    floor_steps > 0 &&
+        @warn "Δt was held at its floor above the CFL step in $(floor_steps) of $(step - step0) steps " *
+              "(largest Courant number $(round(floor_courant, digits = 3)); --dt-floor none keeps the CFL step)"
     use_swe && @info "SWE: volume added by clamping negative cells: " *
                      "$(round(sum(state.swe.clamp_vol), sigdigits = 4)) m³"
     LIMITER_STATS[] && _lstats_report()
@@ -5004,6 +5031,7 @@ function run_flood_model(;
     sim_duration      :: Float64 = 3600.0,
     dt_max            :: Float64 = 60.0,
     courant           :: Union{Float64,Nothing} = nothing,  # nothing: 0.5 for SGS, else 0.7, as the CLI (0.9.8)
+    dt_floor          :: Symbol  = :legacy,   # :legacy (0.1 s × min(1, ℓ_min / 1 m)) | :none (0.25.0)
     source_order      :: Union{Symbol,Nothing}  = nothing,  # :pre | :post; nothing: the flow model's default
     limiter_stats     :: Bool    = false,     # D1b: record limiter/switch activity
     # D1b/D4/D6′ (0.3.0): `nothing` takes the scheme's value
@@ -5816,6 +5844,7 @@ function run_flood_model(;
             "friction_sampling" => friction_sampling, "friction_epsg" => friction_epsg,
             "friction_face" => friction_face,
             "sim_duration" => sim_duration, "dt_max" => dt_max, "courant" => courant,
+            "dt_floor" => string(dt_floor),
             "source_order" => source_order_r,
             "cell_order" => cell_order, "backend" => backend, "precision" => precision,
             "limiter_stats" => limiter_stats,
@@ -5982,6 +6011,7 @@ function run_flood_model(;
                       vis, vis_mode, sim_output;
                       method        = method_obj,
                       courant       = courant,
+                      dt_floor      = dt_floor,
                       source_order  = source_order_r,
                       rainfall_rate = rainfall_rate,
                       rainfall      = rain_obj,
@@ -6485,6 +6515,14 @@ Flow model options:
                      (default: 0.7, the LISFLOOD-FP/CAESAR value; 0.5 with
                      --flow-model sgs, which is not stable at 0.7 in deep
                      channel flow).
+  --dt-floor legacy|none
+                     The smallest adaptive timestep of standard flow and SGS.
+                     legacy (default): 0.1 s, scaled down in proportion on a
+                     mesh whose smallest cell is under 1 m. It overrides the
+                     CFL step in water deeper than about 5 m on cells of 1 m
+                     or less (Courant 0.7), above the scheme's stability limit
+                     (a warning says when). none: the CFL step only.
+                     (SWE has no floor.)
   --source-order pre|post
                      When rainfall and point sources (inflows, injections)
                      enter a step. pre: before the face fluxes are computed;
@@ -7489,6 +7527,7 @@ function main(args=String[])
     sim_dur_val,  args = _pop_flag(args, "--sim-duration")
     dt_max_val,   args = _pop_flag(args, "--dt-max")
     courant_val,  args = _pop_flag(args, "--courant")
+    dt_floor_val, args = _pop_flag(args, "--dt-floor")
     source_order_val, args = _pop_flag(args, "--source-order")
     cell_order_val, args = _pop_flag(args, "--cell-order")
     limiter_stats,  args = _pop_bool(args, "--limiter-stats")
@@ -7561,6 +7600,9 @@ function main(args=String[])
                     (flow_method === :sgs ? SGS_DEFAULT_COURANT : 0.7)
     (0.0 < courant <= 1.0) ||
         (println("ERROR: --courant must be in (0, 1]\n"); print_help(1))
+    dt_floor = dt_floor_val === nothing ? :legacy :
+               dt_floor_val in ("legacy", "none") ? Symbol(dt_floor_val) :
+               (println("ERROR: --dt-floor requires 'legacy' or 'none'\n"); print_help(1))
     source_order = source_order_val === nothing ? nothing :
                    source_order_val in ("pre", "post") ? Symbol(source_order_val) :
                    (println("ERROR: --source-order requires 'pre' or 'post'\n"); print_help(1))
@@ -7815,6 +7857,7 @@ function main(args=String[])
         sim_duration    = sim_duration,
         dt_max          = dt_max,
         courant         = courant,
+        dt_floor        = dt_floor,
         source_order    = source_order,
         cell_order      = cell_order,
         limiter_stats   = limiter_stats,

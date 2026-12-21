@@ -153,7 +153,7 @@ Water surface elevation to assign to the virtual ghost cell.
 
     if bc === ZeroGradient
         # Gradient extrapolation when an interior neighbour is available.
-        # 0.24.1: L_ci_nb > 0 (was > 1 m, a fixed length scale that 0.10.0
+        # 0.25.0: L_ci_nb > 0 (was > 1 m, a fixed length scale that 0.10.0
         # missed: on a mesh whose centres are 1 m apart or closer every open
         # side fell back to the flat level below, which gives no outflow at all)
         if !isnan(wse_nb) && L_ci_nb > 0.0 && L_ghost > 0.0
