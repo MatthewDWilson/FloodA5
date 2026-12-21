@@ -117,7 +117,7 @@ function _sgs_mom_work(faces, state::FlowState, mode::Symbol)::SGSMomWork
     return SGSMomWork(mode, faces.nx, faces.ny, faces.rxi, faces.ryi, faces.rxj, faces.ryj, alpha,
                       gptr, gface, z(ne), z(ne), z(ne),
                       z(n), z(n), z(n), z(n), z(n), z(n),
-                      :projection, false, 0.0, z(n), ones(ne), z(ne), z(ne), z(ne), z(ne))
+                      :projection, false, 0.0, z(n), ones(ne), z(ne), z(ne), z(ne), z(ne), 0, z(n), z(n))
 end
 
 """
@@ -140,6 +140,7 @@ function _sgs_mom_options!(sm::Union{Nothing,SGSMomWork}; inflow::Symbol = :proj
         return nothing
     end
     sm.inflow = inflow; sm.dt_area = dt === :area; sm.residence = Float64(residence)
+    sm.proto = inflow === :crossing ? _sgs_mom_proto() : 0
     return sm
 end
 
@@ -158,6 +159,31 @@ end
 @inline _mom_dtA(a::NamedTuple{names}) where {names} = Base.sym_in(:mom_dtA, names) ? a.mom_dtA : false
 @inline _mom_res(a::NamedTuple{names}) where {names} = Base.sym_in(:mom_res, names) ? a.mom_res : 0.0
 @inline _mom_xc(a::NamedTuple{names}) where {names} = Base.sym_in(:mom_xc, names) ? a.mom_xc : false
+@inline _mom_proto(a::NamedTuple{names}) where {names} = Base.sym_in(:mom_proto, names) ? a.mom_proto : 0
+
+"""
+    _sgs_mom_proto() → Int
+
+The prototype bit mask of `--sgs-mom-inflow crossing` (`SGSMomWork.proto`;
+docs/notes/SGS_Crossing_Point_Discussion_2026-12.md), from the environment
+variable `FLOODA5_SGS_MOM_PROTO` (0 when unset). Not an option: it is not
+recorded in the output, and `--rerun` and `--restart` do not see it.
+"""
+function _sgs_mom_proto()
+    p = parse(Int, get(ENV, "FLOODA5_SGS_MOM_PROTO", "0"))
+    (0 <= p <= 15) || throw(ArgumentError("FLOODA5_SGS_MOM_PROTO takes a bit mask 0–15 (got $p)"))
+    p != 0 && @warn "SGS momentum prototype FLOODA5_SGS_MOM_PROTO = $p (not recorded in the output)"
+    return p
+end
+
+# the prototype's one-frame inflow momentum (`Mpx`, `Mpy`; present only with `proto` ≠ 0)
+@inline _mp_set!(a::NamedTuple{names}, i, x, y) where {names} =
+    Base.sym_in(:Mpx, names) ? (a.Mpx[i] = x; a.Mpy[i] = y; nothing) : nothing
+@inline _mp_get(a::NamedTuple{names}, c) where {names} =
+    Base.sym_in(:Mpx, names) ? (a.Mpx[c], a.Mpy[c]) : (a.Mx[c], a.My[c])
+
+"The prototype switch and its arrays in a kernel's arguments: none unless `proto` is set (`_mom_proto` 0)."
+_sgs_mom_proto_args(sm::SGSMomWork) = sm.proto == 0 ? (;) : (mom_proto = sm.proto, Mpx = sm.Mpx, Mpy = sm.Mpy)
 
 "The options of `sm` as the kernels read them: run-time switches (isbits)."
 _sgs_mom_switches(sm::SGSMomWork) = (mom_cap = sm.inflow in (:speedcap, :crossing), mom_dtA = sm.dt_area,
@@ -172,7 +198,7 @@ function _sgs_mom_arrays(state::FlowState, ws::StepWorkspace, sm::SGSMomWork)
                   Astar = sm.Astar, Lstar = sm.Lstar, ustar = sm.ustar, ubx = sm.ubx, uby = sm.uby,
                   Phi = sm.Phi, Mx = sm.Mx, My = sm.My, Ein = sm.Ein, Sin = sm.Sin, sface = sm.sface,
                   xcx = sm.xcx, xcy = sm.xcy, pdx = sm.pdx, pdy = sm.pdy, cptr = cptr, cedge = cedge),
-                 _sgs_mom_switches(sm))
+                 _sgs_mom_switches(sm), _sgs_mom_proto_args(sm))
 end
 
 """
@@ -192,7 +218,7 @@ function _sgs_mom_device_arrays(state::FlowState, sm::SGSMomWork)
             xcx = sm.xcx, xcy = sm.xcy, pdx = sm.pdx, pdy = sm.pdy,
             g_nx = Float64[g.nx for g in G], g_ny = Float64[g.ny for g in G],
             g_rx = Float64[g.rx for g in G], g_ry = Float64[g.ry for g in G],
-            _sgs_mom_switches(sm)...)
+            _sgs_mom_switches(sm)..., _sgs_mom_proto_args(sm)...)
 end
 
 """
@@ -339,7 +365,7 @@ conveys, in place of the wet centroid's level.
     T = eltype(a.ubx)
     @fp T @inbounds begin
         Px = 0.0; Py = 0.0; umax = 0.0
-        xc = _mom_xc(a)                        # --sgs-mom-inflow crossing: the faces' crossing points
+        xc = _mom_xc(a) && (_mom_proto(a) & 1) == 0   # crossing: the faces' crossing points (prototype 1: not)
         dx = xc ? 0.0 : a.wcx[i]; dy = xc ? 0.0 : a.wcy[i]   # wetted area's centroid − centre
         for k in a.cptr[i]:a.cptr[i + 1] - 1
             e = a.cedge[k]; Q = a.flux_Q[e]
@@ -396,6 +422,8 @@ Open boundary sides are outflow only; sources are not counted.
     T = eltype(a.Phi)
     @fp T @inbounds begin
         Phi = 0.0; Mx = 0.0; My = 0.0; Ein = 0.0; Sin = 0.0
+        pr4 = _mom_xc(a) && (_mom_proto(a) & 4) != 0; pr8 = _mom_xc(a) && (_mom_proto(a) & 8) != 0
+        Mpx = 0.0; Mpy = 0.0
         for k in a.cptr[i]:a.cptr[i + 1] - 1
             e = a.cedge[k]; Q = a.flux_Q[e]
             if a.ci[e] == i
@@ -413,10 +441,17 @@ Open boundary sides are outflow only; sources are not counted.
                 Mx += q * vx; My += q * vy
                 Ein += q * 0.5 * (vx * vx + vy * vy)
                 _mom_cap(a) && (Sin += q * abs(a.ustar[e]))
+                if pr4                         # prototype 4: the upstream cell's velocity alone
+                    Mpx += q * bx; Mpy += q * by
+                elseif pr8                     # prototype 8: the face's own speed along its flow path
+                    sg = a.ci[e] == i ? -1.0 : 1.0     # (into i: along −p̂ when i is the face's cell i)
+                    Mpx += q * abs(a.ustar[e]) * sg * a.pdx[e]; Mpy += q * abs(a.ustar[e]) * sg * a.pdy[e]
+                end
             end
         end
         a.Phi[i] = Phi; a.Mx[i] = Mx; a.My[i] = My; a.Ein[i] = Ein
         _mom_cap(a) && (a.Sin[i] = Sin)
+        (pr4 || pr8) && _mp_set!(a, i, Mpx, Mpy)
     end
     return nothing
 end
@@ -537,9 +572,15 @@ reads are taken at the faces' crossing points (A1).
             w = w > 0.0 ? w : 0.0
             if _mom_xc(M)                        # --sgs-mom-inflow crossing: projected on the flow path
                 sb = M.sface[e]
-                wp = -s * (M.Mx[c] * M.pdx[e] + M.My[c] * M.pdy[e]) / Phi
-                wp = wp > 0.0 ? wp : 0.0
-                w = sb * w + (1.0 - sb) * max(wp, min(M.Sin[c] / Phi, uf))
+                pr = _mom_proto(M)
+                if (pr & 2) != 0                 # prototype 2: speedcap's inflow velocity
+                    w = sb * w + (1.0 - sb) * max(w, min(M.Sin[c] / Phi, uf))
+                else
+                    mx, my = (pr & 12) != 0 ? _mp_get(M, c) : (M.Mx[c], M.My[c])   # prototypes 4, 8
+                    wp = -s * (mx * M.pdx[e] + my * M.pdy[e]) / Phi
+                    wp = wp > 0.0 ? wp : 0.0
+                    w = sb * w + (1.0 - sb) * max(wp, min(M.Sin[c] / Phi, uf))
+                end
             elseif _mom_cap(M)                   # --sgs-mom-inflow speedcap (0.23.0)
                 sb = M.sface[e]
                 w = sb * w + (1.0 - sb) * max(w, min(M.Sin[c] / Phi, uf))

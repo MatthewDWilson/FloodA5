@@ -64,6 +64,12 @@ SGS crossing points (plan P4 of the SGS GPU/momentum plan;
   for natural terrain on irregular meshes (HYDRAULICS §9.8). Defaults and
   every other option are unchanged
   bit for bit.
+- A prototype switch for diagnosing `crossing`, the environment variable
+  `FLOODA5_SGS_MOM_PROTO` (a bit mask, read only under
+  `--sgs-mom-inflow crossing`). It is not an option: it warns when set and is
+  not recorded in the output, so `--rerun` does not reproduce it. Unset, every
+  run is unchanged bit for bit (test M12). Results:
+  `docs/notes/SGS_Crossing_Point_Discussion_2026-12.md` §9.
 
 ## [0.23.1] — 2026-12-21
 

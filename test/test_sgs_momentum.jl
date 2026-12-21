@@ -49,6 +49,10 @@
 #       (GPU to 1e-9 with FLOODA5_TEST_GPU=1); recorded, --rerun and --restart
 #       bit for bit, float32; a layout-4 mesh refused with how to rebuild; the
 #       case's 26.565° oblique channel within its 0.10 m check
+#   M12 the crossing prototype switch (FLOODA5_SGS_MOM_PROTO; the discussion
+#       note): 0 by default and absent from the kernels' arguments, crossing
+#       only, out of range refused; 3 is speedcap bit for bit; 4 changes the
+#       run, conserves, ka-cpu = CPU threads
 #
 #   FLOODA5_NO_VIS=1 julia --project=. test/test_sgs_momentum.jl
 
@@ -926,4 +930,38 @@ end
     @info "oblique_channel 26.565°, crossing (5400 s): mean level − analytic $(sum(err) / length(err)) m"
     @test length(err) > 15
     @test abs(sum(err) / length(err)) < 0.10
+end
+
+@testset "M12 — the crossing prototype switch (FLOODA5_SGS_MOM_PROTO): off by default; 3 is speedcap" begin
+    # docs/notes/SGS_Crossing_Point_Discussion_2026-12.md: a bit mask read under
+    # --sgs-mom-inflow crossing only, absent from the kernels' arguments when 0
+    st = _sgs_state(:advection); sm = st.sgs_mom
+    withenv("FLOODA5_SGS_MOM_PROTO" => nothing) do
+        _sgs_mom_options!(sm; inflow = :crossing)
+        @test sm.proto == 0 && isempty(_sgs_mom_proto_args(sm))
+    end
+    withenv("FLOODA5_SGS_MOM_PROTO" => "5") do
+        _quiet(() -> _sgs_mom_options!(sm; inflow = :crossing)); @test sm.proto == 5
+        @test keys(_sgs_mom_proto_args(sm)) == (:mom_proto, :Mpx, :Mpy)
+        _sgs_mom_options!(sm; inflow = :speedcap); @test sm.proto == 0    # crossing only
+    end
+    withenv("FLOODA5_SGS_MOM_PROTO" => "16") do
+        @test_throws ArgumentError _sgs_mom_options!(sm; inflow = :crossing)
+    end
+    # 3: the 0.23.0 lever arms and speedcap's inflow — speedcap, bit for bit
+    s0, t0 = _m8_run(CPUThreads(); T = 300.0, fix = _FIXES)
+    s3, t3 = withenv("FLOODA5_SGS_MOM_PROTO" => "3") do
+        _quiet(() -> _m8_run(CPUThreads(); T = 300.0, fix = _XFIX))
+    end
+    @test t3.n_steps == t0.n_steps && s3.volume == s0.volume && s3.edges.flux_Q == s0.edges.flux_Q
+    # 4 (one frame): changes the run; ka-cpu = CPU threads
+    s4, _ = withenv("FLOODA5_SGS_MOM_PROTO" => "4") do
+        _quiet(() -> _m8_run(CPUThreads(); T = 300.0, fix = _XFIX))
+    end
+    s4k, _ = withenv("FLOODA5_SGS_MOM_PROTO" => "4") do
+        _quiet(() -> _m8_run(KACPU; T = 300.0, fix = _XFIX))
+    end
+    sx, _ = _m8_run(CPUThreads(); T = 300.0, fix = _XFIX)
+    @test s4.volume != sx.volume && s4.volume == s4k.volume
+    @test sum(s4.volume) + s4.vol_removed ≈ sum(sx.volume) + sx.vol_removed rtol = 1e-9
 end

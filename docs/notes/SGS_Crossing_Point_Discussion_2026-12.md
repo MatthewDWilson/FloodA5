@@ -13,10 +13,53 @@ diagnostics, run for this document, that change the explanation the
 companion note gave.
 
 Each statement below is marked as **measured** (a number from a run, with its
-command in §7) or **interpretation** (a reading of those numbers that still
-needs a test).
+command in §7 or §9.7) or **interpretation** (a reading of those numbers that
+still needs a test).
+
+**Second batch (2026-12-22, later the same day).** After the first version of
+this document, D1, D2 and N1 of §6 were run. Their results are in §9. The
+summary, §3's caveat, §4.3, §4.4, §6 and §8 are revised in their light. Each
+revision is marked *[second batch]*, and the first version's text is kept
+where the revision only adds to it. §1, §2, §4.1, §4.2 and §5 are unchanged.
 
 ## Summary
+
+*[second batch]* What the second batch established (§9):
+- **Removing the frame mixing restores the A5 strip, and removes the oblique
+  gain.** Variant N1b builds the inflow velocity only from the inflow faces'
+  own speeds, each along its flow path. The strip comes to −0.262 m against
+  −0.267 analytic, storing 3.57 m²/m against 3.57. **Measured.** The 26.6°
+  channel goes back to +0.250 m, close to `speedcap`'s +0.285. **Measured.**
+  So `crossing`'s +0.055 m was almost all compensation: the excess speed of
+  §4.3 offset a loss that is still there. **Interpretation**, strongly
+  supported: N1b differs from `crossing` only in the inflow momentum it
+  projects.
+- **The two halves of `crossing` interact.** Each half alone keeps the strip
+  within 0.03 m (crossing lever arms with `speedcap`'s inflow: −0.286;
+  the 0.23.0 lever arms with the uncapped inflow: −0.292). Together they give
+  −0.381. **Measured.**
+- **At Carlisle, both halves contribute to the runaway, and the cell
+  velocities are its source.** Time steps relative to `speedcap`'s: 1.48×
+  with the crossing lever arms alone, 1.71× with the uncapped inflow alone,
+  3.64× with both. **Measured.** On the runaway faces the upstream cells'
+  Perot velocities alone already exceed the face speeds (median
+  $`w(\bar{\mathbf u}_b)/u_f`$ 1.38). The momentum term there is 3.5 times
+  the pressure gradient (median). **Measured.** It is the forcing of §4.3,
+  but its source is a different one: the cell velocities, not the mixing of
+  frames. **Interpretation.**
+- **N1 is not a release candidate.** N1b fixes the strip but not the 26.6°
+  channel. It moves `channel_constriction` to +0.086 m against Borda, outside
+  the ±0.05 m mark. At Carlisle it leaves one cell at 24 m/s.
+  N1a (the cells' velocities alone) breaks `channel_jump` and runs away at
+  Carlisle. **Measured.** Both stay a prototype switch.
+- **Next** (§6, re-ranked): do not release `crossing`. The 26.6° loss is still
+  there and belongs to the cuts (N6) or to a consistent speed along the
+  channel's course for both $`u`$ and $`w`$ (N2, revised). The cell
+  velocities in shallow cells need a bound of their own before any uncapped
+  inflow is tried again (new D3).
+
+The first version's summary follows unchanged; the points it left open are
+answered above.
 
 - **The problem.** On an SGS face that a sub-grid channel crosses at an angle,
   the momentum terms took the upstream water's velocity projected on the
@@ -193,6 +236,11 @@ velocities alone, the ratio would be 0.99. Part of the gain at 26.6° may be
 the excess of §4 offsetting a loss that is still there.
 **Interpretation**; N1 in §6 tests it.
 
+*[second batch]* Tested by N1b (§9.3), and it holds. Without the mixed
+frames, crossing's lever arms and its uncapped projected inflow give +0.250 m
+at 26.6°, against +0.055 for `crossing` and +0.285 for `speedcap`.
+**Measured.** Nearly all of the gain was compensation.
+
 ## 4. Why it fails on the A5 strip and at Carlisle
 
 ### 4.1 What is measured
@@ -257,6 +305,11 @@ answers by running faster, and so shallower, until friction balances it.
 The capped variant ($`w_p \le u_f`$) cannot push, and ends at −0.291 m.
 **The forcing is measured; that it accounts for the whole 0.11 m is an
 interpretation** (N1 tests it).
+
+*[second batch]* Tested by N1b (§9.3). With the inflow velocity built from
+the inflow faces' speeds alone, the strip ends at −0.262 m (analytic −0.267)
+and stores 3.572 m²/m (3.57). **Measured.** The mixed frames account for the
+whole error on the strip.
 
 The excess has two sources (Figures 4 and 5).
 
@@ -330,6 +383,15 @@ checked: what the terrain is at these cells, and whether the direction
 error is larger on Carlisle's bending channels than on the straight strip.
 D1 in §6 covers both.
 
+*[second batch]* D1 (§9.5) answers the first part and revises the
+interpretation. The runaway faces are sub-grid channel faces in the momentum
+branch, with $`w`$ above $`u_f`$ (186 of 237). The upstream cells' Perot
+velocities alone already exceed $`u_f`$ there, by 38% (median), more than
+the mixed vector does (34%). **Measured.** So it is the same term as on the
+strip, fed by a different excess: the cell velocities, not the mixing of
+frames. **Interpretation.** The direction on bending channels was not
+measured (§8).
+
 ## 5. Variants tried
 
 Oblique channel on 25 m blocks of 5 m pixels, plus the A5 strip, all with
@@ -365,6 +427,47 @@ What the table says, read with §4:
 
 Each step lists what it would test, how, the cost and the risk. The
 recommended order follows the list.
+
+*[second batch]* **Status after the second batch.** D1, D2 and N1 are done
+(§9). What they change in this list:
+- **D1, D2 — done.** The runaway is the uncapped momentum term fed by the
+  cells' Perot velocities. Both halves of `crossing` contribute, and they
+  interact (§9.2, §9.5).
+- **N1 — done; it stays a prototype.** N1b removes the strip's error and the
+  oblique gain together. N1a is unusable (§9.3).
+- **N2 — revised.** As first written, N2 kept the face speed $`u_f`$ from the
+  cuts and capped only $`w`$, at the continuity speed $`U_c = \Phi_c L_c/V_c`$.
+  But in a cell whose channel runs straight through, the Perot velocity at
+  the crossing points is already about $`\Phi_c L_c / V_c`$: it is
+  $`\sum_k \mathbf r_k Q_k / V`$ with the lever arms on the channel. D1
+  finds those very velocities exceeding $`u_f`$ in Carlisle's shallow cells.
+  A cap at $`U_c`$ would therefore not bound the runaway, contrary to what N2
+  claimed. **Interpretation.** Revised form (**N2′**): one speed along the
+  channel's course for both sides of the comparison, $`u`$ and $`w`$, so
+  that the saw in $`u_f`$ (§1, point 2) does not enter the momentum terms at
+  all. In steady uniform flow both sides are then the same speed by
+  construction. It needs the crossing points of layout 5 for $`L_c`$, and a
+  bound on $`U_c`$ in shallow cells (D3).
+- **D3 (new). The cell velocities of shallow sub-grid cells** (diagnostic,
+  then a bound).
+  - *Tests:*
+    - why the Perot velocities of shallow cells exceed their faces' speeds at
+      Carlisle (median 1.38×, §9.5), and whether that is a feedback: a
+      faster face drains the cell, a smaller $`V`$ raises
+      $`\bar{\mathbf u}`$, and a larger $`w`$ speeds the face up;
+    - why the critical-flow limit does not stop it (§9.5: its energy level
+      includes the face's own velocity head).
+  - *How:* record a few of the cells of §9.5 over the first 600 s (the
+    runaway starts before 310 s), with $`V`$, $`\sum \mathbf r_k Q_k`$, the
+    faces' $`u_f`$ and the critical cap. Then one run with
+    `--sgs-critical off` and one with the critical level from the still
+    water only.
+  - *Cost:* half a day.
+  - *Risk:* none.
+- **N3, N4, N5 — demoted.** Direction was not the issue on the strip (§4.2).
+  Removing the mixed frames alone (N1b) fixed the strip, and nothing done
+  to the direction did. N3's tail of near-parallel faces did not stop N1b
+  reaching the strip's level.
 
 **D1. Look at Carlisle's runaway cells** (diagnostic).
 - *Tests:* whether the forcing of §4.3 is what runs away there, and whether
@@ -487,12 +590,30 @@ the second candidate).
 - *Why:* today the evidence is one Cartesian oblique case and one aligned A5
   strip. A scheme tuned between the two can still fail on the next mesh.
 
-**Recommended order:**
-1. D2 and D1 (an afternoon).
-2. N1, the cheapest test of the main measured cause.
-3. N2 with N4's course (they share the A1 loop), with T1 set up alongside.
-4. N3 only if a tail remains.
-5. N5 and N6 last.
+**Recommended order** (first version): D2 and D1; N1; N2 with N4's course,
+with T1 alongside; N3 only if a tail remains; N5 and N6 last.
+
+*[second batch]* **Recommended order, re-ranked:**
+1. **Do not release `crossing`**, not even as experimental. Its oblique gain
+   is compensation (§3), and it breaks the A5 strip and Carlisle. Keep the
+   layout-5 column: N2′ needs the crossing points.
+2. **D3**: the shallow cells' velocities and the critical limit at Carlisle.
+   This is cheap, and every variant that lets $`w`$ exceed $`u_f`$ needs it
+   first.
+3. **T1**, the test bed. N1b showed that one variant can fix the aligned A5
+   strip and leave the oblique channel unchanged. Candidates need irregular
+   meshes and several angles at once.
+4. **N2′** (one speed along the course for $`u`$ and $`w`$) on T1, as the
+   momentum-side answer to the cuts' saw.
+5. **N6** (consistent cuts), if N2′ cannot bring 26.6° inside the check. It
+   is the table-side answer to the same saw, costs more, and changes every
+   SGS result.
+6. N3, N4, N5: only if T1 shows a direction error on irregular meshes.
+
+The release criteria below are unchanged. N1b meets the strip's. It also
+meets Carlisle's as written (1.11× the steps, storage +0.1%), though one
+cell runs at 24 m/s. It fails the oblique channel at 26.6°, and changes
+`channel_constriction` (+0.086 m against +0.018).
 
 A candidate is worth a release (even experimental) when all of these hold:
 - the A5 strip is within 0.05 m of the analytic level, and stores within 5%;
@@ -553,14 +674,336 @@ A candidate is worth a release (even experimental) when all of these hold:
 
 ## 8. Not verified
 
+*[second batch]* Revised list:
+- **The critical-flow limit at Carlisle.** That it cannot bind on a face
+  whose own velocity head is in its energy level is read from the code
+  (§9.5). No run tests it (D3).
+- **The feedback in shallow cells.** That a faster face drains a shallow
+  cell and so raises its Perot velocity is an interpretation (D3).
+- **N1b at `channel_constriction`.** Why N1b moves the constriction from
+  +0.018 to +0.086 m against Borda was not diagnosed. The constriction is
+  aligned with the cells, so the change is not a direction effect, but the
+  case was not inspected.
+- **N1b's single fast cell at Carlisle.** Cell 27592 (lon −2.94488,
+  lat 54.90180, bed 7.9 m) runs at about 24 m/s from 1500 s, at depth
+  0.09 m (`speedcap`: 0.79 m). Not diagnosed.
+- **Direction on natural channels.** D1 recorded the angle between
+  $`\hat{\mathbf n}`$ and $`\hat{\mathbf p}`$ on the runaway faces, not the
+  angle of $`\hat{\mathbf p}`$ to the course through the crossing points.
+  Still open, and less pressing after N1b.
+- **The prototype switch is not in the output.** Runs made with
+  `FLOODA5_SGS_MOM_PROTO` record only `--sgs-mom-inflow crossing`, so
+  `--rerun` does not reproduce them (§9.1).
+- **GPU.** The prototype bits run on the KernelAbstractions CPU backend in
+  the tests (M12), not on the GPU. The GPU was checked bit-identical with
+  the switch off (§9.1).
+- **Repeatability.** Every run in §9 is one run on one machine (Xeon E-2278G,
+  8 threads for Carlisle, 2 per ladder job). The thresholds in the tables
+  (for example 1.05 $`u_f`$, 3 and 5 m/s) are this document's choices.
+
+The first version's list, now answered except where noted:
 - **The cause of the strip's error.** That the forcing of §4.3 accounts for
-  all of the strip's −0.11 m. N1 tests it.
+  all of the strip's −0.11 m. N1 tests it. *Answered (§9.3): yes.*
 - **Carlisle.** That the Carlisle runaway is the same forcing, and what the
-  terrain is at those cells. D1 covers both.
+  terrain is at those cells. D1 covers both. *Answered (§9.5): the same
+  term, fed by the cell velocities. The terrain is taken from the tables;
+  it was not viewed in the globe viewer.*
 - **Direction on natural channels.** Whether the direction error is larger on
-  Carlisle's bending channels than on the straight strip.
+  Carlisle's bending channels than on the straight strip. *Still open.*
 - **The oblique gain.** That part of the oblique channel's gain is
-  compensation (§3's caveat).
+  compensation (§3's caveat). *Answered (§9.3): nearly all of it.*
 - **Coverage.** The angle and ratio statistics come from one state of each
   run, the end of the run. The figures' layout was checked in a browser
-  (Chrome) from the SVG files.
+  (Chrome) from the SVG files. *This still holds for §4. Figures 7 and 8
+  were checked as PNG renders of their SVG files.*
+
+## 9. Second batch: D1, D2 and N1 (2026-12-22)
+
+Everything in this section is new in the second batch. §9.1–9.5 are
+measurements; §9.6 is the interpretation.
+
+### 9.1 The prototype switch
+
+D2 and N1 run on one prototype switch, the environment variable
+`FLOODA5_SGS_MOM_PROTO`, a bit mask from 0 to 15. It is read only under
+`--sgs-mom-inflow crossing`:
+
+| bit | what it changes in `crossing` |
+|---|---|
+| 1 | the cell velocities take the 0.23.0 lever arms (side midpoints moved towards the wet centroid), not the crossing points |
+| 2 | the inflow velocity on sub-grid channel faces is `speedcap`'s (projected on $`\hat{\mathbf n}`$, capped at $`u_f`$) |
+| 4 (N1a) | $`w_p`$ is projected from the upstream cells' velocities alone, $`\sum_k \lvert Q_k \rvert\,\bar{\mathbf u}_{b(k)}`$ |
+| 8 (N1b) | $`w_p`$ is projected from the inflow faces' own speeds, each along its flow path: $`\sum_k \lvert Q_k \rvert\,\lvert u_k \rvert\,\hat{\mathbf p}_k`$, with $`\hat{\mathbf p}_k`$ oriented into the cell |
+
+In both N1 forms, $`w_p = \max(0, -\mathrm{sign}(Q)\,\mathbf M^{p}_c\cdot\hat{\mathbf p}/\Phi_c)`$
+on the outflow face, as in §2, with $`\mathbf M^{p}_c`$ the sum in the table.
+Nothing else changes; the `speedcap` bound of §2's formula is kept. P1 is
+bit 1 and P2 is bit 2. Bits 1 + 2 = 3 is `speedcap` itself.
+
+**Why a prototype switch and not a public option.** Neither N1 form meets
+the release criteria of §6 (§9.3), so neither should reach users. A public
+option needs a CLI value, a restart class, a place in the output record, and
+docs and tests that would have to be removed again. The switch is a few
+lines in `surfacewater/sgs_momentum.jl` (`_sgs_mom_proto`):
+- it is read on the host when the options are set;
+- the kernels receive it, with two work arrays, only when it is nonzero, so
+  their arguments are unchanged when it is off;
+- it warns when it is set;
+- it is not recorded in the output, so `--rerun` does not reproduce a run
+  made with it (§8).
+
+**Bit identity with the switch in the code and off.** Measured: frame by
+frame, every output variable. Each run was compared with the same run made
+with the branch's code before this batch, which had itself been compared with
+`main` (companion note, §6). All identical:
+- the oblique channel at 26.565° (3600 s) with `none`, with `advection`,
+  with `advection` + the three fixes + `speedcap`, and with `crossing`;
+- `crossing` with `FLOODA5_SGS_MOM_PROTO=3` against `speedcap`;
+- the A5 strip (7200 s) with `none`, and with the three fixes + `speedcap`;
+- on the GPU (RTX 4000 SFF Ada, Float64), the oblique channel with `crossing`
+  and with `speedcap`.
+
+Test M12 in `test/test_sgs_momentum.jl` checks these things:
+- the switch is off when the variable is unset, and has no effect outside
+  `crossing`;
+- values outside 0–15 are refused;
+- 3 equals `speedcap` bit for bit;
+- 4 changes the run, keeps the mass balance, and runs alike on `ka-cpu`.
+
+### 9.2 D2: the two halves of `crossing`
+
+Ladder settings as §5 (`--sgs-mom-dt area --sgs-mom-residence on`, 25 m
+blocks of 5 m pixels; the strip on A5 res 18). Level against the analytic
+answer in m. On the strip, δ is the channel's level change, analytic −0.267,
+and storage is m²/m, analytic 3.57. **Measured.**
+
+| variant | lever arms | inflow | 0° | 26.6° | 45° | strip δ | strip storage |
+|---|---|---|---|---|---|---|---|
+| `speedcap` | 0.23.0 | `speedcap` | −0.031 | +0.285 | +0.075 | −0.254 | 3.62 |
+| P1 | 0.23.0 | `crossing`'s | −0.031 | +0.210 | +0.042 | −0.292 | 3.418 |
+| P2 | crossing points | `speedcap` | −0.031 | +0.253 | +0.075 | −0.286 | 3.457 |
+| `crossing` | crossing points | `crossing`'s | −0.031 | **+0.055** | −0.073 | **−0.381** | **2.969** |
+
+Steps on the ladder (one run each, 2 threads):
+
+| variant | strip | 0° | 26.6° | 45° |
+|---|---|---|---|---|
+| `speedcap` | 33 858 | 6405 | 9540 | 9846 |
+| P1 | 29 566 | 6405 | 8722 | 8526 |
+| P2 | 38 595 | 6818 | 10 492 | 10 077 |
+| `crossing` | 45 373 | 6820 | 9549 | 10 352 |
+
+Each half alone moves the strip by 0.03–0.04 m from `speedcap`; together
+they move it by 0.13 m. Neither half alone brings 26.6° inside ±0.10 m.
+P2 is §5's row "crossing Perot, `speedcap` inflow"; the strip column is new.
+At Carlisle see §9.4.
+
+### 9.3 N1: a one-frame inflow velocity
+
+Same settings. **Measured.**
+
+| variant | 0° | 26.6° | 45° | A5 strip δ | A5 strip storage | Cartesian strip δ |
+|---|---|---|---|---|---|---|
+| `speedcap` | −0.031 | +0.285 | +0.075 | −0.254 | 3.62 | −0.279 |
+| `crossing` | −0.031 | +0.055 | −0.073 | −0.381 | 2.969 | −0.279 |
+| N1a ($`\bar{\mathbf u}_b`$ alone) | −0.056 | +0.207 | +0.070 | −0.327 | 3.24 | −0.297 |
+| N1b (faces' speeds along their paths) | −0.031 | +0.250 | +0.062 | **−0.262** | **3.572** | −0.279 |
+
+The Cartesian strip (`cart20_sgs`, the channel aligned with 20 m cells) is
+−0.279 with every variant except N1a. Its storage is 3.499 m²/m, and 3.403
+with N1a.
+
+The rest of the momentum ladder (Cartesian 25 m, aligned):
+
+| variant | `channel_constriction`: level − Borda (m), mark ±0.05 | `channel_transition`: drawdown (m) / upstream level − Borda (m) | `channel_jump`: chute depth (m) / toe (m) / downstream − 1-D (m) |
+|---|---|---|---|
+| 1-D reference | | | 0.300 / 404.5 / 0 |
+| `speedcap` | +0.018 | −0.405 / −0.007 | 0.285 / 426.0 / −0.071 |
+| `crossing` | +0.020 | −0.402 / −0.010 | 0.285 / 426.0 / −0.071 |
+| N1a | +0.015 | −0.356 / −0.074 | 0.046 / 980 / none (no jump forms) |
+| N1b | **+0.086** | −0.377 / +0.044 | 0.285 / 426.0 / −0.071 |
+
+Steps:
+
+| variant | strip | 0° | 26.6° | 45° | constriction | transition | jump |
+|---|---|---|---|---|---|---|---|
+| `crossing` | 45 373 | 6820 | 9549 | 10 352 | 13 320 | 13 412 | 17 211 |
+| N1a | 77 260 | 16 493 | 10 515 | 10 540 | 23 866 | 24 559 | 68 763 |
+| N1b | 29 428 | 6421 | 7653 | 7723 | 10 838 | 11 864 | 17 211 |
+
+![D2 and N1 on the oblique channel and the A5 strip](img/crossing_fig7_d2n1.svg)
+
+*Figure 7. Level against the analytic answer for the variants of §9.2 and
+§9.3. On the A5 strip the bar is δ − analytic. The green band is the oblique
+case's ±0.10 m check.*
+
+**N1's verdict.** N1b is the only variant so far that gets the A5 strip
+right with the uncapped inflow. It does not meet the release criteria: it
+leaves 26.6° at +0.250 m and moves `channel_constriction` outside its mark.
+N1a is worse than `crossing` on most of the ladder. It breaks `channel_jump`,
+where no jump forms. It moves the 0° channel and the Cartesian strip, which
+no other variant changes. It roughly doubles the steps. Both stay behind the prototype
+switch.
+
+### 9.4 Carlisle to 3600 s
+
+A5 res 18 (the layout-5 mesh, 29 902 cells of 493 m²), the inflows only, on
+the CPU with 8 threads, output every 300 s. **Measured.**
+
+| run | steps | mean Δt (s) | storage at 3600 s (m³) | cells > 3 m/s (> 5 m/s) at 3600 s | fastest cell at 3600 s (m/s) | fastest cell in any frame (m/s) |
+|---|---|---|---|---|---|---|
+| `speedcap` | 5222 | 0.689 | 615 432 | 0 (0) | 2.81 | 5.22 |
+| `crossing` | 18 982 | 0.190 | 578 449 | 40 (25) | 46.9 | 69.4 |
+| P1 | 8951 | 0.402 | 607 781 | 15 (6) | 17.1 | 17.5 |
+| P2 | 7715 | 0.467 | 608 372 | 9 (6) | 11.7 | 14.5 |
+| N1a | 24 774 | 0.145 | 566 175 | 77 (40) | 43.0 | 72.1 |
+| N1b | 5790 | 0.622 | 616 301 | 2 (1) | 25.4 | 25.4 |
+
+The fastest cell and the cells above 3 m/s, frame by frame (m/s / count):
+
+| t (s) | 310 | 610 | 910 | 1210 | 1510 | 1810 | 2410 | 3600 |
+|---|---|---|---|---|---|---|---|---|
+| `speedcap` | 2.4 / 0 | 2.4 / 0 | 2.2 / 0 | 4.3 / 1 | 3.7 / 1 | 4.9 / 2 | 3.2 / 1 | 2.8 / 0 |
+| `crossing` | 14.4 / 23 | 49.9 / 56 | 52.7 / 41 | 45.2 / 58 | 52.4 / 60 | 34.4 / 40 | 50.6 / 61 | 46.9 / 40 |
+| P1 | 12.8 / 13 | 8.4 / 10 | 8.3 / 10 | 15.9 / 10 | 17.2 / 10 | 16.5 / 17 | 15.5 / 14 | 17.1 / 15 |
+| P2 | 2.4 / 0 | 6.0 / 3 | 6.8 / 5 | 14.5 / 10 | 13.8 / 8 | 13.1 / 8 | 11.1 / 8 | 11.7 / 9 |
+| N1a | 19.3 / 43 | 27.1 / 35 | 21.3 / 24 | 33.7 / 49 | 41.7 / 50 | 32.5 / 59 | 72.1 / 55 | 43.0 / 77 |
+| N1b | 2.5 / 0 | 3.0 / 0 | 3.0 / 0 | 3.0 / 0 | 22.2 / 2 | 23.4 / 2 | 23.8 / 2 | 25.4 / 2 |
+
+The frame times differ between runs by up to 3 s (frames are written at the
+first step past each 300 s mark). N1b's fast cell from 1500 s is cell 27592
+(lon −2.94488, lat 54.90180, bed 7.9 m), at depth 0.09 m, where `speedcap`
+has 0.79 m; it is also `speedcap`'s fastest cell at 3600 s.
+
+![Carlisle: steps and storage against speedcap](img/crossing_fig8_carlisle.svg)
+
+*Figure 8. Carlisle to 3600 s: steps over `speedcap`'s, and storage change
+against `speedcap`, per variant.*
+
+### 9.5 D1: Carlisle's runaway cells
+
+`crossing`'s state at 3600 s, beside `speedcap`'s at the same time.
+**Measured.**
+- **How many.** 103 cells have a Perot speed $`\lvert\bar{\mathbf u}\rvert`$
+  above 5 m/s; `speedcap` has 3.
+- **Where.**
+  - 40 lie in one cluster around lon −2.944, lat 54.895 (taken here as
+    lon −2.9465 to −2.940, lat 54.892 to 54.8965). Their tables' lowest bed
+    is 10.5–12.9 m, and their mean bed 11.1–15.1 m (every cell 493 m²).
+  - Smaller groups lie near lon −2.937, lat 54.887 and lon −2.914,
+    lat 54.889. These are downstream of the `cummersdale` (−2.937, 54.884)
+    and `harraby` (−2.915, 54.884) inflows.
+  - The main cluster is about 1.3 km downstream of `cummersdale`.
+    **Interpretation:** on the River Caldew. Not checked on a map.
+- **Their state.**
+  - Under `crossing` the 40 cells of the cluster are shallow: depth
+    0.07–1.76 m, wet fraction 0.04–0.78, volumes of 2–430 m³. Over all
+    103 cells the depth is 0.007–1.76 m.
+  - Under `speedcap` the same 40 cells hold depth 0.64–2.39 m at wet
+    fraction 0.06–0.93, with $`\lvert\bar{\mathbf u}\rvert`$ 0.2–3.2 m/s.
+    The fastest of them under `crossing` hold 1.5–1.9 m under `speedcap`.
+- **Their faces.** The cells have 237 faces with $`\lvert Q \rvert`$ > 0.01 m³/s,
+  all of them sub-grid channel faces ($`s < 1`$, most $`s = 0`$). Their angle
+  between $`\hat{\mathbf n}`$ and $`\hat{\mathbf p}`$ is 0–61°.
+  - They carry 3–179 m³/s at $`u_f`$ of up to 18.6 m/s: median 2.88 m/s,
+    against 1.11 (max 3.94) on the same faces under `speedcap`.
+  - 186 of the 237 are in the momentum branch with $`w > 1.05\,u_f`$.
+- **The ratios on those faces.** The median $`w_p/u_f`$ is 1.34. The same
+  ratio from the upstream cells' velocities alone,
+  $`w(\bar{\mathbf u}_b)/u_f`$, is 1.38. The momentum term's acceleration
+  along the flow has a median of 0.394 m/s², against 0.114 m/s² from the
+  pressure gradient (the difference in absolute water level over the face's
+  length).
+- **The critical-flow limit.** It is on (the default), and the runaway faces
+  pass it. From the code (`_face_flux_sgs!` for `:advection` in
+  `surfacewater/sgs_momentum.jl`, at the comment "critical-flow limit
+  (0.8.0)"): under momentum, the limit's energy level adds the larger
+  of the approach velocity head $`E_{in}/\Phi`$ and the face's own
+  $`u_f^2/2g`$. Critical flow is the largest discharge at a given energy
+  level. So a face whose own velocity head is counted in that level cannot
+  be held back by it, however fast it runs. **Read from the code; no run
+  tests it** (D3).
+
+### 9.6 Interpretation of the second batch
+
+**Interpretation** throughout, from §9.2–9.5:
+- **The strip (§4.3's hypothesis holds).** On the strip the excess speed
+  came from the mixed frames. Without them (N1b) the strip is right to
+  5 mm, with the crossing lever arms and the uncapped projection both still
+  in place.
+- **The oblique channel (§3's caveat holds, more strongly than stated).**
+  The same change takes 26.6° back to +0.250 m. So `crossing` reached
+  +0.055 m because the mixed frames' excess pushed the faces forward and
+  offset the cuts' loss. On the Cartesian staircase the excess (median
+  $`w_p/u_f`$ 1.06 at `crossing`'s end state, §3) happens to be about the
+  size of that loss. The loss itself is untouched. It is the saw in $`u_f`$
+  (§1, point 2), which neither the direction nor the inflow velocity
+  removes.
+- **D2's interaction.** P1 and P2 each move the strip by 0.03–0.04 m, and
+  `crossing` by 0.13 m. Read with N1b: accurate cell velocities at the
+  crossing points make the tangential part of the mixed vector larger and
+  more consistent from face to face. So the mixing hurts most when the
+  lever arms are right.
+- **Carlisle.** With each half alone, 0–17 cells exceed 3 m/s per frame;
+  with both, 23–61. On the runaway faces the cell velocities exceed the face
+  speeds even before any mixing. So shallow sub-grid cells have Perot
+  velocities above their faces' speeds, and any variant that lets those
+  velocities into $`w`$ uncapped (`crossing`, P1, N1a) pushes the faces.
+  N1b takes no cell velocity into $`w_p`$ and nearly matches `speedcap`
+  (1.11× the steps, +0.1% storage). That supports this reading. The one
+  fast cell N1b leaves is not explained. A plausible mechanism is a
+  feedback:
+  1. a faster face drains a shallow cell;
+  2. the smaller volume raises its Perot velocity $`\sum\mathbf r_k Q_k/V`$;
+  3. a larger $`w`$ speeds the face up.
+
+  The critical limit, which counts the face's own velocity head, cannot
+  stop this. D3 tests it.
+- **What this means for the candidates.**
+  - A cap at a continuity speed (N2 as first written) is the cell velocity
+    under another name, so it would not bound the runaway.
+  - What remains of the oblique error is the cuts. It needs the face
+    speed itself made consistent along the course (N2′, §6) or the cuts
+    made consistent (N6).
+
+### 9.7 Commands of the second batch
+
+Xeon E-2278G with its RTX 4000 SFF Ada, 2026-12-22, branch
+`wps17-sgs-crossing` on `76d2af0` plus the uncommitted prototype switch (the
+code of the commit that adds this section). The scripts are in the branch's
+git-ignored run folder `test/wp1_runs/wps17/` and are not committed.
+
+- **Ladder** (§9.2, §9.3), with `DIAG_DIR=wps17 DIAG_P=2 DIAG_T=2`
+  (`d2/ladder.sh`):
+
+  ```
+  FLOODA5_SGS_MOM_PROTO=1 julia --project=. test/diag_sgs_mom_ladder.jl p1 oblique_channel,sgs_strip
+    -- --sgs-mom-inflow crossing --sgs-mom-dt area --sgs-mom-residence on
+  FLOODA5_SGS_MOM_PROTO=2 julia --project=. test/diag_sgs_mom_ladder.jl p2 oblique_channel,sgs_strip -- (the same)
+  FLOODA5_SGS_MOM_PROTO=4 julia --project=. test/diag_sgs_mom_ladder.jl n1a
+    oblique_channel,sgs_strip,channel_constriction,channel_transition,channel_jump -- (the same)
+  FLOODA5_SGS_MOM_PROTO=8 julia --project=. test/diag_sgs_mom_ladder.jl n1b (the same cases) -- (the same)
+  ```
+
+  The `speedcap` and `crossing` rows are the ladder runs of the companion
+  note (§5) and of HYDRAULICS §9.8.
+- **Carlisle** (§9.4; `d2/carl.sh`), with `FLOODA5_SGS_MOM_PROTO` = 0, 1,
+  2, 4 or 8:
+
+  ```
+  julia --project=. -t 8 FloodModel.jl --meshload test/wp1_runs/wps17/carl/carlisle_a5_res18_sgs.parquet --flow-model sgs
+    --inflow-bci test/carlisle/carlisle_wgs84.bci --sim-duration 3600 --dt-max 10 --output-interval 300
+    --sgs-momentum advection --sgs-mom-dt area --sgs-mom-residence on --sgs-mom-inflow speedcap|crossing
+  ```
+
+  The metrics come from the outputs (`d2/carl_metrics.jl`, `d2/carl_series.jl`,
+  through `FO.read_var`). Velocities are the output's `velocity`; the cells
+  include every wet cell.
+- **D1** (§9.5): `scr/diag3.jl` runs `crossing` and `speedcap` in-process to
+  3600 s with the Carlisle command above, keeps both end states, and
+  evaluates passes A0–A2 and the face terms on `crossing`'s. The pressure
+  gradient is taken from absolute water levels. The output is
+  `diag/carl_d1.txt`.
+- **Bit identity** (§9.1): `bitid/p0/run.sh`, `-t 4`, `--no-prep`, compared
+  frame by frame with `scr/cmp_h5.jl`.
+- **Figures** 7 and 8: `scr/fig78.jl`, from the numbers above.

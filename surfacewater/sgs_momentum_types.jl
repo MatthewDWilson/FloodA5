@@ -44,6 +44,14 @@ built by `_sgs_mom_work` when the state is assembled; `FlowState.sgs_mom`,
   layout 5): `xcx`, `xcy`, the face's crossing point less its midpoint (m
   east / north; `A5Grid.face_cross` at the face's flow level along the face's
   tangent), the lever arm the cell velocity takes for the face.
+- Prototype (not an option; docs/notes/SGS_Crossing_Point_Discussion_2026-12.md):
+  `proto`, a bit mask read from `FLOODA5_SGS_MOM_PROTO` under `:crossing` only
+  (`_sgs_mom_proto`; 0 otherwise, and 0 is `crossing` itself): 1 the cell
+  velocities' lever arms of 0.23.0 (not the crossing points), 2 the inflow
+  velocity of `speedcap` (not the uncapped one on the flow path), 4 the inflow
+  velocity on the flow path from the upstream cells' velocities alone (`Mpx`,
+  `Mpy` = Σ|Q|·ū_b), 8 from the inflow faces' own speeds along their flow
+  paths (Σ|Q|·|u_k|·p̂_k).
 """
 mutable struct SGSMomWork
     mode    :: Symbol
@@ -74,4 +82,7 @@ mutable struct SGSMomWork
     xcy     :: Vector{Float64}
     pdx     :: Vector{Float64}       # `:crossing`
     pdy     :: Vector{Float64}
+    proto   :: Int                   # prototype bit mask (`:crossing` only)
+    Mpx     :: Vector{Float64}       # prototype 4, 8: one-frame inflow momentum
+    Mpy     :: Vector{Float64}
 end

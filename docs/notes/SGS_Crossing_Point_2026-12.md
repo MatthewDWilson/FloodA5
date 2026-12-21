@@ -14,6 +14,9 @@ for natural A5 terrain.
 
 Discussion and next steps (2026-12-22, with new diagnostics that revise the
 reading of §5 and §7): [`SGS_Crossing_Point_Discussion_2026-12.md`](SGS_Crossing_Point_Discussion_2026-12.md).
+Its §9 (second batch) has the factorial of `crossing`'s two halves, the
+Carlisle runaway cells and the one-frame inflow variants N1a and N1b, run with
+the prototype switch `FLOODA5_SGS_MOM_PROTO`.
 
 ## 1. What the column stores
 
