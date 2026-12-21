@@ -33,6 +33,13 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+## [0.25.0] — 2026-12-21
+
+The 1 m Carlisle checkerboard (MINOR: a result-changing fix and a new flag).
+Open sides drain on meshes whose cells are 1 m apart or closer, and
+`--dt-floor none` keeps the CFL step where the 0.1 s floor would override it.
+Meshes coarser than 1 m are bit-identical.
+
 ### Fixed
 - ⚠ **Open sides drain on cells 1 m apart or closer** (HYDRAULICS §11.2,
   §15.18). The zero-gradient ghost level (`_ghost_wse`) extrapolated the
@@ -54,6 +61,83 @@ fully resolves the bias on its own.
   warns the first time the floor overrides the CFL step and counts such
   steps at the end; `none` keeps the CFL step. Restart class `:numerics`.
   Default results bit-identical. Test: `test/test_dt_floor.jl`.
+
+## [0.24.0] — 2026-12-21
+
+The device backends on cells under 1 m² (MINOR: a result-changing fix).
+Results on meshes whose cells are all at least 1 m² do not change: the
+determinism fingerprints are identical to 0.23.0, and `test/test_backend.jl`
+passes (K1–K5, and K4 on the GPU).
+
+### Fixed
+- ⚠ The device backends' depth sync skipped every cell under 1 m²: the
+  depth after the sources (`_depth_std_k!`, standard flow) and after a step
+  (`_swe_depth_k!`, SWE) was set only where `cell_area >= 1`, a fixed length
+  scale that 0.10.0 removed everywhere else (the CPU run loop: `> 0`). Both
+  now take every cell of positive area (NaN and zero areas are still
+  skipped, as on the CPU). On a mesh under 1 m² — the 1 m Carlisle mesh,
+  whose cells are 0.99616 m², included — a source cell's depth lagged its
+  volume by a step. Standard flow read it in the diamond's wetness test
+  (Float64; the device path then differed from the CPU on triangles) and,
+  in Float32, in every level of the cell (RelLevels: 5 mm at the source on
+  0.95 m squares in 60 s, 2.3 cm on the triangles of the test). SWE's
+  dynamics do not read it, but its depth output (and velocities and
+  statistics from it) stayed at the start of the step on any backend, CPU
+  included, and was never updated on a device. Results change on such
+  meshes only: standard flow on a device, SWE on every backend. No
+  registered case has cells under 1 m² on a device (`carlisle_peak_fine`:
+  5 m), so none is re-recorded. Test: D in `test/test_scale_invariance.jl`
+  (a point source on triangles under 1 m²: the device path on the CPU
+  against the CPU threads, standard flow in Float64 and Float32 and SWE;
+  fails before the fix).
+
+## [0.23.1] — 2026-12-21
+
+Carlisle on the EA 1 m LiDAR (PATCH): the large-mesh GPU benchmark cases, and
+Float32 standard flow kept finite at a film of water. No result changes for
+runs that stayed finite.
+
+### Added
+- Carlisle on the Environment Agency's 1 m LiDAR (docs/TEST_CASES.md §3a,
+  `cases/registry/carlisle_1m.jl`): the large-mesh benchmark for the GPU
+  backends and SGS. `carlisle_peak_1m` runs the `carlisle_peak` event with
+  standard flow on the 1 m pixels (14 565 600 cells) and 2 m blocks and SWE on
+  5 m blocks; `carlisle_peak_1m_sgs` runs SGS with tables from the 1 m pixels
+  (`--sgs-sampling pixels`), without and with `--sgs-momentum advection`, and
+  cell-mean standard flow at 5, 10 and 20 m, against them. Data: the EA LIDAR
+  Composite DTM 2022, fetched by `cases/scripts/fetch_ea_dtm.py` into
+  `test/carlisle/ea_dtm_1m/` (README there; Open Government Licence) and cut
+  and mosaicked by `cases/scripts/mosaic_dem.jl`; the 5 m DEM's Eden bed,
+  ~2 m below the DTM's water surface, is burnt in by
+  `cases/scripts/burn_channels.jl`. GPU runs; no expected values yet.
+  On the 1 m and 2 m grids each inflow enters over the 5 m pixel that holds
+  it, as on the 5 m grid (`cases/scripts/spread_inflows.jl`): the Eden's
+  inflow in one 1 m cell sent Float32 standard flow to NaN within 100 s.
+  Spread, it still did by t = 433 s (the η filter's fit at a film of water,
+  under Fixed: finite now; 2 m Float32 stayed finite), and the 1 m
+  reference runs in Float64 (14.8 GB on the GPU; ~7 h on an RTX PRO 6000).
+  Their `--dt-max` (0.25 s per metre of cell) caps only the first, dry step.
+
+### Fixed
+- Mesh files of 4 GiB or more could not be saved on Windows: `Base.cp`
+  copies with one `sendfile` call, whose byte count overflows (an IOError
+  after the SGS tables of the 5 m Carlisle mesh from 1 m pixels, 4.1 GB, were
+  built). The GeoParquet writers copy in pieces (`A5Grid._copy_file`).
+  Meshes and results do not change.
+- Standard flow in Float32 went to NaN on the 1 m Carlisle mesh (GPU,
+  t ≈ 433 s, step 2562): the η filter's affine fit (`_eta_residual`) at a cell
+  holding a film of 3e-29 m — what positivity-limited drainage leaves when the
+  scaled outflows are rounded to Float32, each step about 1e-7 of the last.
+  The neighbours' fit weights are ∝ the face depth (6e-28), the normal
+  matrix's determinant ∝ their square (4e-55 in Float64), which is below
+  Float32's smallest subnormal: det = 0, and 0/0 = NaN, which the filter's
+  exchange carried to every cell. The fit now returns r = 0 when det = 0 (the
+  limit as the neighbours' weights vanish). det = 0 gave a non-finite r in
+  either precision, so every run that stayed finite is unchanged, bit for
+  bit, Float32 included. The 1 m run (spread inflows, GPU Float32) is now
+  finite to t = 1800 s, mass balance 0.00033 %. Test: P14 in
+  `test/test_precision.jl` (that cell's values, and a Float32 step on a
+  flat bed with a film in one cell).
 
 ## [0.23.0] — 2026-12-21
 

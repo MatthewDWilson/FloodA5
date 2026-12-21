@@ -486,7 +486,8 @@ end
 end
 
 @inline function _swe_depth_k!(i, a)
-    @inbounds (a.A[i] >= one(eltype(a.A))) && (a.d[i] = a.V[i] / a.A[i])
+    # every cell of positive area (NaN and 0 skipped); `>= 1` until 0.24.0
+    @inbounds (a.A[i] > zero(eltype(a.A))) && (a.d[i] = a.V[i] / a.A[i])
     return nothing
 end
 
