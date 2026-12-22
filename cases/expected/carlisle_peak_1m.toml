@@ -1,0 +1,71 @@
+# Expected metrics for case "carlisle_peak_1m" — written by `julia --project=. cases/run.jl baseline carlisle_peak_1m`.
+# Tolerances are in cases/registry (Case.rtol / Case.atol).
+[cart1_li]
+cell_size_m = 0.9980771919468138
+input_error_rel = -4.0679172068704033e-7
+mass_balance_rel = 3.0547147482492516e-12
+n_cells = 1.45656e7
+storage_w0_m3 = 3.6056154112997185e6
+storage_w1_m3 = 4.32330201577234e6
+storage_wmid_m3 = 4.144460912427112e6
+t_end = 199800.0
+wet_area_0p1_w0_km2 = 2.660259713350491
+wet_area_0p1_w1_km2 = 3.0807464146963017
+wet_area_0p1_wmid_km2 = 3.0321896064615577
+
+[cart2_li]
+cell_size_m = 1.9961544064555024
+input_error_rel = -8.766147989639197e-7
+li1_csi_w0 = 0.8927415978891703
+li1_csi_w1 = 0.9610047161082723
+li1_csi_wmid = 0.9385318910805782
+li1_level_median_w0 = -0.05026167051654262
+li1_level_median_w1 = -0.04118076738747156
+li1_level_median_wmid = -0.040634568791282355
+li1_level_rms_w0 = 0.14704327222560237
+li1_level_rms_w1 = 0.13292032373297874
+li1_level_rms_wmid = 0.1419252351303095
+li1_storage_ratio_w0 = 0.9269718966701689
+li1_storage_ratio_w1 = 0.9444465365116438
+li1_storage_ratio_wmid = 0.9375875887309933
+mass_balance_rel = 2.4616206417160617e-13
+n_cells = 3.6414e6
+storage_w0_m3 = 3.342304156475722e6
+storage_w1_m3 = 4.083127615090026e6
+storage_wmid_m3 = 3.8857951134721613e6
+t_end = 199800.0
+wet_area_0p1_w0_km2 = 2.4437349334199476
+wet_area_0p1_w1_km2 = 3.0302532796360184
+wet_area_0p1_wmid_km2 = 2.916436269088166
+
+[cart5_swe]
+cell_size_m = 4.990386185353055
+input_error_rel = -3.1470797250834846e-7
+li1_csi_w0 = 0.870147329399161
+li1_csi_w1 = 0.9352082091523545
+li1_csi_wmid = 0.9152887354733343
+li1_level_median_w0 = 0.0005355156298039176
+li1_level_median_w1 = 0.03344999843684615
+li1_level_median_wmid = 0.019759205851709538
+li1_level_rms_w0 = 0.2671870377735772
+li1_level_rms_w1 = 0.2572631106502054
+li1_level_rms_wmid = 0.2690850161251026
+li1_storage_ratio_w0 = 0.9380375861561887
+li1_storage_ratio_w1 = 0.9858477391764706
+li1_storage_ratio_wmid = 0.9630094469193803
+mass_balance_rel = 8.867123135508089e-14
+n_cells = 582624.0
+storage_w0_m3 = 3.3822027770231836e6
+storage_w1_m3 = 4.262117518026125e6
+storage_wmid_m3 = 3.991155011055315e6
+t_end = 199800.0
+wet_area_0p1_w0_km2 = 2.564364436347065
+wet_area_0p1_w1_km2 = 3.1220887913401913
+wet_area_0p1_wmid_km2 = 3.026881029952477
+
+[meta]
+flooda5_version = "0.25.0"
+git_commit = "9293a43940aecf2be08107013095440dfa2b2f4e"
+git_dirty = false
+platform = "NT x86_64"
+recorded_utc = "2026-12-22T02:30:28Z"

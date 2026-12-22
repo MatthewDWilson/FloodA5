@@ -33,6 +33,21 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+## [0.25.2] — 2026-12-22
+
+`carlisle_peak_1m` recorded (PATCH: expected values only; no code change).
+
+### Added
+- `cases/expected/carlisle_peak_1m.toml`: the case's first expected values,
+  recorded with 0.25.0 (9293a43; 0.25.1 is bit-identical) on an RTX PRO 6000
+  Blackwell from a fresh run of all three jobs. Both checks pass (mass
+  conserved to 3e-12, inputs to 9e-7). The 2 m standard run stores 0.93–0.94
+  of the 1 m run at 49.5–55.5 h (CSI 0.89–0.96); the 5 m SWE run 0.94–0.99
+  (CSI 0.87–0.94). The 1 m run is clean through the peak (no checkerboard,
+  the 0.25.0 fix): 2 083 150 steps, 10 h 19 min.
+- TEST_CASES §3a and the case description give the recorded run times
+  (1 m 10.3 h, 2 m 1.4 h, 5 m SWE 1.2 h).
+
 ## [0.25.1] — 2026-12-22
 
 Faster diamond face gradients on A5 and other irregular meshes (PATCH: bit-identical).

@@ -167,10 +167,10 @@ let
         2 m runs write a checkpoint at 49.5 h, from which GPU timing windows
         restart (`--restart … --sim-duration`). The 2 m and 5 m runs are
         compared with the 1 m run on their own cells at 49.5, 52.5 and 55.5 h.
-        Needs a CUDA GPU with ≥ 16 GB (the 1 m run holds 14.8 GB); estimated
-        ~7 h (1 m) and ~2 h (2 m) on an RTX PRO 6000 Blackwell, ~3 days (1 m)
-        and ~10 h (2 m) on an RTX 4000 SFF Ada; ~4 h (5 m SWE). Mesh
-        preparation ~1 h.""",
+        Needs a CUDA GPU with ≥ 16 GB (the 1 m run holds 14.8 GB). Recorded
+        on an RTX PRO 6000 Blackwell: 10.3 h (1 m), 1.4 h (2 m), 1.2 h (5 m
+        SWE); estimated ~3 days (1 m) and ~10 h (2 m) on an RTX 4000 SFF Ada.
+        Mesh preparation ~1 h.""",
         prep = prep,
         jobs = [Job("cart1_li", vcat(["--meshload", m1, "--flow-model", "standard"], _c1m_run_fine(1), _C1M_CKPT, _c1m_gpu("float64"));
                     threads = 2, mesh = "cart1", solver = "li"),
