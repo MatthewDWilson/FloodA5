@@ -1072,9 +1072,10 @@ steps, 97.5 steps/s for standard flow in Float64): Δt scales with the cell
 size, so a 1 m run takes ~2.0 M steps and a 2 m run ~1.0 M; at the
 benchmark suite's throughput on 4 M cells (standard flow 113 Mcells/s in
 Float64, 214 in Float32) the 1 m run takes ~3 days and the 2 m run ~10 h on
-an RTX 4000 SFF Ada. On an RTX PRO 6000 Blackwell a step takes 14 ms at 1 m
-and 7.3 ms at 2 m (Float64, first hour of the event): ~7 h and ~2 h. The 5 m
-SWE run took 3 h 51 min on the 5 m DEM. The 1 m reference is Float64 (before
+an RTX 4000 SFF Ada. The expected values were recorded with 0.25.0 on an
+RTX PRO 6000 Blackwell (2 threads per job, as the case runs): 1 m 10 h 19 min
+(2 083 150 steps, 17.6 ms a step with the output), 2 m 1 h 24 min, 5 m SWE
+(Float32) 1 h 11 min. The 1 m reference is Float64 (before
 0.23.1, Float32 standard flow at 1 m went to NaN at t = 433 s: the η
 filter's fit at a film of water). Mesh preparation, one thread:
 1 m 30 min (44 GB), 2 m 9 min (12 GB),

@@ -14,7 +14,7 @@ Physics plan of record: `projectinstructions/FloodA5_Review_and_ForwardPlan_2026
 and on pull requests, once per push; a branch without a PR runs on request,
 `gh workflow run ci.yml --ref BRANCH` — push a PR branch in few steps, a run is
 two jobs of ~80 min); every merged PR bumps the version and is tagged
-(`VERSIONING.md`). Status (2026-12-22): 0.25.1 — the default engine is
+(`VERSIONING.md`). Status (2026-12-22): 0.25.2 — the default engine is
 `--flow-model standard` (SGS opt-in; `swe` a full option). Before: WP0–WP5, the SWE engine, the
 Δt-consistent 0.3.0 scheme, CPU/GPU backends, the channel series, output
 format 2 (0.4.0). The **consolidation** phase
@@ -162,6 +162,7 @@ was smooth or checkerboarded by round-off until 0.17.0.)
 0.24.0: ⚠ the device depth sync (`_depth_std_k!`, `_swe_depth_k!`) takes every cell of positive area, as the CPU (was `>= 1`: cells under 1 m² skipped — the 1 m Carlisle mesh is 0.99616 m²); results change only on meshes under 1 m² (standard on a device, SWE depth output on any backend); `test/test_scale_invariance.jl` D.
 0.25.0: ⚠ open sides drain on cells 1 m apart or closer (`_ghost_wse`: L > 0, was > 1 m — the 1 m Carlisle mesh let no water out); ⚠ `--dt-floor none` the default (the 0.1·min(1, ℓ_min) s floor on Δt overrode the CFL step in water deeper than ~5 m on 1 m cells and checkerboarded; `legacy` keeps it, warns and counts floored steps; HYDRAULICS §15.18).
 0.25.1: diamond face-gradient vertices numbered by first use in the edge list (`DIAMOND_VERTEX_ORDER[] = :edges`, `mesh/DiamondFlux.jl`; `:sorted` the old key order) — bit-identical, A5 standard step 8–15 % faster; prepared files rebuilt once (builder digest).
+0.25.2: `carlisle_peak_1m` expected values recorded (0.25.0 on the RTX PRO 6000; 1 m 10.3 h, 2 m 1.4 h, 5 m SWE 1.2 h) — no code change.
 0.20.3: OpenStreetMap buildings fixes — a download only with the viewer's header `X-FloodA5: 1` (`osm_fetch_allowed`; a link on another site starts nothing), one job at a time (kept, told to stop, over a new mesh), kept per `wet` (live runs: found while frames arrive; the viewer reads the depths again as frames arrive, by time — `fetch=update`, cache only), splits only on Overpass timeouts, ≤ 40 requests and 30 min a job, `wet` ≥ 0.001, cache entries renamed into place (Windows), unreadable or malformed cache entries downloaded again, absurd height tags ignored, CSV cells guarded against formulas (`buildings.js` `csvText`).
 0.20.2: OpenStreetMap buildings for *Flooded buildings* over basemaps without their own (experimental): fetched from Overpass only on request (`/api/osm-buildings`, `visualisation/viewer_osm.jl`; cache `~/.flooda5/cache/osm/`, generic User-Agent), matched as a tileset's buildings, drawn extruded (`viewer-common/js/osm-buildings.js`, `<engine>/js/osmbuildings.js`).
 0.20.1: the globe viewers' feature popup — a left click on a feature of a local 3D tileset shows its metadata (`viewer-common/js/featureinfo.js`, pure; `featurepopup.js`; engines `pickFeature(x, y)` with `capabilities.featureInfo`).
