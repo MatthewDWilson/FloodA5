@@ -131,10 +131,13 @@ so "changed by the bound" rests on the log line (N > 0) and on
   at 11 m the SWE runs' outflow moves by 2e-5 to 6e-5, except
   `chan_a5_r19_a00_o00_swe` (outflow/inflow 0.981 → 0.994) and
   `chan_cart_r19_a00_o00_swe` (within 1e-6).
-- `oblique_channel` (12 runs): 6 complete when the work stopped. The four
-  25 m runs: 0 steps. The two 5 m standard-flow runs: the bound set 93 of
-  10526 and 37 of 10831 steps (smallest 1.45 and 1.68 s against `--dt-max`
-  2). Not analysed.
+- `oblique_channel` (12 runs, at `-T 1`): 10 complete when the work
+  stopped; two 5 m SWE runs were still running, so the case is not analysed
+  or checked. The six 25 m runs (standard and SGS): 0 steps. The three 5 m
+  standard-flow runs: the bound set 93 of 10526, 37 of 10831 and 129 of
+  10650 steps (smallest 1.45, 1.68 and 1.36 s against `--dt-max` 2); the
+  5 m SWE run at 0°: 1 of 64855 (1.98 s). On 5 m meshes the bound acts well
+  beyond the first steps.
 - `planar_slope`: 1 of 3 runs (0 of 36000 steps). Not analysed.
 - Not run at all: `channel_constriction`, `channel_jump`,
   `channel_transition`, `dam_break_1d`, `mesh_families_point_spread`,
