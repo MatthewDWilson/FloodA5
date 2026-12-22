@@ -46,6 +46,17 @@ flag.
   (none known: a NaN width needs a NaN vertex); other meshes are
   bit-identical. Prepared mesh files are rebuilt once (builder digest). The
   frozen `surfacewater/reference_init.jl` keeps the old line.
+- ⚠ `flood_duration` is summed in Float64 and rounded to Float32 once, when
+  it is read or written (`StatsAccumulator.dur`, `analysis/hazard.jl`; the
+  JavaScript port `viewer-common/js/local/hazardcalc.js` the same). Summed in
+  Float32, every frame's weight was rounded into the sum, and a weight w was
+  lost altogether once a cell's duration passed 2²⁴·w: 200 000 s of states
+  0.1 s apart came to 197 025 s. `/statistics/flood_duration` and the
+  viewers' statistic stay Float32; their values change where the Float32 sum
+  had rounded (long runs, short `--stats-interval`), and are the same where
+  every weight and partial sum is a Float32 (whole seconds below 2²⁴ s). A
+  checkpoint holds the Float64 sum (`/output/stats/dur`, float64; float32 in
+  checkpoints up to 0.25.2, which are read as they are — DATA_FORMATS §2b).
 
 ## [0.25.2] — 2026-12-22
 

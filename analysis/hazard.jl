@@ -297,7 +297,11 @@ class depend on none. `p.flood_depth` sets the flooded threshold.
 
 A frame's duration weight (half the interval between its neighbours) is
 known only when the next frame comes; it is added then, in frame order, so
-the arithmetic is that of a pass over all frames.
+the arithmetic is that of a pass over all frames. The durations are summed in
+Float64 and rounded to Float32 once, when read. (Summed in Float32, as until
+0.25.2, a weight w was rounded into the sum at every frame and was lost
+altogether once a cell's duration passed 2²⁴·w: statistics at every step of
+0.01 s stopped counting after 47 h.)
 """
 mutable struct StatsAccumulator
     n       :: Int
@@ -311,7 +315,7 @@ mutable struct StatsAccumulator
     md      :: Vector{Float32}
     tmax    :: Vector{Float32}
     tfirst  :: Vector{Float32}
-    dur     :: Vector{Float32}
+    dur     :: Vector{Float64}      # summed in Float64, rounded once on the way out
     have_v  :: Bool
     mv      :: Vector{Float32}
     mdv     :: Vector{Float32}
@@ -322,7 +326,7 @@ end
 
 StatsAccumulator(n::Integer, p::HazardParams = HazardParams(); hazards::Bool = true) =
     StatsAccumulator(Int(n), p, debris_table(p.landuse), hazards, 0, NaN, NaN, falses(n),
-                     fill(NaN32, n), fill(NaN32, n), fill(NaN32, n), zeros(Float32, n), false,
+                     fill(NaN32, n), fill(NaN32, n), fill(NaN32, n), zeros(Float64, n), false,
                      Float32[], Float32[], Float32[], Float32[], Float32[])
 
 "Add the state at time `t` (depth, velocity or `nothing`; length-n vectors, any real type)."
@@ -401,7 +405,7 @@ function accumulated_statistics(a::StatsAccumulator)
             a.pending[i] && (dur[i] += w)
         end
     end
-    out["flood_duration"] = dur
+    out["flood_duration"] = Vector{Float32}(dur)      # (the sum itself is Float64)
     if a.have_v
         out["max_velocity"] = copy(a.mv); out["max_depth_velocity"] = copy(a.mdv)
         out["max_hazard_class_arr"] = copy(a.mar)

@@ -3574,7 +3574,8 @@ function _stats_from_raw(r, flood_depth::Float64)
     a = HZ.StatsAccumulator(r.n, HZ.HazardParams(flood_depth = flood_depth); hazards = r.hazards)
     a.nf = r.nf; a.t1 = r.t1; a.t2 = r.t2; a.have_v = r.have_v
     a.pending = BitVector(r.pending)
-    a.md = copy(r.md); a.tmax = copy(r.tmax); a.tfirst = copy(r.tfirst); a.dur = copy(r.dur)
+    a.md = copy(r.md); a.tmax = copy(r.tmax); a.tfirst = copy(r.tfirst)
+    a.dur = Vector{Float64}(r.dur)          # (Float32 in checkpoints up to 0.25.2: exact in Float64)
     a.mv = copy(r.mv); a.mdv = copy(r.mdv); a.mar = copy(r.mar); a.mhr = copy(r.mhr); a.mhd = copy(r.mhd)
     return a
 end

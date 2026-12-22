@@ -252,6 +252,17 @@ test('runStatistics: duration weights and the first flooded time', () => {
   assert.equal(st.max_velocity, undefined);
 });
 
+test('runStatistics: durations are summed in Float64 (test_audit_ef.jl E2 has the same numbers)', () => {
+  // 2 000 001 frames 0.1 s apart, one cell flooded throughout: 200 000 s. Summed in
+  // Float32 each 0.1 s is rounded into the sum (to 0.09375 s and coarser beyond 131 072 s)
+  const nf = 2000001, t = new Float64Array(nf);
+  for (let k = 0; k < nf; k++) t[k] = k * 0.1;
+  const d = [1.0];
+  const st = runStatistics(t, () => [d, null], 1, { ...HAZARD_DEFAULTS, flood_depth: 0.1 });
+  assert.ok(st.flood_duration instanceof Float32Array);
+  assert.equal(st.flood_duration[0], 200000);
+});
+
 test('static layers: the /mesh variables that are layers (VisualisationServer.static_layer_names)', () => {
   assert.deepEqual(staticLayerNames(['sgs_z_min', 'manning_n', 'elevations', 'cell_area', 'friction', 'center_lons',
                                      'center_lats', 'landcover', 'dem_registration', 'cell_size_m', 'sgs_n_bins']),

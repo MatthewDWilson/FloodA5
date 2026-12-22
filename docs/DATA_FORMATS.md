@@ -643,7 +643,9 @@ and `/sources` the volume each source label has given by t (rain as
              edge_series, stats_interval, flood_depth, last_stats_t, stats
   stats/     the raw statistics accumulator — attrs n, hazards, flood_depth,
              nf, t1, t2, have_v; datasets pending (uint8), md, tmax, tfirst,
-             dur, mv, mdv, mar, mhr, mhd (float32, file order)
+             mv, mdv, mar, mhr, mhd (float32, file order) and dur (float64:
+             the flood durations' running sum; float32 in files up to 0.25.2,
+             which are read as they are)
   inputs/    the ledger of the output's /inputs/applied (§2) — attrs rain, other
              (m³ since the last frame), cum_rain, cum_other (up to it), t_last,
              removed_last, domain_last, clamp_last, input_last (at it), n_sources;
