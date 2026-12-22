@@ -1564,9 +1564,14 @@ function _stats_update!(output::SimOutput, state::FlowState, t::Float64)
     return
 end
 
-"Whether the statistics take the state of this step (`--stats-interval`; the output frames always do)."
+"""
+Whether the statistics take the state of this step (`--stats-interval`; the
+output frames always do): at the multiples of the interval, as the frames
+(`_interval_due`); 0 is every step.
+"""
 _stats_due(output::SimOutput, t::Float64) =
-    output.enabled && !isnan(output.stats_interval) && (t - output.last_stats_t) >= output.stats_interval
+    output.enabled && !isnan(output.stats_interval) &&
+    _interval_due(t, output.last_stats_t, output.stats_interval)
 
 "Write the statistics so far to the output (`/statistics`, FO.write_statistics!)."
 function _write_statistics!(output::SimOutput)
@@ -1583,12 +1588,40 @@ end
 """
     _should_write_frame(output, t) → Bool
 
-Return true if enough sim time has elapsed since the last write.
+Whether the step that ended at `t` gets an output frame: the first step
+after each multiple of `output_interval` (`_interval_due`), and the first
+step of a run.
 """
 function _should_write_frame(output::SimOutput, t::Float64)::Bool
     output.enabled || return false
-    return (t - output.last_write_t) >= output.output_interval
+    return _interval_due(t, output.last_write_t, output.output_interval)
 end
+
+"""
+    _interval_due(t, last, interval) → Bool
+
+Whether something scheduled every `interval` seconds of simulation time is
+due at the end of a step at `t`, the last one having been at `last`: when `t`
+has reached a multiple of `interval` that `last` had not. The schedule is the
+multiples k·`interval` themselves; a step ends a little after one (Δt is not
+cut to meet them), and that lateness is not handed on to the next.
+
+Until 0.25.2 the test was `t − last ≥ interval`, which counts each interval
+from the late time of the one before, so the lateness added up: with steps of
+7 s and `--output-interval 60` the frames came every 63 s — 1372 in a day
+instead of 1440, the last 68 min behind the multiple of 60 s it stood for.
+
+`last` = −Inf (nothing yet): due, so a run's first step is a frame. An
+`interval` of 0 is every step, Inf never; a time within 10⁻⁹ of an interval
+below a multiple counts as on it (the round-off of summed steps: ten steps
+of 0.1 s end at 0.9999999999999999 s).
+"""
+function _interval_due(t::Float64, last::Float64, interval::Float64)
+    last == -Inf && return true
+    (interval > 0.0 && isfinite(interval)) || return (t - last) >= interval
+    return _interval_index(t, interval) > _interval_index(last, interval)
+end
+_interval_index(t::Float64, interval::Float64) = floor(t / interval + 1e-9)
 
 # ---------------------------------------------------------------------------
 # Flow model helpers
@@ -3615,8 +3648,9 @@ which is not always V/A: design §1.2), `qvec_u`, `qvec_v`, the ghost edges'
     `--sgs-mom-dt area` `face_Astar` (the faces' flow areas of the last
     step's pass A0, which that Δt reads instead of `face_A`; 0.23.0);
   - swe: `clamp_vol` (volume added by clamping, per cell);
-and `output` (`nothing` without one): `frame_count`, `last_write_t` (frames
-are due `output_interval` after it), `edge_series`, `last_stats_t`,
+and `output` (`nothing` without one): `frame_count`, `last_write_t` (the
+next frame is due at the next multiple of `output_interval` after it:
+`_interval_due`, which needs no other state), `edge_series`, `last_stats_t`,
 `output_interval`, `stats_interval`, `flood_depth` and `stats`, the raw
 statistics accumulator (`_stats_raw`; `nothing` before the first state),
 and `inputs`, the `/inputs/applied` ledger (`_ledger_raw`: the volumes

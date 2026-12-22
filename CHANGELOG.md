@@ -113,6 +113,25 @@ flag.
   source — a `.bdy` may also hold series the run does not use, and water
   levels; the reader still reads those, with its warning. QFIX rates and
   rain series are not covered.
+- ⚠ Output frames fall on the multiples of `--output-interval`: a frame is
+  written at the end of the first step at or after each multiple
+  (`_interval_due`; besides the run's first step and its end, as before).
+  The test was `t − t_last ≥ interval`, each interval counted from the late
+  time of the frame before, so the lateness added up: with 7 s steps and a
+  60 s interval the frames came every 63 s, 1372 in a day instead of 1440,
+  the last 68 min behind its multiple; now 1441, none a step late. Steps
+  that divide the interval gave regular frames one step after the multiples
+  (10, 70, 130 s, …) and now give them on the multiples (10, 60, 120 s, …).
+  `--stats-interval S` follows the same rule. The flow is bit-identical
+  (frames do not feed back); **every output's frame times change**, and with
+  them whatever is read at frames: `/statistics` at the output cadence
+  (maxima over frames, first flooding, duration), `/inputs/applied` rows,
+  and case metrics taken at a frame "nearest t" or over all frames. A
+  restart continues its parent's schedule bit for bit as before (the
+  schedule needs only `last_write_t`; no new state); a restart from a
+  checkpoint written by 0.25.2 or earlier goes on from that frame onto the
+  multiples. A time within 10⁻⁹ of an interval below a multiple counts as on
+  it (round-off of summed steps). LEGACY.md §U4.6.
 
 ## [0.25.2] — 2026-12-22
 

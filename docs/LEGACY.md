@@ -2996,6 +2996,20 @@ equirectangular about the point, as in `FA.source_cell`. Outputs record the cell
 for outputs without `/inputs` (before 0.19.6) the readers still derive it in plain degrees
 (`FO._nearest_cell0`), and the Makie replay does so for every run up to 0.25.2.
 
+### U4.6 Output times up to 0.25.2: each interval counted from the frame before
+
+Formerly USER_GUIDE.md §4.6 (`--output-interval`, `--stats-interval`) and the model's `_should_write_frame`
+and `_stats_due`. Up to 0.25.2 a frame was written at the end of the first step with
+$`t - t_\text{last} \ge S`$, $`t_\text{last}`$ the time of the frame before. A step ends a little after the
+time it is due, and the next interval was counted from that late time, so the lateness added up: with steps
+of 7 s and `--output-interval 60` the frames came every 63 s, 1372 in a day instead of 1440, the last 68 min
+behind the multiple of 60 s it stood for (`test/test_audit_ef.jl` F1). With steps that divide the interval
+the frames were regular, one step after the multiples (the first step of a run is always a frame, and the
+intervals were counted from it). Since then a frame is due when $`t`$ has reached a multiple of $`S`$ that
+the last frame had not: never more than a step late. Statistics under `--stats-interval S` followed the same
+rule and changed with it. Outputs up to 0.25.2 keep their times (`/results/t`); comparing such a run with a
+later one frame by frame needs matched times, not matched frame numbers.
+
 ### U5 Worked examples written for the defaults before 0.5.0 (0.1.x–0.4.x)
 
 Formerly USER_GUIDE.md §2 (workflow example) and §5.1–5.2. Until 0.5.0 the

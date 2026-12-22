@@ -287,7 +287,9 @@ uses the original mesh file after checking its checksum.
 The variables are described for display in `io/variables.toml`
 (`FO.variable_docs()`; the viewers' *About* tab). In Julia the shapes read
 transposed: `(n_cells, n_frames)`. Datasets grow by one frame per output
-time (`--output-interval`, default 60 s); chunks are one frame × up to 4096
+time (`--output-interval`, default 60 s: the first step to end at or after
+each multiple of it, besides the run's first step and its end; `/results/t`
+holds the times); chunks are one frame × up to 4096
 cells, deflate level 4. A whole frame is one contiguous read, and a cell's
 time series one small read per frame.
 

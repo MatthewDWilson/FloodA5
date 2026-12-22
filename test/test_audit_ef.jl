@@ -9,6 +9,7 @@
 #   E4  the SWE clamp volume is the water the clamp added (order 2: half a stage's)
 #   E5  a flag given last, without its value, is an error; numeric flags are range-checked
 #   E6  an inflow hydrograph with times out of order or a negative discharge is refused at set-up
+#   F1  output frames (and --stats-interval states) fall on the multiples of their interval
 #
 #   FLOODA5_NO_VIS=1 julia --project=. test/test_audit_ef.jl
 
@@ -222,4 +223,50 @@ end
     out = joinpath(dir, "good.h5")
     run("--inflow-point", "0.0005,0.0005,$good", "--output", out, "--output-interval", "60")
     @test isapprox(FO.run_info(out)["summary"]["vol_added_m3"], 120.0; rtol = 1e-12)
+end
+
+@testset "F1 — frames on the multiples of the output interval" begin
+    # the schedule alone: steps of `dt` to T, frames by `due(t, last)`
+    function frames(due, dt, T, S)
+        t = 0.0; last = -Inf; fr = Float64[]
+        while t < T
+            t += min(dt, T - t)
+            due(t, last, S) && (push!(fr, t); last = t)
+        end
+        return fr
+    end
+    old(t, last, S) = (t - last) >= S                       # up to 0.25.2
+    S = 60.0; T = 86400.0
+    fo = frames(old, 7.0, T, S); fn = frames(_interval_due, 7.0, T, S)
+    lag(f) = f[end-1] - S * (length(f) - 2)                 # the last frame in the loop against its multiple
+    @info "F1: 7 s steps, 60 s interval, one day: $(length(fo)) frames before (the last $(round(lag(fo) / 60, digits = 1)) min late), $(length(fn)) now"
+    @test length(fo) == 1372 && fo[2] - fo[1] == 63.0 && lag(fo) > 4000   # every 63 s: the lateness adds up
+    @test fn[1] == 7.0 && length(fn) == 1 + 1440            # the first step, then one per multiple
+    @test all(k -> S * k <= fn[k + 1] < S * k + 7.0, 1:1440)   # each less than a step after its multiple
+    @test fn[end] == T
+    # steps that divide the interval: on the multiples (before: one step after them)
+    @test frames(_interval_due, 10.0, 600.0, S) == [10.0; 60.0:60.0:600.0]
+    @test frames(old, 10.0, 600.0, S) == [10.0; 70.0:60.0:550.0]
+    # round-off of summed steps: ten steps of 0.1 s end a hair under 1 s, and that is the frame
+    t10 = 0.0; for _ in 1:10; t10 += 0.1; end
+    @test t10 == 0.9999999999999999 && _interval_due(t10, 0.1, 1.0) && !_interval_due(t10 + 0.1, t10, 1.0)
+    f01 = frames(_interval_due, 0.1, 300.0, S)
+    @test length(f01) == 6 && all(k -> abs(f01[k + 1] - S * k) < 1e-9, 1:5)
+    # the ends of the range
+    @test _interval_due(5.0, -Inf, S) && _interval_due(5.0, -Inf, Inf)      # nothing yet: due
+    @test _interval_due(5.0, 4.0, 0.0) && !_interval_due(1e9, 0.0, Inf)     # 0: every step; Inf: never
+    @test !_interval_due(59.0, 7.0, S) && _interval_due(60.0, 7.0, S) && !_interval_due(119.9, 63.0, S)
+    @test _interval_due(180.0, 63.0, S)                                     # a long step: one frame, not two
+    # a run: 7 s steps (--dt-max), frames every 60 s, statistics every 30 s
+    dir = mktempdir()
+    aoi = joinpath(dir, "aoi.geojson"); out = joinpath(dir, "f.h5")
+    write(aoi, """{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},
+      "geometry":{"type":"Polygon","coordinates":[[[0.0,0.0],[0.0011,0.0],[0.0011,0.0011],[0.0,0.0011],[0.0,0.0]]]}}]}""")
+    _quiet(() -> main(["--meshgen-cartesian", aoi, "--dx", "25", "--closed-boundaries", "--rainfall", "20",
+                       "--sim-duration", "600", "--dt-max", "7", "--output", out, "--output-interval", "60",
+                       "--stats-interval", "30"]))
+    tf = FO.frame_times(out)
+    @test tf == frames(_interval_due, 7.0, 600.0, 60.0)
+    @test tf == [7.0, 63.0, 126.0, 182.0, 245.0, 301.0, 364.0, 420.0, 483.0, 546.0, 600.0]
+    @test FO.read_statistics(out)[2]["n_states"] == length(frames(_interval_due, 7.0, 600.0, 30.0)) == 21
 end
