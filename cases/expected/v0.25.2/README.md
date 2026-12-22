@@ -1,8 +1,8 @@
 # Expected values as of 0.25.2
 
 0.26.0 (the source-aware time step, `--dt-source on` the default) re-recorded
-`channel`. Its values before are not copied here: they are the file as it
-was up to 0.25.2,
+`channel` and `oblique_channel` (below). The values before are not copied
+here: they are the files as they were up to 0.25.2. For `channel`,
 
     git show d6d5086:cases/expected/channel.toml
 
@@ -41,6 +41,32 @@ machine of the old values is not known). `point_spread`, which the bound
 does not touch, reproduced its recorded values there to the case's 1e-6. The
 old runs were not repeated with `--dt-source off`, so that the differences
 come from the bound alone is inferred, not shown.
+
+## oblique_channel
+
+Re-recorded with 0.26.0 as well; its values before (recorded with 0.14.2,
+66a0adb8):
+
+    git show d6d5086:cases/expected/oblique_channel.toml
+
+The six 25 m runs (the bound set 0 steps) match the old values; 20 of 132
+metrics moved, all in the 5 m runs (the bound set 37–129 of about 10 600
+steps of the standard-flow runs, 1 step of each SWE run). The checks are as
+before (five pass, the SWE one the documented xfail). Runs at `-T 1`.
+
+| metric | 0.25.2 | 0.26.0 |
+|---|---|---|
+| `li5_a0 / err_max` | -0.0009960565021 | -0.0007775121791 |
+| `li5_a0 / err_mean` | -0.01167398658 | -0.01166236524 |
+| `li5_a0 / stored_m3` | 27399.72412 | 27399.58796 |
+| `li5_a26.565 / stored_m3` | 31124.37019 | 31123.8511 |
+| `li5_a45 / err_max` | 0.1265812699 | 0.1265503001 |
+| `li5_a45 / err_min` | 0.08413288618 | 0.0840284045 |
+| `swe5_a26.565 / err_mean` | 0.850016868 | 0.8500655596 |
+| `swe5_a26.565 / err_min` | 0.7610835922 | 0.7612713189 |
+| `swe5_a26.565 / stored_m3` | 46009.10956 | 46013.58874 |
+
+## mesh_families_channel
 
 `mesh_families_channel` also moved with 0.26.0 and was **not** re-recorded:
 one of its 96 runs then fails the case's steadiness check

@@ -84,14 +84,17 @@ step is deep against the water in its cell.
 ### Results
 Cases re-run with the bound on (2026-12-23, this branch; the log line
 "Source-aware Δt … the bound set N of M steps" says where it acted — N = 0
-is the run before, bit for bit). **One case is re-recorded (`channel`) and
-the standard tier is not complete**: the re-run started too many runs and
-tests at once on one 16-thread machine, the first runners reached the 2 h
-limit of the session with 61 runs made, and of the two changed cases that
-were then finished one fails a physical check and is left as it was
-(below). Old runs before the change were not repeated here,
-so "changed by the bound" rests on the log line (N > 0) and on
-`point_spread` reproducing its recorded values on this machine.
+is the run before, bit for bit). **Two cases are re-recorded (`channel`,
+`oblique_channel`) and the standard tier is not complete**: the re-run
+started too many runs and tests at once on one 16-thread machine, the
+first runners reached the 2 h limit of the session with 61 runs made, and
+of the three changed cases that were then finished one fails a physical
+check and is left as it was (below). Old runs before the change were not
+repeated here,
+so "changed by the bound" rests on the log line (N > 0), on `point_spread`
+reproducing its recorded values on this machine, and on `oblique_channel`,
+where the runs with N = 0 reproduce theirs and only the runs with N > 0
+moved.
 
 - `point_spread_smoke` (smoke, 1 run) and `point_spread` (4 runs): the bound
   set 0 steps; 10/10 and 40/40 metrics match the recorded values, all checks
@@ -131,13 +134,20 @@ so "changed by the bound" rests on the log line (N > 0) and on
   at 11 m the SWE runs' outflow moves by 2e-5 to 6e-5, except
   `chan_a5_r19_a00_o00_swe` (outflow/inflow 0.981 → 0.994) and
   `chan_cart_r19_a00_o00_swe` (within 1e-6).
-- `oblique_channel` (12 runs, at `-T 1`): 10 complete when the work
-  stopped; two 5 m SWE runs were still running, so the case is not analysed
-  or checked. The six 25 m runs (standard and SGS): 0 steps. The three 5 m
-  standard-flow runs: the bound set 93 of 10526, 37 of 10831 and 129 of
-  10650 steps (smallest 1.45, 1.68 and 1.36 s against `--dt-max` 2); the
-  5 m SWE run at 0°: 1 of 64855 (1.98 s). On 5 m meshes the bound acts well
-  beyond the first steps.
+- ⚠ `oblique_channel` (12 runs, complete, at `-T 1`) — **re-recorded**
+  (`cases/expected/oblique_channel.toml`; the values before:
+  `cases/expected/v0.25.2/README.md`). The six 25 m runs (standard and
+  SGS): the bound set 0 steps, and all their metrics match the old values.
+  The three 5 m standard-flow runs: 93 of 10526, 37 of 10831 and 129 of
+  10650 steps (smallest 1.45, 1.68 and 1.36 s against `--dt-max` 2) — on
+  5 m meshes the bound acts well beyond the first steps; the three 5 m SWE
+  runs: 1 step each of 64855–69950 (1.98 s). The physical checks are as
+  before (five pass, the SWE one the documented xfail); 20 of 132 metrics
+  were outside the case's tolerances, all in the 5 m runs: level errors
+  against the analytic level move by up to 0.22 mm (`li5_a0` `err_max`
+  −0.00100 → −0.00078 m, `swe5_a26.565` `err_min` 0.76108 → 0.76127 m),
+  the stored volume by at most 4.5 m³ of 46 000 (`swe5_a26.565`), and
+  `input_error_rel` in its third or fourth digit.
 - `planar_slope`: 1 of 3 runs (0 of 36000 steps). Not analysed.
 - Not run at all: `channel_constriction`, `channel_jump`,
   `channel_transition`, `dam_break_1d`, `mesh_families_point_spread`,
