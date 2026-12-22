@@ -55,7 +55,7 @@ Bump PATCH for pure bug fixes with no behaviour/CLI change, MINOR for new
 features, flags, or intentional behaviour changes, and reserve 1.0.0 for
 the first release considered validated against real-world data.
 """
-const FLOODA5_VERSION = "0.25.2"
+const FLOODA5_VERSION = "0.26.0"
 
 # Guard against double-include when FloodModel.jl is included from a test
 # harness that has already loaded A5Grid or stubbed the vis modules.
@@ -4138,6 +4138,12 @@ Arguments
                      RainPoint instances; all applied before flux routing
   default_bc_type  — `BCType` applied to boundary cells not covered by a
                      --bc-file segment (default: ZeroGradient)
+  dt_source        — the source-aware bound on Δt (`--dt-source`; default true
+                     from 0.26.0): Δt³ ≤ C²·ℓ²·A/(g·Q) per cell with point
+                     sources, C²·ℓ²/(g·r) for rain — the step whose own dose
+                     keeps the CFL condition (boundaryinputs/source_dt.jl).
+                     Δt is chosen before the step's sources are added and a
+                     dry cell sets no limit; false: the step before 0.26.0.
   info_steps       — steps between the progress lines (mass balance) and the
                      source check (`--info-steps`; default 1000, was 50 and
                      500). Log only: a device run syncs the host for them, so
