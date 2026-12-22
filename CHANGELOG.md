@@ -33,6 +33,63 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+Float32 mass conservation in standard flow and SWE (audit work package D,
+agent-hub #37). `--precision float32` runs of standard flow, and of SWE with
+rain, change at round-off level and now conserve mass as a Float64 run does;
+Float64 runs are bit-identical, and so are Float32 SWE runs without rain and
+every SGS run.
+
+### Fixed
+- ⚠ **Float32 standard flow made water at its limiters.** The positivity
+  limiter summed a cell's outflows in Float32 and scaled them by V/o with no
+  margin, and the η filter's limiter did the same; where every face of a
+  cell was limited, the rounded scaled outflows could add up to a few 1e-8
+  more than the cell held, and the update's clamp at zero made up the
+  difference. As SGS since 0.21.0, the outflow totals are now Float64 (`out`
+  in `_KEEP_F64`; the η filter's total in the volume's type) — the exact sum
+  of the Float32 outflows — and the scale factor carries `_pos_margin`
+  (1 − 8 ε₃₂), which covers the rounding of the factor and of each scaled
+  outflow, so the clamp is not reached. A limited cell keeps about 1e-6 of
+  its volume instead of being emptied to round-off. Columns of water on one
+  cell in four of a dry 25 m slope, 600 s, relative mass error: `--scheme
+  recommended` 2.0e-8 → 3e-16 (Cartesian), 1.1e-10 → 0 (A5); `--scheme v0.2`
+  3.4e-9 → 1e-16; the η filter's limiter alone (it does not bind in these
+  runs at the default 0.05), `--eta-filter 2` 3.3e-7 → 3e-16 and
+  `--eta-filter 10` 1.3e-6 → 3e-16 (above the old test tolerance). SWE has
+  no limiter of this kind and was already at round-off. Device memory in
+  Float32: 4 bytes per cell more (the totals).
+- ⚠ **Float32 rain fell on Float32 cell areas** (standard flow and SWE:
+  `--rainfall`, `--rainfall-series`, `--rainfall-grid`; gridded rates were
+  Float32 too), while the mass balance integrates the Float64 numbers: the
+  balance was open by about 1e-8 of the rain. The device now holds the rain
+  areas and gridded rates in Float64 at any precision, as SGS (8 bytes per
+  cell more on the device, plus 4 per cell and gridded layer held). The
+  `test/test_precision.jl` P3 case (20 mm/h and a 5 m³/s source, 300 s):
+  2.2e-12 (A5) and 1.6e-11 (Cartesian) → ≤ 7e-16; over 1800 s 8.6e-11 →
+  ≤ 1.5e-14.
+
+### Changed
+- Tests: `test/test_precision.jl` holds Float32 standard flow and SWE to a
+  relative mass error of 1e-12, the bar SGS already had (was 1e-6 in P3, P7
+  and P8, 1e-9 in P5 and P14); the largest measured is 7e-16, as the Float64
+  runs of the same cases. New P15: the limiter kernels on one donor cell
+  with Float32 outflows above its volume (16 000 trials per limiter: never
+  over-drawn; with Float32 totals and no margin, a quarter of them are), and
+  the columns runs above for standard flow (recommended, v0.2, a strong η
+  filter) and SWE on A5 and Cartesian meshes, open and closed; the same runs
+  on the GPU in P8 (`FLOODA5_TEST_GPU=1`; not run for this change — no GPU
+  session). `test/test_rainfall_dynamic.jl`: the Float32 bars 1e-6 → 1e-11
+  (gridded) and 1e-12 (series).
+- Float64 is bit-identical: the twelve `test/check_determinism.jl`
+  fingerprints with the η filter's limiter as on 0.25.2 and as now; the P3
+  runs (SWE orders 1 and 2, standard recommended and v0.2, A5 and Cartesian,
+  CPU threads and the device path) against 0.25.2, 16 digests of volume,
+  depth, discharges and outflow; and 36 digests of the columns runs with
+  `--eta-filter` 0.05, 2 and 10, in which the filter's limiter scaled up to
+  56 571 cell-steps. No new state, option or flag.
+- Docs: ARCHITECTURE §6a (volumes and mass totals), LEGACY §A8 (the
+  arrangement of 0.6.0–0.25.2).
+
 ## [0.25.2] — 2026-12-22
 
 `carlisle_peak_1m` recorded (PATCH: expected values only; no code change).

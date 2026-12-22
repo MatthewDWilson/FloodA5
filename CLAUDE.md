@@ -194,7 +194,11 @@ without `_orient_collinear!`-style signs.
   are generic in the float type: write literals inside `@fp T …`, never form
   z + h except through the level helpers (`_edge_levels`, `_swe_face_z`, …),
   and keep volume sums in `eltype(volume)` (`surfacewater/precision.jl`).
-  Float64 results must stay bit-identical; Float32: `test/test_precision.jl`.
+  A limiter that scales a cell's outflows takes their total in the volume's
+  type and multiplies its factor by `_pos_margin` (× 1 in Float64), or
+  Float32 rounding reaches the update's clamp at zero and makes water.
+  Float64 results must stay bit-identical; Float32: `test/test_precision.jl`
+  (mass to 1e-12 for every flow model).
   Performance changes must keep results bit-identical unless stated: compare
   determinism fingerprints and Carlisle outputs frame by frame against `main`
   (use `--cell-order file`; spatial order changes round-off, and the standard
