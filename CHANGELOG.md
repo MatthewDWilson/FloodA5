@@ -99,6 +99,20 @@ flag.
   message instead of Julia's parse error. Runs with valid values are
   unchanged. An injection point's rate may still be negative (an
   abstraction).
+- An inflow hydrograph (`--inflow-point`, a `.bci` QVAR point or edge entry)
+  with a time before the one above it, a negative discharge or a value that
+  is not finite is refused at set-up (`check_hydrograph`,
+  `boundaryinputs/timeseries_io.jl`: an `ArgumentError` with the series, the
+  row and the value). The run used to go on: the `.bdy` reader only warned
+  about times out of order (the CSV reader said nothing), and a negative
+  discharge was left out of the water added but clipped knot by knot in the
+  mass balance's input, so the two differed on a segment that changed sign.
+  Validation only: a series that passes is used exactly as before (equal
+  times are a step and are allowed), and what each step adds is untouched.
+  The check is made on the series a run uses, when it is bound to its
+  source — a `.bdy` may also hold series the run does not use, and water
+  levels; the reader still reads those, with its warning. QFIX rates and
+  rain series are not covered.
 
 ## [0.25.2] — 2026-12-22
 

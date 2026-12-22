@@ -5653,6 +5653,7 @@ function run_flood_model(;
                       "Using series '$ts_key'. Available: $(collect(keys(series)))"
         end
         t_s, Q_m3s = series[ts_key]
+        check_hydrograph(t_s, Q_m3s, ts_key; path = fpath)     # times in order, Q ≥ 0 (or an ArgumentError)
 
         # Optionally convert projected coordinates to lon/lat
         if bc_epsg !== nothing
@@ -5704,6 +5705,7 @@ function run_flood_model(;
                 haskey(bci_series, entry.bc_value) ||
                     (@warn "BCI QVAR: series '$(entry.bc_value)' not found. Skipping."; continue)
                 t_s, Q_m3s = bci_series[entry.bc_value]
+                check_hydrograph(t_s, Q_m3s, entry.bc_value; path = something(inflow_bdy_path, inflow_bci_path))
                 push!(all_sources,
                       InflowPoint(idx, cid, lon_e, lat_e, t_s, Q_m3s, entry.bc_value))
                 @info "BCI QVAR '$(entry.bc_value)' → cell $cid (dist=$(round(dist_m,digits=0))m)"
@@ -5747,6 +5749,8 @@ function run_flood_model(;
             tag = "BCI $(e.boundary_type) $(join(bci_edge_range(e), "–")) $(e.bc_code)"
             if e.bc_code == "QVAR"
                 t_s, q_m2s = bci_series[e.bc_value]
+                check_hydrograph(t_s, q_m2s, e.bc_value; path = something(inflow_bdy_path, inflow_bci_path),
+                                 unit = "m²/s")
                 for (i, w) in zip(cs, ws)
                     c = mesh.cells[i]
                     push!(all_sources, InflowPoint(i, c.id, c.center_lon, c.center_lat, t_s, q_m2s .* w, e.bc_value))

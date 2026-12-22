@@ -8,6 +8,7 @@
 #   E3  a point source's cell is the nearest with Δlon scaled by cos(lat)
 #   E4  the SWE clamp volume is the water the clamp added (order 2: half a stage's)
 #   E5  a flag given last, without its value, is an error; numeric flags are range-checked
+#   E6  an inflow hydrograph with times out of order or a negative discharge is refused at set-up
 #
 #   FLOODA5_NO_VIS=1 julia --project=. test/test_audit_ef.jl
 
@@ -175,4 +176,50 @@ end
     @test occursin("--rainpoint (rate, mm/h) must be ≥ 0", cli("--rainpoint", "-43.5,172.6,-1"))
     @test occursin("--inflow-point (lat) needs a number", cli("--inflow-point", "x,172.6,q.csv"))
     @test occursin("--bc-epsg must be ≥ 1", cli("--bc-epsg", "0"))
+end
+
+@testset "E6 — inflow hydrographs: times in order, Q ≥ 0" begin
+    msg(f) = try f(); "" catch err; err isa ArgumentError ? err.msg : rethrow() end
+    # the check itself: valid series pass (a step — equal times — and Q = 0 included)
+    @test check_hydrograph([0.0, 60.0, 60.0, 120.0], [0.0, 1.0, 3.0, 0.0], "ok") === nothing
+    @test check_hydrograph([300.0], [2.0], "one knot") === nothing
+    @test occursin("row 3 (t = 120.0 s) has the negative discharge -0.5 m³/s",
+                   msg(() -> check_hydrograph([0.0, 60.0, 120.0], [0.0, 1.0, -0.5], "q1"; path = "a.bdy")))
+    @test occursin("inflow series 'q1' (a.bdy)", msg(() -> check_hydrograph([0.0], [-1.0], "q1"; path = "a.bdy")))
+    @test occursin("times are not in order — row 3 is at 30.0 s, after row 2 at 60.0 s",
+                   msg(() -> check_hydrograph([0.0, 60.0, 30.0], [0.0, 1.0, 1.0], "q1")))
+    @test occursin("row 2 has the time NaN", msg(() -> check_hydrograph([0.0, NaN], [0.0, 1.0], "q1")))
+    @test occursin("has the discharge Inf", msg(() -> check_hydrograph([0.0, 1.0], [0.0, Inf], "q1")))
+    @test occursin("no rows", msg(() -> check_hydrograph(Float64[], Float64[], "q1")))
+    @test occursin("2 times and 1 discharges", msg(() -> check_hydrograph([0.0, 1.0], [0.0], "q1")))
+    @test occursin("m²/s", msg(() -> check_hydrograph([0.0], [-1.0], "q1"; unit = "m²/s")))
+
+    # at load: a run with such a series stops at set-up; the reader alone still reads the file
+    # (a .bdy may hold series the run does not use, and water levels)
+    dir = mktempdir()
+    aoi = joinpath(dir, "aoi.geojson"); mesh = joinpath(dir, "m.parquet")
+    write(aoi, """{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},
+      "geometry":{"type":"Polygon","coordinates":[[[0.0,0.0],[0.0011,0.0],[0.0011,0.0011],[0.0,0.0011],[0.0,0.0]]]}}]}""")
+    _quiet(() -> main(["--meshgen-cartesian", aoi, "--dx", "25", "--meshout", mesh, "--mesh-only"]))
+    @test isfile(mesh)
+    run(extra...) = _quiet(() -> main(vcat(["--meshload", mesh, "--closed-boundaries", "--no-prep",
+                                            "--sim-duration", "120"], collect(String, extra))))
+    neg = joinpath(dir, "neg.csv"); write(neg, "t_s,Q\n0,0\n60,2\n120,-1\n")
+    back = joinpath(dir, "back.csv"); write(back, "t_s,Q\n0,0\n90,2\n60,1\n")
+    good = joinpath(dir, "good.csv"); write(good, "t_s,Q\n0,0\n60,2\n60,1\n120,1\n")
+    @test occursin("negative discharge -1.0 m³/s", msg(() -> run("--inflow-point", "0.0005,0.0005,$neg")))
+    @test occursin("times are not in order", msg(() -> run("--inflow-point", "0.0005,0.0005,$back")))
+    bci = joinpath(dir, "in.bci"); bdy = joinpath(dir, "in.bdy")
+    write(bci, "P\t0.0005\t0.0005\tQVAR\tq1\n")
+    write(bdy, "fixture\nq1\n3\tseconds\n0\t0\n2\t60\n-1\t120\nlevel\n2\tseconds\n-0.5\t0\n-0.2\t120\n")
+    ser = _quiet(() -> read_timeseries(LisfloodBDYReader(bdy)))
+    @test ser["q1"] == ([0.0, 60.0, 120.0], [0.0, 2.0, -1.0]) && ser["level"][2] == [-0.5, -0.2]
+    @test occursin("inflow series 'q1'", msg(() -> run("--inflow-bci", bci)))
+    write(bci, "W\t0.0\t0.0011\tQVAR\tq1\n")                         # an edge entry (q per unit width)
+    @test occursin("negative discharge -1.0 m²/s", msg(() -> run("--inflow-bci", bci)))
+    # a valid hydrograph (a step at 60 s: equal times) runs; its exact integral, the mass
+    # balance's input, is 60 + 60 = 120 m³ (what each step applies is not touched here)
+    out = joinpath(dir, "good.h5")
+    run("--inflow-point", "0.0005,0.0005,$good", "--output", out, "--output-interval", "60")
+    @test isapprox(FO.run_info(out)["summary"]["vol_added_m3"], 120.0; rtol = 1e-12)
 end

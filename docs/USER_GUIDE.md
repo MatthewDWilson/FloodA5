@@ -380,6 +380,9 @@ depths differ by as much while the volume is the raster's.
 Time-varying inflows are specified as two-column CSV files (`t_s, Q_m3s`) or
 LISFLOOD-FP `.bdy` files, placed with `--inflow-point` or through a
 LISFLOOD-FP `.bci` file. See §4.4, §5.6–5.7 and [DATA_FORMATS.md](DATA_FORMATS.md) §3.
+A hydrograph a run uses must have its times in order (equal times make a
+step) and discharges ≥ 0, all finite; otherwise the run stops at set-up with
+the series, the row and the value.
 Rain varying in time is a series (`--rainfall-series`: `.rain`, `.bdy` or CSV,
 mm/h by default) or a netCDF grid (`--rainfall-grid`), each either rates or
 depths per interval (`--rainfall-units`): §4.4, DATA_FORMATS.md §3.4–3.6.
