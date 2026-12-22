@@ -413,6 +413,18 @@ function _ghost_sgs_arrays(mesh)
 end
 
 """
+    _ghost_side_width(width, mean_width) → width
+
+The width of a boundary side (m): `mean_width`, the mean of its cell's sides,
+for a degenerate one — a width that is NaN or under `_DEGENERATE_REL` of the
+mean. (Until 0.25.2 the test read `isnan(width) || width < … && (width = …)`:
+`&&` binds before `||`, so a NaN width was kept and only the short side was
+replaced.)
+"""
+_ghost_side_width(width::Float64, mean_width::Float64) =
+    (isnan(width) || width < _DEGENERATE_REL * mean_width) ? mean_width : width
+
+"""
     _build_ghost_geometry(cells, adj, id_idx, edges, sgs; nodata_sides) → NamedTuple
 
 The part of the ghost edges that depends on the mesh alone (fast start-up
@@ -545,7 +557,7 @@ function _build_ghost_geometry(cells       :: Vector{A5Grid.A5Cell},
             # This side is a ghost edge — compute geometry
             width = A5Grid._haversine_m(v1[1], v1[2], v2[1], v2[2])
             # only a degenerate side takes the mean width (0.10.0: was any side under 1 m, Q3)
-            isnan(width) || width < _DEGENERATE_REL * mean_width && (width = mean_width)
+            width = _ghost_side_width(width, mean_width)
 
             # Ghost cell centre approximation: 2× distance from cell centre to edge midpoint
             mid_lon = 0.5 * (v1[1] + v2[1])

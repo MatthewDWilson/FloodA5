@@ -33,6 +33,20 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+Code audit, work packages E and F: seven small fixes, a test set each in
+`test/test_audit_ef.jl`. Lines marked ⚠ change results; nothing is behind a
+flag.
+
+### Fixed
+- A boundary side whose width comes out NaN takes its cell's mean side width,
+  as a vanishing one does (`_ghost_side_width`,
+  `boundaryinputs/boundary_conditions.jl`). The test read
+  `isnan(width) || width < tol && (width = mean)`, and `&&` binds before
+  `||`: a NaN width was kept. Results change only on a mesh with such a side
+  (none known: a NaN width needs a NaN vertex); other meshes are
+  bit-identical. Prepared mesh files are rebuilt once (builder digest). The
+  frozen `surfacewater/reference_init.jl` keeps the old line.
+
 ## [0.25.2] — 2026-12-22
 
 `carlisle_peak_1m` recorded (PATCH: expected values only; no code change).
