@@ -45,8 +45,9 @@ built by `_sgs_mom_work` when the state is assembled; `FlowState.sgs_mom`,
   east / north; `A5Grid.face_cross` at the face's flow level along the face's
   tangent), the lever arm the cell velocity takes for the face.
 - Prototype (not an option; docs/notes/SGS_Crossing_Point_Discussion_2026-12.md):
-  `proto`, a bit mask read from `FLOODA5_SGS_MOM_PROTO` under `:crossing` only
-  (`_sgs_mom_proto`; 0 otherwise, and 0 is `crossing` itself): 1 the cell
+  `proto`, a bit mask read from `FLOODA5_SGS_MOM_PROTO` under `:crossing` and
+  `:speedcap` (`_sgs_mom_proto`; 0 otherwise, and 0 is the option itself;
+  bits 1–8 act under `:crossing` only): 1 the cell
   velocities' lever arms of 0.23.0 (not the crossing points), 2 the inflow
   velocity of `speedcap` (not the uncapped one on the flow path), 4 the inflow
   velocity on the flow path from the upstream cells' velocities alone (`Mpx`,
@@ -54,8 +55,13 @@ built by `_sgs_mom_work` when the state is assembled; `FlowState.sgs_mom`,
   paths (Σ|Q|·|u_k|·p̂_k), 16 the critical-flow limit at the upstream cell's
   still-water level (no velocity head, as under `none`), 32 the cell velocity
   capped at its fastest face's speed (not twice it), 64 the critical-flow
-  limit with the approach velocity head only (not the face's own). 3 is
-  `speedcap`, so 19 is `speedcap` with the still-water limit.
+  limit with the approach velocity head only (not the face's own), 128 the
+  momentum form's rate Φ/V_u at most (w + u)/(2L*) (the energy bound), 256
+  the last step's flow area itself in the velocity form (`face_A` is A·L/L_e
+  with the last step's L_e; kept in `xcx`, so `:speedcap` only), 512 the cap
+  of 32 only in partly wet cells (1·u_max at wet fraction ≤ 0.25, 2·u_max
+  from 0.6, linear between). Under `:crossing` 3 is `speedcap`, so 19 is
+  `speedcap` with the still-water limit.
 """
 mutable struct SGSMomWork
     mode    :: Symbol
@@ -86,7 +92,7 @@ mutable struct SGSMomWork
     xcy     :: Vector{Float64}
     pdx     :: Vector{Float64}       # `:crossing`
     pdy     :: Vector{Float64}
-    proto   :: Int                   # prototype bit mask (`:crossing` only)
+    proto   :: Int                   # prototype bit mask (`:crossing`, `:speedcap`)
     Mpx     :: Vector{Float64}       # prototype 4, 8: one-frame inflow momentum
     Mpy     :: Vector{Float64}
 end

@@ -140,7 +140,10 @@ function _sgs_mom_options!(sm::Union{Nothing,SGSMomWork}; inflow::Symbol = :proj
         return nothing
     end
     sm.inflow = inflow; sm.dt_area = dt === :area; sm.residence = Float64(residence)
-    sm.proto = inflow === :crossing ? _sgs_mom_proto() : 0
+    sm.proto = inflow in (:speedcap, :crossing) ? _sgs_mom_proto() : 0
+    # (prototype 256 keeps the last step's flow area in `xcx`, which crossing uses)
+    (inflow === :crossing && (sm.proto & 256) != 0) &&
+        throw(ArgumentError("FLOODA5_SGS_MOM_PROTO bit 256 is for --sgs-mom-inflow speedcap only"))
     return sm
 end
 
@@ -171,7 +174,7 @@ recorded in the output, and `--rerun` and `--restart` do not see it.
 """
 function _sgs_mom_proto()
     p = parse(Int, get(ENV, "FLOODA5_SGS_MOM_PROTO", "0"))
-    (0 <= p <= 127) || throw(ArgumentError("FLOODA5_SGS_MOM_PROTO takes a bit mask 0–127 (got $p)"))
+    (0 <= p <= 1023) || throw(ArgumentError("FLOODA5_SGS_MOM_PROTO takes a bit mask 0–1023 (got $p)"))
     p != 0 && @warn "SGS momentum prototype FLOODA5_SGS_MOM_PROTO = $p (not recorded in the output)"
     return p
 end
@@ -301,6 +304,14 @@ end
                                   M) where {GC, QCC, VF, POS, K2D, PG, CR, MOM}
     T = eltype(M.ustar); lev = _lev(M)
     @fp T @inbounds begin
+        # prototype 256: the last step's flow area itself. `face_A` holds it as
+        # A·L/L_e with the last step's L_e, which is the last pass A0's `Lstar`
+        # (= L_e under a flow-path option); kept in `xcx` (unused off crossing)
+        p256 = (_mom_proto(M) & 256) != 0
+        if p256
+            Lo = M.Lstar[e]
+            M.xcx[e] = PG === :off ? M.face_A[e] : (Lo > 0.0 ? M.face_A[e] * Lo / M.L[e] : -1.0)
+        end
         M.Astar[e] = 0.0; M.Lstar[e] = M.L[e]; M.ustar[e] = 0.0
         (_mom_cap(M) || _mom_xc(M)) && (M.sface[e] = 1.0)
         _mom_xc(M) && (M.xcx[e] = 0.0; M.xcy[e] = 0.0; M.pdx[e] = M.mnx[e]; M.pdy[e] = M.mny[e])
@@ -332,7 +343,7 @@ end
         end
         # the face velocity: the stored Q over the area it was computed with
         # (the last step's, as `_sgs_mom_rescale`)
-        A_u = M.face_A[e] * L_e / M.L[e]
+        A_u = (p256 && M.xcx[e] >= 0.0) ? M.xcx[e] : M.face_A[e] * L_e / M.L[e]
         M.ustar[e] = _sgs_mom_vel(-M.flux_Q[e], A_u, M.width[e])
     end
     return nothing
@@ -397,6 +408,10 @@ conveys, in place of the wet centroid's level.
             ux = Px * V / den; uy = Py * V / den
             s = sqrt(ux * ux + uy * uy)
             cf = (_mom_proto(a) & 32) != 0 ? 1.0 : 2.0   # prototype 32: the fastest face, not twice it
+            if (_mom_proto(a) & 512) != 0              # prototype 512: so only in partly wet cells
+                wf = a.wfrac[i]                        # (1 at wet fraction ≤ 0.25, 2 from 0.6)
+                cf = wf >= 0.6 ? 2.0 : (wf <= 0.25 ? 1.0 : 1.0 + (wf - 0.25) / 0.35)
+            end
             if s > cf * umax
                 f = s > 0.0 ? cf * umax / s : 0.0
                 ux *= f; uy *= f
@@ -591,6 +606,13 @@ reads are taken at the faces' crossing points (A1).
         ai = M.alpha_i[e]
         Vu = T(ai * M.volume[ci] + (1.0 - ai) * M.volume[cj])   # (volumes Float64: rounded once)
         rm = Vu > 0.0 ? Phi / Vu : 0.0
+        # prototype 128: the momentum form's rate at most Bernoulli's, (w + u)/(2L*)
+        # (Φ/V_u (w − u) ≤ (w² − u²)/(2L*)): a level-pool V_u smaller than the
+        # water conveying the flow cannot recover more head than an energy balance
+        if (_mom_proto(M) & 128) != 0
+            rb = (w + uf) / (2.0 * Lstar)
+            rm = rm < rb ? rm : rb
+        end
         num = dt * om * s * A * ((1.0 - beta) * rm * w + beta * w * w / (2.0 * Lstar))
         den = dt * om * ((1.0 - beta) * rm + beta * uf / (2.0 * Lstar))
         return num, den
@@ -671,7 +693,9 @@ kernel (0.22.0): T is M.flux_Q's.
                           (M.qvec_u[ci] + M.qvec_u[cj]) * M.nf_y[e]) * M.width[e] : 0.0
         h_flow = wse_flow - z_sill
         # the velocity form: Q_prev → A·u_prev
-        Q_prev_eff = _sgs_mom_rescale(Q_prev_eff, A_edge, fA_old * L_e / M.L[e], M.width[e], h_flow)
+        A_old = fA_old * L_e / M.L[e]
+        ((_mom_proto(M) & 256) != 0 && M.xcx[e] >= 0.0) && (A_old = M.xcx[e])   # prototype 256 (A0)
+        Q_prev_eff = _sgs_mom_rescale(Q_prev_eff, A_edge, A_old, M.width[e], h_flow)
         num_add, den_add = _sgs_mom_terms(e, ci, cj, M.flux_Q_prev[e], A_edge, Lstar, h_flow, dt,
                                           Val(:advection), M)
         Q_new = if GC

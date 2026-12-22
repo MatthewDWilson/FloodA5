@@ -56,6 +56,12 @@
 #       still-water level) conserves, ka-cpu = CPU, and is a no-op with the
 #       limit off (64, the approach velocity head only, likewise); 32 (the
 #       cell velocity capped at its fastest face) conserves, ka-cpu = CPU
+#   M13 the evidence prototypes under speedcap (the note §11): 128 (the
+#       momentum form at most Bernoulli), 256 (the last step's true flow area),
+#       512 (the cap of 32 in partly wet cells only) conserve and run alike on
+#       ka-cpu; by hand, 128 keeps uniform flow balanced and bounds a slow face's
+#       gain behind a fast inflow by Bernoulli, 32 caps uniform flow off the
+#       face normals (F5), 512 does not in wet cells
 #
 #   FLOODA5_NO_VIS=1 julia --project=. test/test_sgs_momentum.jl
 
@@ -946,10 +952,14 @@ end
     withenv("FLOODA5_SGS_MOM_PROTO" => "5") do
         _quiet(() -> _sgs_mom_options!(sm; inflow = :crossing)); @test sm.proto == 5
         @test keys(_sgs_mom_proto_args(sm)) == (:mom_proto, :Mpx, :Mpy)
-        _sgs_mom_options!(sm; inflow = :speedcap); @test sm.proto == 0    # crossing only
+        _quiet(() -> _sgs_mom_options!(sm; inflow = :speedcap)); @test sm.proto == 5   # (since M13)
+        _sgs_mom_options!(sm; inflow = :projection); @test sm.proto == 0  # crossing and speedcap only
     end
-    withenv("FLOODA5_SGS_MOM_PROTO" => "128") do
+    withenv("FLOODA5_SGS_MOM_PROTO" => "1024") do
         @test_throws ArgumentError _sgs_mom_options!(sm; inflow = :crossing)
+    end
+    withenv("FLOODA5_SGS_MOM_PROTO" => "256") do               # speedcap only (it uses xcx)
+        @test_throws ArgumentError _quiet(() -> _sgs_mom_options!(sm; inflow = :crossing))
     end
     # 3: the 0.23.0 lever arms and speedcap's inflow — speedcap, bit for bit
     s0, t0 = _m8_run(CPUThreads(); T = 300.0, fix = _FIXES)
@@ -995,4 +1005,69 @@ end
     s32, _ = p32(CPUThreads()); s32k, _ = p32(KACPU)
     @test s32.volume == s32k.volume
     @test sum(s32.volume) + s32.vol_removed ≈ sum(sx.volume) + sx.vol_removed rtol = 1e-9
+end
+
+@testset "M13 — the evidence prototypes (128 energy bound, 256 last area, 512 cap when partly wet)" begin
+    # docs/notes/SGS_Crossing_Point_Discussion_2026-12.md §11: under speedcap,
+    # each conserves mass and runs alike on ka-cpu; 0 is speedcap bit for bit
+    s0, t0 = _m8_run(CPUThreads(); T = 300.0, fix = _FIXES)
+    z, tz = withenv("FLOODA5_SGS_MOM_PROTO" => "0") do
+        _m8_run(CPUThreads(); T = 300.0, fix = _FIXES)
+    end
+    @test tz.n_steps == t0.n_steps && z.volume == s0.volume && z.edges.flux_Q == s0.edges.flux_Q
+    for b in ("128", "256", "512", "896")
+        pb(be) = withenv("FLOODA5_SGS_MOM_PROTO" => b) do
+            _quiet(() -> _m8_run(be; T = 300.0, fix = _FIXES))
+        end
+        sb, _ = pb(CPUThreads()); sk, _ = pb(KACPU)
+        @test sb.volume == sk.volume
+        @test sum(sb.volume) + sb.vol_removed ≈ sum(s0.volume) + s0.vol_removed rtol = 1e-9
+    end
+    # uniform flow by hand (M1, M2): 128 leaves the balance; 32 caps a uniform
+    # velocity that is not along a face normal (the review's F5), 512 does not
+    # where the cells are wet
+    for (fam, _) in FAMILIES
+        st, sm, a = _uniform(MESHFILES[fam], :advection)
+        n = length(st.cell_ids); E = st.edges
+        in1, _ = _interior(st, sm)
+        err(b) = (sm.ubx .= 0.0; sm.uby .= 0.0;
+                  foreach(i -> _sgs_mom_perot_k!(i, merge(a, (mom_proto = b,))), 1:n);
+                  maximum(i -> hypot(sm.ubx[i] - U0[1], sm.uby[i] - U0[2]), findall(in1)) / hypot(U0...))
+        @test err(512) < 2e-3
+        e512 = err(512); e32 = err(32)
+        @test e32 >= e512 - 1e-12
+        fam == "rotcart" && @test e32 > 0.05          # squares at 30° to the flow: 1 − cos 30°
+        sm.ubx .= U0[1]; sm.uby .= U0[2]
+        a128 = merge(a, (mom_proto = 128,))
+        foreach(i -> _sgs_mom_inflow_k!(i, a128, Val(:advection)), 1:n)
+        worst = 0.0
+        for e in 1:E.n_edges
+            (in1[E.cell_i[e]] && in1[E.cell_j[e]]) || continue
+            Qn = E.flux_Q[e]; abs(Qn) > 1e-9 || continue
+            num, den = _sgs_mom_terms(e, E.cell_i[e], E.cell_j[e], Qn, sm.Astar[e], E.L[e], H0, 1.0,
+                                      Val(:advection), a128)
+            worst = max(worst, abs(num - den * Qn) / (den * abs(Qn)))
+        end
+        @test worst < 1e-10
+    end
+    # 128 by hand: a slow face behind a fast inflow (w > u) with a small momentum
+    # volume gains at most Bernoulli's (w² − u²)/(2L*) a second
+    st, sm, a = _uniform(MESHFILES["hex"], :advection)
+    E = st.edges; n = length(st.cell_ids); in1, _ = _interior(st, sm)
+    sm.ubx .= 3 * U0[1]; sm.uby .= 3 * U0[2]               # the upstream cells three times as fast
+    st.volume .*= 1e-3                                      # a small momentum volume
+    foreach(i -> _sgs_mom_inflow_k!(i, a, Val(:advection)), 1:n)
+    winf(e) = (Qn = E.flux_Q[e]; c = Qn > 0.0 ? E.cell_j[e] : E.cell_i[e]; s = Qn > 0.0 ? 1.0 : -1.0;
+               -s * (sm.Mx[c] * sm.nx[e] + sm.My[c] * sm.ny[e]) / sm.Phi[c])
+    e = findfirst(k -> in1[E.cell_i[k]] && in1[E.cell_j[k]] && abs(E.flux_Q[k]) > 1e-6 &&
+                       winf(k) > 1.5 * abs(sm.ustar[k]), 1:E.n_edges)
+    @test e !== nothing
+    u = abs(sm.ustar[e]); w = winf(e); Qn = E.flux_Q[e]; A = sm.Astar[e]; Ls = E.L[e]; dt = 1e-2
+    bern = (w^2 - u^2) / (2 * Ls)
+    for b in (0, 128)
+        num, den = _sgs_mom_terms(e, E.cell_i[e], E.cell_j[e], Qn, A, Ls, H0, dt, Val(:advection),
+                                  merge(a, (mom_proto = b,)))
+        du = (abs((Qn + num) / (1 + den)) - abs(Qn)) / A / dt   # the term's acceleration
+        b == 0 ? (@test du > 2 * bern) : (@test 0.0 < du <= bern * (1 + 1e-9))
+    end
 end
