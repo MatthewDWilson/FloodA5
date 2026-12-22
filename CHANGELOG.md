@@ -80,6 +80,25 @@ flag.
   `clamp_vol` and `clamp_total` — which now equals the volume the run gained
   (and −`mb_err` when nothing else is lost; the mass balance itself never
   included the clamp and is unchanged). Order 1 is unchanged.
+- A flag that takes a value and is the last argument, with nothing after it,
+  is an `ArgumentError` (`_pop_flag`). It was dropped without a word and the
+  run went on with the flag's default: `… --output-interval` at the end of a
+  command line gave frames every 60 s. (A flag followed by another flag
+  still takes that flag as its value, as before; most such cases end in an
+  "unexpected arguments" or a parse error.)
+- Numeric flags are checked while the command line is read
+  (`_flag_number`: an `ArgumentError` with the flag, its range and the value
+  given, before any mesh is loaded): `--sim-duration` ≥ 0, `--dt-max` > 0
+  (Inf allowed), `--rainfall` ≥ 0, `--manning-n` ≥ 0, `--output-interval`
+  ≥ 0 (Inf allowed), `--swe-order` 1–2, `--swe-viscosity` ≥ 0, `--sgs-bins`
+  ≥ 2, `--sgs-samples` and `--dem-samples` ≥ 1, `--dx` > 0, `--meshres` ≥ 0,
+  `--cartesian-lat-ref` within ±90°, `--vis-port` 1–65535, the EPSG codes
+  ≥ 1, `--injection-point` and `--rainpoint` latitudes within ±90° and
+  longitudes within ±360°, a rain point's rate ≥ 0; NaN is refused
+  everywhere, and a value that is not a number gets the same kind of
+  message instead of Julia's parse error. Runs with valid values are
+  unchanged. An injection point's rate may still be negative (an
+  abstraction).
 
 ## [0.25.2] — 2026-12-22
 

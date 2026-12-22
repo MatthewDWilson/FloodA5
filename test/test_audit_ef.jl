@@ -7,6 +7,7 @@
 #   E2  flood durations are summed in Float64 (the output stays Float32)
 #   E3  a point source's cell is the nearest with Δlon scaled by cos(lat)
 #   E4  the SWE clamp volume is the water the clamp added (order 2: half a stage's)
+#   E5  a flag given last, without its value, is an error; numeric flags are range-checked
 #
 #   FLOODA5_NO_VIS=1 julia --project=. test/test_audit_ef.jl
 
@@ -135,4 +136,43 @@ end
     @test clamp > 1e-3                                       # the clamp did act
     @test s.vol_removed == 0.0
     @test isapprox(gain, clamp; rtol = 1e-9)
+end
+
+@testset "E5 — a flag without a value, numbers out of range" begin
+    # _pop_flag: the value after the flag; a flag at the end has none
+    @test _pop_flag(["--a", "1", "--b", "x"], "--b") == ("x", ["--a", "1"])
+    @test _pop_flag(["--a", "1"], "--c") == (nothing, ["--a", "1"])
+    @test _pop_flag(["--a", "-1.5"], "--a") == ("-1.5", String[])           # a negative number is a value
+    e = try _pop_flag(["--a", "1", "--b"], "--b"); nothing catch err; err end
+    @test e isa ArgumentError && occursin("--b needs a value", e.msg)
+    # _flag_number: type, NaN, finiteness and range, with the flag in the message
+    @test _flag_number(Int, "--n", "12"; min = 1) === 12
+    @test _flag_number(Float64, "--x", " 2.5 "; min = 0, xmin = true) === 2.5
+    @test _flag_number(Float64, "--x", "0"; min = 0) === 0.0
+    @test _flag_number(Float64, "--x", "Inf"; min = 0, finite = false) === Inf
+    msg(f) = try f(); "" catch err; err isa ArgumentError ? err.msg : rethrow() end
+    @test occursin("--n needs a whole number (got '1.5')", msg(() -> _flag_number(Int, "--n", "1.5")))
+    @test occursin("--x needs a number (got 'abc')", msg(() -> _flag_number(Float64, "--x", "abc")))
+    @test occursin("--x must be > 0 (got '0')", msg(() -> _flag_number(Float64, "--x", "0"; min = 0, xmin = true)))
+    @test occursin("--x must be ≥ 0 (got '-1')", msg(() -> _flag_number(Float64, "--x", "-1"; min = 0)))
+    @test occursin("--p must be ≥ 1 and ≤ 65535", msg(() -> _flag_number(Int, "--p", "70000"; min = 1, max = 65535)))
+    @test occursin("--x must be ≥ 0 (got 'NaN')", msg(() -> _flag_number(Float64, "--x", "NaN"; min = 0)))
+    @test occursin("--x must be ≥ 0 (got 'Inf')", msg(() -> _flag_number(Float64, "--x", "Inf"; min = 0)))
+    @test occursin("--x must be a finite number", msg(() -> _flag_number(Float64, "--x", "-Inf")))
+    # the command line: refused while the flags are read, before any mesh is loaded
+    base = ["--meshload", joinpath(mktempdir(), "no_such_mesh.parquet")]
+    cli(extra...) = msg(() -> _quiet(() -> main(vcat(base, collect(String, extra)))))
+    @test occursin("--output-interval needs a value", cli("--sim-duration", "60", "--output-interval"))
+    @test occursin("--sim-duration must be ≥ 0 (got '-60')", cli("--sim-duration", "-60"))
+    @test occursin("--dt-max must be > 0", cli("--dt-max", "0"))
+    @test occursin("--rainfall must be ≥ 0", cli("--rainfall", "-5"))
+    @test occursin("--manning-n must be ≥ 0", cli("--manning-n", "-0.03"))
+    @test occursin("--output-interval must be ≥ 0", cli("--output-interval", "-1"))
+    @test occursin("--swe-order must be ≥ 1 and ≤ 2", cli("--flow-model", "swe", "--swe-order", "3"))
+    @test occursin("--sgs-bins must be ≥ 2", cli("--sgs-bins", "1"))
+    @test occursin("--vis-port must be ≥ 1 and ≤ 65535", cli("--vis-port", "0"))
+    @test occursin("--injection-point (lat) must be ≥ -90 and ≤ 90", cli("--injection-point", "172.6,-43.5,1"))
+    @test occursin("--rainpoint (rate, mm/h) must be ≥ 0", cli("--rainpoint", "-43.5,172.6,-1"))
+    @test occursin("--inflow-point (lat) needs a number", cli("--inflow-point", "x,172.6,q.csv"))
+    @test occursin("--bc-epsg must be ≥ 1", cli("--bc-epsg", "0"))
 end

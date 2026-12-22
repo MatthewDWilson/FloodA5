@@ -406,7 +406,11 @@ those too (LEGACY.md §U3.5).
 
 All arguments are named flags; position does not matter. Run from the
 repository root: `julia --project=. --threads auto FloodModel.jl [flags]`.
-`--help` prints the reference, `--version` the version.
+`--help` prints the reference, `--version` the version. A flag that takes a
+value and is given last, with nothing after it, is an error, and so is a
+number outside its flag's range (a negative `--sim-duration`, `--rainfall`
+or `--manning-n`, `--dt-max 0`, a latitude beyond ±90°, …): the run stops
+with an `ArgumentError` naming the flag before any mesh is read.
 
 ### 4.1 Mesh options
 
