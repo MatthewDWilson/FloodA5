@@ -72,7 +72,10 @@ SGS crossing points (plan P4 of the SGS GPU/momentum plan;
   `docs/notes/SGS_Crossing_Point_Discussion_2026-12.md` §9; bits 16, 32 and
   64 (the critical-flow limit at the still-water level or with the approach
   head only, the cell velocity capped at its fastest face) and the shallow
-  cells of D3 in §10.
+  cells of D3 in §10. Since branch `wps19-sgs-evidence` it is read under
+  `--sgs-mom-inflow speedcap` too (bits 1–8 act under `crossing` only), with
+  bits 128 (the momentum form at most Bernoulli), 256 (the last step's true
+  flow area) and 512 (bit 32's cap in partly wet cells only): §11 (test M13).
 
 ## [0.23.1] — 2026-12-21
 

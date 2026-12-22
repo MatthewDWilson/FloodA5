@@ -29,7 +29,32 @@ limit with the approach velocity head only, and the cell velocity capped at
 its fastest face. The summary, §6 and §8 gain *[third batch]* blocks; the
 earlier text is kept. §9 is unchanged except for pointers to §10.
 
+**Fourth batch (2026-12-23).** An independent review of SGS momentum set
+four tests with predictions; §11 runs them (branch `wps19-sgs-evidence`).
+The summary gains a *[fourth batch]* block; the rest is unchanged.
+
 ## Summary
+
+*[fourth batch]* What the review's tests established (§11):
+- **The 26.6° oblique failure goes once the channel is sub-grid.** With
+  blocks of 50 m and 75 m (channel width over block 0.3 and 0.2) `speedcap`
+  stands +0.064 and +0.080 m above the analytic level, against +0.285 m on
+  25 m blocks, where the channel's cut on a y-face (33.5 m) is longer than
+  the face. `none` agrees within 0.012 m. The y-face $`a_p`$ falls from 0.81
+  to 0.59 and 0.50 ($`\cos\varphi`$ 0.447). 45° drifts up to +0.106 m at
+  75 m, under `none` too. **Measured.** N6 is not justified by this.
+  **Interpretation.**
+- **An energy bound on the momentum form (bit 128) fails the ladder.** It slows
+  the dam-break fronts (Ritter 576 → 400 m, exact 706), moves
+  `channel_constriction` by +0.031 m, and at Carlisle gives 11% more steps
+  and a fast cell. **Measured.**
+- **The area inconsistency F6 (bit 256) is real but small.** It leaves
+  steady cases and the dam breaks as they were (bit-identical on the flat
+  beds), so it is not why the Ritter front runs short. **Measured.**
+- **The Perot cap at the fastest face in partly wet cells only (bit 512)
+  works.** Bit 32 fails the uniform-flow tests by 12–14% on three mesh
+  families. 512 passes them, changes no ladder case, and at Carlisle takes
+  5.8% fewer steps than `speedcap` with no cell above 3 m/s. **Measured.**
 
 *[third batch]* What D3 established (§10):
 - **Partly wet cells on steep beds have Perot velocities far above their
@@ -1436,3 +1461,247 @@ section). Scripts in `test/wp1_runs/wps17/` (git-ignored):
   Carlisle numbers above.
 - **Tests:** `FLOODA5_NO_VIS=1 julia --project=. -t 4 test/test_sgs_momentum.jl`
   (M1–M12) passes.
+
+## 11. Fourth batch: the review's evidence plan (2026-12-23)
+
+An independent review of SGS momentum (2026-12-23) agreed with §10. It
+proposed `speedcap` with `--sgs-mom-dt area --sgs-mom-residence on` as the
+candidate scheme. It made seven findings on the code (F1–F7) and set four
+tests, each with a prediction. This section runs them. §11.1–11.5 are
+measurements, with each prediction's verdict; §11.6 is the interpretation.
+Branch `wps19-sgs-evidence`, which starts from `wps17-sgs-crossing` at
+`b8a2866`.
+
+### 11.1 What was run
+
+- **Three more prototype bits.** `FLOODA5_SGS_MOM_PROTO` is still
+  diagnosis-only and still not recorded in the output. It is now read under
+  `--sgs-mom-inflow speedcap` as well as under `crossing`, and takes a mask
+  from 0 to 1023. Bits 1–8 act under `crossing` only.
+
+  | bit | what it changes | the review's finding |
+  |---|---|---|
+  | 128 | the momentum form's rate $`\Phi/V_u`$ is capped at $`(w + u_f)/(2L^*)`$, so the term recovers at most Bernoulli's head $`(w^2 - u_f^2)/(2L^*)`$ | F1/F2: $`V_u`$ is a pond on a steep cell, so the term can create energy |
+  | 256 | the velocity form reads the last step's flow area itself | F6: `face_A` holds $`A L/L_e`$ with the last step's $`L_e`$ but is read back with this step's |
+  | 512 | the Perot cap of bit 32 ($`1\cdot u_{max}`$) only in partly wet cells: $`1\cdot u_{max}`$ at a wet fraction of 0.25 or less, $`2\cdot u_{max}`$ from 0.6, linear between | F5: bit 32 caps uniform flow that does not run along a face normal |
+
+  Bit 256 keeps the area in `xcx`, an array that `crossing` uses, so it is
+  refused under `crossing`. With the switch unset every run is unchanged:
+  `speedcap` on W39X repeats the Xeon's Carlisle run of §9.4 exactly (5222
+  steps, 615 432 m³, to the digits printed). M12 and the new M13 pass; M13 runs each bit on
+  `ka-cpu` against the CPU, and the bound of bit 128 by hand.
+- **Machine.** W39X (AMD Ryzen Threadripper 9970X, 32 cores), with 2–4
+  threads per run, 2026-12-23. Commands are in §11.7.
+- **The scheme.** Every run marked "`speedcap`" below has
+  `--sgs-momentum advection --sgs-mom-inflow speedcap --sgs-mom-dt area
+  --sgs-mom-residence on`, plus the bits named.
+
+### 11.2 Item 1: the oblique channel against the channel's width
+
+The review's hypothesis (F4): at 26.565° the 15 m channel cuts a y-face
+(normal north–south) over $`15/\sin 26.6° = 33.5`$ m, which is longer than
+the 25 m face. So the channel is not sub-grid there. Blocks of 50 m and 75 m
+make $`W/\Delta x`$ 0.3 and 0.2, and the cut 0.67 and 0.45 of the face.
+
+**Method.** `oblique_channel`'s own DEM (5 m pixels) and inflow; SGS meshes
+of whole 5, 10 and 15-pixel blocks with pixel tables (as the case, through
+`block_dem.jl`); 3 h at 25 m³/s.
+- **Level error:** the mean over the reach s = 400–1000 m of the cell level
+  less the analytic level, over the cells within half a block of the axis
+  (the case's measure).
+- **a_p:** the flow-path factor of the faces in the reach with
+  $`\lvert Q \rvert`$ > 1 m³/s, from `_sgs_path` at the end state's levels,
+  as pass A0 takes it. Medians.
+
+**Measured** at 26.565° (level − analytic, m):
+
+| block | $`W/\Delta x`$ | y-face cut / face | `none` | plain `advection` (projection) | `speedcap` | `speedcap` + 896 | y-face $`a_p`$ | x-face $`a_p`$ |
+|---|---|---|---|---|---|---|---|---|
+| 25 m | 0.6 | 1.34 | +0.082 | +0.445 | +0.285 | +0.285 | 0.81 (22 faces) | 0.96 (32) |
+| 50 m | 0.3 | 0.67 | +0.052 | +0.307 | **+0.064** | +0.064 | 0.59 (5) | 0.91 (11) |
+| 75 m | 0.2 | 0.45 | +0.078 | +0.263 | **+0.080** | +0.080 | 0.50 (4) | 0.90 (7) |
+| $`\cos\varphi`$ | | | | | | | 0.447 | 0.894 |
+
+The same blocks at the other two angles (`none` / `speedcap`):
+
+| block | 0° | 45° | 45°: $`a_p`$ (both faces; $`\cos\varphi`$ 0.707) |
+|---|---|---|---|
+| 25 m | −0.030 / −0.031 | +0.060 / +0.075 | 0.89 |
+| 50 m | −0.057 / −0.062 | +0.092 / +0.098 | 0.80–0.83 |
+| 75 m | not valid (the channel's axis lies on a row of block faces) | +0.103 / +0.106 | 0.77–0.79 |
+
+- The reach holds 22, 11 and 11 cells at 26.6° (45°: 17, 9 and 5).
+- At 50 m and 75 m every scheme runs at `--dt-max` (2 s; 5400 steps).
+  At 25 m the steps are: `none` 5400, projection 7148, `speedcap` 9540,
+  `speedcap` + 128 8169, `speedcap` + 896 8194.
+- The plain projection stays 0.26–0.45 m high at every block size: the
+  staircase turn of §1 does not go away when the channel becomes sub-grid.
+
+**Verdict: partly held.**
+- At 26.6°, $`W/\Delta x \le 0.3`$, the error is within ±0.10 m under
+  `speedcap` (+0.064, +0.080) and under `none` (+0.052, +0.078).
+  `speedcap` and `none` now agree within 0.012 m, against 0.20 m at 25 m.
+- The y-face $`a_p`$ falls towards $`\cos\varphi`$, but is not near 0.45 at
+  0.3: it is 0.59 at 0.3 and 0.50 at 0.2.
+- The saw that costs `speedcap` +0.285 m at 25 m is therefore not generic.
+  It belongs to a channel wider than its cut faces allow. On this evidence
+  N6 (consistent cuts) is not justified.
+- The angles do not all come together, though. With larger blocks 45° drifts
+  up, to +0.106 m at 75 m (just outside ±0.10 m), and its $`a_p`$ stays
+  above $`\cos\varphi`$. 0° moves down to −0.06 m at 50 m. Both happen under
+  `none` too, so this residual is not in the momentum terms.
+
+### 11.3 Item 2: the energy bound (bit 128)
+
+**Measured.** The ladder ([sc] = `speedcap`; levels in m; fronts at 120 s,
+m):
+
+| variant | 0° | 26.6° | 45° | A5 strip δ / storage | constriction − Borda | transition: drawdown / upstream − Borda | jump: chute / toe / downstream − 1-D | Ritter front, the case's `front01` (exact 706.5) | Stoker bore (exact 500.0) / plateau (exact 1.103) |
+|---|---|---|---|---|---|---|---|---|---|
+| `speedcap` | −0.031 | +0.285 | +0.075 | −0.254 / 3.619 | +0.018 | −0.405 / −0.007 | 0.285 / 426 / −0.071 | 576.3 | 496.6 / 1.115 |
+| + 128 | −0.031 | +0.285 | +0.075 | −0.254 / 3.619 | **+0.049** | −0.402 / −0.006 | 0.282 / 426 / −0.072 | **399.7** | **450.9 / 1.132** |
+| + 256 | −0.031 | +0.285 | +0.075 | −0.254 / 3.619 | +0.018 | −0.405 / −0.007 | 0.285 / 426 / −0.071 | 576.3 | 496.6 / 1.115 |
+| + 512 | −0.031 | +0.285 | +0.075 | −0.253 / 3.619 | +0.018 | −0.405 / −0.007 | 0.285 / 426 / −0.071 | 576.3 | 496.6 / 1.115 |
+| + 896 (all three) | −0.031 | +0.285 | +0.075 | −0.254 / 3.619 | **+0.062** | −0.402 / −0.006 | 0.282 / 426 / −0.072 | **399.7** | **450.9 / 1.132** |
+
+Carlisle A5 res 18 to 3600 s (CPU, 4 threads per run):
+
+| run | steps | storage at 3600 s (m³) | cells > 3 m/s (> 5) at 3600 s | fastest cell at 3600 s (m/s) | fastest in any frame (m/s) |
+|---|---|---|---|---|---|
+| `speedcap` | 5222 | 615 432 | 0 (0) | 2.81 | 5.22 |
+| + 32 | 4725 | 616 916 | 0 (0) | 2.23 | 2.43 |
+| + 128 | **5796** | 616 216 | **2 (1)** | **11.64** | 11.64 |
+| + 256 | 5202 | 615 416 | 0 (0) | 2.76 | 4.98 |
+| + 512 | **4920** | 615 847 | 0 (0) | 2.36 | 2.37 |
+| + 640 (128 + 512) | 4903 | 616 514 | 0 (0) | 2.35 | 2.35 |
+| + 896 (all three) | 4903 | 616 510 | 0 (0) | 2.35 | 2.35 |
+
+- Under bit 128 the fast cell is 23299 of the output file: 11.6 m/s at a
+  depth of 0.15 m, where `speedcap` has 0.78 m. It is the cell that also
+  gives `speedcap`'s fastest frame (5.22 m/s at 2112 s).
+- On the 25 m oblique channel bit 128 cuts the steps from 9540 to 8169 and
+  leaves the level as it was (§11.2).
+
+**Verdict: did not hold.**
+- The ladder does not stay unchanged to millimetres. `channel_constriction`
+  moves by +0.031 m (+0.044 m with 896, now outside its ±0.05 m mark).
+- The dam-break fronts slow: Ritter's front at 120 s goes from 576 to 400 m
+  (exact 706), and Stoker's bore from 497 to 451 m (exact 500).
+- At Carlisle, bit 128 alone gives more steps (+11%) and a fast cell, not
+  fewer. With 512 the fast cells go, but that is 512's doing (compare 512
+  alone).
+
+### 11.4 Item 3: the last step's flow area (bit 256)
+
+**Measured** (the tables of §11.3):
+- The dam-break runs with bit 256 are bit-identical to those without it,
+  every frame and every variable (`scr/cmp_h5.jl`).
+- On the steady cases the metrics agree with `speedcap`'s to the digits
+  printed, though the runs differ (their frame times differ).
+- Carlisle: 5202 steps against 5222, storage −16 m³, fastest frame
+  4.98 m/s against 5.22.
+
+**Verdict: half held.**
+- Steady cases do not move.
+- The Ritter front does not move either: its 576 m against 706 m is not F6.
+  On a flat bed a wet cell is fully wet, so the flow path is the face's own
+  length, $`L_e`$ never changes, and bit 256 changes nothing.
+- F6 is real wherever the flow path moves (Carlisle's results move), but
+  its effect there is small.
+
+### 11.5 Item 4: the Perot cap in partly wet cells only (bit 512)
+
+**Measured.** M1 and M2 of `test/test_sgs_momentum.jl` (uniform flow set
+by hand, interior cells; M2 over faces whose cells have only interior
+neighbours), run with the bits (`r/m1chk.jl`):
+
+| mesh | M1, relative error of the Perot velocity: bit 0 / 32 / 512 | cells capped by 32 | M2, worst imbalance of the terms: bit 0 / 32 / 512 |
+|---|---|---|---|
+| hex | 1e-11 / **0.132** / 1e-11 | 23 of 23 | 6e-10 / **0.066** / 6e-10 |
+| Voronoi | 3e-11 / **0.120** (median 0.035) / 3e-11 | 73 of 81 | 1e-10 / **0.243** / 1e-10 |
+| tri-equi | 2e-11 / 1e-5 / 2e-11 | 0 of 90 | 3e-11 / 7e-6 / 3e-11 |
+| rotated squares | 3e-11 / **0.136** / 3e-11 | 85 of 85 | 2e-11 / **0.145** / 2e-11 |
+
+On tri-equi the test velocity (0.7, −0.4) happens to run along a face
+normal, so 32 does not bind there.
+
+**Measured.**
+- Ladder: unchanged (§11.3).
+- Carlisle: 4920 steps against 5222 (−5.8%), storage +415 m³ (+0.07%), and
+  no cell above 3 m/s in any frame (fastest 2.37 m/s against 5.22).
+- Bit 32 at Carlisle does a little more (4725 steps), but it fails M1/M2.
+
+**Verdict: held.** Bit 32 fails M1 by 12–14% on three of the four
+families, as F5 predicted. Restricted to partly wet cells (512), the cap
+leaves M1/M2 exact and the ladder unchanged, and keeps most of the Carlisle
+gain.
+
+### 11.6 Interpretation of the fourth batch
+
+**Interpretation**, from §11.2–11.5:
+- **The 26.6° oblique failure at 25 m is a test outside the scheme's
+  regime, not a generic saw.** Once the channel's cuts fit inside the faces,
+  `speedcap` and `none` agree, and both are within the check at 26.6°. The
+  oblique case at 25 m measures a channel that is not sub-grid on its
+  y-faces. Its ±0.10 m check (and §6's release criterion "every angle, every
+  mesh") should be read for $`W/\Delta x \lesssim 0.3`$. The 45° drift at
+  larger blocks is a separate residual, in `none` as well.
+- **The energy bound is the wrong fix for F1/F2.** In a bore or a front the
+  momentum form is the right physics: momentum is conserved and energy is
+  dissipated, so the momentum form legitimately exceeds Bernoulli there.
+  Capping it slows every front and moves Borda's expansion. Whatever creates
+  energy on Carlisle's steep cells is not removed by capping this rate
+  everywhere: 128 alone makes Carlisle worse. A bound would at least have to
+  leave expansions and fronts alone, and none of the evidence here says how
+  to tell them from the steep-cell case at the face.
+- **F6 is a consistency bug with little effect.** Worth fixing when the
+  code is next touched (store the area, not $`A L/L_e`$, or keep $`L_e`$;
+  either way the checkpoint must carry it). It does not explain the Ritter
+  front.
+- **The partly-wet Perot cap is the measure that works.** It acts only
+  where §10 found the excess (cells less than about a quarter wet), passes
+  the exactness tests, changes no ladder case, and removes Carlisle's fast
+  cells with 6% fewer steps. Its thresholds (0.25, 0.6) are this
+  prototype's choice and have not been tuned.
+
+### 11.7 Commands of the fourth batch
+
+W39X, branch `wps19-sgs-evidence` at the commit that adds bits 128, 256 and
+512. Scripts are in `test/wp1_runs/wps19/r/` (git-ignored), and the outputs
+copied back are in `test/wp1_runs/wps19/res/`.
+- **Item 1** (`r/width.jl`, `r/width2.jl` for 0° and 45°, each run by
+  `r/wrun.jl`, in-process, so that the end state is kept for $`a_p`$):
+
+  ```
+  julia --project=. cases/scripts/oblique_channel_dem.jl width/K10 26.565
+  julia --project=. cases/scripts/block_dem.jl width/K10/dem5.tif width/K10/demK.tif 10
+  julia --project=. --threads 1 FloodModel.jl --meshgen-cartesian width/K10/demK.tif --dem width/K10/dem5.tif
+    --meshout width/K10/m_sgs_px.parquet --flow-model sgs --sgs-sampling pixels --mesh-only
+  FLOODA5_SGS_MOM_PROTO=896 julia --project=. -t 2 r/wrun.jl width/K10 50 fix896 --
+    --meshload width/K10/m_sgs_px.parquet --flow-model sgs --inflow-point 50.999942045,0.00029136,width/K10/inflow.csv
+    --manning-n 0.035 --sim-duration 10800 --dt-max 2 --output-interval 600
+    --sgs-momentum advection --sgs-mom-inflow speedcap --sgs-mom-dt area --sgs-mom-residence on
+  ```
+
+  (likewise K5 and K15; `none` without the `--sgs-*` flags, the
+  projection with `--sgs-momentum advection` alone).
+- **Ladder** (`r/lad.jl`): `FLOODA5_SGS_MOM_PROTO=B DIAG_DIR=wps19 DIAG_P=4
+  DIAG_T=2 julia --project=. test/diag_sgs_mom_ladder.jl TAG
+  oblique_channel,sgs_strip,channel_constriction,channel_transition,channel_jump,dam_break_1d
+  -- --sgs-mom-inflow speedcap --sgs-mom-dt area --sgs-mom-residence on`,
+  for B = 0, 128, 256, 512, 896.
+- **Carlisle** (`r/carl.jl`): §9.7's command with `--sgs-mom-inflow speedcap
+  --sgs-mom-dt area --sgs-mom-residence on`, `-t 4`, and
+  `FLOODA5_SGS_MOM_PROTO` = 0, 32, 128, 256, 512, 640, 896. The mesh is the
+  layout-5 mesh of §9.4, copied over. The fast cells were found with
+  `r/fast.jl`.
+- **M1/M2 with the bits:** `r/m1chk.jl`. **Tests:**
+  `FLOODA5_NO_VIS=1 julia --project=. -t 4 test/test_sgs_momentum.jl`
+  (M1–M13) passes.
+- **Not verified:**
+  - the bits on the GPU;
+  - `ci/run_tests.sh`;
+  - item 1 on irregular meshes (T1);
+  - the reach statistics at 50 m and 75 m, which rest on 5–11 cells;
+  - why bit 128 makes cell 23299 shallow and fast;
+  - the 512 thresholds, which are untuned.
