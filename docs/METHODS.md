@@ -298,8 +298,25 @@ the reference against which the local-inertial choices were made, and at
 ## 4. Time step
 
 The step is adaptive, bounded above by `--dt-max` (default 60 s), and the
-last step is cut to end exactly at `--sim-duration`. If no cell is wet the
-step is `dt_max`.
+last step is cut to end exactly at `--sim-duration`. If no cell is wet and
+nothing adds water the step is `dt_max`.
+
+The step is chosen before its sources are added, and a dry cell sets no
+limit, so the step is also bounded by what its own sources add
+(`--dt-source on`, the default from 0.26.0): for every cell with point
+sources of total discharge $`Q`$, plan area $`A`$ and CFL length $`\ell`$,
+
+```math
+\Delta t^3 \le \frac{C^2 \ell^2 A}{g \, Q}
+```
+
+the step whose own dose, $`h = Q \Delta t / A`$ in a dry cell, meets the CFL
+condition $`\Delta t \le C \ell / \sqrt{g h}`$; and $`\Delta t^3 \le C^2 \ell^2 / (g r)`$ for rain of rate
+$`r`$ on the smallest cell it falls on. It is computed from the sources alone,
+the same for every flow model and backend ($`\ell = 4A/P`$; $`A/P`$ for SWE), and
+binds on a dry start — 4.3 s instead of 60 s for 100 m³/s into a 20 m cell —
+and wherever a source's dose per step is deep against the water in its cell
+(HYDRAULICS §5). `--dt-source off` gives the step before 0.26.0.
 
 - **Standard flow** (`--cfl-mode local`): $`\Delta t = C \cdot \min`$ over wet cells
   ($`h > 0.1`$ mm) of $`\ell_i/\sqrt{g h_i}`$, with $`\ell = 4A/P`$ and $`C`$ = `--courant` (default

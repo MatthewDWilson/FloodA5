@@ -1040,7 +1040,10 @@ too; Float64 ran the 40 s tried). Their `--dt-max` is 0.25 s per metre of
 cell (0.25 s at 1 m, 0.5 s at 2 m): on the dry domain the first step is
 `--dt-max` long and takes in 10 s of the inflows at once with the 10 s of
 `carlisle_peak`; the cap binds only while the deepest wet cell is
-shallower than ~0.8 m (Courant 0.7), that is on the first step. Every output keeps the cell
+shallower than ~0.8 m (Courant 0.7), that is on the first step. (From
+0.26.0 the source-aware bound, `--dt-source on`, shortens that step by
+itself — HYDRAULICS §5; the cases keep their `--dt-max`, and the recorded
+1 m and 2 m runs were made before it.) Every output keeps the cell
 polygons and the mesh file's checksum (`--embed-mesh geometry`), not a copy
 of the mesh. `carlisle_peak_1m` compares the 2 m and 5 m runs with the 1 m
 run, `carlisle_peak_1m_sgs` every run with the 1 m and 2 m standard-flow runs

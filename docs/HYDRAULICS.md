@@ -71,6 +71,7 @@ explicit flags always win. `--scheme v0.2` reproduces the 0.2.x defaults and
 | `--open-boundary` | `normal` | `normal` | — (own transmissive boundary) |
 | `--source-order` | `pre` | `post` | `pre` (only) |
 | `--dt-max` | 60 s | 60 s | 60 s |
+| `--dt-source` | `on` | `on` | `on` |
 | SGS only | — | `--sgs-conveyance 2d`, `--sgs-path face`, `--sgs-critical on`, `--sgs-momentum none`; at mesh generation `--sgs-connectivity on`, `--sgs-sampling bilinear`, `--sgs-samples 1600`, `--sgs-bins 100` | — |
 | SWE only | — | — | `--swe-order 2`, `--swe-viscosity 0` |
 
@@ -339,6 +340,40 @@ wherever $`\sqrt{g h}\cdot 0.1\ \text{s} > \text{courant}\cdot\min(\ell, 1\ \tex
 below, and deep water breaks into a checkerboard (the 1 m Carlisle mesh,
 §15.18). The run warns the first time the floor overrides the CFL step,
 with the Courant number it implies, and counts such steps at the end.
+
+**Sources (`--dt-source on`, the default from 0.26.0).** The step is chosen
+from the state at its start, before the step's sources are added, and a dry
+cell sets no limit. On a dry domain the step would be `--dt-max` long: at the
+default 60 s an inflow of 100 m³/s puts 6000 m³ into one cell before any face
+has seen it (15 m of water on a 20 m cell), and the step that routes it runs
+at a Courant number of tens. The step is therefore also bounded by what its
+own sources add. A source adding depth at the rate $`\rho`$ leaves
+$`h = \rho \, \Delta t`$ in a dry cell; the CFL step of that film,
+$`\Delta t \le C \ell / \sqrt{g h}`$, holds for the step that made it when
+
+```math
+\Delta t^3 \le \frac{C^2 \ell_i^2}{g \, \rho_i}, \qquad \rho_i = \frac{Q_i}{A_i} + r
+```
+
+with $`Q_i`$ the sum of the point sources in cell $`i`$ (inflows, injections, rain
+points, `.bci` edge inflows; each at the rate the step applies), $`A_i`$ its
+plan area, $`r`$ the rain rate and $`C`$ the Courant number. For a point source
+alone this is $`\Delta t^3 \le C^2 \ell^2 A / (g Q)`$: 4.3 s for 100 m³/s on a 20 m cell,
+0.08 s on a 1 m cell. Rain alone takes its largest rate over the step and
+the smallest $`\ell`$ of the cells it falls on: 12 s for 100 mm/h on 1 m cells,
+longer than 60 s on 20 m cells. $`\ell`$ is the length of the model's own
+rule: $`4A/P`$ for standard flow and SGS, $`A/P`$ for SWE (§10.3). The bound needs
+no state: it is evaluated on the host from the sources alone
+(`boundaryinputs/source_dt.jl`), the same for every flow model and backend,
+and nothing of it is kept in a checkpoint. It binds on a dry start and
+wherever a source's dose per step is deep against the water already in its
+cell; elsewhere the CFL step is shorter and results are unchanged. The two
+bounds together keep the Courant number of a source's cell, with the water
+already there and the step's dose, under $`\sqrt{2}\,C`$. For SGS $`A_i`$ is the
+plan area: water entering a sub-grid channel stands deeper than
+$`Q \Delta t / A`$, which the CFL step sees one step later (its sources enter
+after the fluxes, §9.6). The log's last lines say how many steps the bound
+set. `--dt-source off` gives the step before 0.26.0.
 
 Why it is stable: the local-inertial step is a forward–backward integration
 of the wave equation. For a mode with free-surface operator eigenvalue $`\lambda`$ and
@@ -1317,7 +1352,9 @@ the step (`--source-order pre` only). Because the run loop chooses $`\Delta t`$ 
 the sources are added, a large inflow can put metres of water into a dry cell
 the step was not sized for, so `step_swe!` re-checks the limit on the current
 state and sub-steps as needed: the run loop's $`\Delta t`$ is a target, never a
-stability constraint. There is no 0.1 s floor.
+stability constraint. The source-aware bound of §5 (`--dt-source on`, with
+$`\ell = A/P`$) keeps that target from taking in a whole `--dt-max` of the sources
+at once on a dry start. There is no 0.1 s floor.
 
 ### 10.4 Evidence and cost
 
