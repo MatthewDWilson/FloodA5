@@ -70,6 +70,16 @@ flag.
   sphere. Outputs written before `/inputs` are still read with the old rule
   (`FO._nearest_cell0`), and the Makie replay uses it for runs up to 0.25.2
   (LEGACY.md §U4.4).
+- ⚠ `--flow-model swe` at order 2 (the default): the volume counted as added
+  by clamping negative cells is the water the clamp leaves in the cell —
+  half of what each Heun stage adds, since the step's state is
+  ½(V⁰ + V⁽²⁾) (`_swe_update_k!`, `surfacewater/swe_reference.jl`). Both
+  stages were counted whole: twice the water. The flow state is
+  bit-identical; what changes is the diagnostic wherever a clamp acted —
+  the end-of-run log line, `/inputs/applied` `clamp_m3`, a checkpoint's
+  `clamp_vol` and `clamp_total` — which now equals the volume the run gained
+  (and −`mb_err` when nothing else is lost; the mass balance itself never
+  included the clamp and is unchanged). Order 1 is unchanged.
 
 ## [0.25.2] — 2026-12-22
 

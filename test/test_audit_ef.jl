@@ -6,6 +6,7 @@
 #   E1  a boundary side of NaN width takes its cell's mean side width
 #   E2  flood durations are summed in Float64 (the output stays Float32)
 #   E3  a point source's cell is the nearest with Δlon scaled by cos(lat)
+#   E4  the SWE clamp volume is the water the clamp added (order 2: half a stage's)
 #
 #   FLOODA5_NO_VIS=1 julia --project=. test/test_audit_ef.jl
 
@@ -101,4 +102,37 @@ end
     end
     # ties: the first cell, as FA.source_cell's argmin
     @test _find_nearest_cell(c, 0.5 * (clon[1] + clon[2]), clat[1])[1] in (1, 2)
+end
+
+@testset "E4 — SWE clamp volume is the water the clamp added (order $o, $lab)" for o in (1, 2),
+        (lab, be) in (("CPU", nothing), ("KA-F64", KADevice(KernelAbstractions.CPU())),
+                      ("KA-F32", KADevice(KernelAbstractions.CPU(); precision = Float32)))
+    # a dam break onto a dry bed in a closed box, stepped at eight times the
+    # CFL step: cells go negative and are clamped. Nothing leaves, so the
+    # volume gained is the clamps' — at order 2 each stage's at half weight
+    # (until 0.25.2 counted whole: twice the gain)
+    m = deepcopy(_cart(40, 3, 10.0)); m.static_vars["elevation"] = zeros(length(m.cells))
+    s = _quiet(() -> initialise_flow_model(m, SWEFlow(); swe_order = o, manning_n = 0.0))
+    fill!(s.ghost_cell_bc, Closed)
+    x = s.cell_lons .- minimum(s.cell_lons)
+    s.volume .= [xi < 0.5 * maximum(x) ? 2.0 : 0.0 for xi in x] .* s.cell_area
+    s.water_depth .= s.volume ./ s.cell_area
+    V0 = sum(s.volume)
+    if be === nothing
+        for _ in 1:4
+            step_swe!(s, 8.0 * _cfl_dt(s, SWEFlow(); courant = 1.0); courant = 8.0)
+        end
+    else
+        dev = DeviceRun(s, SWEFlow(), be, AbstractSource[])
+        for _ in 1:4
+            _device_step!(dev, 8.0 * _device_cfl(dev, 1.0), 8.0)
+        end
+        _device_sync!(dev, s)
+    end
+    gain = sum(s.volume) - V0
+    clamp = sum(s.swe.clamp_vol)
+    @test all(isfinite, s.volume) && all(>=(0.0), s.volume)
+    @test clamp > 1e-3                                       # the clamp did act
+    @test s.vol_removed == 0.0
+    @test isapprox(gain, clamp; rtol = 1e-9)
 end

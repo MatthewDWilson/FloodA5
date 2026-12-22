@@ -60,7 +60,10 @@
 # - Time step (`_cfl_dt`): Δt = C·min_i A_i / Σ_f w_f·s_f (s_f the faster of
 #   the face's two cells), the per-cell sufficient condition for positivity
 #   of the first-order scheme (C ≤ 1); `--courant` sets C. Any volume added
-#   by clamping a negative cell is counted (SWEWork.clamp_vol) and reported.
+#   by clamping a negative cell is counted (SWEWork.clamp_vol: the volume
+#   the clamp leaves in the cell at the end of the step, so at order 2 half
+#   of what each stage adds) and reported; the mass balance's error shows it
+#   (it is not an input: mb_err = −Σ clamp_vol when nothing else is lost).
 # Data layout and the GPU-port rules: surfacewater/swe_types.jl.
 # 0.6.0: the kernel bodies are written for any float type (`@fp`, T from one
 # of the body's arrays) and for both level formulations (`_lev(a)`: AbsLevels,
@@ -460,7 +463,11 @@ end
         end
         Vn = a.V[i] + dt * dm
         if Vn < 0.0
-            a.clamp[i] -= Vn; Vn = zero(Vn)
+            # counted as it ends up in the cell: an order-2 stage enters the
+            # step's state at half weight (_swe_rk_avg_k!: ½(V⁰ + V⁽²⁾), and
+            # V⁽²⁾ carries the first stage's clamp whole), so half of each
+            # stage's. (Until 0.25.2 both were counted whole: twice the water.)
+            a.clamp[i] -= a.order == 2 ? Vn / 2 : Vn; Vn = zero(Vn)
         end
         hn = T(Vn / A[i])
         qxn = a.qx[i] + dtq * dx / A[i]; qyn = a.qy[i] + dtq * dy / A[i]
