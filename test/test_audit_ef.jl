@@ -5,6 +5,7 @@
 #
 #   E1  a boundary side of NaN width takes its cell's mean side width
 #   E2  flood durations are summed in Float64 (the output stays Float32)
+#   E3  a point source's cell is the nearest with Δlon scaled by cos(lat)
 #
 #   FLOODA5_NO_VIS=1 julia --project=. test/test_audit_ef.jl
 
@@ -66,4 +67,38 @@ end
     b = _stats_from_raw(merge(r, (dur = Float32.(r.dur),)), 0.1)
     @test b.dur isa Vector{Float64} && b.dur == Float64.(Float32.(r.dur))
     @test isequal(_stats_from_raw(r, 0.1).dur, a.dur)
+end
+
+@testset "E3 — the nearest cell with cos(lat)" begin
+    # an A5 mesh at 55°N (cos = 0.57): 89 m pentagons, in no row or column
+    aoi = """{"type":"Feature","properties":{},"geometry":{"type":"Polygon",
+      "coordinates":[[[-2.960,54.890],[-2.930,54.890],[-2.930,54.905],[-2.960,54.905],[-2.960,54.890]]]}}"""
+    m = _quiet(() -> A5Grid.mesh_for_aoi(aoi, 16))
+    lon = [c.center_lon for c in m.cells]; lat = [c.center_lat for c in m.cells]
+    plain(x, y) = argmin((lon .- x) .^ 2 .+ (lat .- y) .^ 2)          # up to 0.25.2
+    dist(i, x, y) = A5Grid._haversine_m(x, y, lon[i], lat[i])
+    moved = 0; np = 0; worst = 0.0
+    for x in range(-2.955, -2.935; length = 23), y in range(54.893, 54.902; length = 19)
+        i, id, d = _quiet(() -> _find_nearest_cell(m, x, y))
+        dmin = minimum(dist(j, x, y) for j in eachindex(lon))
+        np += 1
+        @test dist(i, x, y) <= dmin * (1 + 1e-6)                       # the nearest centre on the sphere
+        @test id == m.cells[i].id && isapprox(d, dmin; rtol = 1e-4)    # and its distance in metres
+        k = plain(x, y)
+        if k != i
+            moved += 1
+            worst = max(worst, dist(k, x, y) / dmin)
+        end
+    end
+    @info "E3: plain degrees picked another cell for $moved of $np points (up to $(round(worst, digits = 2)) × the nearest distance)"
+    @test moved > np ÷ 20 && worst > 1.2                               # what the fix changes
+    # squares along the parallels and meridians: the same cell either way
+    c = _cart(12, 9, 25.0; lat0 = 54.9)
+    clon = [q.center_lon for q in c.cells]; clat = [q.center_lat for q in c.cells]
+    for x in range(minimum(clon), maximum(clon); length = 17), y in range(minimum(clat), maximum(clat); length = 13)
+        @test _find_nearest_cell(c, x + 1e-7, y + 1e-7)[1] ==
+              argmin((clon .- (x + 1e-7)) .^ 2 .+ (clat .- (y + 1e-7)) .^ 2)
+    end
+    # ties: the first cell, as FA.source_cell's argmin
+    @test _find_nearest_cell(c, 0.5 * (clon[1] + clon[2]), clat[1])[1] in (1, 2)
 end

@@ -559,7 +559,9 @@ written while these flags were research options: `LEGACY.md §U4.3a`.
 
 `--injection-point`, `--rainpoint` and `--inflow-point` are repeatable;
 sources in the same cell are summed. Point sources go to the cell whose
-centre is nearest the given point. `--rainfall`, `--rainfall-series` and
+centre is nearest the given point (up to 0.25.2 nearest in plain degrees,
+which on meshes other than squares could be a neighbour: `LEGACY.md §U4.4`).
+`--rainfall`, `--rainfall-series` and
 `--rainfall-grid` exclude each other; with the last two each step adds the
 exact integral of the rain over the step, so the volume added and the mass
 balance's input agree (DATA_FORMATS.md §2 `/summary`). No rain falls on

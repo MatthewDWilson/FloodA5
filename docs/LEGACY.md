@@ -2982,6 +2982,20 @@ table above for the individual flags are their `--scheme legacy` values.
 `--boundary-limiter positivity` (`scheme_options` and
 `scheme_boundary_limiter` in `FloodModel.jl`; CHANGELOG 0.7.0).)
 
+### U4.4 A point source's cell up to 0.25.2: the nearest centre in plain degrees
+
+Formerly USER_GUIDE.md §4.4 and the model's `_find_nearest_cell`. Up to 0.25.2 a point source
+(`--injection-point`, `--rainpoint`, `--inflow-point`, a `.bci` `P` entry) went to the cell whose centre was
+nearest in degrees, $`\sqrt{\Delta\lambda^2 + \Delta\varphi^2}`$, with no $`\cos\varphi`$ on the longitude
+difference. That stretches east–west distances by $`1/\cos\varphi`$ (1.74 at 55°N). On squares along the
+parallels and meridians it picks the same cell, because the nearest column and the nearest row are found
+independently. On any other mesh a centre to the north or south could win over a nearer one to the east or
+west: on an A5 mesh of 89 m cells at 55°N, 41 of 437 points on a regular grid went to a neighbour of their
+nearest cell, up to 1.57 times as far away (`test/test_audit_ef.jl` E3). Since then the distance is
+equirectangular about the point, as in `FA.source_cell`. Outputs record the cell used (`/inputs/sources`);
+for outputs without `/inputs` (before 0.19.6) the readers still derive it in plain degrees
+(`FO._nearest_cell0`), and the Makie replay does so for every run up to 0.25.2.
+
 ### U5 Worked examples written for the defaults before 0.5.0 (0.1.x–0.4.x)
 
 Formerly USER_GUIDE.md §2 (workflow example) and §5.1–5.2. Until 0.5.0 the

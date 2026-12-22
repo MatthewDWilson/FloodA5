@@ -130,9 +130,19 @@ function adjacency(g::FA.MeshGeom)
     return adj
 end
 
-"The model's `_find_nearest_cell`: nearest centre in plain degrees."
-nearest_cell(g::FA.MeshGeom, lon::Real, lat::Real) =
-    argmin((g.lon .- lon) .^ 2 .+ (g.lat .- lat) .^ 2)
+"""
+The model's `_find_nearest_cell`: the nearest centre, Δlon scaled by cos(lat)
+(`FA.source_cell`) — or, `coslat = false`, in plain degrees, as the model
+found it up to 0.25.2 (`_coslat_sources`).
+"""
+nearest_cell(g::FA.MeshGeom, lon::Real, lat::Real; coslat::Bool = true) =
+    coslat ? FA.source_cell(g, lon, lat) : argmin((g.lon .- lon) .^ 2 .+ (g.lat .- lat) .^ 2)
+
+"Whether the run found its point sources' cells with cos(lat) (versions after 0.25.2)."
+function _coslat_sources(r::FA.Run)
+    x = tryparse(VersionNumber, string(get(r.info, "flooda5_version", "")))
+    return x !== nothing && x > v"0.25.2"
+end
 
 _f(x) = x isa AbstractString ? parse(Float64, x) : Float64(x)
 
@@ -226,7 +236,7 @@ function input_model(r::FA.Run)
     end
     for s in something(get(o, "rainpoints", nothing), [])         # (lon, lat, mm/h)
         isempty(g.area) && return nothing, "rain points need cell areas"
-        rate += _f(s[3]) / 3_600_000.0 * g.area[nearest_cell(g, _f(s[1]), _f(s[2]))]
+        rate += _f(s[3]) / 3_600_000.0 * g.area[nearest_cell(g, _f(s[1]), _f(s[2]); coslat = _coslat_sources(r))]
     end
     rain = _f(something(get(o, "rainfall_rate_m_per_s", 0.0), 0.0))
     area = 0.0
@@ -298,11 +308,12 @@ function source_cells(r::FA.Run)
     o = get(r.info, "options", Dict{String,Any}())
     g = r.mesh
     idx = Int[]
+    coslat = _coslat_sources(r)
     for s in something(get(o, "injection_points", nothing), [])
-        push!(idx, nearest_cell(g, _f(s[1]), _f(s[2])))
+        push!(idx, nearest_cell(g, _f(s[1]), _f(s[2]); coslat))
     end
     for s in something(get(o, "rainpoints", nothing), [])
-        push!(idx, nearest_cell(g, _f(s[1]), _f(s[2])))
+        push!(idx, nearest_cell(g, _f(s[1]), _f(s[2]); coslat))
     end
     projected = get(o, "bc_epsg", nothing) !== nothing
     note = ""
@@ -311,7 +322,7 @@ function source_cells(r::FA.Run)
         note = "inflow points in projected coordinates (--bc-epsg): not highlighted"
     elseif !projected
         for s in inflow
-            push!(idx, nearest_cell(g, _f(s[2]), _f(s[1])))
+            push!(idx, nearest_cell(g, _f(s[2]), _f(s[1]); coslat))
         end
         if get(o, "inflow_bci", nothing) !== nothing
             dir = mktempdir()
@@ -322,7 +333,7 @@ function source_cells(r::FA.Run)
                     entries, _ = parse_bci_file(pb; bdy_path = _input_file(f, r.info, "--inflow-bdy", dirname(pb)))
                     for e in entries
                         e.boundary_type == 'P' && e.bc_code in ("QVAR", "QFIX") &&
-                            push!(idx, nearest_cell(g, e.x1, e.y1))
+                            push!(idx, nearest_cell(g, e.x1, e.y1; coslat))
                     end
                 end
             catch

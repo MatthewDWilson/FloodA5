@@ -1332,7 +1332,8 @@ non-finite numbers `null` (`width_m` is NaN except for `.bci` edge rows).
 Groups the file lacks are absent. A file written before `/inputs` (format
 2): `derived: true`, a `note`, and what the options give — `sources` (the
 `--injection-point`, `--rainpoint` and `--inflow-point` points, the nearest
-cell centre by Euclidean distance in degrees as the model finds them;
+cell centre by Euclidean distance in degrees, as the model found them
+when such files were written (LEGACY.md §U4.4);
 constant rates as one knot at 0, hydrographs with no knots) and `rainfall`
 (`constant` with its rate; `series`/`grid` with no knots), `attrs`
 `{layout_version: 0, manning_n}`; no `boundaries` or `applied`. A format-1

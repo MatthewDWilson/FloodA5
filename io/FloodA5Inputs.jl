@@ -163,7 +163,9 @@ function inputs_raw(f::HDF5.File)
     return d
 end
 
-# nearest cell centre in degrees (FloodModel.jl `_find_nearest_cell`), 0-based
+# nearest cell centre in plain degrees, 0-based: FloodModel.jl's
+# `_find_nearest_cell` as it was when the files this is for were written
+# (outputs without /inputs, before 0.19.6; cos(lat) came after 0.25.2)
 function _nearest_cell0(lon::Real, lat::Real, clon, clat)
     (isfinite(lon) && isfinite(lat) && !isempty(clon)) || return -1
     best = 1; bd = Inf

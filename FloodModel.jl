@@ -3411,22 +3411,32 @@ end
 """
     _find_nearest_cell(mesh, lon, lat) → (index, cell_id, dist_m)
 
-Return the index and ID of the mesh cell whose centre is closest to (lon, lat).
-Uses Euclidean distance in degree-space (sufficient for small AOIs).
+Return the index and ID of the mesh cell whose centre is closest to (lon, lat),
+and the distance to it (m): the equirectangular distance about the point,
+Δlon scaled by cos(lat) — the cell `FA.source_cell` gives (the first of equal
+ones in both).
+
+Until 0.25.2 the distance was in plain degrees, which stretches east–west
+distances by 1/cos(lat) (1.74 at 55°N). On squares along the parallels and
+meridians that picks the same cell (the nearest column and the nearest row
+are found apart); on any other mesh (A5, hexagons, triangles, a grid in a
+projected CRS) a centre to the north or south could win over a nearer one to
+the east or west, and a source land in a neighbour of its cell.
 """
 function _find_nearest_cell(mesh::AnyMesh, lon::Float64, lat::Float64)
-    best_i    = 1
-    best_dist = Inf
+    best_i  = 1
+    best_d2 = Inf
+    c2 = cosd(lat)^2
     for (i, c) in enumerate(mesh.cells)
         dlon = c.center_lon - lon
         dlat = c.center_lat - lat
-        d    = sqrt(dlon^2 + dlat^2)
-        if d < best_dist
-            best_dist = d
-            best_i    = i
+        d2   = dlon^2 * c2 + dlat^2
+        if d2 < best_d2
+            best_d2 = d2
+            best_i  = i
         end
     end
-    dist_m = best_dist * 111_000.0   # rough degrees → metres
+    dist_m = deg2rad(sqrt(best_d2)) * A5Grid._EARTH_R
     # Warn if the nearest cell is far from the requested point — likely outside the mesh
     if dist_m > 2000.0
         @warn "_find_nearest_cell: requested point (lon=$lon, lat=$lat) is $(round(dist_m/1000,digits=1)) km from nearest mesh cell. " *

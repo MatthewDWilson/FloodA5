@@ -57,6 +57,19 @@ flag.
   every weight and partial sum is a Float32 (whole seconds below 2²⁴ s). A
   checkpoint holds the Float64 sum (`/output/stats/dur`, float64; float32 in
   checkpoints up to 0.25.2, which are read as they are — DATA_FORMATS §2b).
+- ⚠ A point source (`--injection-point`, `--rainpoint`, `--inflow-point`, a
+  `.bci` `P` entry) goes to the cell whose centre is nearest with the
+  longitude difference scaled by cos(lat) (`_find_nearest_cell`), the cell
+  `FA.source_cell` gives. The distance was in plain degrees, which stretches
+  east–west distances by 1/cos(lat) (1.74 at 55°N). Squares along the
+  parallels and meridians (`--meshgen-cartesian` from an AOI) get the same
+  cell as before; on other meshes (A5 and the other DGGS families, triangles,
+  Voronoi, grids in a projected CRS) a source can move to a neighbouring
+  cell — on 89 m A5 cells at 55°N, 41 of 437 points on a regular grid did —
+  and the run's results with it. The log's `dist=` is now in metres on the
+  sphere. Outputs written before `/inputs` are still read with the old rule
+  (`FO._nearest_cell0`), and the Makie replay uses it for runs up to 0.25.2
+  (LEGACY.md §U4.4).
 
 ## [0.25.2] — 2026-12-22
 
