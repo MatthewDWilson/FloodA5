@@ -1176,7 +1176,11 @@ precision, sets the difference. Each GPU process spends 40–50 s compiling
 kernels (`wall_first5_steps_s` in the run summary), which is most of the
 wall time of the small runs above; FP64 throughput varies a lot between GPUs
 (1/64 of FP32 on most workstation and consumer cards), so the Float32 gain
-should be measured per machine.
+should be measured per machine. The conservation column of the standard and
+SWE Float32 rows is 0.6.0's, with the rain on Float32 areas and standard
+flow's limiter totals in Float32 (`LEGACY.md` §A8); those rows have not been
+measured again since, and the tests of the present arrangement give
+$`10^{-15}`$ (`test/test_precision.jl` P3, P15).
 
 The SGS rows were measured with 0.21.0 on another machine (RTX 4000 SFF Ada,
 `carlisle_a5_res18_sgs.parquet`, `--inflow-bci carlisle_wgs84.bci --rainfall 10

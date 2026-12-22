@@ -77,8 +77,8 @@ every SGS run.
   over-drawn; with Float32 totals and no margin, a quarter of them are), and
   the columns runs above for standard flow (recommended, v0.2, a strong η
   filter) and SWE on A5 and Cartesian meshes, open and closed; the same runs
-  on the GPU in P8 (`FLOODA5_TEST_GPU=1`; not run for this change — no GPU
-  session). `test/test_rainfall_dynamic.jl`: the Float32 bars 1e-6 → 1e-11
+  on the GPU in P8 (`FLOODA5_TEST_GPU=1`: passes, GPU Float32 mass errors
+  ≤ 5e-16). `test/test_rainfall_dynamic.jl`: the Float32 bars 1e-6 → 1e-11
   (gridded) and 1e-12 (series).
 - Float64 is bit-identical: the twelve `test/check_determinism.jl`
   fingerprints with the η filter's limiter as on 0.25.2 and as now; the P3
