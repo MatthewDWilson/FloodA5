@@ -184,7 +184,8 @@ _want("D4") && @testset "D4 — device path (ka-cpu): series" begin
         @test abs(sum(a.volume) - ta.vol_applied) < 1e-9 * ta.vol_applied
     end
     c, tc = _drun(StandardFlow(), KADevice(KernelAbstractions.CPU(); precision = Float32), r)
-    @test abs(sum(c.volume) - tc.vol_added) < 1e-6 * tc.vol_added            # Float32 areas
+    # Float32: the rain on the Float64 areas (WP D; on Float32 areas until then, 1e-6 the bar)
+    @test abs(sum(c.volume) - tc.vol_applied) < 1e-12 * tc.vol_applied
 end
 
 # ── gridded rain ────────────────────────────────────────────────────────────
@@ -292,7 +293,7 @@ _want("D5b") && @testset "D5b — --rainfall-grid runs: exact volume, device, re
         ri = FO.run_info(o)
         @test ri["options"]["rainfall_grid"] == p && ri["options"]["rainfall_grid_var"] == "rain"
         @test any(i -> i["flag"] == "--rainfall-grid", ri["inputs"])
-        tol = lab == "ka32" ? 1e-6 : 1e-11
+        tol = 1e-11                          # Float32 too (WP D: gridded rates and areas in Float64; was 1e-6)
         @test abs(sm["vol_applied_m3"] - sm["vol_added_m3"]) < 1e-11 * sm["vol_added_m3"]
         @test abs(sm["conservation_error_m3"]) < tol * sm["vol_added_m3"]
         @test abs(sm["mass_balance_error_m3"]) < tol * sm["vol_added_m3"]
@@ -586,7 +587,7 @@ _want("D7b") && @testset "D7b — every mode over a run: exact volume, device, r
     _run([base; ["--rainfall-grid", prate, "--backend", "ka-cpu", "--precision", "float32", "--output", o_32]])
     s32 = _summary(o_32)
     @test s32["vol_added_m3"] ≈ _grid_linear(Qr) rtol = 1e-11
-    @test abs(s32["conservation_error_m3"]) < 1e-6 * s32["vol_added_m3"]
+    @test abs(s32["conservation_error_m3"]) < 1e-11 * s32["vol_added_m3"]   # (1e-6 until WP D)
     o_post = joinpath(DIR, "m7_grid_linear_post.h5")
     _run([base; ["--rainfall-grid", prate, "--source-order", "post", "--output", o_post]])
     @test _summary(o_post)["vol_added_m3"] == _summary(outs["grid_linear"])["vol_added_m3"]

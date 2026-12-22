@@ -98,12 +98,16 @@ end
 
 # positivity (as _positivity_scale_gather!): per-cell outflow totals, then
 # one scale factor per donor applied to each of its outflows. The totals are
-# summed in `out`'s type: the edge volumes' (standard flow, SWE), or Float64
-# with Float32 edge volumes (SGS since 0.21.0, `pos_out`): then the total is
-# the exact sum of the outflows, and the scale factor carries a margin of a few
-# Float32 units (`_pos_margin`), so that the rounded scaled outflows never add
-# up to more than the donor holds — the gather's clamp at zero, which would
-# create water, is never reached, and mass is conserved to Float64 round-off
+# summed in `out`'s type, Float64 at any working precision (`_KEEP_F64`: SGS
+# since 0.21.0, `pos_out`; standard flow since WP D, `out`). With Float32 edge
+# volumes the total is then the exact sum of the outflows, and the scale factor
+# carries a margin of a few Float32 units (`_pos_margin`), so that the rounded
+# scaled outflows never add up to more than the donor holds — the gather's
+# clamp at zero, which would create water, is never reached, and mass is
+# conserved to Float64 round-off. (Until WP D standard flow summed the totals
+# in Float32 and scaled without a margin: where every face of a cell was
+# limited, the rounded outflows could exceed its volume by a few 1e-8 of it,
+# and the clamp made up the difference.)
 @inline _pos_margin(::Type{T}, ::Type{T}) where {T} = one(T)       # (× 1: the original arithmetic)
 @inline _pos_margin(::Type{Float32}, ::Type{Float64}) = 1.0 - 8.0 * eps(Float32)
 @inline function _pos_out_k!(i, a)
@@ -204,15 +208,21 @@ end
     end
     return nothing
 end
+# The filter's positivity: a cell's filter outflows ≤ its volume. As the
+# positivity limiter above (`_pos_out_k!`, `_pos_scale_k!`): the outflow total
+# in the volume's type (Float64 — the exact sum of Float32 exchanges), and the
+# scale factor with `_pos_margin`, which covers its own rounding to Float32 and
+# that of each scaled exchange (`_ef_scale_k!`), so `_ef_apply_k!`'s clamp at
+# zero is not reached (WP D; Float64: the same arithmetic as before, × 1)
 @inline function _ef_out_k!(i, a)
-    T = eltype(a.f_flux)
+    T = eltype(a.f_flux); TV = eltype(a.volume)
     @fp T begin
-    o = 0.0
+    o = zero(TV)
     @inbounds for k in a.cptr[i]:a.cptr[i + 1] - 1
         e = a.cedge[k]; f = a.f_flux[e]
         o += a.ci[e] == i ? max(-f, 0.0) : max(f, 0.0)
     end
-    @inbounds a.f_out[i] = o > a.volume[i] ? T(a.volume[i] / o) : 1.0
+    @inbounds a.f_out[i] = o > a.volume[i] ? T(a.volume[i] / o * _pos_margin(T, TV)) : 1.0
     end
     return nothing
 end

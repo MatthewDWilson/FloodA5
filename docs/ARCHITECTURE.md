@@ -1111,13 +1111,17 @@ Float32 usable:
   Float64 converted at the read.
 - *Volumes and mass totals in Float64.* `_to_precision` converts the device
   arguments but keeps `volume`, the SWE stage volumes and the boundary and
-  clamp totals (`_KEEP_F64`); sums run in `eltype(volume)`. Conservation in
-  Float32 runs is $`10^{-12}`$–$`10^{-8}`$ relative (Float64: $`10^{-14}`$). SGS also
-  keeps its rain areas and gridded rain rates in Float64 (`DeviceRun`), so
-  its Float32 runs conserve mass to Float64 round-off. The positivity
-  limiter's outflow totals (`pos_out`) are Float64 too, and in Float32 it
-  multiplies its scale by $`1 - 8\,\varepsilon_{32}`$ (`_pos_margin`), so a flux rounded up
-  cannot draw a cell below zero (the gather's clamp would then add volume).
+  clamp totals (`_KEEP_F64`); sums run in `eltype(volume)`. Rain falls on
+  the Float64 cell areas at Float64 rates (`DeviceRun`: the numbers the
+  host's accounting uses). The positivity limiter's outflow totals (`out`;
+  SGS `pos_out`) are Float64 too — the exact sum of a cell's Float32
+  outflows — and in Float32 the limiter multiplies its scale by
+  $`1 - 8\,\varepsilon_{32}`$ (`_pos_margin`), so a flux rounded up cannot draw a cell
+  below zero (the gather's clamp would then add volume); the η filter's own
+  limiter (`_ef_out_k!`) does the same. Float32 runs of every flow model
+  therefore conserve mass to Float64 round-off ($`10^{-14}`$ relative;
+  `test/test_precision.jl` P3, P10, P15). (Standard flow and SWE in
+  0.6.0–0.25.2: $`10^{-12}`$–$`10^{-8}`$, LEGACY.md §A8.)
 - *Round-off-scaled thresholds* where Float64 used $`10^{-10}`$
   (`_ghost_above`, `_fit_reg`).
 
