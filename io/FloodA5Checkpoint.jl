@@ -518,7 +518,7 @@ const RESTART_FLAG_GROUPS = (
     rain       = (trigger = ("--rainfall", "--rainfall-series", "--rainfall-grid"),
                   also    = ("--rainfall-units", "--rainfall-interp")),
     sources    = (trigger = ("--injection-point", "--rainpoint", "--inflow-point"),
-                  also    = ()),
+                  also    = ("--source-spread", "--source-area")),
     boundaries = (trigger = ("--bc-file", "--inflow-bci", "--closed-boundaries"),
                   also    = ("--inflow-bdy", "--bc-epsg")))
 

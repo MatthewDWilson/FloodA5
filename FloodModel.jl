@@ -2789,6 +2789,7 @@ include(joinpath(@__DIR__, "boundaryinputs", "boundary_conditions.jl"))
 include(joinpath(@__DIR__, "boundaryinputs", "sources.jl"))
 include(joinpath(@__DIR__, "boundaryinputs", "timeseries_io.jl"))
 include(joinpath(@__DIR__, "boundaryinputs", "rainfall.jl"))        # 0.11.2: time-varying rain
+include(joinpath(@__DIR__, "boundaryinputs", "source_footprint.jl"))  # --source-spread, --source-area
 include(joinpath(@__DIR__, "boundaryinputs", "rainfall_grid.jl"))   # 0.11.2: gridded rain (netCDF)
 include(joinpath(@__DIR__, "boundaryinputs", "start_depth.jl"))     # --start-depth
 
@@ -4763,7 +4764,7 @@ embedded, with its `state_id`.
 """
 function _run_inputs(friction_source, inflow_specs, inflow_bci_path, inflow_bdy_path,
                      bc_file_path; rainfall_series = nothing, rainfall_grid = nothing,
-                     start_depth = nothing, restart = nothing)
+                     start_depth = nothing, restart = nothing, source_areas = [])
     inputs = NamedTuple[]
     add(role, flag, v, p) = any(i -> i.path == p && i.flag == flag, inputs) ||
                             push!(inputs, (role = role, flag = flag, argv_value = v, path = p))
@@ -4792,6 +4793,9 @@ function _run_inputs(friction_source, inflow_specs, inflow_bci_path, inflow_bdy_
     rainfall_grid !== nothing &&              # (referenced, not embedded, above FO.EMBED_MAX_BYTES)
         add("rainfall grid", "--rainfall-grid", rainfall_grid, rainfall_grid)
     start_depth isa AbstractString && add("start depth raster", "--start-depth", start_depth, start_depth)
+    for a in source_areas                    # --source-area LABEL=FILE (inline GeoJSON is in the argv)
+        v = string(a[2]); isfile(v) && add("source area polygon", "--source-area", v, v)
+    end
     # --restart: the checkpoint, referenced (not embedded) with its state_id (--rerun checks it)
     restart === nothing ||
         push!(inputs, (role = "checkpoint (restart)", flag = "--restart", argv_value = restart.argv_value,
@@ -5161,6 +5165,8 @@ function run_flood_model(;
     bc_file_path      :: Union{String,Nothing} = nothing,
     closed_boundaries :: Bool   = false,
     bc_epsg           :: Union{Int,Nothing} = nothing,
+    source_spread     :: Int    = 1,         # point sources shared over the N nearest cells (by area)
+    source_areas      :: Vector = [],        # (label, GeoJSON text or file): a source's cells, by label
     # ── Initial state ────────────────────────────────────────────────────
     start_depth_source :: Union{String,Nothing} = nothing,   # depth raster (m) at t = 0
     start_depth_epsg   :: Union{Int,Nothing}    = nothing,   # its CRS, if the file has none
@@ -5697,10 +5703,25 @@ function run_flood_model(;
     end
     rain_obj === nothing || @info "Rain: $(rain_describe(rain_obj))"
     all_sources = AbstractSource[]
+    # Point sources' footprints (--source-spread, --source-area; boundaryinputs/
+    # source_footprint.jl): the cells each enters, and their shares. One cell
+    # (the default) gives weights [1.0]: the source as before.
+    area_of = Dict{String,String}(string(a[1]) => string(a[2]) for a in source_areas)
+    areas_used = Set{String}()
+    footprint = (lon, lat, label) -> begin
+        a = get(area_of, label, nothing)
+        a === nothing || push!(areas_used, label)
+        source_footprint(mesh, flow_state, lon, lat; spread = source_spread, area = a,
+                         sgs = flow_method === :sgs)
+    end
     for (lon, lat, rate) in injection_specs
         idx, cid, dist_m = _find_nearest_cell(mesh, lon, lat)
-        push!(all_sources, InjectionPoint(idx, cid, rate, lon, lat))
+        cells, w = footprint(lon, lat, "")
+        for (i, wi) in zip(cells, w)
+            push!(all_sources, InjectionPoint(i, mesh.cells[i].id, rate * wi, lon, lat))
+        end
         @info "Injection point: ($(round(lon,digits=5)), $(round(lat,digits=5))) → cell $cid  (dist=$(round(dist_m,digits=0))m)  rate=$(round(rate,digits=4)) m³/s"
+        log_source_footprint(flow_state, "injection @ $cid", cells, rate; spread = source_spread)
     end
 
     n_src_inj = length(all_sources)      # (/inputs: where each source came from, below)
@@ -5750,12 +5771,17 @@ function run_flood_model(;
         end
 
         idx, cid, dist_m = _find_nearest_cell(mesh, lon_ip, lat_ip)
-        push!(all_sources,
-              InflowPoint(idx, cid, lon_ip, lat_ip, t_s, Q_m3s, label))
+        cells, w = footprint(lon_ip, lat_ip, label)
+        for (i, wi) in zip(cells, w)
+            push!(all_sources,
+                  InflowPoint(i, mesh.cells[i].id, lon_ip, lat_ip, t_s, Q_m3s .* wi, label))
+        end
         @info "Inflow point '$label': " *
               "($(round(lon_ip,digits=5)), $(round(lat_ip,digits=5))) → cell $cid  " *
               "(dist=$(round(dist_m,digits=0))m)  $(length(t_s))-knot hydrograph  " *
               "peak=$(round(maximum(Q_m3s),sigdigits=3)) m³/s"
+        log_source_footprint(flow_state, label, cells, maximum(Q_m3s); spread = source_spread,
+                             area = get(area_of, label, nothing))
     end
 
     n_src_ip = length(all_sources)
@@ -5795,16 +5821,25 @@ function run_flood_model(;
                     (@warn "BCI QVAR: series '$(entry.bc_value)' not found. Skipping."; continue)
                 t_s, Q_m3s = bci_series[entry.bc_value]
                 check_hydrograph(t_s, Q_m3s, entry.bc_value; path = something(inflow_bdy_path, inflow_bci_path))
-                push!(all_sources,
-                      InflowPoint(idx, cid, lon_e, lat_e, t_s, Q_m3s, entry.bc_value))
+                cells, w = footprint(lon_e, lat_e, entry.bc_value)
+                for (i, wi) in zip(cells, w)
+                    push!(all_sources,
+                          InflowPoint(i, mesh.cells[i].id, lon_e, lat_e, t_s, Q_m3s .* wi, entry.bc_value))
+                end
                 @info "BCI QVAR '$(entry.bc_value)' → cell $cid (dist=$(round(dist_m,digits=0))m)"
+                log_source_footprint(flow_state, entry.bc_value, cells, maximum(Q_m3s);
+                                     spread = source_spread, area = get(area_of, entry.bc_value, nothing))
 
             elseif entry.bc_code == "QFIX"
                 rate = tryparse(Float64, entry.bc_value)
                 rate === nothing &&
                     (@warn "BCI QFIX: cannot parse rate '$(entry.bc_value)'. Skipping."; continue)
-                push!(all_sources, InjectionPoint(idx, cid, rate, lon_e, lat_e))
+                cells, w = footprint(lon_e, lat_e, "")
+                for (i, wi) in zip(cells, w)
+                    push!(all_sources, InjectionPoint(i, mesh.cells[i].id, rate * wi, lon_e, lat_e))
+                end
                 @info "BCI QFIX $(rate) m³/s → cell $cid"
+                log_source_footprint(flow_state, "BCI QFIX @ $cid", cells, rate; spread = source_spread)
 
             elseif entry.bc_code == "FREE"
                 # FREE on a P entry means open outflow at that boundary cell;
@@ -5877,6 +5912,10 @@ function run_flood_model(;
             flow_state.ghost_edges, flow_state.ghost_cell_bc,
             closed_boundaries ? Closed : ZeroGradient)
     end
+    unused = setdiff(keys(area_of), areas_used)
+    isempty(unused) || throw(ArgumentError("--source-area: no point source is labelled " *
+                                           join(sort!(collect(unused)), ", ") *
+                                           " (labels: --inflow-point's LABEL, a .bci QVAR entry's series)"))
 
     # /inputs (boundaryinputs/inputs_record.jl): where each source came from
     inputs_meta = (origin = String[k <= n_src_inj ? "injection-point" : k <= n_src_rp ? "rainpoint" :
@@ -5963,6 +6002,8 @@ function run_flood_model(;
             "rainfall_interp" => rain_obj isa Union{RainfallSeries,RainfallGrid} ? string(rain_obj.interp) : nothing,
             "injection_points" => injection_specs, "rainpoints" => rainpoint_specs,
             "inflow_points" => [string.(collect(s)) for s in inflow_specs],
+            "source_spread" => source_spread,
+            "source_areas" => [[string(a[1]), string(a[2])] for a in source_areas],
             "inflow_bci" => inflow_bci_path, "inflow_bdy" => inflow_bdy_path,
             "bc_file" => bc_file_path, "closed_boundaries" => closed_boundaries,
             "bc_epsg" => bc_epsg, "output_interval" => output_interval,
@@ -5997,7 +6038,7 @@ function run_flood_model(;
         merge!(run, _prep_run_attrs(prep_rec))     # stage C: the prepared mesh (prep_*)
         run_inputs = _run_inputs(friction_source, inflow_specs, inflow_bci_path,
                                  inflow_bdy_path, bc_file_path; rainfall_series, rainfall_grid,
-                                 start_depth = start_depth_source, restart = rs)
+                                 start_depth = start_depth_source, restart = rs, source_areas)
         # --restart: every option and input file against the checkpoint's run
         # (refused before the output is written); the command line that runs
         if rs !== nothing
@@ -6775,6 +6816,20 @@ Flow model options:
                      or a .bdy file with multiple series (use LABEL to select one).
                      LABEL defaults to the filename stem. Repeatable.
                      Example: --inflow-point -43.386,172.648,waimakariri.csv,Waimakariri
+
+  --source-spread N  Share every point source (--injection-point, --inflow-point,
+                     a .bci P entry) over the N cells nearest its point, in
+                     proportion to their areas (inert cells left out). Default 1:
+                     the nearest cell. A strong source in one small cell cannot
+                     leave it within a step: the log warns when a source needs more
+                     than 1 m of depth at the Froude limit to pass its peak.
+  --source-area LABEL=GEOJSON
+                     The cells of the source LABEL (an --inflow-point's LABEL, a
+                     .bci QVAR entry's series): those whose centres lie inside
+                     the polygon, shared by area (overrides --source-spread for
+                     it). GEOJSON is a file or the GeoJSON text (Polygon,
+                     MultiPolygon, Feature or FeatureCollection; longitude,
+                     latitude in WGS 84). Repeatable.
 
   --inflow-bci FILE  Load inflow configuration from a LISFLOOD-FP .bci file.
                      P (point) entries: QVAR a hydrograph from a companion
@@ -7866,6 +7921,20 @@ function main(args=String[])
         push!(inflow_specs, (lat_ip, lon_ip, fpath, label))
     end
 
+    # --source-spread N: every point source shared over the N nearest cells (by area)
+    spread_val, args = _pop_flag(args, "--source-spread")
+    source_spread = spread_val === nothing ? 1 : _flag_number(Int, "--source-spread", spread_val; min = 1)
+    # --source-area LABEL=GEOJSON (repeatable): the cells of the source LABEL (a file or inline GeoJSON)
+    source_areas = Tuple{String,String}[]
+    while true
+        sa_val, args = _pop_flag(args, "--source-area")
+        sa_val === nothing && break
+        k = findfirst(==('='), sa_val)
+        (k === nothing || k == 1 || k == lastindex(sa_val)) &&
+            (println("ERROR: --source-area must be LABEL=GEOJSON (a file or the GeoJSON text)\n"); print_help(1))
+        push!(source_areas, (strip(sa_val[1:prevind(sa_val, k)]), strip(sa_val[nextind(sa_val, k):end])))
+    end
+
     # --inflow-bci file  (repeatable; entries accumulate)
     inflow_bci_paths = String[]
     while true
@@ -8057,6 +8126,8 @@ function main(args=String[])
         injection_specs  = injection_specs,
         rainpoint_specs  = rainpoint_specs,
         inflow_specs     = inflow_specs,
+        source_spread    = source_spread,
+        source_areas     = source_areas,
         inflow_bci_path  = inflow_bci_path,
         inflow_bdy_path  = inflow_bdy_path,
         bc_file_path     = bc_file_val,
