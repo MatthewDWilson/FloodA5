@@ -3021,6 +3021,10 @@ end
 
 # Debug counter for step_standard! — counts calls, logs first 2
 const _step_debug_count = Ref{Int}(0)
+# PROTOTYPE (wps20, --source-order mid): the sources enter between Phase A (face
+# momentum, from the start-of-step levels) and the positivity limit + continuity.
+# CPU standard flow only.
+const _MID_SOURCES = Ref{Any}(nothing)
 
 """
     step_standard!(state, dt)
@@ -3188,6 +3192,7 @@ function step_standard!(state::FlowState, dt::Float64; velocity::Bool = true)
     else
         _face_flux_std_all!(StdOpts(state), _std_arrays(state, ws, flux_prev), ne, dt)
     end
+    (msrc = _MID_SOURCES[]) === nothing || msrc()        # PROTOTYPE --source-order mid
 
     # ── Phase B: serial dV scatter ─────────────────────────────────────────────
     # _bates_flux_limited already bounds the transfer via the Froude and volume
@@ -4261,8 +4266,11 @@ function run_simulation!(state            :: FlowState,
     step0 = step                                       # (a restart counts its steps from here)
     use_sgs = method isa SGSFlow
     use_swe = method isa SWEFlow
-    source_order in (:pre, :post) ||
-        throw(ArgumentError("source_order must be :pre or :post (got :$source_order)"))
+    source_order in (:pre, :post, :mid) ||
+        throw(ArgumentError("source_order must be :pre, :post or :mid (got :$source_order)"))
+    source_order === :mid && !(method isa StandardFlow && backend isa CPUThreads) &&
+        throw(ArgumentError("--source-order mid (prototype) is CPU standard flow only"))
+    mid_sources = source_order === :mid
     dt_floor in (:legacy, :none) ||
         throw(ArgumentError("dt_floor must be :legacy or :none (got :$dt_floor)"))
     use_swe && source_order === :post &&
@@ -4404,17 +4412,22 @@ function run_simulation!(state            :: FlowState,
         # ── Apply all water sources (before routing; --source-order pre) ────
         if !post_sources
             if dev === nothing
+                t_s = t; dt_s = dt
+                apply_pre = () -> begin
                 # Uniform rainfall (none on inert cells: rain_A)
                 if rainfall_rate > 0.0
                     for i in eachindex(state.cell_ids)
-                        state.volume[i] += rainfall_rate * dt * rain_A[i]
+                        state.volume[i] += rainfall_rate * dt_s * rain_A[i]
                     end
                 end
-                rainfall === nothing || _apply_rain!(state, rainfall, t, dt, rain_A)
+                rainfall === nothing || _apply_rain!(state, rainfall, t_s, dt_s, rain_A)
                 # AbstractSource dispatch (InjectionPoint, RainPoint, InflowPoint, ...)
                 for src in merged_sources
-                    apply_source!(state, src, t, dt)
+                    apply_source!(state, src, t_s, dt_s)
                 end
+                end
+                # PROTOTYPE --source-order mid: applied inside step_standard!, after Phase A
+                mid_sources ? (_MID_SOURCES[] = apply_pre) : apply_pre()
             else
                 _device_sources!(dev, rainfall_rate, merged_sources, t, dt; rainfall)
             end
@@ -4484,6 +4497,7 @@ function run_simulation!(state            :: FlowState,
             step_swe!(state, dt; courant = courant)      # sub-steps if the sources need it
         else
             step_standard!(state, dt; velocity = false)
+            _MID_SOURCES[] = nothing
         end
         # --source-order post: the sources enter with the flux update
         if post_sources
@@ -5587,7 +5601,7 @@ function run_flood_model(;
     method_obj = flow_method === :sgs ? SGSFlow() : flow_method === :swe ? SWEFlow() : StandardFlow()
     source_order_r = source_order !== nothing ? source_order :
                      flow_method === :sgs ? SGS_DEFAULT_SOURCE_ORDER : :pre
-    source_order_r in (:pre, :post) ||
+    source_order_r in (:pre, :post, :mid) ||
         throw(ArgumentError("source_order must be :pre or :post (got :$source_order_r)"))
     flow_method === :swe && source_order_r === :post &&
         throw(ArgumentError("--source-order post is not available with --flow-model swe"))
@@ -7757,7 +7771,7 @@ function main(args=String[])
                 dt_source_val in ("on", "strict", "off") ? Symbol(dt_source_val) :
                 (println("ERROR: --dt-source requires 'on', 'strict' or 'off'\n"); print_help(1))
     source_order = source_order_val === nothing ? nothing :
-                   source_order_val in ("pre", "post") ? Symbol(source_order_val) :
+                   source_order_val in ("pre", "post", "mid") ? Symbol(source_order_val) :
                    (println("ERROR: --source-order requires 'pre' or 'post'\n"); print_help(1))
     source_order === :post && flow_method === :swe &&
         (println("ERROR: --source-order post is not available with --flow-model swe\n"); print_help(1))
