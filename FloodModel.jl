@@ -4138,12 +4138,16 @@ Arguments
                      RainPoint instances; all applied before flux routing
   default_bc_type  — `BCType` applied to boundary cells not covered by a
                      --bc-file segment (default: ZeroGradient)
-  dt_source        — the source-aware bound on Δt (`--dt-source`; default true
-                     from 0.26.0): Δt³ ≤ C²·ℓ²·A/(g·Q) per cell with point
-                     sources, C²·ℓ²/(g·r) for rain — the step whose own dose
-                     keeps the CFL condition (boundaryinputs/source_dt.jl).
-                     Δt is chosen before the step's sources are added and a
-                     dry cell sets no limit; false: the step before 0.26.0.
+  dt_source        — the source-aware bound on Δt (`--dt-source`; `:on`, the
+                     default from 0.26.0, or `true`): Δt³ ≤ C²·ℓ²·A/(g·Q) for
+                     a dry cell with point sources, C²·ℓ²/(g·r) for rain on
+                     dry cells — the step whose own dose keeps the CFL
+                     condition (boundaryinputs/source_dt.jl). Δt is chosen
+                     before the step's sources are added and a dry cell sets
+                     no limit; a wet cell is the CFL step's. `:strict`:
+                     g·Δt²·(h₀ + ρ·Δt) ≤ C²·ℓ² in every source cell, wet ones
+                     too (shorter steps all through an event). `:off` or
+                     `false`: the step before 0.26.0.
   info_steps       — steps between the progress lines (mass balance) and the
                      source check (`--info-steps`; default 1000, was 50 and
                      500). Log only: a device run syncs the host for them, so
@@ -4188,7 +4192,7 @@ function run_simulation!(state            :: FlowState,
                          method           :: FlowMethod = StandardFlow(),
                          courant          :: Float64   = 0.7,
                          dt_floor         :: Symbol    = :none,
-                         dt_source        :: Bool      = true,
+                         dt_source        :: Union{Bool,Symbol} = :on,
                          source_order     :: Symbol    = :pre,
                          rainfall_rate    :: Float64   = 0.0,
                          rainfall         :: Union{AbstractRainfall, Nothing} = nothing,
@@ -4304,10 +4308,18 @@ function run_simulation!(state            :: FlowState,
     # boundaryinputs/source_dt.jl): Δt is chosen from the state before the
     # step's sources are added, and a dry cell sets no limit, so on a dry
     # domain the step was --dt-max long (100 m³/s: 6000 m³ into one cell in
-    # 60 s). Δt³ ≤ C²·ℓ²·A/(g·Q) per source cell, C²·ℓ²/(g·r) for rain: from the
-    # sources alone, on the host, for every flow model and backend. Not state
-    # (its log counters below start again on a restart).
-    src_bound = dt_source ? SourceDtBound(state, method, merged_sources, rain_A, rainfall_rate, rainfall) : nothing
+    # 60 s). `on`: Δt³ ≤ C²·ℓ²·A/(g·Q) for a dry source cell, C²·ℓ²/(g·r) for
+    # rain on dry cells (a wet cell is the CFL step's); `strict`: the dose on
+    # top of the cell's depth, g·Δt²·(h₀ + ρ·Δt) ≤ C²·ℓ², in every source cell.
+    # For every flow model and backend; the depths are read from the volume
+    # at the start of the step (a device: gathered at the sources' cells).
+    # Not state (its log counters below start again on a restart).
+    dt_source_mode = _dt_source_mode(dt_source)
+    src_bound = dt_source_mode === :off ? nothing :
+                SourceDtBound(state, method, merged_sources, rain_A, rainfall_rate, rainfall; mode = dt_source_mode)
+    src_depths = src_bound === nothing ? nothing :
+                 dev === nothing ? SourceDepths(state.volume, state.cell_area, rain_A, src_bound.cell) :
+                 SourceDepths(_dev_V(dev), _dev_A(dev), _dev_rain_A(dev), to_device(dev.be, src_bound.cell))
     src_steps = 0; src_dt_min = Inf
     # the time loop starts: a checkpoint plan starts its wall-clock interval here
     checkpoint === nothing || _checkpoint_start!(checkpoint, t, clock())
@@ -4323,7 +4335,7 @@ function run_simulation!(state            :: FlowState,
         dt_cfl = dev === nothing ? _cfl_dt(state, method; courant = courant) : _device_cfl(dev, courant)
         dt = min(dt_cfl, dt_max, sim_duration - t)
         if src_bound !== nothing             # what this step's sources add must fit the step
-            dt_src = source_dt_bound(src_bound, merged_sources, rainfall_rate, rainfall, t, dt, courant)
+            dt_src = source_dt_bound(src_bound, merged_sources, rainfall_rate, rainfall, t, dt, courant, src_depths)
             if dt_src < dt
                 dt = dt_src
                 src_steps += 1; src_dt_min = min(src_dt_min, dt_src)
@@ -4551,7 +4563,7 @@ function run_simulation!(state            :: FlowState,
         @warn "Δt was held at its floor above the CFL step in $(floor_steps) of $(step - step0) steps " *
               "(largest Courant number $(round(floor_courant, digits = 3)); --dt-floor none keeps the CFL step)"
     src_bound === nothing ||
-        @info "Source-aware Δt (--dt-source on): the bound set $(src_steps) of $(step - step0) steps" *
+        @info "Source-aware Δt (--dt-source $(dt_source_mode)): the bound set $(src_steps) of $(step - step0) steps" *
               (src_steps > 0 ? " (smallest $(round(src_dt_min, sigdigits = 4)) s)" : "")
     use_swe && @info "SWE: volume added by clamping negative cells: " *
                      "$(round(sum(state.swe.clamp_vol), sigdigits = 4)) m³"
@@ -5059,7 +5071,8 @@ function run_flood_model(;
     dt_max            :: Float64 = 60.0,
     courant           :: Union{Float64,Nothing} = nothing,  # nothing: 0.5 for SGS, else 0.7, as the CLI (0.9.8)
     dt_floor          :: Symbol  = :none,     # :none (the CFL step; default from 0.25.0) | :legacy (0.1 s × min(1, ℓ_min / 1 m))
-    dt_source         :: Bool    = true,      # 0.26.0: the source-aware bound on Δt (boundaryinputs/source_dt.jl); false: as before
+    dt_source         :: Union{Bool,Symbol} = :on,   # 0.26.0: the source-aware bound on Δt (boundaryinputs/source_dt.jl):
+                                              # :on (dry source cells) | :strict (every source cell) | :off (as before)
     source_order      :: Union{Symbol,Nothing}  = nothing,  # :pre | :post; nothing: the flow model's default
     limiter_stats     :: Bool    = false,     # D1b: record limiter/switch activity
     # D1b/D4/D6′ (0.3.0): `nothing` takes the scheme's value
@@ -5873,7 +5886,7 @@ function run_flood_model(;
             "friction_face" => friction_face,
             "sim_duration" => sim_duration, "dt_max" => dt_max, "courant" => courant,
             "dt_floor" => string(dt_floor),
-            "dt_source" => dt_source ? "on" : "off",
+            "dt_source" => string(_dt_source_mode(dt_source)),
             "source_order" => source_order_r,
             "cell_order" => cell_order, "backend" => backend, "precision" => precision,
             "limiter_stats" => limiter_stats,
@@ -6553,16 +6566,21 @@ Flow model options:
                      step in water deeper than about 5 m on cells of 1 m or
                      less (Courant 0.7), above the scheme's stability limit
                      (a warning says when). (SWE has no floor.)
-  --dt-source on|off
+  --dt-source on|strict|off
                      The source-aware bound on the timestep (default: on, from
                      0.26.0). The step is chosen before its sources are added,
                      and a dry cell sets no limit: on a dry domain the first
                      step was --dt-max long (100 m3/s: 6000 m3 into one cell
-                     in 60 s). on: dt^3 <= C^2 l^2 A / (g Q) for every cell
-                     with point sources (Q their discharge, A the cell's area,
-                     l its CFL length) and C^2 l^2 / (g r) for rain of rate r
-                     — the step whose own dose keeps the CFL condition; from
-                     the sources alone, for every flow model and backend.
+                     in 60 s). on: dt^3 <= C^2 l^2 A / (g Q) for every dry
+                     cell with point sources (Q their discharge, A the cell's
+                     area, l its CFL length) and C^2 l^2 / (g r) for rain of
+                     rate r on dry cells — the step whose own dose keeps the
+                     CFL condition; a wet cell is left to the CFL step, so a
+                     wet domain's timestep is unchanged. strict: the dose on
+                     top of the water in the cell, g dt^2 (h + (Q/A) dt) <=
+                     C^2 l^2, in every source cell — shorter steps all through
+                     an event wherever a point inflow enters a small cell.
+                     For every flow model and backend.
                      off: the timestep before 0.26.0.
   --source-order pre|post
                      When rainfall and point sources (inflows, injections)
@@ -7645,9 +7663,9 @@ function main(args=String[])
     dt_floor = dt_floor_val === nothing ? :none :
                dt_floor_val in ("legacy", "none") ? Symbol(dt_floor_val) :
                (println("ERROR: --dt-floor requires 'legacy' or 'none'\n"); print_help(1))
-    dt_source = dt_source_val === nothing ? true :
-                dt_source_val in ("on", "off") ? dt_source_val == "on" :
-                (println("ERROR: --dt-source requires 'on' or 'off'\n"); print_help(1))
+    dt_source = dt_source_val === nothing ? :on :
+                dt_source_val in ("on", "strict", "off") ? Symbol(dt_source_val) :
+                (println("ERROR: --dt-source requires 'on', 'strict' or 'off'\n"); print_help(1))
     source_order = source_order_val === nothing ? nothing :
                    source_order_val in ("pre", "post") ? Symbol(source_order_val) :
                    (println("ERROR: --source-order requires 'pre' or 'post'\n"); print_help(1))
