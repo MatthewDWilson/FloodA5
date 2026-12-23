@@ -260,7 +260,7 @@ end
     _run(["--restart", cks, "--output", S2])
     @test _continues(S1, S2, ts) && isequal(FO.read_statistics(S1), FO.read_statistics(S2))
     @test FO.run_info(S2)["summary"]["n_steps"] == FO.run_info(S1)["summary"]["n_steps"]
-    # no output: frames output_interval after t0, the statistics from the state at t0
+    # no output: frames at the multiples of output_interval after t0, the statistics from the state at t0
     _run([BASE; "--checkpoint-at"; "300"; "--checkpoint-path"; joinpath(DIR, "np")])
     ckn = joinpath(DIR, "np_t000300s.ckpt.h5")
     @test FO.read_checkpoint(ckn).volume == FO.read_checkpoint(CK).volume   # the same state (no statistics)
@@ -269,7 +269,7 @@ end
     r = FO.run_info(O7)["restart"]
     @test r["frame_count0"] == 0 && r["statistics"] == "from t0"
     t7 = FO.frame_times(O7)
-    @test t7[1] >= T0 + 60 && t7[end] == 600.0
+    @test t7[1] >= 60 * (floor(T0 / 60) + 1) && t7[1] < 60 * (floor(T0 / 60) + 1) + 10 && t7[end] == 600.0
     @test FO.read_frame(O7, "volume") == FO.read_frame(O1, "volume")       # the same end state
     @test FO.read_statistics(O7)[2]["n_states"] > FO.n_frames(O7)
 end

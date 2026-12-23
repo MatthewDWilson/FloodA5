@@ -1,6 +1,6 @@
 # test/test_dt_source.jl
 # ----------------------
-# The source-aware time step (0.26.0, `--dt-source on|strict|off`, default on;
+# The source-aware time step (0.28.0, `--dt-source on|strict|off`, default on;
 # boundaryinputs/source_dt.jl). The run loop chooses Δt before the step's
 # sources are added, and a dry cell sets no limit: on a dry domain the first
 # step was --dt-max long (60 s by default), so an inflow of 100 m³/s put
@@ -398,7 +398,7 @@ end
     ns, msgs = run(; dt_source = :strict)
     @test ns > length(t1) && occursin("--dt-source strict", msgs)      # every step, and more of them
     @test run(; dt_source = :off) == (-1, "")                # no bound, no line
-    # restart: the option is a numerics option (a continuation keeps it; before 0.26.0: off)
+    # restart: the option is a numerics option (a continuation keeps it; before 0.28.0: off)
     @test _restart_option_class("dt_source") === :numerics
     @test _restart_option_value("dt_source", nothing) == "off"
     @test _restart_option_value("dt_source", "on") == "on"

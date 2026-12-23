@@ -380,6 +380,9 @@ depths differ by as much while the volume is the raster's.
 Time-varying inflows are specified as two-column CSV files (`t_s, Q_m3s`) or
 LISFLOOD-FP `.bdy` files, placed with `--inflow-point` or through a
 LISFLOOD-FP `.bci` file. See §4.4, §5.6–5.7 and [DATA_FORMATS.md](DATA_FORMATS.md) §3.
+A hydrograph a run uses must have its times in order (equal times make a
+step) and discharges ≥ 0, all finite; otherwise the run stops at set-up with
+the series, the row and the value.
 Rain varying in time is a series (`--rainfall-series`: `.rain`, `.bdy` or CSV,
 mm/h by default) or a netCDF grid (`--rainfall-grid`), each either rates or
 depths per interval (`--rainfall-units`): §4.4, DATA_FORMATS.md §3.4–3.6.
@@ -406,7 +409,11 @@ those too (LEGACY.md §U3.5).
 
 All arguments are named flags; position does not matter. Run from the
 repository root: `julia --project=. --threads auto FloodModel.jl [flags]`.
-`--help` prints the reference, `--version` the version.
+`--help` prints the reference, `--version` the version. A flag that takes a
+value and is given last, with nothing after it, is an error, and so is a
+number outside its flag's range (a negative `--sim-duration`, `--rainfall`
+or `--manning-n`, `--dt-max 0`, a latitude beyond ±90°, …): the run stops
+with an `ArgumentError` naming the flag before any mesh is read.
 
 ### 4.1 Mesh options
 
@@ -471,7 +478,7 @@ centres (a non-orthogonal mesh). Then add the DEM with `--meshload … --dem`
 | `--sim-duration S` | 3600 | Simulation duration in seconds. With `--restart` (§4.6a): the event's end time, after the checkpoint's time. |
 | `--dt-max S` | 60 | Upper bound of the adaptive time step (s). The step itself follows from the CFL rule; the test cases use `--dt-max 10` (Carlisle) and `--dt-max 2` (small planar domains). |
 | `--courant C` | 0.7 (`sgs`: 0.5) | Courant number of the adaptive time step, in (0, 1]. SGS defaults to 0.5: at 0.7 its water surface in deep, fast channel flow breaks into cell-scale oscillations (0.7.0). |
-| `--dt-source on\|strict\|off` | `on` | The source-aware bound on the time step (the default from 0.26.0). The step is chosen before its sources are added and a dry cell sets no limit, so on a dry domain the first step was `--dt-max` long (100 m³/s: 6000 m³ into one cell in 60 s). `on`: $`\Delta t^3 \le C^2 \ell^2 A / (g Q)`$ for a cell with point sources ($`Q`$ their discharge, $`A`$ the cell's area, $`\ell`$ its CFL length) that is dry with dry neighbours, and $`C^2 \ell^2 / (g r)`$ for rain of rate $`r`$ while a cell it falls on is dry — 4.3 s for 100 m³/s into a 20 m cell; a wet domain's step is unchanged. `strict`: every source cell, with the dose on top of the water it holds, $`g \Delta t^2 (h_0 + Q \Delta t / A) \le C^2 \ell^2`$ — shorter steps all through an event wherever a point inflow enters a small cell. For every flow model and backend; the log says how many steps the bound set (`HYDRAULICS.md` §5). `off`: the step before 0.26.0. |
+| `--dt-source on\|strict\|off` | `on` | The source-aware bound on the time step (the default from 0.28.0). The step is chosen before its sources are added and a dry cell sets no limit, so on a dry domain the first step was `--dt-max` long (100 m³/s: 6000 m³ into one cell in 60 s). `on`: $`\Delta t^3 \le C^2 \ell^2 A / (g Q)`$ for a cell with point sources ($`Q`$ their discharge, $`A`$ the cell's area, $`\ell`$ its CFL length) that is dry with dry neighbours, and $`C^2 \ell^2 / (g r)`$ for rain of rate $`r`$ while a cell it falls on is dry — 4.3 s for 100 m³/s into a 20 m cell; a wet domain's step is unchanged. `strict`: every source cell, with the dose on top of the water it holds, $`g \Delta t^2 (h_0 + Q \Delta t / A) \le C^2 \ell^2`$ — shorter steps all through an event wherever a point inflow enters a small cell. For every flow model and backend; the log says how many steps the bound set (`HYDRAULICS.md` §5). `off`: the step before 0.28.0. |
 | `--dt-floor none\|legacy` | `none` | The smallest adaptive step of standard flow and SGS. `none`: the CFL step only (the default from 0.25.0). `legacy`: the floor before 0.25.0, 0.1 s, scaled down in proportion when the smallest cell is under 1 m; it overrides the CFL step in water deeper than about 5 m on cells of 1 m or less (Courant 0.7), above the scheme's stability limit, and the run warns when it does (`HYDRAULICS.md` §5, §15.18). SWE has no floor. |
 | `--source-order pre\|post` | `pre` (`sgs`: `post`) | When rainfall and point sources enter a step: before the face fluxes are computed (`pre`) or after the step's flux update (`post`), so that a large inflow into a small cell does not lift the level its faces see by $`Q \cdot \Delta t / \text{area}`$ (`HYDRAULICS.md` §15.15). Volumes and mass balance are the same either way. `swe`: `pre` only. |
 | `--cell-order spatial\|file` | `spatial` | Order of the cells in memory during the run: along a Morton curve (faster) or the mesh file's order. Results agree to round-off (`HYDRAULICS.md` §15.5); output is in the file's order either way. |
@@ -560,7 +567,9 @@ written while these flags were research options: `LEGACY.md §U4.3a`.
 
 `--injection-point`, `--rainpoint` and `--inflow-point` are repeatable;
 sources in the same cell are summed. Point sources go to the cell whose
-centre is nearest the given point. `--rainfall`, `--rainfall-series` and
+centre is nearest the given point (up to 0.26.0 nearest in plain degrees,
+which on meshes other than squares could be a neighbour: `LEGACY.md §U4.4`).
+`--rainfall`, `--rainfall-series` and
 `--rainfall-grid` exclude each other; with the last two each step adds the
 exact integral of the rain over the step, so the volume added and the mass
 balance's input agree (DATA_FORMATS.md §2 `/summary`). No rain falls on
@@ -621,8 +630,8 @@ rates in mm/h.
 | Flag | Default | Description |
 |---|---|---|
 | `--output FILE` | off | Write HDF5 simulation output (`.h5` / `.hdf5`, format 2). The file also records the version, git commit, command line, resolved options, input files and the mesh, so the run can be reproduced with `--rerun` and replayed or analysed without the mesh file ([DATA_FORMATS.md](DATA_FORMATS.md) §2). |
-| `--output-interval S` | 60 | Seconds of simulation time between output snapshots. |
-| `--stats-interval S` | (the snapshots) | Statistics over the run in the output (`/statistics`): maximum depth and its time, maximum speed and $`D \cdot V`$, the ARR hazard class, time of first flooding and duration of flooding, gathered every S seconds of simulation time (0 = every step). By default at the output snapshots, at no extra cost; a shorter interval catches peaks between snapshots, at the cost of computing cell speeds (and, on a GPU, copying the state to the host) that often. The globe viewers read them instead of deriving them from the frames. |
+| `--output-interval S` | 60 | Seconds of simulation time between output snapshots. The snapshots are the run's first step, the first step to end at or after each multiple of S, and the end of the run; a snapshot is later than its multiple by less than a time step, and the lateness does not add up (up to 0.26.0 each interval was counted from the snapshot before: `LEGACY.md §U4.6`). 0 writes every step. |
+| `--stats-interval S` | (the snapshots) | Statistics over the run in the output (`/statistics`): maximum depth and its time, maximum speed and $`D \cdot V`$, the ARR hazard class, time of first flooding and duration of flooding, gathered at the multiples of S seconds of simulation time, as the snapshots are (0 = every step). By default at the output snapshots, at no extra cost; a shorter interval catches peaks between snapshots, at the cost of computing cell speeds (and, on a GPU, copying the state to the host) that often. The globe viewers read them instead of deriving them from the frames. |
 | `--flood-depth M` | 0.1 | Flooded threshold (m) of the time of first flooding and the duration in `/statistics`. |
 | `--info-steps N` | 1000 | Steps between the progress lines in the log (time, Δt, wet cells, maximum depth, mass balance) and the source check. Log only: results do not change; a GPU run copies its state to the host for each line, so fewer lines are also faster. `--infosteps` is accepted too. |
 | `--start-time T` | — | The date and time of t = 0, ISO 8601 with its zone: `2005-01-07T00:00Z`, `2005-01-07T01:00+01:00`, `2005-01-06T19:00-05` (a date alone is midnight UTC; a time without a zone is refused). Stored in UTC in the output (`/run` attribute `start_time`, read with `FO.start_time`) and shown in the *Run* tab; the globe viewers show dates and place the sun by it (§6.2). Results do not change. A restart keeps the checkpoint run's start time (another is refused, in a branch too). |

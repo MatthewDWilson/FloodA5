@@ -171,7 +171,7 @@ command-line defaults (`--flow-model standard`; Courant 0.7, or 0.5 for
 
 1. $`\Delta t = \min`$(CFL limit, `--dt-max`, time left); at least 0.1 s for the
    local-inertial models (0.1 s × ℓ/1 m on a mesh whose smallest ℓ = 4A/P is under 1 m). The CFL limit is `_cfl_dt` (host) or `_device_cfl`.
-   With `--dt-source on` (the default from 0.26.0) or `strict` also the
+   With `--dt-source on` (the default from 0.28.0) or `strict` also the
    source-aware bound, `source_dt_bound` (`boundaryinputs/source_dt.jl`): on
    the host, from the sources and the depths at their cells (`SourceDepths`:
    read from the volume, gathered on a device), for every flow model and
@@ -1116,13 +1116,17 @@ Float32 usable:
   Float64 converted at the read.
 - *Volumes and mass totals in Float64.* `_to_precision` converts the device
   arguments but keeps `volume`, the SWE stage volumes and the boundary and
-  clamp totals (`_KEEP_F64`); sums run in `eltype(volume)`. Conservation in
-  Float32 runs is $`10^{-12}`$–$`10^{-8}`$ relative (Float64: $`10^{-14}`$). SGS also
-  keeps its rain areas and gridded rain rates in Float64 (`DeviceRun`), so
-  its Float32 runs conserve mass to Float64 round-off. The positivity
-  limiter's outflow totals (`pos_out`) are Float64 too, and in Float32 it
-  multiplies its scale by $`1 - 8\,\varepsilon_{32}`$ (`_pos_margin`), so a flux rounded up
-  cannot draw a cell below zero (the gather's clamp would then add volume).
+  clamp totals (`_KEEP_F64`); sums run in `eltype(volume)`. Rain falls on
+  the Float64 cell areas at Float64 rates (`DeviceRun`: the numbers the
+  host's accounting uses). The positivity limiter's outflow totals (`out`;
+  SGS `pos_out`) are Float64 too — the exact sum of a cell's Float32
+  outflows — and in Float32 the limiter multiplies its scale by
+  $`1 - 8\,\varepsilon_{32}`$ (`_pos_margin`), so a flux rounded up cannot draw a cell
+  below zero (the gather's clamp would then add volume); the η filter's own
+  limiter (`_ef_out_k!`) does the same. Float32 runs of every flow model
+  therefore conserve mass to Float64 round-off ($`10^{-14}`$ relative;
+  `test/test_precision.jl` P3, P10, P15). (Standard flow and SWE in
+  0.6.0–0.25.2: $`10^{-12}`$–$`10^{-8}`$, LEGACY.md §A8.)
 - *Round-off-scaled thresholds* where Float64 used $`10^{-10}`$
   (`_ghost_above`, `_fit_reg`).
 
@@ -1177,7 +1181,11 @@ precision, sets the difference. Each GPU process spends 40–50 s compiling
 kernels (`wall_first5_steps_s` in the run summary), which is most of the
 wall time of the small runs above; FP64 throughput varies a lot between GPUs
 (1/64 of FP32 on most workstation and consumer cards), so the Float32 gain
-should be measured per machine.
+should be measured per machine. The conservation column of the standard and
+SWE Float32 rows is 0.6.0's, with the rain on Float32 areas and standard
+flow's limiter totals in Float32 (`LEGACY.md` §A8); those rows have not been
+measured again since, and the tests of the present arrangement give
+$`10^{-15}`$ (`test/test_precision.jl` P3, P15).
 
 The SGS rows were measured with 0.21.0 on another machine (RTX 4000 SFF Ada,
 `carlisle_a5_res18_sgs.parquet`, `--inflow-bci carlisle_wgs84.bci --rainfall 10

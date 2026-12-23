@@ -1,6 +1,6 @@
 # boundaryinputs/source_dt.jl
 # ---------------------------
-# The source-aware time step (0.26.0, `--dt-source on|strict|off`, default on).
+# The source-aware time step (0.28.0, `--dt-source on|strict|off`, default on).
 #
 # The run loop chooses Δt from the state at the start of a step, before the
 # step's sources are added (`--source-order pre`) or with them still to come
@@ -39,11 +39,11 @@
 #       there is water around the cell the CFL step is left alone: a wet
 #       domain's step is the step without the bound. (A film just above `dry`
 #       around the cell counts as water: the CFL step's alone, as before
-#       0.26.0.)
+#       0.28.0.)
 #   `strict`            (1) in every source cell, with the depth it holds:
 #       the dose never takes the cell above the Courant number. Shorter steps
 #       all through an event wherever a source's cell limits Δt.
-#   `off`               no bound (the step before 0.26.0).
+#   `off`               no bound (the step before 0.28.0).
 #
 # ℓ is the length of the model's own Δt rule: 4A/P (`state.cell_length`) for
 # standard flow and SGS, A/P for SWE (its Δt is C·A/Σ_f w_f·s_f). Sources in

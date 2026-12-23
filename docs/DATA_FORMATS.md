@@ -287,7 +287,9 @@ uses the original mesh file after checking its checksum.
 The variables are described for display in `io/variables.toml`
 (`FO.variable_docs()`; the viewers' *About* tab). In Julia the shapes read
 transposed: `(n_cells, n_frames)`. Datasets grow by one frame per output
-time (`--output-interval`, default 60 s); chunks are one frame × up to 4096
+time (`--output-interval`, default 60 s: the first step to end at or after
+each multiple of it, besides the run's first step and its end; `/results/t`
+holds the times); chunks are one frame × up to 4096
 cells, deflate level 4. A whole frame is one contiguous read, and a cell's
 time series one small read per frame.
 
@@ -643,7 +645,9 @@ and `/sources` the volume each source label has given by t (rain as
              edge_series, stats_interval, flood_depth, last_stats_t, stats
   stats/     the raw statistics accumulator — attrs n, hazards, flood_depth,
              nf, t1, t2, have_v; datasets pending (uint8), md, tmax, tfirst,
-             dur, mv, mdv, mar, mhr, mhd (float32, file order)
+             mv, mdv, mar, mhr, mhd (float32, file order) and dur (float64:
+             the flood durations' running sum; float32 in files up to 0.26.0,
+             which are read as they are)
   inputs/    the ledger of the output's /inputs/applied (§2) — attrs rain, other
              (m³ since the last frame), cum_rain, cum_other (up to it), t_last,
              removed_last, domain_last, clamp_last, input_last (at it), n_sources;
@@ -1330,7 +1334,8 @@ non-finite numbers `null` (`width_m` is NaN except for `.bci` edge rows).
 Groups the file lacks are absent. A file written before `/inputs` (format
 2): `derived: true`, a `note`, and what the options give — `sources` (the
 `--injection-point`, `--rainpoint` and `--inflow-point` points, the nearest
-cell centre by Euclidean distance in degrees as the model finds them;
+cell centre by Euclidean distance in degrees, as the model found them
+when such files were written (LEGACY.md §U4.4);
 constant rates as one knot at 0, hydrographs with no knots) and `rainfall`
 (`constant` with its rate; `series`/`grid` with no knots), `attrs`
 `{layout_version: 0, manning_n}`; no `boundaries` or `applied`. A format-1

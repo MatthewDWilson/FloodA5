@@ -32,6 +32,47 @@
 abstract type AbstractTimeSeriesReader end
 
 # ---------------------------------------------------------------------------
+# Validation of a series used as an inflow hydrograph
+# ---------------------------------------------------------------------------
+
+"""
+    check_hydrograph(t_s, Q, name; path = "", unit = "m³/s") → nothing
+
+Refuse (`ArgumentError`) a series that cannot be an inflow hydrograph
+(`InflowPoint`: `--inflow-point`, a `.bci` QVAR entry): no knots or unequal
+lengths, a time or a discharge that is not finite, a time before the one
+above it (equal times are a step, and are allowed), or a negative discharge.
+Called when the series is bound to its source, at set-up — for the series a
+run uses, whichever file they came from. `unit`: of `Q`, for the message
+(m²/s for a `.bci` edge entry).
+
+Neither was checked before, and the run went on: with times out of order
+`_interp_hydrograph`'s search is undefined; a negative discharge was left out
+by `apply_source!` (which adds only Q > 0) but `cumulative_volume` clipped the
+knots before interpolating, so on a segment that changed sign the mass
+balance's input and the water added differed. Series that pass are used
+exactly as before.
+"""
+function check_hydrograph(t_s::AbstractVector{<:Real}, Q::AbstractVector{<:Real}, name::AbstractString;
+                          path::AbstractString = "", unit::AbstractString = "m³/s")
+    what = "inflow series '$name'" * (isempty(path) ? "" : " ($path)")
+    length(t_s) == length(Q) ||
+        throw(ArgumentError("$what: $(length(t_s)) times and $(length(Q)) discharges"))
+    isempty(t_s) && throw(ArgumentError("$what: no rows"))
+    for k in eachindex(t_s)
+        isfinite(t_s[k]) || throw(ArgumentError("$what: row $k has the time $(t_s[k])"))
+        isfinite(Q[k])   || throw(ArgumentError("$what: row $k (t = $(t_s[k]) s) has the discharge $(Q[k])"))
+        Q[k] >= 0 ||
+            throw(ArgumentError("$what: row $k (t = $(t_s[k]) s) has the negative discharge $(Q[k]) $unit; " *
+                                "a hydrograph's discharges must be ≥ 0"))
+        k > firstindex(t_s) && t_s[k] < t_s[k-1] &&
+            throw(ArgumentError("$what: the times are not in order — row $k is at $(t_s[k]) s, " *
+                                "after row $(k - 1) at $(t_s[k-1]) s"))
+    end
+    return nothing
+end
+
+# ---------------------------------------------------------------------------
 # .bdy file reader
 # ---------------------------------------------------------------------------
 
@@ -213,17 +254,20 @@ function read_timeseries(r::LisfloodBDYReader
 
         n_read == 0 && continue
 
-        # ── Validate monotonicity ─────────────────────────────────────────
-        # Use a tolerance to absorb floating-point rounding from t_mult multiplication
-        tol = t_mult * 1e-9
+        # ── Times in order? ───────────────────────────────────────────────
+        # A warning here, for every series in the file (a .bdy can hold
+        # series the run does not use, and water levels, which may be
+        # negative); the series a run uses as an inflow is refused when it
+        # is bound to its source (check_hydrograph).
         for k in 2:n_read
             if !isfinite(t_vec[k])
-                @warn "BDY parse: series '$name' contains non-finite time at step $k."
+                @warn "BDY parse: series '$name' contains non-finite time at step $k " *
+                      "(refused if used as an inflow)."
                 break
             end
-            if t_vec[k] < t_vec[k-1] - tol
+            if t_vec[k] < t_vec[k-1]
                 @warn "BDY parse: series '$name' non-monotonic time at step $k " *
-                      "(t=$(t_vec[k]) ≤ t=$(t_vec[k-1])). Results may be incorrect."
+                      "(t=$(t_vec[k]) < t=$(t_vec[k-1])); refused if used as an inflow."
                 break
             end
         end

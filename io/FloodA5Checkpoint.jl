@@ -70,7 +70,10 @@ const _CKPT_MODEL = Dict(:standard => (:flux,), :sgs => (:flux_Q, :face_A, :wet_
 # and 0.23.0's face_Astar, in a run with --sgs-mom-dt area only
 const _CKPT_OPTIONAL = (:wet_cx, :wet_cy, :face_Astar)
 const _CKPT_PER_MODEL = (:flux, :flux_Q, :face_A, :wet_cx, :wet_cy, :face_Astar, :clamp_vol)
-const _CKPT_STATS_F32 = (:md, :tmax, :tfirst, :dur, :mv, :mdv, :mar, :mhr, :mhd)
+const _CKPT_STATS_F32 = (:md, :tmax, :tfirst, :mv, :mdv, :mar, :mhr, :mhd)
+# the flood durations: a Float64 sum (Float32 in checkpoints up to 0.26.0,
+# read as they are — a Float32 is exact in Float64)
+const _CKPT_STATS_F64 = (:dur,)
 # the /inputs/applied ledger's scalars (FloodModel.jl `_ledger_raw`), attributes of /output/inputs
 const _CKPT_LEDGER_SCALARS = (:rain, :other, :cum_rain, :cum_other, :t_last, :removed_last, :domain_last,
                               :clamp_last, :input_last)
@@ -255,6 +258,9 @@ function write_checkpoint(path::AbstractString, snap::NamedTuple;
                 for name in _CKPT_STATS_F32
                     _ckpt_dataset!(gst, entries, "output/stats/", name, getfield(st, name), Float32)
                 end
+                for name in _CKPT_STATS_F64
+                    _ckpt_dataset!(gst, entries, "output/stats/", name, getfield(st, name), Float64)
+                end
             end
             # the ledger of the output's /inputs/applied (FloodModel.jl `_ledger_raw`)
             li = get(o, :inputs, nothing)
@@ -345,7 +351,8 @@ are widened exactly), `ghost_is_Q` (Vector{Bool}), per flow model `flux` |
 advection run, 0.22.0; and `face_Astar`: one with `--sgs-mom-dt area`, 0.23.0)
 | `clamp_vol`, and `output` (`nothing`, or the output
 position with `stats` = `nothing` or the raw accumulator, `pending` a
-BitVector, the rest Float32 in file order; and `inputs` = `nothing` or the
+BitVector, the rest Float32 in file order (`dur`, the durations' sum,
+Float64); and `inputs` = `nothing` or the
 ledger of the output's `/inputs/applied`, `/output/inputs`: since 0.19.x).
 
 Refuses (`CheckpointError`) another format or format version, a file whose
@@ -386,11 +393,12 @@ function read_checkpoint(path::AbstractString)
                 pend = _ckpt_read_dataset(gst["pending"], path, entries)
                 v = Dict(name => Vector{Float32}(_ckpt_read_dataset(gst[String(name)], path, entries))
                          for name in _CKPT_STATS_F32)
+                dur = _f64(_ckpt_read_dataset(gst["dur"], path, entries))
                 stats = (n = Int(read(as["n"])), hazards = read(as["hazards"]) != 0,
                          flood_depth = Float64(read(as["flood_depth"])), nf = Int(read(as["nf"])),
                          t1 = Float64(read(as["t1"])), t2 = Float64(read(as["t2"])),
                          pending = BitVector(pend .!= 0), md = v[:md], tmax = v[:tmax], tfirst = v[:tfirst],
-                         dur = v[:dur], have_v = read(as["have_v"]) != 0, mv = v[:mv], mdv = v[:mdv],
+                         dur = dur, have_v = read(as["have_v"]) != 0, mv = v[:mv], mdv = v[:mdv],
                          mar = v[:mar], mhr = v[:mhr], mhd = v[:mhd])
             end
             # the /inputs/applied ledger (none in checkpoints before it: the rows start at t0)

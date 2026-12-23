@@ -341,7 +341,7 @@ below, and deep water breaks into a checkerboard (the 1 m Carlisle mesh,
 §15.18). The run warns the first time the floor overrides the CFL step,
 with the Courant number it implies, and counts such steps at the end.
 
-**Sources (`--dt-source on`, the default from 0.26.0).** The step is chosen
+**Sources (`--dt-source on`, the default from 0.28.0).** The step is chosen
 from the state at its start, before the step's sources are added, and a dry
 cell sets no limit. On a dry domain the step would be `--dt-max` long: at the
 default 60 s an inflow of 100 m³/s puts 6000 m³ into one cell before any face
@@ -379,7 +379,7 @@ step sees them, and each step is sized by the dose before it: on a dry
 start the first step is the bound, the second twice it (a quarter of the
 dose in each of four neighbours), and the step settles where the water
 around the cell puts it. A film just above 0.1 mm around the cell counts as
-water (the CFL step's alone, as before 0.26.0).
+water (the CFL step's alone, as before 0.28.0).
 
 `strict` bounds every source cell by the dose on top of the depth $`h_0`$ it
 holds,
@@ -402,7 +402,7 @@ area: water in a sub-grid channel stands deeper than $`V/A`$, which its
 time-step rule sees (its sources enter after the fluxes, §9.6, so its
 source cell keeps the dose until the next step). The log's last lines say
 how many steps the bound set. `--dt-source off` gives the step before
-0.26.0.
+0.28.0.
 
 Why it is stable: the local-inertial step is a forward–backward integration
 of the wave equation. For a mode with free-surface operator eigenvalue $`\lambda`$ and

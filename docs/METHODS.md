@@ -303,7 +303,7 @@ nothing adds water the step is `dt_max`.
 
 The step is chosen before its sources are added, and a dry cell sets no
 limit, so the first dose on dry ground is bounded by what it adds
-(`--dt-source on`, the default from 0.26.0): for every cell with point
+(`--dt-source on`, the default from 0.28.0): for every cell with point
 sources of total discharge $`Q`$, plan area $`A`$ and CFL length $`\ell`$ that
 is dry and has only dry neighbours,
 
@@ -320,7 +320,7 @@ cell — and leaves a wet domain's step alone: once there is water around a
 source the CFL step sees it. `--dt-source strict` bounds every source cell
 by its dose on top of the water it holds, at the price of shorter steps all
 through an event (HYDRAULICS §5). `--dt-source off` gives the step before
-0.26.0.
+0.28.0.
 
 - **Standard flow** (`--cfl-mode local`): $`\Delta t = C \cdot \min`$ over wet cells
   ($`h > 0.1`$ mm) of $`\ell_i/\sqrt{g h_i}`$, with $`\ell = 4A/P`$ and $`C`$ = `--courant` (default

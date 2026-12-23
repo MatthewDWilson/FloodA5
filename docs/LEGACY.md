@@ -2982,6 +2982,34 @@ table above for the individual flags are their `--scheme legacy` values.
 `--boundary-limiter positivity` (`scheme_options` and
 `scheme_boundary_limiter` in `FloodModel.jl`; CHANGELOG 0.7.0).)
 
+### U4.4 A point source's cell up to 0.26.0: the nearest centre in plain degrees
+
+Formerly USER_GUIDE.md §4.4 and the model's `_find_nearest_cell`. Up to 0.26.0 a point source
+(`--injection-point`, `--rainpoint`, `--inflow-point`, a `.bci` `P` entry) went to the cell whose centre was
+nearest in degrees, $`\sqrt{\Delta\lambda^2 + \Delta\varphi^2}`$, with no $`\cos\varphi`$ on the longitude
+difference. That stretches east–west distances by $`1/\cos\varphi`$ (1.74 at 55°N). On squares along the
+parallels and meridians it picks the same cell, because the nearest column and the nearest row are found
+independently. On any other mesh a centre to the north or south could win over a nearer one to the east or
+west: on an A5 mesh of 89 m cells at 55°N, 41 of 437 points on a regular grid went to a neighbour of their
+nearest cell, up to 1.57 times as far away (`test/test_audit_ef.jl` E3). Since then the distance is
+equirectangular about the point, as in `FA.source_cell`. Outputs record the cell used (`/inputs/sources`);
+for outputs without `/inputs` (before 0.19.6) the readers still derive it in plain degrees
+(`FO._nearest_cell0`), and the Makie replay does so for every run up to 0.26.0.
+
+### U4.6 Output times up to 0.26.0: each interval counted from the frame before
+
+Formerly USER_GUIDE.md §4.6 (`--output-interval`, `--stats-interval`) and the model's `_should_write_frame`
+and `_stats_due`. Up to 0.26.0 a frame was written at the end of the first step with
+$`t - t_\text{last} \ge S`$, $`t_\text{last}`$ the time of the frame before. A step ends a little after the
+time it is due, and the next interval was counted from that late time, so the lateness added up: with steps
+of 7 s and `--output-interval 60` the frames came every 63 s, 1372 in a day instead of 1440, the last 68 min
+behind the multiple of 60 s it stood for (`test/test_audit_ef.jl` F1). With steps that divide the interval
+the frames were regular, one step after the multiples (the first step of a run is always a frame, and the
+intervals were counted from it). Since then a frame is due when $`t`$ has reached a multiple of $`S`$ that
+the last frame had not: never more than a step late. Statistics under `--stats-interval S` followed the same
+rule and changed with it. Outputs up to 0.26.0 keep their times (`/results/t`); comparing such a run with a
+later one frame by frame needs matched times, not matched frame numbers.
+
 ### U5 Worked examples written for the defaults before 0.5.0 (0.1.x–0.4.x)
 
 Formerly USER_GUIDE.md §2 (workflow example) and §5.1–5.2. Until 0.5.0 the
@@ -3496,6 +3524,29 @@ times — while total storage stays within 3·10⁻⁴ (CPU reordering: 5·10⁻
 At this size (30 000 cells) the GPU is slower than 16 CPU threads for
 standard flow (115 vs 41 s, 50 s of it compilation) and faster for SGS
 (127 vs 281 s, 0.3.x) and SWE (191 vs 583 s).
+
+### A8 Float32 mass accounting of standard flow and SWE (0.6.0–0.25.2; superseded by Float64 limiter totals, the limiter margin and Float64 rain)
+
+Formerly ARCHITECTURE.md §6a, "Volumes and mass totals in Float64": "Conservation in Float32 runs is
+10⁻¹²–10⁻⁸ relative (Float64: 10⁻¹⁴). SGS also keeps its rain areas and gridded rain rates in Float64
+(`DeviceRun`), so its Float32 runs conserve mass to Float64 round-off. The positivity limiter's outflow
+totals (`pos_out`) are Float64 too, and in Float32 it multiplies its scale by 1 − 8 ε₃₂ (`_pos_margin`)".
+That arrangement was SGS's alone (0.21.0). In a Float32 run of standard flow or SWE:
+
+- rain (`--rainfall`, `--rainfall-series`, `--rainfall-grid`) fell on the solver's Float32 cell areas,
+  each within 6·10⁻⁸ of its Float64 value, and gridded rates were Float32; the host's accounting
+  integrates the Float64 numbers, so the balance was open by about 10⁻⁸ of the rain (2·10⁻¹² to 9·10⁻¹¹
+  of the total input in `test/test_precision.jl` P3, where rain is a small part);
+- standard flow's positivity limiter summed a cell's outflows in Float32 and scaled them by V/o without a
+  margin, and the η filter's limiter did the same. Where every face of a cell was limited (a column of
+  water on dry ground; a cell emptied in one step) the rounded scaled outflows could add up to a few 10⁻⁸
+  more than the cell held, and the update's clamp at zero made up the difference: 2·10⁻⁸ of the stored
+  volume in 600 s on a slope with columns of water on one cell in four (`--scheme recommended`,
+  Cartesian 25 m), 3·10⁻⁹ under `--scheme v0.2`, 3·10⁻⁷ with `--eta-filter 2` (P15's cases).
+
+`test/test_precision.jl` accepted a relative mass error of 10⁻⁶ for these two engines (the plan of record's
+§7.3 bar). SWE has no limiter of this kind (its positivity is the time step's; a negative cell is clamped
+and counted in `clamp_vol`), so only the rain concerned it.
 
 ---
 

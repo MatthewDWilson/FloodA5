@@ -909,9 +909,10 @@ near the peak standard flow stores less than SWE on both meshes; extent
 against SWE at 0.1 m with $`\mathrm{CSI} \ge 0.80`$ and bias in $`[0.80, 1.00]`$, rms $`\Delta h \le 0.65`$ m (A5) and $`\le 0.45`$ m (Cartesian); the two standard-flow runs store
 within 5% of each other at 55.5 h.
 
-Output frames drift late of their nominal times (by up to ~110 s at 55 h, because
-each write is scheduled from the previous one), so frames are matched within
-300 s.
+Output frames are the first step at or after their nominal times (less than
+one 10 s step late); frames are matched within 300 s, which also reads runs
+made up to 0.26.0, whose frames drifted late by up to ~110 s at 55 h
+(`LEGACY.md §U4.6`).
 
 ### `carlisle`: the first 6 h, with a test rain
 
@@ -1041,7 +1042,7 @@ cell (0.25 s at 1 m, 0.5 s at 2 m): on the dry domain the first step is
 `--dt-max` long and takes in 10 s of the inflows at once with the 10 s of
 `carlisle_peak`; the cap binds only while the deepest wet cell is
 shallower than ~0.8 m (Courant 0.7), that is on the first step. (From
-0.26.0 the source-aware bound, `--dt-source on`, shortens that step by
+0.28.0 the source-aware bound, `--dt-source on`, shortens that step by
 itself — HYDRAULICS §5; the cases keep their `--dt-max`, and the recorded
 1 m and 2 m runs were made before it.) Every output keeps the cell
 polygons and the mesh file's checksum (`--embed-mesh geometry`), not a copy

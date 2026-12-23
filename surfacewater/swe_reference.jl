@@ -60,7 +60,10 @@
 # - Time step (`_cfl_dt`): Δt = C·min_i A_i / Σ_f w_f·s_f (s_f the faster of
 #   the face's two cells), the per-cell sufficient condition for positivity
 #   of the first-order scheme (C ≤ 1); `--courant` sets C. Any volume added
-#   by clamping a negative cell is counted (SWEWork.clamp_vol) and reported.
+#   by clamping a negative cell is counted (SWEWork.clamp_vol: the volume
+#   the clamp leaves in the cell at the end of the step, so at order 2 half
+#   of what each stage adds) and reported; the mass balance's error shows it
+#   (it is not an input: mb_err = −Σ clamp_vol when nothing else is lost).
 # Data layout and the GPU-port rules: surfacewater/swe_types.jl.
 # 0.6.0: the kernel bodies are written for any float type (`@fp`, T from one
 # of the body's arrays) and for both level formulations (`_lev(a)`: AbsLevels,
@@ -460,7 +463,11 @@ end
         end
         Vn = a.V[i] + dt * dm
         if Vn < 0.0
-            a.clamp[i] -= Vn; Vn = zero(Vn)
+            # counted as it ends up in the cell: an order-2 stage enters the
+            # step's state at half weight (_swe_rk_avg_k!: ½(V⁰ + V⁽²⁾), and
+            # V⁽²⁾ carries the first stage's clamp whole), so half of each
+            # stage's. (Until 0.26.0 both were counted whole: twice the water.)
+            a.clamp[i] -= a.order == 2 ? Vn / 2 : Vn; Vn = zero(Vn)
         end
         hn = T(Vn / A[i])
         qxn = a.qx[i] + dtq * dx / A[i]; qyn = a.qy[i] + dtq * dy / A[i]
@@ -602,7 +609,7 @@ The run loop picks `dt` before the sources are applied, so a source can put
 water into a dry cell that the step was never sized for (an inflow of
 100 m³/s puts metres of water into one cell). The step therefore re-checks
 the time-step limit on the current state and sub-steps as needed: `dt` is a
-target, never a stability constraint. (From 0.26.0 the run loop also bounds
+target, never a stability constraint. (From 0.28.0 the run loop also bounds
 `dt` by what a source adds to dry ground, `--dt-source`,
 boundaryinputs/source_dt.jl: the sub-steps remain.) Order 1: one Euler stage per
 sub-step. Order 2: SSP-RK2, U = ½(Uⁿ + (U⁽¹⁾ + Δt·L(U⁽¹⁾))).

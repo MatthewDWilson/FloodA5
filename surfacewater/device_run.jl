@@ -20,7 +20,8 @@
 # totals Float64; the host FlowState stays Float64. 0.21.0: SGS too (its
 # tables relative to each cell's datum, sgs_device.jl), with its rain areas
 # kept in Float64. 0.22.0: SGS with `--sgs-momentum advection` (its kernel
-# bodies shared with the CPU, surfacewater/sgs_momentum.jl).
+# bodies shared with the CPU, surfacewater/sgs_momentum.jl). WP D (2026-12):
+# rain areas and gridded rain rates in Float64 for standard flow and SWE too.
 
 struct DeviceRun{K, B<:ComputeBackend, AT, VI, VF, VA}
     be         :: B
@@ -42,7 +43,8 @@ Copy the solver's arrays to the device. `SWEFlow`, `StandardFlow` (edge
 momentum, local CFL) and `SGSFlow` (local CFL; `--sgs-momentum` none or
 advection) are supported. `rain_area`
 (`rain_cell_area`): the areas rain falls on; a copy goes to the device only
-when it is not `state.cell_area` itself (a mesh with inert cells).
+when it is not `state.cell_area` itself (a mesh with inert cells) or the
+working precision is Float32 (the rain areas stay Float64).
 """
 function DeviceRun(state::FlowState, method::FlowMethod, be::ComputeBackend, sources;
                    rain_area::AbstractVector{Float64} = state.cell_area)
@@ -54,11 +56,13 @@ function DeviceRun(state::FlowState, method::FlowMethod, be::ComputeBackend, sou
     T = _precision(be); lev = _levels(be)
     prep(a) = to_device(be, _to_precision(T, a))
     function stage(K, a)
-        # SGS: the rain areas in Float64 at any precision (rain then adds what the
-        # host's accounting counts); standard flow and SWE: the solver's own areas
-        rA = rain_area === state.cell_area && (K !== :sgs || T === Float64) ?
-             (K === :swe ? a.A : a.cell_area) :
-             to_device(be, K === :sgs ? rain_area : _to_precision(T, rain_area))
+        # The rain areas in Float64 at any precision: rain then adds what the host's
+        # accounting counts (SGS since 0.21.0; standard flow and SWE since WP D —
+        # their Float32 areas, each off by up to 6e-8 of itself, left the mass
+        # balance open by ~1e-8 of the rain). Float64 runs use the solver's own
+        # areas, as before, unless the mesh has inert cells
+        rA = rain_area === state.cell_area && T === Float64 ?
+             (K === :swe ? a.A : a.cell_area) : to_device(be, rain_area)
         return DeviceRun{K, typeof(be), typeof(a), typeof(to_device(be, zeros(Int, 0))),
                          typeof(to_device(be, zeros(0))), typeof(rA)}(
             be, a, to_device(be, zeros(Int, ns)), to_device(be, zeros(ns)),
@@ -113,7 +117,8 @@ function _device_rain!(dev::DeviceRun, r::RainfallSeries, t::Float64, dt::Float6
     return nothing
 end
 
-# Gridded rain: the cells' rates of a layer, in the backend's precision,
+# Gridded rain: the cells' rates of a layer, in Float64 at any working
+# precision (as the rain areas: the host's accounting integrates these numbers),
 # uploaded at a run's first step (rain_reset! at its start) and whenever the
 # layers change (two device slots, as the host cache). Step: a step adds
 # r_i·s·A_i for each interval it overlaps by s; linear: (r_ik·sa + r_ik2·sb)·A_i
@@ -126,8 +131,7 @@ end
     @inbounds V[i] += (ra[i] * sa + rb[i] * sb) * A[i]
     return nothing
 end
-_rain_type(dev::DeviceRun) = _precision(dev.be)
-_rain_type(dev::DeviceRun{:sgs}) = Float64        # (SGS: rain in Float64, as its rain areas)
+_rain_type(dev::DeviceRun) = Float64              # (rain in Float64 at any precision, as its areas)
 function _dev_rain_layer!(dev::DeviceRun, r::RainfallGrid, k::Int, keep::Int)
     j, load = _rain_slot(r.k_dev, k, keep)
     if load

@@ -157,7 +157,8 @@ export const STAT_VARS = ['max_water_depth', 'max_velocity', 'max_depth_velocity
 export function runStatistics(times, frame, n, p = HAZARD_DEFAULTS) {
   const nf = times.length;
   const mx = { max_water_depth: new Float32Array(n).fill(NaN) };
-  const tfirst = new Float32Array(n).fill(NaN), dur = new Float32Array(n), tmax = new Float32Array(n).fill(NaN);
+  const tfirst = new Float32Array(n).fill(NaN), tmax = new Float32Array(n).fill(NaN);
+  const dur = new Float64Array(n);             // summed in Float64, rounded once below (as hazard.jl)
   let haveV = false;
   const t = DEBRIS_TABLES[p.landuse];
   const fd = p.flood_depth;
@@ -203,6 +204,6 @@ export function runStatistics(times, frame, n, p = HAZARD_DEFAULTS) {
   }
   mx.time_max_water_depth = tmax;
   mx.time_first_flooded = tfirst;
-  mx.flood_duration = dur;
+  mx.flood_duration = Float32Array.from(dur);
   return mx;
 }

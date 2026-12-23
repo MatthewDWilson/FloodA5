@@ -165,7 +165,8 @@ export const DERIVED_NOTE =
 /** /inputs' groups as inputs_raw reads them (FO.INPUT_GROUPS and applied). */
 const INPUT_GROUPS = ['sources', 'rainfall', 'boundaries', 'applied'];
 
-/** FO._nearest_cell0: the nearest cell centre in degrees (0-based; −1 without a point or centres). */
+/** FO._nearest_cell0: the nearest cell centre in plain degrees (0-based; −1 without a point or centres) —
+ *  as the model found it when the files this is for were written (outputs without /inputs). */
 function nearestCell0(lon, lat, clon, clat) {
   if (!(Number.isFinite(lon) && Number.isFinite(lat) && clon.length)) return -1;
   let best = 0, bd = Infinity;

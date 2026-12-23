@@ -232,7 +232,7 @@ function _restart_option_value(key::AbstractString, v)
     key == "sgs_mom_residence" && v === nothing && return 0.0
     # and dt_floor not recorded (before 0.25.0): the floor every run had
     key == "dt_floor" && v === nothing && return "legacy"
-    # and dt_source not recorded (before 0.26.0): no source-aware bound
+    # and dt_source not recorded (before 0.28.0): no source-aware bound
     key == "dt_source" && v === nothing && return "off"
     if key == "inflow_points" && v isa AbstractVector
         return [[x for (k, x) in enumerate(p) if k != 3] for p in v]
@@ -606,7 +606,8 @@ resume)`. The output is a new file: its frame count starts at 0 (the
 parent's is `/run/restart` `frame_count0`); frames follow the parent's
 schedule (`last_write_t`), so the restarted output's frames are the
 uninterrupted run's after t0. A checkpoint from a run without output has no
-schedule: frames then fall `output_interval` after t0. The statistics start
+schedule: frames then fall on the multiples of `output_interval` after t0
+(`_interval_due`). The statistics start
 with the state at t0 when `_restart_stats_reason` gives a reason (no parent
 output, a branch's changed statistics options, `--restart-stats reset`).
 A branch: the ghost edges whose boundary condition changed
