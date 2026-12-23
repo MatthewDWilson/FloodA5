@@ -110,7 +110,10 @@ end
     # sources: the cells the model uses (nearest centre in degrees), wet at frame 1
     @test rd.source_indices == [RP.nearest_cell(g, SRC_INJ...), RP.nearest_cell(g, SRC_RP...),
                                 RP.nearest_cell(g, SRC_IN...)]
-    @test all(i -> FA.depth(rd.run, 1)[i] > 0, rd.source_indices)
+    # wet at frame 1: the cell or a face neighbour (0.28.0: with --dt-source the first step is
+    # short, and the step that doses a source's cell can share it all out to its neighbours)
+    d1 = FA.depth(rd.run, 1)
+    @test all(i -> d1[i] > 0 || any(j -> j > 0 && d1[j] > 0, g.neighbours[:, i]), rd.source_indices)
     close(rd)
 end
 
