@@ -3497,6 +3497,29 @@ At this size (30 000 cells) the GPU is slower than 16 CPU threads for
 standard flow (115 vs 41 s, 50 s of it compilation) and faster for SGS
 (127 vs 281 s, 0.3.x) and SWE (191 vs 583 s).
 
+### A8 Float32 mass accounting of standard flow and SWE (0.6.0–0.25.2; superseded by Float64 limiter totals, the limiter margin and Float64 rain)
+
+Formerly ARCHITECTURE.md §6a, "Volumes and mass totals in Float64": "Conservation in Float32 runs is
+10⁻¹²–10⁻⁸ relative (Float64: 10⁻¹⁴). SGS also keeps its rain areas and gridded rain rates in Float64
+(`DeviceRun`), so its Float32 runs conserve mass to Float64 round-off. The positivity limiter's outflow
+totals (`pos_out`) are Float64 too, and in Float32 it multiplies its scale by 1 − 8 ε₃₂ (`_pos_margin`)".
+That arrangement was SGS's alone (0.21.0). In a Float32 run of standard flow or SWE:
+
+- rain (`--rainfall`, `--rainfall-series`, `--rainfall-grid`) fell on the solver's Float32 cell areas,
+  each within 6·10⁻⁸ of its Float64 value, and gridded rates were Float32; the host's accounting
+  integrates the Float64 numbers, so the balance was open by about 10⁻⁸ of the rain (2·10⁻¹² to 9·10⁻¹¹
+  of the total input in `test/test_precision.jl` P3, where rain is a small part);
+- standard flow's positivity limiter summed a cell's outflows in Float32 and scaled them by V/o without a
+  margin, and the η filter's limiter did the same. Where every face of a cell was limited (a column of
+  water on dry ground; a cell emptied in one step) the rounded scaled outflows could add up to a few 10⁻⁸
+  more than the cell held, and the update's clamp at zero made up the difference: 2·10⁻⁸ of the stored
+  volume in 600 s on a slope with columns of water on one cell in four (`--scheme recommended`,
+  Cartesian 25 m), 3·10⁻⁹ under `--scheme v0.2`, 3·10⁻⁷ with `--eta-filter 2` (P15's cases).
+
+`test/test_precision.jl` accepted a relative mass error of 10⁻⁶ for these two engines (the plan of record's
+§7.3 bar). SWE has no limiter of this kind (its positivity is the time step's; a negative cell is clamped
+and counted in `clamp_vol`), so only the rain concerned it.
+
 ---
 
 ## T. Material from TEST_CASES.md
