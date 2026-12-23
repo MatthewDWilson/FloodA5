@@ -302,9 +302,10 @@ last step is cut to end exactly at `--sim-duration`. If no cell is wet and
 nothing adds water the step is `dt_max`.
 
 The step is chosen before its sources are added, and a dry cell sets no
-limit, so the step is also bounded by what its own sources add
+limit, so the first dose on dry ground is bounded by what it adds
 (`--dt-source on`, the default from 0.26.0): for every cell with point
-sources of total discharge $`Q`$, plan area $`A`$ and CFL length $`\ell`$,
+sources of total discharge $`Q`$, plan area $`A`$ and CFL length $`\ell`$ that
+is dry and has only dry neighbours,
 
 ```math
 \Delta t^3 \le \frac{C^2 \ell^2 A}{g \, Q}
@@ -312,11 +313,14 @@ sources of total discharge $`Q`$, plan area $`A`$ and CFL length $`\ell`$,
 
 the step whose own dose, $`h = Q \Delta t / A`$ in a dry cell, meets the CFL
 condition $`\Delta t \le C \ell / \sqrt{g h}`$; and $`\Delta t^3 \le C^2 \ell^2 / (g r)`$ for rain of rate
-$`r`$ on the smallest cell it falls on. It is computed from the sources alone,
-the same for every flow model and backend ($`\ell = 4A/P`$; $`A/P`$ for SWE), and
-binds on a dry start — 4.3 s instead of 60 s for 100 m³/s into a 20 m cell —
-and wherever a source's dose per step is deep against the water in its cell
-(HYDRAULICS §5). `--dt-source off` gives the step before 0.26.0.
+$`r`$ on the smallest cell it falls on, while one of those cells is dry. The
+same for every flow model and backend ($`\ell = 4A/P`$; $`A/P`$ for SWE). It sets
+the step on a dry start — 4.3 s instead of 60 s for 100 m³/s into a 20 m
+cell — and leaves a wet domain's step alone: once there is water around a
+source the CFL step sees it. `--dt-source strict` bounds every source cell
+by its dose on top of the water it holds, at the price of shorter steps all
+through an event (HYDRAULICS §5). `--dt-source off` gives the step before
+0.26.0.
 
 - **Standard flow** (`--cfl-mode local`): $`\Delta t = C \cdot \min`$ over wet cells
   ($`h > 0.1`$ mm) of $`\ell_i/\sqrt{g h_i}`$, with $`\ell = 4A/P`$ and $`C`$ = `--courant` (default

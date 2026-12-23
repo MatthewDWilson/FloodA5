@@ -36,14 +36,14 @@ fully resolves the bias on its own.
 ## [0.26.0] — 2026-12-23
 
 The source-aware time step (MINOR: default results change; audit work
-package A, agent-hub #37). Δt is now also bounded by what the step's own
-sources add, on by default (`--dt-source on`; `off` gives the step before).
-Results change wherever the bound sets a step: on a dry start with a point
-source or rain large enough for its cell, and wherever a source's dose per
-step is deep against the water in its cell.
+package A, agent-hub #37, revised after review, #48). The first dose of a
+source on dry ground is now bounded by what it adds, on by default
+(`--dt-source on`; `off` gives the step before). Results change where the
+bound sets a step: on a dry start with a point source or rain large enough
+for its cell. A wet domain's step is unchanged.
 
 ### Changed
-- ⚠ **`--dt-source on|off`, default `on`** (Matthew's decision, agent-hub
+- ⚠ **`--dt-source on|strict|off`, default `on`** (Matthew's decision, agent-hub
   #42; HYDRAULICS §5, METHODS §4). The run loop chooses Δt from the state at
   the start of a step, before the step's sources are added, and a dry cell
   sets no limit: on a dry domain the step was `--dt-max` long (the all-dry
@@ -52,8 +52,9 @@ step is deep against the water in its cell.
   water on a 20 m cell, routed at a Courant number of 36). Only SWE
   re-checked (`step_swe!` sub-steps); `carlisle_peak_1m` records a Float32
   NaN within 100 s from one 1 m cell, and the registry cases pass
-  `--dt-max` 0.25–10 s. Now, for every cell with point sources (inflows,
-  injections, rain points, `.bci` edge inflows) of total discharge Q,
+  `--dt-max` 0.25–10 s. Now, for a cell with point sources (inflows,
+  injections, rain points, `.bci` edge inflows) of total discharge Q that is
+  dry and has only dry face neighbours,
 
       Δt³ ≤ C²·ℓ²·A / (g·Q)
 
@@ -62,125 +63,119 @@ step is deep against the water in its cell.
   Δt ≤ C·ℓ/√(g·h). 100 m³/s into a 20 m cell: 4.3 s; into a 1 m cell:
   0.08 s. Rain: Δt³ ≤ C²·ℓ²/(g·r) with its largest rate over the step and
   the smallest ℓ of the cells it falls on (a thin film on a fine mesh:
-  100 mm/h on 1 m cells 12 s; on 20 m cells above 60 s), and rain on a
-  source's cell adds its rate there. ℓ is the length of the model's own
-  rule: 4A/P for standard flow and SGS, A/P for SWE. The bound needs no
-  state: it is evaluated on the host from the sources alone
-  (`boundaryinputs/source_dt.jl`: `source_dt`, `SourceDtBound`,
-  `source_dt_bound`), the same on every flow model and backend (CPU, GPU,
-  Float64, Float32; a device run needs no sync for it), and nothing of it
-  goes into a checkpoint. With the CFL step it keeps the Courant number of
-  a source's cell, the step's dose included, under √2·C. The log's last
-  lines say how many steps the bound set and the smallest. Recorded as the
-  option `dt_source` (restart class `:numerics`; an output or checkpoint
-  from before 0.26.0 is `off`, so a continuation of one needs
-  `--dt-source off`). SGS takes the cell's plan area for A: water entering a
-  sub-grid channel stands deeper than Q·Δt/A, which its Δt rule sees one
-  step later.
+  100 mm/h on 1 m cells 12 s; on 20 m cells above 60 s) while one of those
+  cells is dry, and rain on a source's cell adds its rate there. ℓ is the
+  length of the model's own rule: 4A/P for standard flow and SGS, A/P for
+  SWE. "Dry" is dry for the Δt rule: a mean depth V/A of 0.1 mm or less
+  (SWE: 1e-6 m). Once there is water around a source the CFL step sees it
+  and is left alone — on a dry start the first step is the bound and the
+  second the CFL step of the dose the first one spread (twice the bound on
+  squares) — so a wet domain's step is the step without the bound. (A film
+  just above 0.1 mm around the cell counts as water, as before 0.26.0.)
+- **Why the neighbours, and `--dt-source strict`.** The review asked for the
+  bound on top of the depth h₀ the source's cell holds,
+  g·Δt²·(h₀ + (Q/A)·Δt) ≤ C²·ℓ² (h₀ = 0: the bound above). That is `strict`.
+  It is never longer than the dry-cell bound, and the cell of a strong point
+  source is dry at the start of nearly every step anyway: with sources
+  entering before the fluxes, the step that fills it empties it (the dose
+  stands metres above the cells around, and the positivity limit shares it
+  out among them). So `strict` — as the first version of this bound, which
+  treated every source cell as dry — sets the step all through an event
+  wherever a point inflow enters a small cell (Results). The water around
+  the cell is what tells a dry start from that, and `on` reads it.
+- The depths are read on the host from the volume at the start of the step
+  (`boundaryinputs/source_dt.jl`: `source_dt`, `source_dt_wet`,
+  `SourceDtBound`, `SourceDepths`, `source_dt_bound`); on a device the
+  volumes of the sources' cells and their neighbours are gathered (a few
+  values per source and step; for rain one min-reduction over the cells),
+  only in a step the bound could shorten under `on`. The same on every flow
+  model and backend: a CPU run and a Float64 device run take the same
+  steps. Nothing of the bound goes into a checkpoint. The log's last lines
+  say how many steps the bound set and the smallest. Recorded as the option
+  `dt_source` (`on`, `strict`, `off`; restart class `:numerics`; an output
+  or checkpoint from before 0.26.0 is `off`, so a continuation of one needs
+  `--dt-source off`). SGS takes the cell's plan area for A: water in a
+  sub-grid channel stands deeper than V/A, which its Δt rule sees.
 - `--dt-max` stays 60 s, and the registry cases keep their `--dt-max`
   (their recorded runs need it): it is no longer what keeps a dry start
   stable.
 
 ### Results
-Cases re-run with the bound on (2026-12-23, this branch; the log line
-"Source-aware Δt … the bound set N of M steps" says where it acted — N = 0
-is the run before, bit for bit). **Two cases are re-recorded (`channel`,
-`oblique_channel`) and the standard tier is not complete**: the re-run
-started too many runs and tests at once on one 16-thread machine, the
-first runners reached the 2 h limit of the session with 61 runs made, and
-of the three changed cases that were then finished one fails a physical
-check and is left as it was (below). Old runs before the change were not
-repeated here,
-so "changed by the bound" rests on the log line (N > 0), on `point_spread`
-reproducing its recorded values on this machine, and on `oblique_channel`,
-where the runs with N = 0 reproduce theirs and only the runs with N > 0
-moved.
+No case is re-recorded here (the reference machine records them). The log
+line "Source-aware Δt (--dt-source …): the bound set N of M steps" says
+where the bound acted; N = 0 is the run without it, bit for bit. Under `on`
+N > 0 only where a source starts on dry ground with a bound under the step
+(`--dt-max`, or the CFL step of water elsewhere): the first step or steps of
+a dry start.
 
-- `point_spread_smoke` (smoke, 1 run) and `point_spread` (4 runs): the bound
-  set 0 steps; 10/10 and 40/40 metrics match the recorded values, all checks
-  pass.
-- ⚠ `mesh_families_channel` (96 runs, complete; 77 of them at `-T 1`, 19
-  at the jobs' 4 threads — the A5 runs made at `-T 1` here and at 4 threads
-  in `channel` took the same numbers of steps: 2857, 14995, 3120). Every
-  log reports the bound; in the 37 whose line was read it set 1–4 of
-  1795–20945 steps, at 6.0–9.2 s for standard flow (`--dt-max` 10) and
-  2.4–3.7 s for SWE; in `chan_cart_r18_a00_o00_li` they are steps 0–2
-  (8.47 s), after which the CFL step is shorter. 480 of 721 metrics match
-  within the case's 1e-6. Of the differences seen (the last 44 of 241
-  listed; the rest were not read): standard-flow series metrics move by
-  1e-6 to 1e-4 relative (`li_a5_r18_spread` 0.105228 → 0.105230,
-  `li_igeo7_r18_spread` 0.345339 → 0.345365), single runs' `outflow` by up
-  to 2e-4 and their small `unsteady` residuals by up to a factor of 3; SWE
-  moves more (`swe_cart_r18_rms` 0.9716 → 0.9912, `swe_a5_r18_spread`
-  0.1302 → 0.1264). The check "near steady at 3 h:
-  outflow/inflow within 15 %" now **fails** for one run,
-  `chan_rhealpix_r18_a45_o00_swe` (outflow/inflow 0.954 → 1.235, `unsteady`
-  0.070 → 0.120; why this run is so sensitive to its first steps was not
-  examined). Mass and the job-list check pass. Expected values left as
-  they are: `cases/run.jl check mesh_families_channel` fails.
-- ⚠ `channel` (16 runs, complete; 11 at the jobs' 4 threads, the last 5 at
-  `-T 2`) — **re-recorded** (`cases/expected/channel.toml`; the values
-  before: `cases/expected/v0.25.2/README.md`). The bound set 1–9 steps of
-  each of the 14 runs whose line was read, at 8.3–8.5 s on the 22 m meshes
-  and 3.3–3.4 s on the 11 m ones (SWE: 3.3–3.4 and 1.3 s). All six physical
-  checks pass, as before; 39 of 129 metrics were outside 1e-6 of the old
-  values. Standard flow: `deta` moves by 1e-6 to 5e-6 relative, `outflow`
-  by up to 3e-4, the series metrics by 1e-6 to 2e-5 (`li_a5_r18_rms`
-  1.101217 → 1.101215). SWE on the 22 m meshes moves more:
-  `chan_cart_r18_a45_o00_swe` `deta` 0.985 → 1.051 and outflow/inflow
-  0.975 → 1.036 (`unsteady` 0.126 → 0.099), `chan_a5_r18_a00_o00_swe`
-  outflow/inflow 0.956 → 0.940 and `spill` 2.82 → 2.11 m, with
-  `swe_cart_r18_spread` 0.257 → 0.323 and `swe_cart_r18_rms` 0.866 → 0.904;
-  at 11 m the SWE runs' outflow moves by 2e-5 to 6e-5, except
-  `chan_a5_r19_a00_o00_swe` (outflow/inflow 0.981 → 0.994) and
-  `chan_cart_r19_a00_o00_swe` (within 1e-6).
-- ⚠ `oblique_channel` (12 runs, complete, at `-T 1`) — **re-recorded**
-  (`cases/expected/oblique_channel.toml`; the values before:
-  `cases/expected/v0.25.2/README.md`). The six 25 m runs (standard and
-  SGS): the bound set 0 steps, and all their metrics match the old values.
-  The three 5 m standard-flow runs: 93 of 10526, 37 of 10831 and 129 of
-  10650 steps (smallest 1.45, 1.68 and 1.36 s against `--dt-max` 2) — on
-  5 m meshes the bound acts well beyond the first steps; the three 5 m SWE
-  runs: 1 step each of 64855–69950 (1.98 s). The physical checks are as
-  before (five pass, the SWE one the documented xfail); 20 of 132 metrics
-  were outside the case's tolerances, all in the 5 m runs: level errors
-  against the analytic level move by up to 0.22 mm (`li5_a0` `err_max`
-  −0.00100 → −0.00078 m, `swe5_a26.565` `err_min` 0.76108 → 0.76127 m),
-  the stored volume by at most 4.5 m³ of 46 000 (`swe5_a26.565`), and
-  `input_error_rel` in its third or fourth digit.
-- `planar_slope`: 1 of 3 runs (0 of 36000 steps). Not analysed.
-- Not run at all: `channel_constriction`, `channel_jump`,
-  `channel_transition`, `dam_break_1d`, `mesh_families_point_spread`,
+Runs of 2026-12-23 on this branch (CPU, Float64; `off`, `on` and `strict` of
+the same command line):
+
+| Run | `--dt-source` | Steps | Bound set | Smallest | Stored volume against `off` |
+|---|---|---|---|---|---|
+| `channel_constriction` li5, 4 h | `off` | 21661 | — | — | — |
+| | `on` | 21661 | 0 of 21661 | — | bit-identical, all 17 frames |
+| | `strict` | 30138 (+39.1 %) | 30131 of 30138 | 0.4704 s | +7.6e-5 at 4 h |
+| Carlisle 5 m, standard flow, first hour | `off` | 5142 | — | — | — |
+| | `on` | 5145 (+0.06 %) | 1 of 5145 | 0.6747 s | +7.1e-7 at 1 h |
+| | `strict` | 5545 (+7.8 %) | 5544 of 5545 | 0.6279 s | +2.3e-5 at 1 h |
+
+  li5 is the case's job with `--dt-source` added (`julia --project=.
+  --threads 2 FloodModel.jl --meshload m5.parquet --flow-model standard
+  --inflow-point 51.000022483,0.000321533,inflow.csv --manning-n 0.03
+  --sim-duration 14400 --dt-max 2 --output-interval 900 --info-steps 50`).
+  Carlisle is `carlisle_peak_fine`'s cart5_li command on the CPU, cut to
+  an hour (`--threads 4 … --meshload carlisle_cart5.parquet --flow-model
+  standard --inflow-bci test/carlisle/carlisle_wgs84.bci --sim-duration 3600
+  --dt-max 10 --output-interval 1800 --info-steps 50`; the mesh from
+  `--meshgen-cartesian test/carlisle/Carlisle_LiDAR_5m_mean.tif --mesh-only`):
+  the Eden enters at 100 m³/s on dry ground, so `on` sets the first step
+  (0.67 s instead of 10 s) and no other. `strict` on li5 takes the steps the
+  review measured for the first version (30131 of 30138, +39 %): with the
+  source's cell dry at the start of every step, the depth-aware bound is the
+  dry-cell bound. The whole Carlisle event (inflows to 1273 m³/s) was not
+  run.
+
+- Moved by `on` (N > 0 on the dry start; their `check` fails until they are
+  re-recorded): from the logs of this bound's first version, which set the
+  same first step — `channel` (16 runs: 8.3–8.5 s on the 22 m meshes,
+  3.3–3.4 s at 11 m; SWE 3.3–3.4 and 1.3 s, against `--dt-max` 10),
+  `mesh_families_channel` (96 runs: 6.0–9.2 s standard, 2.4–3.7 s SWE) and
+  the three 5 m SWE runs of `oblique_channel` (1.98 s against `--dt-max` 2);
+  `channel_series` as `channel`. Not re-run with the rule as it is now.
+  The Carlisle cases, by their first step (100 m³/s on dry ground: 0.67 s
+  at 5 m, above; by the formula 4.9 s on a 22 m cell against `--dt-max` 10,
+  0.08 s at 1 m against 0.25): the 5 m hour above moves the stored volume
+  by 7e-7.
+- Not moved (N = 0): `channel_constriction` li5 (above: its inflow rises
+  from 0 over 900 s); `point_spread_smoke`, `point_spread`, the 25 m runs of
+  `oblique_channel` and `planar_slope` (N = 0 with the first version, which
+  bound more). The 5 m standard-flow runs of `oblique_channel` took 37–129
+  bound steps of ~10 600 with the first version, in water: expected N = 0
+  now, not re-run.
+- Not run with any version: `channel_jump`, `channel_transition`,
+  `dam_break_1d`, `mesh_families_point_spread`,
   `mesh_families_planar_slope`, `planar_embankment`, `planar_wall`,
-  `sgs_pool`, `sgs_strip`, and the full tier (`carlisle`, `carlisle_peak`,
-  `carlisle_peak_fine`, `carlisle_peak_1m`, `carlisle_peak_1m_sgs`,
-  `channel_series`, `ea_test4`, `mesh_families_carlisle`).
-- Estimates for those, from the formula with nominal square cells — **not
-  run, not checked against the meshes or the hydrograph files**: probably
-  unchanged where the bound is above `--dt-max` — `mesh_families_point_spread`
-  (10 m³/s on 22 m cells: about 10 s against 2 s),
-  `mesh_families_planar_slope` and `planar_slope` (0.1 m³/s),
-  `planar_embankment` and `planar_wall` (10 m³/s on 20–22 m cells: 7–9 s
-  against 2 s, SGS at Courant 0.5 included), `dam_break_1d` (no sources
-  on its command line); probably changed where a 5 m mesh takes the inflow,
-  as `oblique_channel`'s do (`channel_constriction`, `channel_jump`,
-  `channel_transition`; `sgs_pool` and `sgs_strip` unknown), and
-  `channel_series` as `channel`. On Carlisle the formula gives 4.9 s at
-  100 m³/s and 2.1 s at the Eden's 1273 m³/s on a 22 m cell (SGS, Courant
-  0.5: 3.9 and 1.7 s) against `--dt-max` 10 s; the CFL step there is of the
-  same order (about 2 s in 5 m of water), so the bound may set steps through
-  the event and cost steps — unknown until those cases are run.
+  `sgs_pool`, `sgs_strip`, and the full tier apart from the first hour of
+  the Carlisle 5 m run above.
 
 ### Tests
-- `test/test_dt_source.jl` (in CI): the bound (U1–U3: the formula, cells
-  with several sources, rain, the SWE length, hydrographs and rain series),
-  a dry start at the default `--dt-max` with 100 m³/s into one 20 m cell
-  (D1: first step 4.31 s instead of 60 s, every step's source cell under
-  Courant √2·C, mass to round-off), the same first step on standard flow,
-  SGS and SWE on CPU threads and the device path in Float64 and Float32
-  (D2), bit-identical runs where the bound does not bind (D3), the default
-  and the log (D4), and 100 m³/s into one 1 m cell in Float32 finite at the
-  default `--dt-max` (D5).
+- `test/test_dt_source.jl` (in CI): the bounds (U1–U3: the dry-cell formula
+  and the depth-aware one, cells with several sources, rain, the SWE
+  length, the cells read — a source's cell and its face neighbours — and
+  what `on` and `strict` make of their depths, host and device methods,
+  hydrographs and rain series), a dry start at the default `--dt-max` with
+  100 m³/s into one 20 m cell (D1: first step 4.31 s instead of 60 s, the
+  cell emptied by the step, the second step the CFL step of the dose in the
+  neighbours; `strict`: every source cell at Courant C at most, the dry-cell
+  bound in nearly every step; mass to round-off), the same steps on
+  standard flow, SGS and SWE on CPU threads and the device path (Float64
+  step for step, Float32 the first) for `on` and `strict` (D2),
+  bit-identical runs where the bound does not bind — under `on` also a wet
+  start with 2000 m³/s into one cell, on every flow model, CPU and device
+  (D3), the default, the modes and the log (D4), 100 m³/s into one 1 m cell
+  in Float32 finite at the default `--dt-max` (D5), and rain on a dry 1 m
+  mesh (D6: the first step only).
 
 ## [0.25.2] — 2026-12-22
 

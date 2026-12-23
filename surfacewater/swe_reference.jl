@@ -603,8 +603,8 @@ water into a dry cell that the step was never sized for (an inflow of
 100 m³/s puts metres of water into one cell). The step therefore re-checks
 the time-step limit on the current state and sub-steps as needed: `dt` is a
 target, never a stability constraint. (From 0.26.0 the run loop also bounds
-`dt` by what the step's sources add, `--dt-source`, boundaryinputs/source_dt.jl:
-the sub-steps remain.) Order 1: one Euler stage per
+`dt` by what a source adds to dry ground, `--dt-source`,
+boundaryinputs/source_dt.jl: the sub-steps remain.) Order 1: one Euler stage per
 sub-step. Order 2: SSP-RK2, U = ½(Uⁿ + (U⁽¹⁾ + Δt·L(U⁽¹⁾))).
 """
 function step_swe!(state::FlowState, dt::Float64; courant::Float64 = 0.7)
