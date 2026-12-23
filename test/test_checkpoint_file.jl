@@ -189,7 +189,7 @@ end
         @test all(T(n) === Float32 for n in ("water_depth", "qvec_u", "qvec_v", "ghost_flux_prev"))
         @test T("volume") === Float64 && T("clamp_vol") === Float64 && T("ghost_is_Q") === UInt8
         @test eltype(f["output/stats/md"]) === Float32 && eltype(f["output/stats/pending"]) === UInt8
-        @test eltype(f["output/stats/dur"]) === Float64          # the durations' sum (Float32 up to 0.25.2)
+        @test eltype(f["output/stats/dur"]) === Float64          # the durations' sum (Float32 up to 0.26.0)
         @test read(attributes(f["state"])["precision"]) == "Float32"
     end
     # SGS advection (0.22.0): the wet centroids, Float32; SGS none has none

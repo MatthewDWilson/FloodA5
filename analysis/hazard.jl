@@ -299,7 +299,7 @@ A frame's duration weight (half the interval between its neighbours) is
 known only when the next frame comes; it is added then, in frame order, so
 the arithmetic is that of a pass over all frames. The durations are summed in
 Float64 and rounded to Float32 once, when read. (Summed in Float32, as until
-0.25.2, a weight w was rounded into the sum at every frame and was lost
+0.26.0, a weight w was rounded into the sum at every frame and was lost
 altogether once a cell's duration passed 2²⁴·w: statistics at every step of
 0.01 s stopped counting after 47 h.)
 """

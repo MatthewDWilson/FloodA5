@@ -133,15 +133,15 @@ end
 """
 The model's `_find_nearest_cell`: the nearest centre, Δlon scaled by cos(lat)
 (`FA.source_cell`) — or, `coslat = false`, in plain degrees, as the model
-found it up to 0.25.2 (`_coslat_sources`).
+found it up to 0.26.0 (`_coslat_sources`).
 """
 nearest_cell(g::FA.MeshGeom, lon::Real, lat::Real; coslat::Bool = true) =
     coslat ? FA.source_cell(g, lon, lat) : argmin((g.lon .- lon) .^ 2 .+ (g.lat .- lat) .^ 2)
 
-"Whether the run found its point sources' cells with cos(lat) (versions after 0.25.2)."
+"Whether the run found its point sources' cells with cos(lat) (versions after 0.26.0)."
 function _coslat_sources(r::FA.Run)
     x = tryparse(VersionNumber, string(get(r.info, "flooda5_version", "")))
-    return x !== nothing && x > v"0.25.2"
+    return x !== nothing && x > v"0.26.0"
 end
 
 _f(x) = x isa AbstractString ? parse(Float64, x) : Float64(x)

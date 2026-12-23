@@ -71,7 +71,7 @@ const _CKPT_MODEL = Dict(:standard => (:flux,), :sgs => (:flux_Q, :face_A, :wet_
 const _CKPT_OPTIONAL = (:wet_cx, :wet_cy, :face_Astar)
 const _CKPT_PER_MODEL = (:flux, :flux_Q, :face_A, :wet_cx, :wet_cy, :face_Astar, :clamp_vol)
 const _CKPT_STATS_F32 = (:md, :tmax, :tfirst, :mv, :mdv, :mar, :mhr, :mhd)
-# the flood durations: a Float64 sum (Float32 in checkpoints up to 0.25.2,
+# the flood durations: a Float64 sum (Float32 in checkpoints up to 0.26.0,
 # read as they are — a Float32 is exact in Float64)
 const _CKPT_STATS_F64 = (:dur,)
 # the /inputs/applied ledger's scalars (FloodModel.jl `_ledger_raw`), attributes of /output/inputs

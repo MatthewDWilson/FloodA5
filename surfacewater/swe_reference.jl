@@ -466,7 +466,7 @@ end
             # counted as it ends up in the cell: an order-2 stage enters the
             # step's state at half weight (_swe_rk_avg_k!: ½(V⁰ + V⁽²⁾), and
             # V⁽²⁾ carries the first stage's clamp whole), so half of each
-            # stage's. (Until 0.25.2 both were counted whole: twice the water.)
+            # stage's. (Until 0.26.0 both were counted whole: twice the water.)
             a.clamp[i] -= a.order == 2 ? Vn / 2 : Vn; Vn = zero(Vn)
         end
         hn = T(Vn / A[i])

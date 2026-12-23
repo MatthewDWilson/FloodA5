@@ -566,7 +566,7 @@ written while these flags were research options: `LEGACY.md §U4.3a`.
 
 `--injection-point`, `--rainpoint` and `--inflow-point` are repeatable;
 sources in the same cell are summed. Point sources go to the cell whose
-centre is nearest the given point (up to 0.25.2 nearest in plain degrees,
+centre is nearest the given point (up to 0.26.0 nearest in plain degrees,
 which on meshes other than squares could be a neighbour: `LEGACY.md §U4.4`).
 `--rainfall`, `--rainfall-series` and
 `--rainfall-grid` exclude each other; with the last two each step adds the
@@ -629,7 +629,7 @@ rates in mm/h.
 | Flag | Default | Description |
 |---|---|---|
 | `--output FILE` | off | Write HDF5 simulation output (`.h5` / `.hdf5`, format 2). The file also records the version, git commit, command line, resolved options, input files and the mesh, so the run can be reproduced with `--rerun` and replayed or analysed without the mesh file ([DATA_FORMATS.md](DATA_FORMATS.md) §2). |
-| `--output-interval S` | 60 | Seconds of simulation time between output snapshots. The snapshots are the run's first step, the first step to end at or after each multiple of S, and the end of the run; a snapshot is later than its multiple by less than a time step, and the lateness does not add up (up to 0.25.2 each interval was counted from the snapshot before: `LEGACY.md §U4.6`). 0 writes every step. |
+| `--output-interval S` | 60 | Seconds of simulation time between output snapshots. The snapshots are the run's first step, the first step to end at or after each multiple of S, and the end of the run; a snapshot is later than its multiple by less than a time step, and the lateness does not add up (up to 0.26.0 each interval was counted from the snapshot before: `LEGACY.md §U4.6`). 0 writes every step. |
 | `--stats-interval S` | (the snapshots) | Statistics over the run in the output (`/statistics`): maximum depth and its time, maximum speed and $`D \cdot V`$, the ARR hazard class, time of first flooding and duration of flooding, gathered at the multiples of S seconds of simulation time, as the snapshots are (0 = every step). By default at the output snapshots, at no extra cost; a shorter interval catches peaks between snapshots, at the cost of computing cell speeds (and, on a GPU, copying the state to the host) that often. The globe viewers read them instead of deriving them from the frames. |
 | `--flood-depth M` | 0.1 | Flooded threshold (m) of the time of first flooding and the duration in `/statistics`. |
 | `--info-steps N` | 1000 | Steps between the progress lines in the log (time, Δt, wet cells, maximum depth, mass balance) and the source check. Log only: results do not change; a GPU run copies its state to the host for each line, so fewer lines are also faster. `--infosteps` is accepted too. |

@@ -9,7 +9,15 @@
 #   - cell volume, and the outflow / clamp totals, stay in Float64: every
 #     face's exchange is added to one cell and subtracted from the other as
 #     the same number, summed in Float64, so mass is conserved as in a
-#     Float64 run;
+#     Float64 run. Three more things are needed for that, and hold for every
+#     engine (SGS since 0.21.0; standard flow and SWE since WP D, 2026-12):
+#     a donor's outflow total is the exact (Float64) sum of its Float32
+#     outflows, and a limiter's scale factor carries a margin of a few Float32
+#     units (`_pos_margin`, std_device.jl: the positivity limiter and the η
+#     filter's), so the rounded scaled outflows never add up to more than the
+#     donor holds and the update's clamp at zero, which would create water,
+#     is not reached; and rain falls on the Float64 cell areas at Float64
+#     rates (device_run.jl), the numbers the host's accounting uses;
 #   - no water level z + h is formed in absolute terms and then differenced
 #     (at z = 500 m a Float32 level resolves 3·10⁻⁵ m). Levels are taken
 #     relative to a local datum — the face's sill (standard flow) or cell i's
@@ -75,8 +83,9 @@ end
 @inline _fit_reg(::Type{Float32}) = 1f-5
 
 # Device arrays that stay Float64 at any working precision (mass accounting;
-# `pos_out`: SGS's positivity totals, std_device.jl `_pos_out_k!`)
-const _KEEP_F64 = (:volume, :V, :V0, :clamp, :removed, :g_dv, :pos_out)
+# `out`, `pos_out`: the positivity totals of standard flow and of SGS,
+# std_device.jl `_pos_out_k!`)
+const _KEEP_F64 = (:volume, :V, :V0, :clamp, :removed, :g_dv, :out, :pos_out)
 
 """
     _to_precision(T, a) → NamedTuple

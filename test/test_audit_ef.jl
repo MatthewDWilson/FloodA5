@@ -65,7 +65,7 @@ end
     s = HZ.run_statistics([0.0, 60.0, 120.0, 180.0], k -> (Float32[0.0, 0.2, 0.5, 0.1][k:k], nothing), 1,
                           HZ.HazardParams(flood_depth = 0.15))
     @test s["flood_duration"] == Float32[120]
-    # the checkpoint's raw accumulator carries the Float64 sum; a Float32 one (≤ 0.25.2) is taken as it is
+    # the checkpoint's raw accumulator carries the Float64 sum; a Float32 one (≤ 0.26.0) is taken as it is
     r = _stats_raw(a)
     @test r.dur isa Vector{Float64} && r.dur == a.dur
     b = _stats_from_raw(merge(r, (dur = Float32.(r.dur),)), 0.1)
@@ -79,7 +79,7 @@ end
       "coordinates":[[[-2.960,54.890],[-2.930,54.890],[-2.930,54.905],[-2.960,54.905],[-2.960,54.890]]]}}"""
     m = _quiet(() -> A5Grid.mesh_for_aoi(aoi, 16))
     lon = [c.center_lon for c in m.cells]; lat = [c.center_lat for c in m.cells]
-    plain(x, y) = argmin((lon .- x) .^ 2 .+ (lat .- y) .^ 2)          # up to 0.25.2
+    plain(x, y) = argmin((lon .- x) .^ 2 .+ (lat .- y) .^ 2)          # up to 0.26.0
     dist(i, x, y) = A5Grid._haversine_m(x, y, lon[i], lat[i])
     moved = 0; np = 0; worst = 0.0
     for x in range(-2.955, -2.935; length = 23), y in range(54.893, 54.902; length = 19)
@@ -113,7 +113,7 @@ end
     # a dam break onto a dry bed in a closed box, stepped at eight times the
     # CFL step: cells go negative and are clamped. Nothing leaves, so the
     # volume gained is the clamps' — at order 2 each stage's at half weight
-    # (until 0.25.2 counted whole: twice the gain)
+    # (until 0.26.0 counted whole: twice the gain)
     m = deepcopy(_cart(40, 3, 10.0)); m.static_vars["elevation"] = zeros(length(m.cells))
     s = _quiet(() -> initialise_flow_model(m, SWEFlow(); swe_order = o, manning_n = 0.0))
     fill!(s.ghost_cell_bc, Closed)
@@ -235,7 +235,7 @@ end
         end
         return fr
     end
-    old(t, last, S) = (t - last) >= S                       # up to 0.25.2
+    old(t, last, S) = (t - last) >= S                       # up to 0.26.0
     S = 60.0; T = 86400.0
     fo = frames(old, 7.0, T, S); fn = frames(_interval_due, 7.0, T, S)
     lag(f) = f[end-1] - S * (length(f) - 2)                 # the last frame in the loop against its multiple

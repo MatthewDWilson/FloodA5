@@ -417,7 +417,7 @@ end
 
 The width of a boundary side (m): `mean_width`, the mean of its cell's sides,
 for a degenerate one — a width that is NaN or under `_DEGENERATE_REL` of the
-mean. (Until 0.25.2 the test read `isnan(width) || width < … && (width = …)`:
+mean. (Until 0.26.0 the test read `isnan(width) || width < … && (width = …)`:
 `&&` binds before `||`, so a NaN width was kept and only the short side was
 replaced.)
 """

@@ -13,10 +13,11 @@
 #       standard solver amplifies round-off (HYDRAULICS.md §15.5), so the
 #       two agree there only as two Float64 runs with different round-off do
 #   P3  Float32 against the Float64 CPU run, plan of record §7.3: max |Δh| <
-#       1e-4 m, relative mass error < 1e-6, wet-extent CSI > 0.99 (SWE both
-#       meshes and orders; standard flow, recommended and v0.2, Cartesian);
-#       on A5 standard flow: mass error and CSI, and depth within the bound
-#       of two Float64 runs
+#       1e-4 m, wet-extent CSI > 0.99 (SWE both meshes and orders; standard
+#       flow, recommended and v0.2, Cartesian); on A5 standard flow: CSI, and
+#       depth within the bound of two Float64 runs. Mass: relative error <
+#       1e-12, as a Float64 run (WP D; the plan's bar, and the test's until
+#       then, was 1e-6 — the rain fell on Float32 areas, 2e-12 to 9e-11 here)
 #   P4  the result does not depend on the datum: the same case 1000 m higher
 #       gives the same Float32 depths (it would not with levels z + h, which
 #       Float32 resolves to 6e-5 m there)
@@ -28,11 +29,19 @@
 #       the output and --rerun reproduces it bit for bit; float32 without a
 #       device backend is refused
 #   P8  (FLOODA5_TEST_GPU=1 only) the GPU in Float32 against the Float64 CPU
-#       run, as P3 (and as P10, P13 for SGS)
+#       run, as P3 (and as P10, P13 for SGS), and P15's runs
 #   P14 the η filter's fit at a cell holding a film of 3e-29 m stays finite
 #       in Float32 (its determinant underflows to 0: NaN before the fix,
 #       wps14); that cell's values from the 1 m Carlisle run, and a Float32
 #       step on a flat bed with a film in one cell
+#   P15 (WP D) Float32 limiters create no water, standard flow and SWE: the
+#       positivity limiter and the η filter's on one donor cell whose Float32
+#       outflows exceed its volume (the scaled outflows never add up to more
+#       than it holds; with Float32 totals and no margin, as standard flow
+#       had, they do in a quarter of the trials), and runs that drive them —
+#       columns of water on one cell in four of a rough dry slope, where every
+#       face of a column is limited (mass error before: up to 2e-8 standard
+#       recommended, 3e-9 v0.2, 3e-7 with a strong η filter; now < 1e-12)
 #
 # SGS (0.21.0): tables from the pixels of a 5 m DEM (`--sgs-sampling pixels`)
 # on a 25 m Cartesian mesh, at datums of 0 and 500 m: a pool on rough ground
@@ -167,7 +176,8 @@ end
     d = _dh(ref, dev)
     @info "$lab, $name: Float32 vs Float64 max |Δh| = $d m, mass error $(_mass_err(dev, v0, 300.0)), CSI $(_csi(ref, dev))"
     @test d < (amplifies ? 1e-3 : 1e-4)
-    @test _mass_err(dev, v0, 300.0) < 1e-6
+    @test _mass_err(ref, v0, 300.0) < 1e-12
+    @test _mass_err(dev, v0, 300.0) < 1e-12                 # as the Float64 run (rain on Float64 areas, WP D)
     @test _csi(ref, dev) > 0.99
     @test all(isfinite, dev.volume) && all(>=(0.0), dev.volume)
 end
@@ -192,7 +202,7 @@ end
     h0 = copy(s.water_depth); v0 = sum(s.volume)
     _quiet(() -> run_simulation!(s, m, 300.0, 10.0, nothing, :none; method = method, backend = F32))
     @test maximum(abs.(s.water_depth .- h0)) < 2e-6           # round-off of a 1–2 m depth in Float32
-    @test abs(sum(s.volume) - v0) < 1e-9 * v0
+    @test abs(sum(s.volume) - v0) < 1e-12 * v0
     q = method isa SWEFlow ? max(maximum(abs, s.qvec_u), maximum(abs, s.qvec_v)) : maximum(abs, s.edges.flux)
     # Float32 round-off of the heads (1e-7 m on a 1–2 m depth) drives discharges of
     # order 1e-5 m²/s on A5 — velocities of 1e-5 m/s; Float64 gives exactly none
@@ -237,7 +247,92 @@ end
     v0 = sum(s.volume)
     _quiet(() -> run_simulation!(s, m, 30.0, 10.0, nothing, :none; method = method, backend = F32))
     @test all(isfinite, s.volume) && all(isfinite, s.water_depth)   # NaN everywhere before the fix
-    @test abs(sum(s.volume) - v0) < 1e-9 * v0
+    @test abs(sum(s.volume) - v0) < 1e-12 * v0
+end
+
+# ── Float32 limiters (WP D) ─────────────────────────────────────────────────
+
+# One donor (cell 1) among N receivers: edge e joins cells 1 and e + 1, stored
+# either way round (flux > 0 runs j → i), and carries a Float32 outflow of the
+# donor. Half the trials: outflows of 0.2–1.2 of the donor's volume V each;
+# the other half: every face at V/N to Float32 round-off — what the per-face
+# volume limiter (Fix B, --limiter hybrid) leaves of a column of water, the
+# total within round-off of V
+function _star(N, rng)
+    flip = rand(rng, Bool, N)
+    ci = [flip[e] ? e + 1 : 1 for e in 1:N]; cj = [flip[e] ? 1 : e + 1 for e in 1:N]
+    V = 10.0^(6 * rand(rng) - 3) * (1 + rand(rng))
+    mag = Float32.(V .* (rand(rng, Bool) ? 0.2 .+ rand(rng, N) : (1 .+ 1e-7 .* randn(rng, N)) ./ N))
+    f = [cj[e] == 1 ? mag[e] : -mag[e] for e in 1:N]
+    return (cptr = vcat([1, N + 1], N + 1 .+ (1:N)), cedge = vcat(1:N, 1:N), ci = ci, cj = cj,
+            volume = vcat(V, zeros(N)), cell_area = ones(Float32, N + 1), water_depth = zeros(Float32, N + 1)), f, V
+end
+# what the donor would be left with, exactly (< 0: the update's clamp at zero makes water),
+# and the total volume after the update against V
+function _star_limit(N, rng, ::Type{TO}, filter::Bool) where {TO}
+    g, f, V = _star(N, rng)
+    if filter
+        a = merge(g, (f_flux = f, f_out = zeros(Float32, N + 1)))
+        for i in 1:N + 1; _ef_out_k!(i, a); end
+        for e in 1:N; _ef_scale_k!(e, a); end
+        for i in 1:N + 1; _ef_apply_k!(i, a); end
+    else
+        a = merge(g, (edge_vol = f, flux = copy(f), out = zeros(TO, N + 1), stats = false, lflag = UInt8[]))
+        for i in 1:N + 1; _pos_out_k!(i, a); end
+        for e in 1:N; _pos_scale_k!(e, a); end
+        for i in 1:N + 1; _gather_std_k!(i, a); end
+    end
+    return big(V) - sum(big.(abs.(f))), Float64(abs(sum(big.(g.volume)) - V) / V)
+end
+
+@testset "P15 — Float32 limiters never over-draw a cell (N = $N)" for N in (3, 4, 5, 7)
+    rng = Random.MersenneTwister(15 + N); nt = 4000
+    for (lab, filter) in (("positivity", false), ("η filter", true))
+        r = [_star_limit(N, rng, Float64, filter) for _ in 1:nt]
+        @test all(x -> x[1] >= 0, r)                         # the scaled outflows ≤ the donor's volume, exactly
+        @test maximum(x -> x[2], r) < 1e-14                  # so the update conserves, to Float64 round-off
+    end
+    # Float32 totals and no margin (`_pos_margin(Float32, Float32)` = 1; standard flow until
+    # WP D): the rounded outflows exceed the volume in a quarter of the trials, and the clamp
+    # makes up the difference — a few 1e-8 of the cell each time
+    old = [_star_limit(N, rng, Float32, false) for _ in 1:nt]
+    @test count(x -> x[1] < 0, old) > nt ÷ 10
+    @test maximum(x -> x[2], old) > 1e-9
+end
+
+# Runs that drive the limiters: a rough slope, dry but for columns of water
+# 1–2 m deep on one cell in four. At the first steps every face of a column
+# carries all it may; later the cells of the dry ground fill and empty.
+const _EF_STRONG = ("standard, η filter 2.0", StandardFlow(),
+                    merge(scheme_options(:recommended, :standard), (eta_filter = 2.0,)), true)
+function _columns(mesh, method, opts, bpos, backend; closed::Bool, T = 600.0)
+    BOUNDARY_POSITIVITY[] = bpos
+    try
+        m = deepcopy(mesh); xm, ym = _xn(m)
+        m.static_vars["elevation"] = 3.0 .* (1 .- xm) .+ 0.15 .* sin.(23 .* xm) .* cos.(17 .* ym)
+        s = _quiet(() -> initialise_flow_model(m, method; manning_n = 0.03, opts...))
+        fill!(s.ghost_cell_bc, closed ? Closed : ZeroGradient)
+        s.water_depth .= [(i * 2654435761) % 4 == 0 ? 1.0 + (i % 7) / 7 : 0.0 for i in eachindex(s.volume)]
+        s.volume .= s.water_depth .* s.cell_area
+        v0 = sum(s.volume)
+        _quiet(() -> run_simulation!(s, m, T, 10.0, nothing, :none; method = method, backend = backend))
+        return s, abs(sum(s.volume) + s.vol_removed - v0) / v0
+    finally
+        BOUNDARY_POSITIVITY[] = false
+    end
+end
+
+@testset "P15 — Float32 limiters in a run: mass as Float64 ($lab, $name)" for (lab, mesh) in _MESHES,
+        (name, method, opts, bpos) in vcat(_CONFIGS, [_EF_STRONG])
+    for closed in (false, true)
+        s64, e64 = _columns(mesh, method, opts, bpos, CPUThreads(); closed)
+        s32, e32 = _columns(mesh, method, opts, bpos, F32; closed)
+        @info "$lab, $name, $(closed ? "closed" : "open"): columns, mass error Float32 $e32 (Float64 $e64)"
+        @test e64 < 1e-12 && e32 < 1e-12
+        @test all(isfinite, s32.volume) && all(>=(0.0), s32.volume)
+        @test closed ? s32.vol_removed == 0.0 : s32.vol_removed > 0.0
+        @test abs(sum(s32.volume) / sum(s64.volume) - 1) < (name == _EF_STRONG[1] ? 0.05 : 0.01)   # the same flood
+    end
 end
 
 @testset "P6 — refusals" begin
@@ -273,7 +368,7 @@ end
     @test ri["precision"] == "float32" && ri["options"]["precision"] == "float32"
     @test FO.run_info(o64)["precision"] == "float64"
     @test ri["summary"]["completed"] == true && ri["summary"]["wall_first5_steps_s"] > 0
-    @test abs(ri["summary"]["conservation_error_m3"]) < 1e-6 * ri["summary"]["vol_applied_m3"]
+    @test abs(ri["summary"]["conservation_error_m3"]) < 1e-12 * ri["summary"]["vol_applied_m3"]
     h32 = FO.read_frame(o32, "water_depth"); h64 = FO.read_frame(o64, "water_depth")
     @test eltype(h32) == Float64                             # output files are Float64
     @test h32 != h64 && maximum(abs.(h32 .- h64)) < 1e-4
@@ -510,8 +605,14 @@ if get(ENV, "FLOODA5_TEST_GPU", "") == "1"
         amplifies = lab == "A5" && method isa StandardFlow
         @info "$lab, $name: GPU Float32 vs CPU Float64 max |Δh| = $(_dh(ref, dev)) m"
         @test _dh(ref, dev) < (amplifies ? 1e-3 : 1e-4)
-        @test _mass_err(dev, v0, 300.0) < 1e-6
+        @test _mass_err(dev, v0, 300.0) < 1e-12
         @test _csi(ref, dev) > 0.99
+    end
+    @testset "P8 — GPU Float32 limiters in a run: mass as Float64 ($lab, $name)" for (lab, mesh) in _MESHES,
+            (name, method, opts, bpos) in vcat(_CONFIGS[[1, 3, 4]], [_EF_STRONG])
+        s32, e32 = Base.invokelatest(_columns, mesh, method, opts, bpos, gpu32; closed = false)
+        @info "$lab, $name: GPU Float32 columns, mass error $e32"
+        @test e32 < 1e-12 && all(isfinite, s32.volume) && all(>=(0.0), s32.volume)
     end
     @testset "P8 — GPU Float32 against Float64 CPU (SGS $kind, z0 = 500)" for kind in (:pool, :channel)
         dev = Base.invokelatest(_sgs_run, kind, 500.0, gpu32)

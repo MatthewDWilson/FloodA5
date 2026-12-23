@@ -911,7 +911,7 @@ within 5% of each other at 55.5 h.
 
 Output frames are the first step at or after their nominal times (less than
 one 10 s step late); frames are matched within 300 s, which also reads runs
-made up to 0.25.2, whose frames drifted late by up to ~110 s at 55 h
+made up to 0.26.0, whose frames drifted late by up to ~110 s at 55 h
 (`LEGACY.md §U4.6`).
 
 ### `carlisle`: the first 6 h, with a test rain

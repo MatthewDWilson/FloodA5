@@ -221,7 +221,7 @@ const _CARL_PEAK_RUN = ["--inflow-bci", "$_CARL/carlisle_wgs84.bci",
                         "--output-interval", "1800"]
 
 # Output frames are the first step at or after each multiple of the 1800 s interval,
-# so less than a step (10 s) after the nominal times. Until 0.25.2 they drifted past
+# so less than a step (10 s) after the nominal times. Until 0.26.0 they drifted past
 # them (the next output was due 1800 s after the last one was written, so the
 # lateness added up): at 49.5 h the local-inertial frames were ~100 s late, the SWE
 # ones ~30 s. Frames are taken within 300 s of the nominal time, which reads both.

@@ -55,7 +55,7 @@ Bump PATCH for pure bug fixes with no behaviour/CLI change, MINOR for new
 features, flags, or intentional behaviour changes, and reserve 1.0.0 for
 the first release considered validated against real-world data.
 """
-const FLOODA5_VERSION = "0.25.2"
+const FLOODA5_VERSION = "0.27.0"
 
 # Guard against double-include when FloodModel.jl is included from a test
 # harness that has already loaded A5Grid or stubbed the vis modules.
@@ -1606,7 +1606,7 @@ has reached a multiple of `interval` that `last` had not. The schedule is the
 multiples k·`interval` themselves; a step ends a little after one (Δt is not
 cut to meet them), and that lateness is not handed on to the next.
 
-Until 0.25.2 the test was `t − last ≥ interval`, which counts each interval
+Until 0.26.0 the test was `t − last ≥ interval`, which counts each interval
 from the late time of the one before, so the lateness added up: with steps of
 7 s and `--output-interval 60` the frames came every 63 s — 1372 in a day
 instead of 1440, the last 68 min behind the multiple of 60 s it stood for.
@@ -3449,7 +3449,7 @@ and the distance to it (m): the equirectangular distance about the point,
 Δlon scaled by cos(lat) — the cell `FA.source_cell` gives (the first of equal
 ones in both).
 
-Until 0.25.2 the distance was in plain degrees, which stretches east–west
+Until 0.26.0 the distance was in plain degrees, which stretches east–west
 distances by 1/cos(lat) (1.74 at 55°N). On squares along the parallels and
 meridians that picks the same cell (the nearest column and the nearest row
 are found apart); on any other mesh (A5, hexagons, triangles, a grid in a
@@ -3618,7 +3618,7 @@ function _stats_from_raw(r, flood_depth::Float64)
     a.nf = r.nf; a.t1 = r.t1; a.t2 = r.t2; a.have_v = r.have_v
     a.pending = BitVector(r.pending)
     a.md = copy(r.md); a.tmax = copy(r.tmax); a.tfirst = copy(r.tfirst)
-    a.dur = Vector{Float64}(r.dur)          # (Float32 in checkpoints up to 0.25.2: exact in Float64)
+    a.dur = Vector{Float64}(r.dur)          # (Float32 in checkpoints up to 0.26.0: exact in Float64)
     a.mv = copy(r.mv); a.mdv = copy(r.mdv); a.mar = copy(r.mar); a.mhr = copy(r.mhr); a.mhd = copy(r.mhd)
     return a
 end
@@ -6912,7 +6912,7 @@ end
 
 The value of the first `flag` in `args` (the argument after it), `nothing`
 if the flag is not there. A flag that is the last argument has no value: an
-`ArgumentError`. (Until 0.25.2 it was dropped without a word, and the run
+`ArgumentError`. (Until 0.26.0 it was dropped without a word, and the run
 went on with the flag's default — `… --output-interval` at the end of a
 command line gave frames every 60 s.)
 """
