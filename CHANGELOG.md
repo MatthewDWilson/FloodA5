@@ -33,6 +33,8 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+## [0.26.0] — 2026-12-23
+
 Float32 mass conservation in standard flow and SWE (audit work package D,
 agent-hub #37). `--precision float32` runs of standard flow, and of SWE with
 rain, change at round-off level and now conserve mass as a Float64 run does;
