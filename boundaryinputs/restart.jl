@@ -604,7 +604,8 @@ resume)`. The output is a new file: its frame count starts at 0 (the
 parent's is `/run/restart` `frame_count0`); frames follow the parent's
 schedule (`last_write_t`), so the restarted output's frames are the
 uninterrupted run's after t0. A checkpoint from a run without output has no
-schedule: frames then fall `output_interval` after t0. The statistics start
+schedule: frames then fall on the multiples of `output_interval` after t0
+(`_interval_due`). The statistics start
 with the state at t0 when `_restart_stats_reason` gives a reason (no parent
 output, a branch's changed statistics options, `--restart-stats reset`).
 A branch: the ghost edges whose boundary condition changed

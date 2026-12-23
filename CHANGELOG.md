@@ -33,6 +33,108 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+## [0.27.0] — 2026-12-24
+
+Code audit, work packages E and F: seven small fixes, a test set each in
+`test/test_audit_ef.jl`. Lines marked ⚠ change results; nothing is behind a
+flag.
+
+### Fixed
+- A boundary side whose width comes out NaN takes its cell's mean side width,
+  as a vanishing one does (`_ghost_side_width`,
+  `boundaryinputs/boundary_conditions.jl`). The test read
+  `isnan(width) || width < tol && (width = mean)`, and `&&` binds before
+  `||`: a NaN width was kept. Results change only on a mesh with such a side
+  (none known: a NaN width needs a NaN vertex); other meshes are
+  bit-identical. Prepared mesh files are rebuilt once (builder digest). The
+  frozen `surfacewater/reference_init.jl` keeps the old line.
+- ⚠ `flood_duration` is summed in Float64 and rounded to Float32 once, when
+  it is read or written (`StatsAccumulator.dur`, `analysis/hazard.jl`; the
+  JavaScript port `viewer-common/js/local/hazardcalc.js` the same). Summed in
+  Float32, every frame's weight was rounded into the sum, and a weight w was
+  lost altogether once a cell's duration passed 2²⁴·w: 200 000 s of states
+  0.1 s apart came to 197 025 s. `/statistics/flood_duration` and the
+  viewers' statistic stay Float32; their values change where the Float32 sum
+  had rounded (long runs, short `--stats-interval`), and are the same where
+  every weight and partial sum is a Float32 (whole seconds below 2²⁴ s). A
+  checkpoint holds the Float64 sum (`/output/stats/dur`, float64; float32 in
+  checkpoints up to 0.26.0, which are read as they are — DATA_FORMATS §2b).
+- ⚠ A point source (`--injection-point`, `--rainpoint`, `--inflow-point`, a
+  `.bci` `P` entry) goes to the cell whose centre is nearest with the
+  longitude difference scaled by cos(lat) (`_find_nearest_cell`), the cell
+  `FA.source_cell` gives. The distance was in plain degrees, which stretches
+  east–west distances by 1/cos(lat) (1.74 at 55°N). Squares along the
+  parallels and meridians (`--meshgen-cartesian` from an AOI) get the same
+  cell as before; on other meshes (A5 and the other DGGS families, triangles,
+  Voronoi, grids in a projected CRS) a source can move to a neighbouring
+  cell — on 89 m A5 cells at 55°N, 41 of 437 points on a regular grid did —
+  and the run's results with it. The log's `dist=` is now in metres on the
+  sphere. Outputs written before `/inputs` are still read with the old rule
+  (`FO._nearest_cell0`), and the Makie replay uses it for runs up to 0.26.0
+  (LEGACY.md §U4.4).
+- ⚠ `--flow-model swe` at order 2 (the default): the volume counted as added
+  by clamping negative cells is the water the clamp leaves in the cell —
+  half of what each Heun stage adds, since the step's state is
+  ½(V⁰ + V⁽²⁾) (`_swe_update_k!`, `surfacewater/swe_reference.jl`). Both
+  stages were counted whole: twice the water. The flow state is
+  bit-identical; what changes is the diagnostic wherever a clamp acted —
+  the end-of-run log line, `/inputs/applied` `clamp_m3`, a checkpoint's
+  `clamp_vol` and `clamp_total` — which now equals the volume the run gained
+  (and −`mb_err` when nothing else is lost; the mass balance itself never
+  included the clamp and is unchanged). Order 1 is unchanged.
+- A flag that takes a value and is the last argument, with nothing after it,
+  is an `ArgumentError` (`_pop_flag`). It was dropped without a word and the
+  run went on with the flag's default: `… --output-interval` at the end of a
+  command line gave frames every 60 s. (A flag followed by another flag
+  still takes that flag as its value, as before; most such cases end in an
+  "unexpected arguments" or a parse error.)
+- Numeric flags are checked while the command line is read
+  (`_flag_number`: an `ArgumentError` with the flag, its range and the value
+  given, before any mesh is loaded): `--sim-duration` ≥ 0, `--dt-max` > 0
+  (Inf allowed), `--rainfall` ≥ 0, `--manning-n` ≥ 0, `--output-interval`
+  ≥ 0 (Inf allowed), `--swe-order` 1–2, `--swe-viscosity` ≥ 0, `--sgs-bins`
+  ≥ 2, `--sgs-samples` and `--dem-samples` ≥ 1, `--dx` > 0, `--meshres` ≥ 0,
+  `--cartesian-lat-ref` within ±90°, `--vis-port` 1–65535, the EPSG codes
+  ≥ 1, `--injection-point` and `--rainpoint` latitudes within ±90° and
+  longitudes within ±360°, a rain point's rate ≥ 0; NaN is refused
+  everywhere, and a value that is not a number gets the same kind of
+  message instead of Julia's parse error. Runs with valid values are
+  unchanged. An injection point's rate may still be negative (an
+  abstraction).
+- An inflow hydrograph (`--inflow-point`, a `.bci` QVAR point or edge entry)
+  with a time before the one above it, a negative discharge or a value that
+  is not finite is refused at set-up (`check_hydrograph`,
+  `boundaryinputs/timeseries_io.jl`: an `ArgumentError` with the series, the
+  row and the value). The run used to go on: the `.bdy` reader only warned
+  about times out of order (the CSV reader said nothing), and a negative
+  discharge was left out of the water added but clipped knot by knot in the
+  mass balance's input, so the two differed on a segment that changed sign.
+  Validation only: a series that passes is used exactly as before (equal
+  times are a step and are allowed), and what each step adds is untouched.
+  The check is made on the series a run uses, when it is bound to its
+  source — a `.bdy` may also hold series the run does not use, and water
+  levels; the reader still reads those, with its warning. QFIX rates and
+  rain series are not covered.
+- ⚠ Output frames fall on the multiples of `--output-interval`: a frame is
+  written at the end of the first step at or after each multiple
+  (`_interval_due`; besides the run's first step and its end, as before).
+  The test was `t − t_last ≥ interval`, each interval counted from the late
+  time of the frame before, so the lateness added up: with 7 s steps and a
+  60 s interval the frames came every 63 s, 1372 in a day instead of 1440,
+  the last 68 min behind its multiple; now 1441, none a step late. Steps
+  that divide the interval gave regular frames one step after the multiples
+  (10, 70, 130 s, …) and now give them on the multiples (10, 60, 120 s, …).
+  `--stats-interval S` follows the same rule. The flow is bit-identical
+  (frames do not feed back); **every output's frame times change**, and with
+  them whatever is read at frames: `/statistics` at the output cadence
+  (maxima over frames, first flooding, duration), `/inputs/applied` rows,
+  and case metrics taken at a frame "nearest t" or over all frames. A
+  restart continues its parent's schedule bit for bit as before (the
+  schedule needs only `last_write_t`; no new state); a restart from a
+  checkpoint written by 0.26.0 or earlier goes on from that frame onto the
+  multiples. A time within 10⁻⁹ of an interval below a multiple counts as on
+  it (round-off of summed steps). LEGACY.md §U4.6.
+
 ## [0.26.0] — 2026-12-23
 
 Float32 mass conservation in standard flow and SWE (audit work package D,

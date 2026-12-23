@@ -220,10 +220,11 @@ const _CARL_PEAK_RUN = ["--inflow-bci", "$_CARL/carlisle_wgs84.bci",
                         "--sim-duration", string(Int(_CARL_PEAK_T)), "--dt-max", "10",
                         "--output-interval", "1800"]
 
-# Output frames drift past the nominal times (the next output is due 1800 s after the
-# last one was written, so each frame is late by up to one step, cumulatively): at
-# 49.5 h the local-inertial frames are ~100 s late, the SWE ones ~30 s. Frames are
-# taken within 300 s of the nominal time.
+# Output frames are the first step at or after each multiple of the 1800 s interval,
+# so less than a step (10 s) after the nominal times. Until 0.26.0 they drifted past
+# them (the next output was due 1800 s after the last one was written, so the
+# lateness added up): at 49.5 h the local-inertial frames were ~100 s late, the SWE
+# ones ~30 s. Frames are taken within 300 s of the nominal time, which reads both.
 const _CARL_PEAK_TOL = 300.0
 
 function _carl_peak_metrics(ctx)

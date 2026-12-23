@@ -55,7 +55,7 @@ Bump PATCH for pure bug fixes with no behaviour/CLI change, MINOR for new
 features, flags, or intentional behaviour changes, and reserve 1.0.0 for
 the first release considered validated against real-world data.
 """
-const FLOODA5_VERSION = "0.26.0"
+const FLOODA5_VERSION = "0.27.0"
 
 # Guard against double-include when FloodModel.jl is included from a test
 # harness that has already loaded A5Grid or stubbed the vis modules.
@@ -1564,9 +1564,14 @@ function _stats_update!(output::SimOutput, state::FlowState, t::Float64)
     return
 end
 
-"Whether the statistics take the state of this step (`--stats-interval`; the output frames always do)."
+"""
+Whether the statistics take the state of this step (`--stats-interval`; the
+output frames always do): at the multiples of the interval, as the frames
+(`_interval_due`); 0 is every step.
+"""
 _stats_due(output::SimOutput, t::Float64) =
-    output.enabled && !isnan(output.stats_interval) && (t - output.last_stats_t) >= output.stats_interval
+    output.enabled && !isnan(output.stats_interval) &&
+    _interval_due(t, output.last_stats_t, output.stats_interval)
 
 "Write the statistics so far to the output (`/statistics`, FO.write_statistics!)."
 function _write_statistics!(output::SimOutput)
@@ -1583,12 +1588,40 @@ end
 """
     _should_write_frame(output, t) → Bool
 
-Return true if enough sim time has elapsed since the last write.
+Whether the step that ended at `t` gets an output frame: the first step
+after each multiple of `output_interval` (`_interval_due`), and the first
+step of a run.
 """
 function _should_write_frame(output::SimOutput, t::Float64)::Bool
     output.enabled || return false
-    return (t - output.last_write_t) >= output.output_interval
+    return _interval_due(t, output.last_write_t, output.output_interval)
 end
+
+"""
+    _interval_due(t, last, interval) → Bool
+
+Whether something scheduled every `interval` seconds of simulation time is
+due at the end of a step at `t`, the last one having been at `last`: when `t`
+has reached a multiple of `interval` that `last` had not. The schedule is the
+multiples k·`interval` themselves; a step ends a little after one (Δt is not
+cut to meet them), and that lateness is not handed on to the next.
+
+Until 0.26.0 the test was `t − last ≥ interval`, which counts each interval
+from the late time of the one before, so the lateness added up: with steps of
+7 s and `--output-interval 60` the frames came every 63 s — 1372 in a day
+instead of 1440, the last 68 min behind the multiple of 60 s it stood for.
+
+`last` = −Inf (nothing yet): due, so a run's first step is a frame. An
+`interval` of 0 is every step, Inf never; a time within 10⁻⁹ of an interval
+below a multiple counts as on it (the round-off of summed steps: ten steps
+of 0.1 s end at 0.9999999999999999 s).
+"""
+function _interval_due(t::Float64, last::Float64, interval::Float64)
+    last == -Inf && return true
+    (interval > 0.0 && isfinite(interval)) || return (t - last) >= interval
+    return _interval_index(t, interval) > _interval_index(last, interval)
+end
+_interval_index(t::Float64, interval::Float64) = floor(t / interval + 1e-9)
 
 # ---------------------------------------------------------------------------
 # Flow model helpers
@@ -3411,22 +3444,32 @@ end
 """
     _find_nearest_cell(mesh, lon, lat) → (index, cell_id, dist_m)
 
-Return the index and ID of the mesh cell whose centre is closest to (lon, lat).
-Uses Euclidean distance in degree-space (sufficient for small AOIs).
+Return the index and ID of the mesh cell whose centre is closest to (lon, lat),
+and the distance to it (m): the equirectangular distance about the point,
+Δlon scaled by cos(lat) — the cell `FA.source_cell` gives (the first of equal
+ones in both).
+
+Until 0.26.0 the distance was in plain degrees, which stretches east–west
+distances by 1/cos(lat) (1.74 at 55°N). On squares along the parallels and
+meridians that picks the same cell (the nearest column and the nearest row
+are found apart); on any other mesh (A5, hexagons, triangles, a grid in a
+projected CRS) a centre to the north or south could win over a nearer one to
+the east or west, and a source land in a neighbour of its cell.
 """
 function _find_nearest_cell(mesh::AnyMesh, lon::Float64, lat::Float64)
-    best_i    = 1
-    best_dist = Inf
+    best_i  = 1
+    best_d2 = Inf
+    c2 = cosd(lat)^2
     for (i, c) in enumerate(mesh.cells)
         dlon = c.center_lon - lon
         dlat = c.center_lat - lat
-        d    = sqrt(dlon^2 + dlat^2)
-        if d < best_dist
-            best_dist = d
-            best_i    = i
+        d2   = dlon^2 * c2 + dlat^2
+        if d2 < best_d2
+            best_d2 = d2
+            best_i  = i
         end
     end
-    dist_m = best_dist * 111_000.0   # rough degrees → metres
+    dist_m = deg2rad(sqrt(best_d2)) * A5Grid._EARTH_R
     # Warn if the nearest cell is far from the requested point — likely outside the mesh
     if dist_m > 2000.0
         @warn "_find_nearest_cell: requested point (lon=$lon, lat=$lat) is $(round(dist_m/1000,digits=1)) km from nearest mesh cell. " *
@@ -3574,7 +3617,8 @@ function _stats_from_raw(r, flood_depth::Float64)
     a = HZ.StatsAccumulator(r.n, HZ.HazardParams(flood_depth = flood_depth); hazards = r.hazards)
     a.nf = r.nf; a.t1 = r.t1; a.t2 = r.t2; a.have_v = r.have_v
     a.pending = BitVector(r.pending)
-    a.md = copy(r.md); a.tmax = copy(r.tmax); a.tfirst = copy(r.tfirst); a.dur = copy(r.dur)
+    a.md = copy(r.md); a.tmax = copy(r.tmax); a.tfirst = copy(r.tfirst)
+    a.dur = Vector{Float64}(r.dur)          # (Float32 in checkpoints up to 0.26.0: exact in Float64)
     a.mv = copy(r.mv); a.mdv = copy(r.mdv); a.mar = copy(r.mar); a.mhr = copy(r.mhr); a.mhd = copy(r.mhd)
     return a
 end
@@ -3604,8 +3648,9 @@ which is not always V/A: design §1.2), `qvec_u`, `qvec_v`, the ghost edges'
     `--sgs-mom-dt area` `face_Astar` (the faces' flow areas of the last
     step's pass A0, which that Δt reads instead of `face_A`; 0.23.0);
   - swe: `clamp_vol` (volume added by clamping, per cell);
-and `output` (`nothing` without one): `frame_count`, `last_write_t` (frames
-are due `output_interval` after it), `edge_series`, `last_stats_t`,
+and `output` (`nothing` without one): `frame_count`, `last_write_t` (the
+next frame is due at the next multiple of `output_interval` after it:
+`_interval_due`, which needs no other state), `edge_series`, `last_stats_t`,
 `output_interval`, `stats_interval`, `flood_depth` and `stats`, the raw
 statistics accumulator (`_stats_raw`; `nothing` before the first state),
 and `inputs`, the `/inputs/applied` ledger (`_ledger_raw`: the volumes
@@ -5642,6 +5687,7 @@ function run_flood_model(;
                       "Using series '$ts_key'. Available: $(collect(keys(series)))"
         end
         t_s, Q_m3s = series[ts_key]
+        check_hydrograph(t_s, Q_m3s, ts_key; path = fpath)     # times in order, Q ≥ 0 (or an ArgumentError)
 
         # Optionally convert projected coordinates to lon/lat
         if bc_epsg !== nothing
@@ -5693,6 +5739,7 @@ function run_flood_model(;
                 haskey(bci_series, entry.bc_value) ||
                     (@warn "BCI QVAR: series '$(entry.bc_value)' not found. Skipping."; continue)
                 t_s, Q_m3s = bci_series[entry.bc_value]
+                check_hydrograph(t_s, Q_m3s, entry.bc_value; path = something(inflow_bdy_path, inflow_bci_path))
                 push!(all_sources,
                       InflowPoint(idx, cid, lon_e, lat_e, t_s, Q_m3s, entry.bc_value))
                 @info "BCI QVAR '$(entry.bc_value)' → cell $cid (dist=$(round(dist_m,digits=0))m)"
@@ -5736,6 +5783,8 @@ function run_flood_model(;
             tag = "BCI $(e.boundary_type) $(join(bci_edge_range(e), "–")) $(e.bc_code)"
             if e.bc_code == "QVAR"
                 t_s, q_m2s = bci_series[e.bc_value]
+                check_hydrograph(t_s, q_m2s, e.bc_value; path = something(inflow_bdy_path, inflow_bci_path),
+                                 unit = "m²/s")
                 for (i, w) in zip(cs, ws)
                     c = mesh.cells[i]
                     push!(all_sources, InflowPoint(i, c.id, c.center_lon, c.center_lat, t_s, q_m2s .* w, e.bc_value))
@@ -6858,12 +6907,47 @@ about 22 m across, level 16 about 89 m, level 14 about 355 m).
     exit(exit_code)
 end
 
+"""
+    _pop_flag(args, flag) → (value or nothing, args without the flag and its value)
+
+The value of the first `flag` in `args` (the argument after it), `nothing`
+if the flag is not there. A flag that is the last argument has no value: an
+`ArgumentError`. (Until 0.26.0 it was dropped without a word, and the run
+went on with the flag's default — `… --output-interval` at the end of a
+command line gave frames every 60 s.)
+"""
 function _pop_flag(args::Vector{String}, flag::String)
     idx = findfirst(==(flag), args)
     idx === nothing && return (nothing, args)
-    val = get(args, idx + 1, nothing)
-    new_args = deleteat!(copy(args), val !== nothing ? [idx, idx+1] : [idx])
-    return (val, new_args)
+    idx == length(args) &&
+        throw(ArgumentError("$flag needs a value (it is the last argument, with nothing after it)"))
+    return (args[idx + 1], deleteat!(copy(args), [idx, idx + 1]))
+end
+
+"""
+    _flag_number(T, flag, val; min, max, xmin = false, xmax = false, finite = true) → T
+
+The value `val` of the command-line flag `flag` as a number of type `T`
+(`Int` or `Float64`), checked: a number at all, not NaN, finite (unless
+`finite = false`), and within `min`…`max` (`xmin`/`xmax`: the bound itself
+excluded). An `ArgumentError` names the flag, the range and the value given.
+"""
+function _flag_number(::Type{T}, flag::AbstractString, val::AbstractString; min = nothing, max = nothing,
+                      xmin::Bool = false, xmax::Bool = false, finite::Bool = true) where {T<:Real}
+    x = tryparse(T, strip(val))
+    x === nothing &&
+        throw(ArgumentError("$flag needs $(T <: Integer ? "a whole number" : "a number") (got '$val')"))
+    ok = !isnan(x) && (!finite || isfinite(x)) &&
+         (min === nothing || (xmin ? x > min : x >= min)) &&
+         (max === nothing || (xmax ? x < max : x <= max))
+    if !ok
+        lo = min === nothing ? "" : (xmin ? "> " : "≥ ") * string(min)
+        hi = max === nothing ? "" : (xmax ? "< " : "≤ ") * string(max)
+        rng = isempty(lo) && isempty(hi) ? (finite ? "a finite number" : "a number") :
+              isempty(hi) ? lo : isempty(lo) ? hi : lo * " and " * hi
+        throw(ArgumentError("$flag must be $rng (got '$val')"))
+    end
+    return x
 end
 
 function _pop_bool(args::Vector{String}, flag::String)
@@ -7189,7 +7273,7 @@ function main(args=String[])
 
     # --vis-port
     vis_port_val, args = _pop_flag(args, "--vis-port")
-    vis_port = vis_port_val !== nothing ? parse(Int, vis_port_val) : 8080
+    vis_port = vis_port_val !== nothing ? _flag_number(Int, "--vis-port", vis_port_val; min = 1, max = 65535) : 8080
     # --open (0.15.1): open the web viewer in the default browser once it listens
     vis_open, args = _pop_bool(args, "--open")
 
@@ -7243,8 +7327,8 @@ function main(args=String[])
     end
 
     dem_method  = dem_method_val  !== nothing ? Symbol(dem_method_val)      : :mean
-    dem_samples = dem_samples_val !== nothing ? parse(Int, dem_samples_val) : 256
-    halton_seed = dem_seed_val    !== nothing ? parse(Int, dem_seed_val)    : 0
+    dem_samples = dem_samples_val !== nothing ? _flag_number(Int, "--dem-samples", dem_samples_val; min = 1) : 256
+    halton_seed = dem_seed_val    !== nothing ? _flag_number(Int, "--dem-seed", dem_seed_val)                : 0
 
     dem_method ∉ (:centroid, :mean) &&
         (println("ERROR: --dem-method must be 'centroid' or 'mean'\n"); print_help(1))
@@ -7277,8 +7361,8 @@ function main(args=String[])
     # is further from the 5 m SWE benchmark at the Carlisle peak than standard
     # (HYDRAULICS §15.14).
     flow_method  = flow_method_val !== nothing ? Symbol(flow_method_val) : :standard
-    sgs_bins     = sgs_bins_val     !== nothing ? parse(Int, sgs_bins_val)      : 100
-    sgs_samples  = sgs_samples_val  !== nothing ? parse(Int, sgs_samples_val)   : 1600
+    sgs_bins     = sgs_bins_val     !== nothing ? _flag_number(Int, "--sgs-bins", sgs_bins_val; min = 2)       : 100
+    sgs_samples  = sgs_samples_val  !== nothing ? _flag_number(Int, "--sgs-samples", sgs_samples_val; min = 1) : 1600
     sgs_onoff(flag, v) = v === nothing || v == "on" ? true : v == "off" ? false :
         (println("ERROR: $flag requires 'on' or 'off' (got '$v')\n"); print_help(1))
     sgs_conn_val, args = _pop_flag(args, "--sgs-connectivity")
@@ -7315,7 +7399,8 @@ function main(args=String[])
     sgs_mom_residence = _parse_sgs_residence(sgs_res_val)
     sgs_mom_residence === nothing &&
         (println("ERROR: --sgs-mom-residence requires 'off', 'on' or a factor > 0 (got '$sgs_res_val')\n"); print_help(1))
-    manning_n    = manning_n_val    !== nothing ? parse(Float64, manning_n_val) : 0.03
+    # (n = 0 is allowed: frictionless tests, case dam_break_1d)
+    manning_n    = manning_n_val    !== nothing ? _flag_number(Float64, "--manning-n", manning_n_val; min = 0) : 0.03
     # --friction-sampling harmonic|centroid, --friction-epsg CODE,
     # --friction-face harmonic|legacy (0.12.0)
     friction_val !== nothing && !isfile(friction_val) &&
@@ -7328,7 +7413,8 @@ function main(args=String[])
         @warn "--friction-sampling has no effect without --friction"
     friction_epsg_val !== nothing && friction_val === nothing &&
         (println("ERROR: --friction-epsg is used with --friction\n"); print_help(1))
-    friction_epsg = friction_epsg_val !== nothing ? parse(Int, friction_epsg_val) : nothing
+    friction_epsg = friction_epsg_val !== nothing ?
+                    _flag_number(Int, "--friction-epsg", friction_epsg_val; min = 1) : nothing
     friction_face_val === nothing || friction_face_val in ("harmonic", "legacy") ||
         (println("ERROR: --friction-face requires 'harmonic' or 'legacy' (got '$friction_face_val')\n");
          print_help(1))
@@ -7552,9 +7638,9 @@ function main(args=String[])
     obnd_val, args = _pop_flag(args, "--open-boundary")
     open_boundary = obnd_val === nothing ? nothing : Symbol(obnd_val)
     swe_order_val, args = _pop_flag(args, "--swe-order")
-    swe_order = swe_order_val === nothing ? 2 : parse(Int, swe_order_val)
+    swe_order = swe_order_val === nothing ? 2 : _flag_number(Int, "--swe-order", swe_order_val; min = 1, max = 2)
     swe_visc_val, args = _pop_flag(args, "--swe-viscosity")
-    swe_viscosity = swe_visc_val === nothing ? 0.0 : parse(Float64, swe_visc_val)
+    swe_viscosity = swe_visc_val === nothing ? 0.0 : _flag_number(Float64, "--swe-viscosity", swe_visc_val; min = 0)
     backend_val, args = _pop_flag(args, "--backend")
     backend = backend_val === nothing ? :cpu : Symbol(replace(backend_val, "-" => "_"))
     backend in (:cpu, :gpu, :ka_cpu) ||
@@ -7590,8 +7676,12 @@ function main(args=String[])
                       rain_interp_val in ("linear", "step") ? Symbol(rain_interp_val) :
                       (println("ERROR: --rainfall-interp requires 'linear' or 'step'\n"); print_help(1))
 
-    sim_duration  = sim_dur_val  !== nothing ? parse(Float64, sim_dur_val)  : 3600.0
-    dt_max        = dt_max_val   !== nothing ? parse(Float64, dt_max_val)   : 60.0
+    # (numbers out of range: an ArgumentError naming the flag, `_flag_number`.
+    # A negative --sim-duration ran no step and a negative --dt-max a negative
+    # one; --dt-max may be Inf: the CFL step alone)
+    sim_duration  = sim_dur_val  !== nothing ? _flag_number(Float64, "--sim-duration", sim_dur_val; min = 0) : 3600.0
+    dt_max        = dt_max_val   !== nothing ?
+                    _flag_number(Float64, "--dt-max", dt_max_val; min = 0, xmin = true, finite = false) : 60.0
     # 0.7.0: SGS defaults to 0.5. At 0.7 its water surface in deep, fast
     # channel flow breaks into cell-scale oscillations (Carlisle at the Eden's
     # peak: levels metres apart between neighbouring reaches); 0.5 and 0.35
@@ -7613,12 +7703,14 @@ function main(args=String[])
                  (println("ERROR: --cell-order requires 'spatial' or 'file'\n"); print_help(1))
     # Rainfall: user gives mm/hr, convert to m/s
     rainfall_rate = rainfall_val !== nothing ?
-                    parse(Float64, rainfall_val) / 3_600_000.0 : 0.0
+                    _flag_number(Float64, "--rainfall", rainfall_val; min = 0) / 3_600_000.0 : 0.0
 
     # --output / --output-interval
     output_val,     args = _pop_flag(args, "--output")
     output_int_val, args = _pop_flag(args, "--output-interval")
-    output_interval = output_int_val !== nothing ? parse(Float64, output_int_val) : 60.0
+    # (0: a frame every step; Inf: the last frame only)
+    output_interval = output_int_val !== nothing ?
+                      _flag_number(Float64, "--output-interval", output_int_val; min = 0, finite = false) : 60.0
     # --stats-interval S / --flood-depth M (0.8.13): statistics over the run in the output
     stats_int_val, args = _pop_flag(args, "--stats-interval")
     stats_interval = stats_int_val === nothing ? nothing : parse(Float64, stats_int_val)
@@ -7659,9 +7751,9 @@ function main(args=String[])
         parts = split(inj_val, ",")
         length(parts) == 3 ||
             (println("ERROR: --injection-point must be lat,lon,rate_m3s\n"); print_help(1))
-        lat_inj = parse(Float64, strip(parts[1]))
-        lon_inj = parse(Float64, strip(parts[2]))
-        rate    = parse(Float64, strip(parts[3]))
+        lat_inj = _flag_number(Float64, "--injection-point (lat)", parts[1]; min = -90, max = 90)
+        lon_inj = _flag_number(Float64, "--injection-point (lon)", parts[2]; min = -360, max = 360)
+        rate    = _flag_number(Float64, "--injection-point (rate, m³/s)", parts[3])   # (< 0: an abstraction)
         push!(injection_specs, (lon_inj, lat_inj, rate))   # stored as (lon,lat,rate)
     end
 
@@ -7674,9 +7766,9 @@ function main(args=String[])
         parts = split(rp_val, ",")
         length(parts) == 3 ||
             (println("ERROR: --rainpoint must be lat,lon,mm_hr\n"); print_help(1))
-        lat_rp  = parse(Float64, strip(parts[1]))
-        lon_rp  = parse(Float64, strip(parts[2]))
-        mm_hr   = parse(Float64, strip(parts[3]))
+        lat_rp  = _flag_number(Float64, "--rainpoint (lat)", parts[1]; min = -90, max = 90)
+        lon_rp  = _flag_number(Float64, "--rainpoint (lon)", parts[2]; min = -360, max = 360)
+        mm_hr   = _flag_number(Float64, "--rainpoint (rate, mm/h)", parts[3]; min = 0)
         push!(rainpoint_specs, (lon_rp, lat_rp, mm_hr))   # stored as (lon,lat,mm_hr)
     end
 
@@ -7689,8 +7781,9 @@ function main(args=String[])
         parts = split(ip_val, ","; limit=4)
         length(parts) < 3 &&
             (println("ERROR: --inflow-point must be lat,lon,file[,label]\n"); print_help(1))
-        lat_ip = parse(Float64, strip(parts[1]))
-        lon_ip = parse(Float64, strip(parts[2]))
+        # (no range: with --bc-epsg these are projected y and x)
+        lat_ip = _flag_number(Float64, "--inflow-point (lat)", parts[1])
+        lon_ip = _flag_number(Float64, "--inflow-point (lon)", parts[2])
         fpath  = strip(parts[3])
         label  = length(parts) >= 4 ? strip(parts[4]) : splitext(basename(fpath))[1]
         push!(inflow_specs, (lat_ip, lon_ip, fpath, label))
@@ -7720,7 +7813,7 @@ function main(args=String[])
 
     # --bc-epsg code  (coordinate system for bci coordinates)
     bc_epsg_val, args = _pop_flag(args, "--bc-epsg")
-    bc_epsg = bc_epsg_val !== nothing ? parse(Int, bc_epsg_val) : nothing
+    bc_epsg = bc_epsg_val !== nothing ? _flag_number(Int, "--bc-epsg", bc_epsg_val; min = 1) : nothing
 
     # --start-depth FILE [--start-depth-epsg CODE]  (initial water depth raster)
     start_depth_val, args = _pop_flag(args, "--start-depth")
@@ -7729,7 +7822,8 @@ function main(args=String[])
         (println("ERROR: --start-depth: file not found: $start_depth_val\n"); print_help(1))
     start_depth_epsg_val !== nothing && start_depth_val === nothing &&
         (println("ERROR: --start-depth-epsg is used with --start-depth\n"); print_help(1))
-    start_depth_epsg = start_depth_epsg_val !== nothing ? parse(Int, start_depth_epsg_val) : nothing
+    start_depth_epsg = start_depth_epsg_val !== nothing ?
+                       _flag_number(Int, "--start-depth-epsg", start_depth_epsg_val; min = 1) : nothing
 
     # --embed-mesh full|geometry (0.4.0)
     embed_val, args = _pop_flag(args, "--embed-mesh")
@@ -7789,16 +7883,20 @@ function main(args=String[])
     !isempty(args) &&
         (println("ERROR: unexpected arguments: $(join(args, " "))\n"); print_help(1))
 
+    _res(v) = _flag_number(Int, "--meshres", v; min = 0)
+    _dx(v)  = _flag_number(Float64, "--dx", v; min = 0, xmin = true)
     mesh_source = if has_gen
-        (:generate, meshgen_val, parse(Int, meshres_val), meshout_val)
+        (:generate, meshgen_val, _res(meshres_val), meshout_val)
     elseif has_gen_cart
-        dx_m    = dx_val !== nothing ? parse(Float64, dx_val) : NaN   # NaN: raster mode
-        lat_ref = cart_lat_ref_val !== nothing ? parse(Float64, cart_lat_ref_val) : nothing
+        dx_m    = dx_val !== nothing ? _dx(dx_val) : NaN   # NaN: raster mode
+        lat_ref = cart_lat_ref_val !== nothing ?
+                  _flag_number(Float64, "--cartesian-lat-ref", cart_lat_ref_val; min = -90, max = 90,
+                               xmin = true, xmax = true) : nothing
         (:generate_cartesian, meshgen_cart_val, dx_m, lat_ref, meshout_val)
     elseif has_gen_dggs
         fam = lowercase(dggs_val)
-        level = meshres_val !== nothing ? parse(Int, meshres_val) : nothing
-        dx_m  = dx_val !== nothing ? parse(Float64, dx_val) : nothing
+        level = meshres_val !== nothing ? _res(meshres_val) : nothing
+        dx_m  = dx_val !== nothing ? _dx(dx_val) : nothing
         if fam == "a5"     # the A5 generator (--meshgen), at the level nearest --dx if given
             res = level !== nothing ? level : a5_level_for_dx(dx_m)
             level === nothing && @info "A5: resolution $res is nearest $(dx_m) m cells"
