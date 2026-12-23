@@ -71,6 +71,7 @@ explicit flags always win. `--scheme v0.2` reproduces the 0.2.x defaults and
 | `--open-boundary` | `normal` | `normal` | — (own transmissive boundary) |
 | `--source-order` | `pre` | `post` | `pre` (only) |
 | `--dt-max` | 60 s | 60 s | 60 s |
+| `--dt-source` | `on` | `on` | `on` |
 | SGS only | — | `--sgs-conveyance 2d`, `--sgs-path face`, `--sgs-critical on`, `--sgs-momentum none`; at mesh generation `--sgs-connectivity on`, `--sgs-sampling bilinear`, `--sgs-samples 1600`, `--sgs-bins 100` | — |
 | SWE only | — | — | `--swe-order 2`, `--swe-viscosity 0` |
 
@@ -339,6 +340,69 @@ wherever $`\sqrt{g h}\cdot 0.1\ \text{s} > \text{courant}\cdot\min(\ell, 1\ \tex
 below, and deep water breaks into a checkerboard (the 1 m Carlisle mesh,
 §15.18). The run warns the first time the floor overrides the CFL step,
 with the Courant number it implies, and counts such steps at the end.
+
+**Sources (`--dt-source on`, the default from 0.28.0).** The step is chosen
+from the state at its start, before the step's sources are added, and a dry
+cell sets no limit. On a dry domain the step would be `--dt-max` long: at the
+default 60 s an inflow of 100 m³/s puts 6000 m³ into one cell before any face
+has seen it (15 m of water on a 20 m cell), and the step that routes it runs
+at a Courant number of tens. The first dose on dry ground is therefore
+bounded by what it adds. A source adding depth at the rate $`\rho`$ leaves
+$`h = \rho \, \Delta t`$ in a dry cell; the CFL step of that film,
+$`\Delta t \le C \ell / \sqrt{g h}`$, holds for the step that made it when
+
+```math
+\Delta t^3 \le \frac{C^2 \ell_i^2}{g \, \rho_i}, \qquad \rho_i = \frac{Q_i}{A_i} + r
+```
+
+with $`Q_i`$ the sum of the point sources in cell $`i`$ (inflows, injections, rain
+points, `.bci` edge inflows; each at the rate the step applies), $`A_i`$ its
+plan area, $`r`$ the rain rate and $`C`$ the Courant number. For a point source
+alone this is $`\Delta t^3 \le C^2 \ell^2 A / (g Q)`$: 4.3 s for 100 m³/s on a 20 m cell,
+0.08 s on a 1 m cell. $`\ell`$ is the length of the model's own rule: $`4A/P`$
+for standard flow and SGS, $`A/P`$ for SWE (§10.3).
+
+`on` applies this bound to a source whose cell and its face neighbours are
+all dry for the time-step rule (mean depth $`V/A`$ of 0.1 mm or less; SWE:
+its own $`10^{-6}`$ m), and to rain — its largest rate over the step, the
+smallest $`\ell`$ of the cells it falls on: 12 s for 100 mm/h on 1 m cells,
+longer than 60 s on 20 m cells — while one of the cells it falls on is dry.
+Where there is water around a source the CFL step is left alone, so a wet
+domain's step is the step without the bound. The source's own cell cannot
+tell the two apart: with sources entering before the fluxes, the cell of a
+strong point source is emptied by the step that fills it (the dose stands
+metres above the cells around, and the positivity limit shares it out among
+them), so it is dry at the start of nearly every step of an event — 300 m³/s
+into one 5 m cell in 3 m of water (`channel_constriction`): a dose of 7.7 m
+per CFL step of 0.65 s. Its neighbours hold the dose after the step, the CFL
+step sees them, and each step is sized by the dose before it: on a dry
+start the first step is the bound, the second twice it (a quarter of the
+dose in each of four neighbours), and the step settles where the water
+around the cell puts it. A film just above 0.1 mm around the cell counts as
+water (the CFL step's alone, as before 0.28.0).
+
+`strict` bounds every source cell by the dose on top of the depth $`h_0`$ it
+holds,
+
+```math
+g \, \Delta t^2 \, (h_0 + \rho \, \Delta t) \le C^2 \ell^2
+```
+
+(the bound above for $`h_0 = 0`$; never longer than it, nor than the cell's own
+CFL step), so that no dose takes its cell above the Courant number. With
+the cell emptied every step this is the dry-cell bound in every step: 0.47 s
+against 0.65 s in that channel, all through the event, wherever a point
+inflow enters a small cell.
+
+The depths are read from the volume at the start of the step
+(`boundaryinputs/source_dt.jl`): on a device a few values per source are
+gathered, so a CPU run and a Float64 device run take the same steps, and
+nothing of the bound is kept in a checkpoint. For SGS $`A_i`$ is the plan
+area: water in a sub-grid channel stands deeper than $`V/A`$, which its
+time-step rule sees (its sources enter after the fluxes, §9.6, so its
+source cell keeps the dose until the next step). The log's last lines say
+how many steps the bound set. `--dt-source off` gives the step before
+0.28.0.
 
 Why it is stable: the local-inertial step is a forward–backward integration
 of the wave equation. For a mode with free-surface operator eigenvalue $`\lambda`$ and
@@ -1317,7 +1381,9 @@ the step (`--source-order pre` only). Because the run loop chooses $`\Delta t`$ 
 the sources are added, a large inflow can put metres of water into a dry cell
 the step was not sized for, so `step_swe!` re-checks the limit on the current
 state and sub-steps as needed: the run loop's $`\Delta t`$ is a target, never a
-stability constraint. There is no 0.1 s floor.
+stability constraint. The source-aware bound of §5 (`--dt-source on`, with
+$`\ell = A/P`$) keeps that target from taking in a whole `--dt-max` of the sources
+at once on dry ground. There is no 0.1 s floor.
 
 ### 10.4 Evidence and cost
 

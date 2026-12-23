@@ -171,6 +171,11 @@ command-line defaults (`--flow-model standard`; Courant 0.7, or 0.5 for
 
 1. $`\Delta t = \min`$(CFL limit, `--dt-max`, time left); at least 0.1 s for the
    local-inertial models (0.1 s × ℓ/1 m on a mesh whose smallest ℓ = 4A/P is under 1 m). The CFL limit is `_cfl_dt` (host) or `_device_cfl`.
+   With `--dt-source on` (the default from 0.28.0) or `strict` also the
+   source-aware bound, `source_dt_bound` (`boundaryinputs/source_dt.jl`): on
+   the host, from the sources and the depths at their cells (`SourceDepths`:
+   read from the volume, gathered on a device), for every flow model and
+   backend.
 2. With `--source-order pre` (standard flow's default): rainfall and every
    source's `apply_source!` add volume.
 3. Depth sync (standard flow: $`h = V/A`$; SGS keeps its depth in step).
