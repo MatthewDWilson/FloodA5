@@ -71,6 +71,22 @@ output keep it.
   per flow model, the defaults, the pinning); `mid` in test_backend K1/K2/K5
   and test_sgs_general S10.
 
+## [0.28.1] — 2026-12-24
+
+### Added
+
+- Point sources' footprints (WP S, agent-hub #43): `--source-spread N`
+  shares every point source (`--injection-point`, `--inflow-point`, a `.bci`
+  `P` entry) over the N cells nearest its point, in proportion to their
+  areas (inert cells left out); `--source-area LABEL=GEOJSON` gives one
+  source the cells whose centres lie inside a polygon (a file or the GeoJSON
+  text). The log warns when a source needs more than 1 m of depth at the
+  Froude limit to pass its peak through the faces around its cells
+  (`boundaryinputs/source_footprint.jl`). The sources appear once per cell in
+  `/inputs`; both flags are in the restart group of the point sources and
+  are classed `:scenario`. Default 1 cell: results unchanged.
+  `test/test_source_footprint.jl`.
+
 ## [0.28.0] — 2026-12-24
 
 The source-aware time step (MINOR: default results change; audit work

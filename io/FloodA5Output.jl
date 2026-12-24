@@ -922,6 +922,9 @@ function _argv_remapped(argv::Vector{String}, remap::AbstractDict, over, drop)
             parts = split(vals[1], ","; limit = 4)
             length(parts) >= 3 && (parts[3] = get(remap, strip(parts[3]), parts[3]))
             vals = [join(parts, ",")]
+        elseif flag == "--source-area" && !isempty(vals) && occursin('=', vals[1])
+            lab, v = split(vals[1], "="; limit = 2)     # LABEL=FILE: the file remapped
+            vals = [string(lab, "=", get(remap, strip(v), v))]
         elseif flag in _FILE_SPEC_FLAGS && !isempty(vals)
             p, name = split_file_spec(vals[1])
             p = get(remap, p, p)

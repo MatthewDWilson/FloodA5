@@ -173,7 +173,8 @@ const RESTART_OPTION_CLASSES = Dict{Symbol,Vector{String}}(
     :scenario => ["manning_n", "friction", "friction_sampling", "friction_epsg", "friction_face",
                   "rainfall_rate_m_per_s", "rainfall_series", "rainfall_series_name", "rainfall_grid",
                   "rainfall_grid_var", "rainfall_units", "rainfall_quantity", "rainfall_interp",
-                  "injection_points", "rainpoints", "inflow_points", "inflow_bci", "inflow_bdy", "bc_file",
+                  "injection_points", "rainpoints", "inflow_points", "source_spread", "source_areas",
+                  "inflow_bci", "inflow_bdy", "bc_file",
                   "closed_boundaries", "bc_epsg"],
     :statistics => ["stats_interval", "flood_depth"],
     :initial => ["start_depth", "start_depth_epsg"],
@@ -236,6 +237,9 @@ function _restart_option_value(key::AbstractString, v)
     key == "dt_source" && v === nothing && return "off"
     # and source_order not recorded (before 0.9.0): every run added its sources before the step
     key == "source_order" && v === nothing && return "pre"
+    # and the point sources' footprints not recorded (before --source-spread): one cell each
+    key == "source_spread" && v === nothing && return 1
+    key == "source_areas" && return v === nothing ? Any[] : [string.(collect(a)) for a in v]
     if key == "inflow_points" && v isa AbstractVector
         return [[x for (k, x) in enumerate(p) if k != 3] for p in v]
     end

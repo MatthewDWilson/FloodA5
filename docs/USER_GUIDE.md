@@ -576,6 +576,20 @@ balance's input agree (DATA_FORMATS.md §2 `/summary`). No rain falls on
 inert cells (a NaN bed: outside the DEM, or nodata kept with `--keep-nodata`),
 and none is counted there; a point source on one gets a warning.
 
+**Footprints.** A point source enters one cell unless `--source-spread N` or
+`--source-area` gives it more. In one small cell a strong source can only
+leave through that cell's few faces within the step: the face fluxes are
+capped at the Froude limit (0.8), so the cell must stand deep enough for
+them to carry the discharge (300 m³/s out of one 5 m square needs about
+3.3 m), and the explicit step can leave the cell itself empty or spiked
+while its neighbours fill. The log warns when a source needs more than 1 m of
+depth at the Froude limit to pass its peak discharge through the faces
+around its cells. `--source-spread N` shares every point source over the N
+cells nearest its point (in proportion to their areas; inert cells left
+out); `--source-area LABEL=GEOJSON` gives one source the cells whose centres
+lie inside a polygon. The sources then appear once per cell in `/inputs`,
+under the same label.
+
 Rain varying in time comes in one of two forms (DATA_FORMATS.md §3.6):
 
 - **Rates** (mm/h, mm/s, kg m-2 s-1, m/s) — **recommended**. With
@@ -607,6 +621,8 @@ rates in mm/h.
 | `--rainpoint LAT,LON,RATE` | Localised rainfall at the nearest cell (mm/hr), applied to that cell's area only. Useful for point-source tests. |
 | `--injection-point LAT,LON,RATE` | Constant volumetric injection at the nearest cell. RATE in m³/s. |
 | `--inflow-point LAT,LON,FILE[,LABEL]` | Time-varying hydrograph at the nearest cell. FILE is a two-column CSV (`t_s, Q_m3s`) or a LISFLOOD-FP `.bdy` file. LABEL selects a named series from a multi-series `.bdy` file; defaults to the filename stem. |
+| `--source-spread N` | Share every point source (`--injection-point`, `--inflow-point`, a `.bci` `P` entry) over the N cells nearest its point, in proportion to their areas; inert cells are left out. Default 1: the nearest cell. |
+| `--source-area LABEL=GEOJSON` | The cells of the source LABEL (an `--inflow-point`'s LABEL, a `.bci` `QVAR` entry's series): those whose centres lie inside the polygon, sharing it by area; `--source-spread` does not apply to it. GEOJSON is a file or the GeoJSON text (Polygon, MultiPolygon, Feature or FeatureCollection; longitude, latitude in WGS 84). A label no source has, or a polygon without an active cell inside, is refused. Repeatable. |
 | `--inflow-bci FILE` | Inflows and boundary types from a LISFLOOD-FP `.bci` file (DATA_FORMATS.md §3.3). Point (`P`) entries: `QVAR` an inflow hydrograph from a companion `.bdy` time-series file (same directory, same stem as the `.bci` by default), `QFIX` a constant inflow (m³/s), `FREE` open outflow at the nearest boundary side. Edge entries (`N`/`E`/`S`/`W` and a range of x or y): the boundary sides facing that way within the range, on the domain's outer edge — `FREE` opens them, `CLOSED` closes them, `QFIX`/`QVAR` (per unit width, m²/s) closes them and adds q × their width as inflow; each entry's selection is logged. `HFIX`/`HVAR` and `F` entries are not supported (logged). If given more than once, only the last is used. |
 | `--inflow-bdy FILE` | Explicit path to the `.bdy` file for `QVAR` entries in `--inflow-bci`. Use when the `.bdy` and `.bci` files have different names or are in different directories. |
 
@@ -821,7 +837,8 @@ julia --project=. --threads auto FloodModel.jl --restart base_t021600s.ckpt.h5 \
   bit.
 - **Groups.** The flags of the rain (`--rainfall`, `--rainfall-series`,
   `--rainfall-grid`, with `--rainfall-units`, `--rainfall-interp`), the
-  point sources (`--injection-point`, `--rainpoint`, `--inflow-point`) and
+  point sources (`--injection-point`, `--rainpoint`, `--inflow-point`, with
+  `--source-spread`, `--source-area`) and
   the boundaries (`--bc-file`, `--inflow-bci`, `--closed-boundaries`, with
   `--inflow-bdy`, `--bc-epsg`) are replaced as a group: giving one of them
   drops every stored flag of its group, so the flags given are the group's
