@@ -33,6 +33,8 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+## [0.28.1] — 2026-12-24
+
 ### Added
 
 - Point sources' footprints (WP S, agent-hub #43): `--source-spread N`
