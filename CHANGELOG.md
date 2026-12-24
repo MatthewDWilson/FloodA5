@@ -70,6 +70,9 @@ output keep it.
 - `test/test_source_order.jl` (O1–O4: the strong-source cell, mass balance
   per flow model, the defaults, the pinning); `mid` in test_backend K1/K2/K5
   and test_sgs_general S10.
+- ⚠ `point_spread_smoke` (the CI case) re-recorded on W39X: A4 0.20154 → 0.20265;
+  old values in `cases/expected/v0.28.1/`. The other cases are re-recorded
+  after this release.
 
 ## [0.28.1] — 2026-12-24
 
