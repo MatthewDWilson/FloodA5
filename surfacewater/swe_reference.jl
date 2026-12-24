@@ -572,6 +572,12 @@ function _swe_stage!(be::ComputeBackend, a, dt::Float64)
     return out
 end
 
+# --source-order mid: a sub-step's share `f` of the step's dose
+@inline function _swe_dose_k!(i, V, dose, f)
+    @inbounds V[i] += dose[i] * f
+    return nothing
+end
+
 # one sub-step; returns the volume that left through the boundary
 function _swe_substep!(be::ComputeBackend, a, dt::Float64)
     a.order == 1 && return _swe_stage!(be, a, dt)
@@ -583,18 +589,22 @@ function _swe_substep!(be::ComputeBackend, a, dt::Float64)
 end
 
 """
-    _swe_advance!(be, a, dt, courant, removed) → number of sub-steps
+    _swe_advance!(be, a, dt, courant, removed; dose = nothing) → number of sub-steps
 
 `step_swe!` on the arrays `a` (host or device): sub-steps to `dt`, adds each
-sub-step's boundary outflow to `removed[]`, and syncs the depth.
+sub-step's boundary outflow to `removed[]`, and syncs the depth. `dose`
+(`--source-order mid`, the default since 0.29.0): the volume (m³) the sources
+add to each cell over `dt`, entered with each sub-step's update in proportion
+to its length — the faces of a sub-step never see water that has not arrived.
 """
 function _swe_advance!(be::ComputeBackend, a, dt::Float64, courant::Float64,
-                       removed::Base.RefValue{Float64})
+                       removed::Base.RefValue{Float64}; dose = nothing)
     left = dt; nsub = 0
     while left > 0.0
         h = min(left, _swe_cfl(be, a, courant))
         h >= left * (1 - 1e-9) && (h = left)                # no sliver sub-step at the end
         removed[] += _swe_substep!(be, a, h)
+        dose === nothing || foreach_index!(be, a.n, _swe_dose_k!, a.V, dose, convert(eltype(a.V), h / dt))
         left -= h; nsub += 1
     end
     foreach_index!(be, a.n, _swe_depth_k!, a)
@@ -602,7 +612,7 @@ function _swe_advance!(be::ComputeBackend, a, dt::Float64, courant::Float64,
 end
 
 """
-    step_swe!(state, dt; courant = 0.7) → number of sub-steps
+    step_swe!(state, dt; courant = 0.7, dose = nothing) → number of sub-steps
 
 Advance the R1 shallow-water reference solver by `dt` (see the file header).
 The run loop picks `dt` before the sources are applied, so a source can put
@@ -613,13 +623,15 @@ target, never a stability constraint. (From 0.28.0 the run loop also bounds
 `dt` by what a source adds to dry ground, `--dt-source`,
 boundaryinputs/source_dt.jl: the sub-steps remain.) Order 1: one Euler stage per
 sub-step. Order 2: SSP-RK2, U = ½(Uⁿ + (U⁽¹⁾ + Δt·L(U⁽¹⁾))).
+`dose`: the sources over `dt` per cell, entered with the sub-steps
+(`_swe_advance!`; `--source-order mid`).
 """
-function step_swe!(state::FlowState, dt::Float64; courant::Float64 = 0.7)
+function step_swe!(state::FlowState, dt::Float64; courant::Float64 = 0.7, dose = nothing)
     sw = state.swe
     sw === nothing && throw(ArgumentError("step_swe! needs a state initialised with SWEFlow()"))
     @inbounds for k in eachindex(sw.gbc); sw.gbc[k] = _swe_bc_code(state.ghost_cell_bc[k]); end
     removed = Ref(state.vol_removed)
-    nsub = _swe_advance!(CPUThreads(), _swe_args(state), dt, courant, removed)
+    nsub = _swe_advance!(CPUThreads(), _swe_args(state), dt, courant, removed; dose)
     state.vol_removed = removed[]
     return nsub
 end

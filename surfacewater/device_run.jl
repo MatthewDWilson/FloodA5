@@ -111,9 +111,9 @@ end
 
 # 0.11.2: time-varying rain (boundaryinputs/rainfall.jl). A uniform series adds
 # the step's depth (the exact integral of its rate) times the area, as --rainfall.
-function _device_rain!(dev::DeviceRun, r::RainfallSeries, t::Float64, dt::Float64)
+function _device_rain!(dev::DeviceRun, r::RainfallSeries, t::Float64, dt::Float64; V = _dev_V(dev))
     d = rain_depth(r, t, t + dt)
-    d > 0.0 && foreach_index!(dev.be, length(_dev_V(dev)), _rain_k!, _dev_V(dev), _dev_rain_A(dev), d)
+    d > 0.0 && foreach_index!(dev.be, length(V), _rain_k!, V, _dev_rain_A(dev), d)
     return nothing
 end
 
@@ -141,8 +141,7 @@ function _dev_rain_layer!(dev::DeviceRun, r::RainfallGrid, k::Int, keep::Int)
     end
     return r.dev_rate[j]
 end
-function _device_rain!(dev::DeviceRun, r::RainfallGrid, t::Float64, dt::Float64)
-    V = _dev_V(dev)
+function _device_rain!(dev::DeviceRun, r::RainfallGrid, t::Float64, dt::Float64; V = _dev_V(dev))
     if r.interp === :step
         _foreach_interval(r, t, t + dt) do k, s
             foreach_index!(dev.be, length(V), _rain_field_k!, V, _dev_rain_A(dev), _dev_rain_layer!(dev, r, k, 0), s)
@@ -167,10 +166,9 @@ _src_volume(s::Union{InjectionPoint, RainPoint}, t, dt) = s.rate_m3s * dt
 
 "Uniform rainfall, time-varying rain (`rainfall`) and point sources over [t, t + dt], as in run_simulation!."
 function _device_sources!(dev::DeviceRun, rainfall_rate::Float64, sources, t::Float64, dt::Float64;
-                          rainfall = nothing)
-    V = _dev_V(dev)
+                          rainfall = nothing, V = _dev_V(dev))
     rainfall_rate > 0.0 && foreach_index!(dev.be, length(V), _rain_k!, V, _dev_rain_A(dev), rainfall_rate * dt)
-    rainfall === nothing || _device_rain!(dev, rainfall, t, dt)
+    rainfall === nothing || _device_rain!(dev, rainfall, t, dt; V)
     isempty(sources) && return nothing
     for (k, s) in enumerate(sources)
         v = _src_volume(s, t, dt)
@@ -191,10 +189,14 @@ _device_depth!(dev::DeviceRun{:sgs}) = nothing        # step_sgs! keeps the dept
 # --source-order post: the depth after the sources, which follow the step's gather
 _device_source_depth!(dev::DeviceRun{:std}) = _device_depth!(dev)
 _device_source_depth!(dev::DeviceRun{:sgs}) = foreach_index!(dev.be, dev.a.n, _depth_sgs_k!, dev.a)
-_device_step!(dev::DeviceRun{:swe}, dt::Float64, courant::Float64) =
-    _swe_advance!(dev.be, dev.a, dt, courant, dev.removed)
-_device_step!(dev::DeviceRun{:std}, dt::Float64, courant::Float64) = _std_step!(dev.be, dev.a, dt, dev.glptr)
-_device_step!(dev::DeviceRun{:sgs}, dt::Float64, courant::Float64) = _sgs_step!(dev.be, dev.a, dt, dev.glptr)
+# --source-order mid: `sources` (standard, SGS) adds the step's sources after the
+# face fluxes; `dose` (SWE) is their volume per cell, entered with the sub-steps
+_device_step!(dev::DeviceRun{:swe}, dt::Float64, courant::Float64; dose = nothing, sources = nothing) =
+    _swe_advance!(dev.be, dev.a, dt, courant, dev.removed; dose)
+_device_step!(dev::DeviceRun{:std}, dt::Float64, courant::Float64; dose = nothing, sources = nothing) =
+    _std_step!(dev.be, dev.a, dt, dev.glptr; sources)
+_device_step!(dev::DeviceRun{:sgs}, dt::Float64, courant::Float64; dose = nothing, sources = nothing) =
+    _sgs_step!(dev.be, dev.a, dt, dev.glptr; sources)
 
 # device array → host array (the host's is Float64 at any working precision)
 _pull!(dst::Array{T}, src::AbstractArray{T}) where {T} = dst === src ? dst : copyto!(dst, src)

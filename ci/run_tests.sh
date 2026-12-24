@@ -18,6 +18,7 @@ TESTS=(
   test/test_scale_invariance.jl
   test/test_dt_floor.jl
   test/test_dt_source.jl
+  test/test_source_order.jl
   test/test_dggs_meshes.jl
   test/test_dem_registration.jl
   test/test_raster_cells.jl

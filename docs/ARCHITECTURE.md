@@ -176,12 +176,17 @@ command-line defaults (`--flow-model standard`; Courant 0.7, or 0.5 for
    the host, from the sources and the depths at their cells (`SourceDepths`:
    read from the volume, gathered on a device), for every flow model and
    backend.
-2. With `--source-order pre` (standard flow's default): rainfall and every
-   source's `apply_source!` add volume.
+2. With `--source-order pre`: rainfall and every source's `apply_source!`
+   add volume (`_add_sources!`). With `mid` (the default from 0.29.0) the
+   run loop instead hands the step a callable, `_MidSources` (host) or
+   `_MidDeviceSources`, that the step calls after Phase A and before Phase B
+   (`sources` keyword of `step_standard!`, `step_sgs!`, `_std_step!`,
+   `_sgs_step!`); for SWE it forms the step's dose per cell (`dose` of
+   `step_swe!`: added over the sub-steps in proportion to their length).
 3. Depth sync (standard flow: $`h = V/A`$; SGS keeps its depth in step).
 4. The step: `step_standard!`, `step_sgs!`, `step_swe!`, or `_device_step!`
    on a device.
-5. With `--source-order post` (SGS's default since 0.9.0):
+5. With `--source-order post` (SGS's default 0.9.0–0.28.x):
    `_apply_sources_post!` adds the sources after the flux update and re-syncs
    the depth of the cells they touch. Not available for SWE.
 6. Velocities are computed only when something reads them (an output frame,

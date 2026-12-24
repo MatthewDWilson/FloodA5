@@ -69,9 +69,10 @@
     @test_throws ErrorException FA.noise_metrics(w[1:end-1], hc, zero_v, zero_v, nb)
 
     # Run level: frame k = the pure function on that frame; series and summary.
-    # The fixture has no DEM (elevations NaN, so every WSE is NaN): give it a flat bed.
-    @test FA.noise_metrics(r).n == 0
+    # The fixture has no DEM (its bed is flat at 0); a copy with an explicit flat bed and
+    # sgs_z_min gives the same metrics.
     m0 = r.mesh
+    @test all(==(0), m0.elevation)
     flat = FA.MeshGeom(m0.ids, m0.lon, m0.lat, zeros(n), m0.area, m0.polygons, m0.neighbours,
                        Dict("sgs_z_min" => fill(-0.0, n)), m0.id_scheme)
     rf = FA.Run(r.path, r.label, r.format, r.t, flat, r.info, r.flow_model)
@@ -81,6 +82,7 @@
     uk, vk = FA.field(rf, "vel_u", k), FA.field(rf, "vel_v", k)
     mk = FA.noise_metrics(rf, k; hmin)
     @test mk.n > 0 && isequal(mk, FA.noise_metrics(hk, hk, uk, vk, nb; hmin))
+    @test isequal(FA.noise_metrics(r, k; hmin), mk) && isequal(FA.noise_metrics(r), FA.noise_metrics(rf))
     # SGS: WSE from sgs_z_min (= the bed here: same metrics)
     @test isequal(FA.noise_metrics(rf, k; hmin, sgs = true), mk)
     rk = FA.wse_residual(rf, k; hmin)

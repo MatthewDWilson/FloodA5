@@ -29,6 +29,7 @@ document keeps a line pointing to it.
   - H9 The SGS scheme up to 0.6.0 (pointer)
   - H10 Velocity computation (0.1.0 text)
   - H11 Mass balance and the per-edge donor cap (0.1.0 default; `--limiter legacy`)
+  - H11.3 Source order before 0.29.0 (0.1.0–0.28.x; `--source-order pre`, SGS `post`)
   - H11.5 Manning's n per cell and per face before 0.12.0 (0.1.0–0.11.x; `--friction-sampling centroid`, `--friction-face legacy`)
   - H12 Two-solver architecture summary (0.1.0–0.9.3 text)
   - H14 Mesh-backend generalisation and the Cartesian directional-bias finding (0.1.0)
@@ -528,6 +529,30 @@ conserved exactly regardless of whether this cap binds. With open
 (`ZeroGradient`) boundaries active (the default BC), mass balance is
 checked as $`\text{input\_vol} - \text{domain\_vol} - \text{vol\_removed} \approx 0`$, where `vol_removed`
 accumulates ghost-edge outflow (see `boundaryinputs/boundary_conditions.jl`).
+
+### H11.3 Source order before 0.29.0 (0.1.0–0.28.x; `--source-order pre`, SGS `post`)
+
+Replaced in 0.29.0 by `--source-order mid` for every flow model
+(HYDRAULICS.md §11.3). The text of HYDRAULICS.md §11.3 until then:
+
+> `--source-order` decides when: `pre` adds them before the face fluxes are
+> computed (standard flow, and always SWE), `post` with the flux update, after
+> it (SGS, since 0.9.0). With `pre` a large inflow into a small cell lifts the
+> level its faces see by $`Q \Delta t / \text{area}`$, which makes that level depend on $`\Delta t`$; under
+> SGS this seeded a checkerboard (§9.6). Standard flow keeps `pre`: its results
+> were smooth on every mesh family with it, and changing it would change every
+> standard-flow result.
+
+SWE took `pre` only (HYDRAULICS.md §10.3: "Sources are always added before
+the step"), the whole dose before its first sub-step. The SGS default
+(`post`, §H15.15) is described in HYDRAULICS.md §9.6.
+
+What `pre` did to a strong point source was found in the audit's work
+package S (agent-hub #43, 2026-12-24): the cell was dry in every frame
+(a limit cycle of the face momentum and the positivity limit; HYDRAULICS.md
+§11.3 has the numbers). Results before 0.29.0 are reproduced with
+`--source-order pre` (standard, SWE) or `post` (SGS); `--rerun` and
+`--restart` of an older output add it.
 
 ### H11.5 Manning's n per cell and per face before 0.12.0 (0.1.0–0.11.x; `--friction-sampling centroid`, `--friction-face legacy`)
 

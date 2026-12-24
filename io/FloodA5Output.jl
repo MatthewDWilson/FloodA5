@@ -949,6 +949,15 @@ function _argv_pin_defaults!(out::Vector{String}, info::AbstractDict, given, ove
         (val === nothing || isempty(string(val)) || flag in given || flag in over) && continue
         append!(out, [flag, string(val)])
     end
+    # Numerics whose default changed: the recorded value, or (a file from before
+    # the option) the behaviour every run had then — --dt-floor (0.25.0: none),
+    # --dt-source (0.28.0: on), --source-order (0.29.0: mid; before 0.9.0, pre).
+    for (flag, key, before) in (("--dt-floor", "dt_floor", "legacy"), ("--dt-source", "dt_source", "off"),
+                                ("--source-order", "source_order", "pre"))
+        (flag in given || flag in over) && continue
+        val = get(opts, key, nothing)
+        append!(out, [flag, val === nothing || isempty(string(val)) ? before : string(val)])
+    end
     return out
 end
 

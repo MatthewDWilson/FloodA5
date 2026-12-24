@@ -46,7 +46,7 @@ end
     @test c.n_wet > 0 && c.hits > 0 && c.misses == 0 && c.false_alarms == 0
     @test c.storage == FA.storage(r)
     @test c.n_deep == 0 && isnan(c.speed_ratio)  # no cell ≥ 3 m deep
-    @test FA.compare(r, r).hits == 0             # nothing above 0.1 m: CSI and bias 0
+    @test FA.compare(r, r).hits == count(x -> isfinite(x) && x > 0.1, FA.depth(r))   # at 0.1 m: at most the source cell (its head, --source-order mid)
     k = FA.frame_at(r, 300.0)
     @test FA.compare(r, r; k_run = k).k_ref == k
     @test FA.compare(r, r; k_ref = k).k_run == k

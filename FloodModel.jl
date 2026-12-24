@@ -55,7 +55,7 @@ Bump PATCH for pure bug fixes with no behaviour/CLI change, MINOR for new
 features, flags, or intentional behaviour changes, and reserve 1.0.0 for
 the first release considered validated against real-world data.
 """
-const FLOODA5_VERSION = "0.28.1"
+const FLOODA5_VERSION = "0.29.0"
 
 # Guard against double-include when FloodModel.jl is included from a test
 # harness that has already loaded A5Grid or stubbed the vis modules.
@@ -3064,7 +3064,7 @@ When `SOLVER_BACKEND[] == :gpu` (Phase 5):
   The interface between phases (edge_vol, dV vectors) is the same for
   both CPU and GPU paths; only the dispatch changes.
 """
-function step_standard!(state::FlowState, dt::Float64; velocity::Bool = true)
+function step_standard!(state::FlowState, dt::Float64; velocity::Bool = true, sources = nothing)
     n     = length(state.cell_ids)
     edges = state.edges
     ne    = edges.n_edges
@@ -3189,13 +3189,19 @@ function step_standard!(state::FlowState, dt::Float64; velocity::Bool = true)
     else
         _face_flux_std_all!(StdOpts(state), _std_arrays(state, ws, flux_prev), ne, dt)
     end
+    # --source-order mid (the default since 0.29.0): the step's sources enter here,
+    # after the face momentum (from the start-of-step levels) and before the
+    # positivity limit and the continuity update — as LISFLOOD-FP's UpdateH
+    # (HYDRAULICS §11.3). `sources` also syncs the dosed cells' depths.
+    sources === nothing || sources()
 
     # ── Phase B: serial dV scatter ─────────────────────────────────────────────
     # _bates_flux_limited already bounds the transfer via the Froude and volume
     # limiters.  The DONOR_EDGE_DIVISOR cap is retained as a last-resort
     # mass-conservation guard (should rarely trigger).
-    # state.volume[] is still the start-of-step snapshot (Phase A did not
-    # modify it), so the donor-limit comparison is consistent.
+    # state.volume[] is the start-of-step snapshot (Phase A did not modify it)
+    # plus, under --source-order mid, this step's sources: the positivity
+    # limit lets a cell pass on what it receives in the same step.
     #
     # WP2: under --limiter positivity the per-edge donor cap is replaced by
     # one scale factor per donor cell (all of its outflows together; written
@@ -3296,7 +3302,7 @@ is the mean of its two cells' values. The Froude cap and per-edge volume limiter
 described here before 0.9.8 belonged to the kernel of 0.6.0 and earlier
 (docs/LEGACY.md §H9).
 """
-function step_sgs!(state::FlowState, dt::Float64; velocity::Bool = true)
+function step_sgs!(state::FlowState, dt::Float64; velocity::Bool = true, sources = nothing)
     n     = length(state.cell_ids)
     edges = state.edges
     ne    = edges.n_edges
@@ -3369,6 +3375,7 @@ function step_sgs!(state::FlowState, dt::Float64; velocity::Bool = true)
             _face_flux_sgs_all!(SGSOpts(state), M, ne, dt)
         end
     end
+    sources === nothing || sources()                   # --source-order mid (step_standard!)
 
     # ── Phase B: serial dV scatter with per-edge donor limiter ────────────
     # WP2: --limiter positivity|hybrid replaces the per-edge donor cap with
@@ -3544,6 +3551,62 @@ function _apply_sources_post!(state::FlowState, rainfall_rate::Float64, sources,
     end
     return nothing
 end
+
+"""
+    _add_sources!(state, rainfall_rate, sources, t, dt; rainfall, rain_area)
+
+The step's uniform rain, time-varying rain and point sources over [t, t + dt],
+added to `state.volume` (depths not synced): `--source-order pre` before the
+step, and (into zeroed volumes) the per-cell dose of `--source-order mid` on SWE.
+"""
+function _add_sources!(state::FlowState, rainfall_rate::Float64, sources, t::Float64, dt::Float64;
+                       rainfall = nothing, rain_area::AbstractVector{Float64} = state.cell_area)
+    # Uniform rainfall (none on inert cells: rain_area)
+    if rainfall_rate > 0.0
+        for i in eachindex(state.cell_ids)
+            state.volume[i] += rainfall_rate * dt * rain_area[i]
+        end
+    end
+    rainfall === nothing || _apply_rain!(state, rainfall, t, dt, rain_area)
+    # AbstractSource dispatch (InjectionPoint, RainPoint, InflowPoint, ...)
+    for src in sources
+        apply_source!(state, src, t, dt)
+    end
+    return nothing
+end
+
+"""
+    _MidSources(state, rainfall_rate, sources, t, dt, sgs, rainfall, rain_area)()
+
+`--source-order mid` on the host (standard flow, SGS): the step's sources,
+applied by `step_standard!` / `step_sgs!` after the face fluxes and before the
+positivity limit, with the dosed cells' depths synced (`_apply_sources_post!`).
+A callable struct rather than a closure: a closure over the run loop's `t` and
+`dt` would box them.
+"""
+struct _MidSources{S,R}
+    state::FlowState
+    rainfall_rate::Float64
+    sources::S
+    t::Float64
+    dt::Float64
+    sgs::Bool
+    rainfall::R
+    rain_area::Vector{Float64}
+end
+(m::_MidSources)() = _apply_sources_post!(m.state, m.rainfall_rate, m.sources, m.t, m.dt, m.sgs;
+                                          rainfall = m.rainfall, rain_area = m.rain_area)
+
+"`--source-order mid` on a device (standard flow, SGS): `_MidSources` for `_device_step!`; the gather syncs every depth."
+struct _MidDeviceSources{D,S,R}
+    dev::D
+    rainfall_rate::Float64
+    sources::S
+    t::Float64
+    dt::Float64
+    rainfall::R
+end
+(m::_MidDeviceSources)() = _device_sources!(m.dev, m.rainfall_rate, m.sources, m.t, m.dt; rainfall = m.rainfall)
 
 "The depth of cell `i` from its volume (SGS: through its table; else V/A, as the step's gather)."
 @inline function _sync_cell_depth!(state::FlowState, i::Int, sgs::Bool)
@@ -4239,7 +4302,7 @@ function run_simulation!(state            :: FlowState,
                          courant          :: Float64   = 0.7,
                          dt_floor         :: Symbol    = :none,
                          dt_source        :: Union{Bool,Symbol} = :on,
-                         source_order     :: Symbol    = :pre,
+                         source_order     :: Symbol    = DEFAULT_SOURCE_ORDER,
                          rainfall_rate    :: Float64   = 0.0,
                          rainfall         :: Union{AbstractRainfall, Nothing} = nothing,
                          all_sources      :: Vector{<:AbstractSource} = AbstractSource[],
@@ -4262,13 +4325,15 @@ function run_simulation!(state            :: FlowState,
     step0 = step                                       # (a restart counts its steps from here)
     use_sgs = method isa SGSFlow
     use_swe = method isa SWEFlow
-    source_order in (:pre, :post) ||
-        throw(ArgumentError("source_order must be :pre or :post (got :$source_order)"))
+    source_order in (:pre, :mid, :post) ||
+        throw(ArgumentError("source_order must be :pre, :mid or :post (got :$source_order)"))
     dt_floor in (:legacy, :none) ||
         throw(ArgumentError("dt_floor must be :legacy or :none (got :$dt_floor)"))
     use_swe && source_order === :post &&
         throw(ArgumentError("--source-order post is not available with --flow-model swe"))
     post_sources = source_order === :post
+    mid_sources  = source_order === :mid
+    swe_dose = nothing; swe_vbuf = nothing      # --source-order mid on SWE: the step's dose per cell
 
     # Merge legacy injection_points / rain_points into all_sources.
     # Callers that still pass the old keyword args continue to work unchanged.
@@ -4402,23 +4467,35 @@ function run_simulation!(state            :: FlowState,
             end
         end
 
-        # ── Apply all water sources (before routing; --source-order pre) ────
-        if !post_sources
+        # ── Apply all water sources ──────────────────────────────────────────
+        # pre: before routing; mid (the default since 0.29.0): inside the step,
+        # after the face fluxes (`mid_step`; SWE: `step_dose`, with the
+        # sub-steps); post: after the step (below). HYDRAULICS §11.3.
+        mid_step = nothing; step_dose = nothing
+        if source_order === :pre
             if dev === nothing
-                # Uniform rainfall (none on inert cells: rain_A)
-                if rainfall_rate > 0.0
-                    for i in eachindex(state.cell_ids)
-                        state.volume[i] += rainfall_rate * dt * rain_A[i]
-                    end
-                end
-                rainfall === nothing || _apply_rain!(state, rainfall, t, dt, rain_A)
-                # AbstractSource dispatch (InjectionPoint, RainPoint, InflowPoint, ...)
-                for src in merged_sources
-                    apply_source!(state, src, t, dt)
-                end
+                _add_sources!(state, rainfall_rate, merged_sources, t, dt; rainfall, rain_area = rain_A)
             else
                 _device_sources!(dev, rainfall_rate, merged_sources, t, dt; rainfall)
             end
+        elseif mid_sources && use_swe
+            # the sources' volume per cell over the step: added to zeroed volumes
+            # (every source only adds to its cells), then the volumes restored
+            if dev === nothing
+                swe_dose === nothing && (swe_dose = similar(state.volume); swe_vbuf = similar(state.volume))
+                copyto!(swe_vbuf, state.volume); fill!(state.volume, 0.0)
+                _add_sources!(state, rainfall_rate, merged_sources, t, dt; rainfall, rain_area = rain_A)
+                copyto!(swe_dose, state.volume); copyto!(state.volume, swe_vbuf)
+            else
+                swe_dose === nothing && (swe_dose = similar(_dev_V(dev)))
+                fill!(swe_dose, 0)
+                _device_sources!(dev, rainfall_rate, merged_sources, t, dt; rainfall, V = swe_dose)
+            end
+            step_dose = swe_dose
+        elseif mid_sources
+            mid_step = dev === nothing ?
+                _MidSources(state, rainfall_rate, merged_sources, t, dt, use_sgs, rainfall, rain_A) :
+                _MidDeviceSources(dev, rainfall_rate, merged_sources, t, dt, rainfall)
         end
         # accounting only: the volume the sources just added (as applied above);
         # the ledger of /inputs/applied takes the same values, per kind
@@ -4478,13 +4555,13 @@ function run_simulation!(state            :: FlowState,
 
         # Physics step (includes Phase D ghost-edge outflow)
         if dev !== nothing
-            _device_step!(dev, dt, courant)
+            _device_step!(dev, dt, courant; dose = step_dose, sources = mid_step)
         elseif use_sgs
-            step_sgs!(state, dt; velocity = false)
+            step_sgs!(state, dt; velocity = false, sources = mid_step)
         elseif use_swe
-            step_swe!(state, dt; courant = courant)      # sub-steps if the sources need it
+            step_swe!(state, dt; courant = courant, dose = step_dose)   # sub-steps if the sources need it
         else
-            step_standard!(state, dt; velocity = false)
+            step_standard!(state, dt; velocity = false, sources = mid_step)
         end
         # --source-order post: the sources enter with the flux update
         if post_sources
@@ -5122,7 +5199,7 @@ function run_flood_model(;
     dt_floor          :: Symbol  = :none,     # :none (the CFL step; default from 0.25.0) | :legacy (0.1 s × min(1, ℓ_min / 1 m))
     dt_source         :: Union{Bool,Symbol} = :on,   # 0.28.0: the source-aware bound on Δt (boundaryinputs/source_dt.jl):
                                               # :on (dry source cells) | :strict (every source cell) | :off (as before)
-    source_order      :: Union{Symbol,Nothing}  = nothing,  # :pre | :post; nothing: the flow model's default
+    source_order      :: Union{Symbol,Nothing}  = nothing,  # :pre | :mid | :post; nothing: DEFAULT_SOURCE_ORDER (:mid)
     limiter_stats     :: Bool    = false,     # D1b: record limiter/switch activity
     # D1b/D4/D6′ (0.3.0): `nothing` takes the scheme's value
     boundary_limiter  :: Union{Symbol,Nothing}  = nothing,  # :legacy | :positivity
@@ -5591,10 +5668,9 @@ function run_flood_model(;
     flow_method in (:sgs, :standard, :swe) ||
         throw(ArgumentError("flow_method must be :sgs, :standard or :swe (got :$flow_method)"))
     method_obj = flow_method === :sgs ? SGSFlow() : flow_method === :swe ? SWEFlow() : StandardFlow()
-    source_order_r = source_order !== nothing ? source_order :
-                     flow_method === :sgs ? SGS_DEFAULT_SOURCE_ORDER : :pre
-    source_order_r in (:pre, :post) ||
-        throw(ArgumentError("source_order must be :pre or :post (got :$source_order_r)"))
+    source_order_r = source_order !== nothing ? source_order : DEFAULT_SOURCE_ORDER
+    source_order_r in (:pre, :mid, :post) ||
+        throw(ArgumentError("source_order must be :pre, :mid or :post (got :$source_order_r)"))
     flow_method === :swe && source_order_r === :post &&
         throw(ArgumentError("--source-order post is not available with --flow-model swe"))
     courant = courant !== nothing ? Float64(courant) : flow_method === :sgs ? SGS_DEFAULT_COURANT : 0.7
@@ -6672,13 +6748,17 @@ Flow model options:
                      an event wherever a point inflow enters a small cell.
                      For every flow model and backend.
                      off: the timestep before 0.28.0.
-  --source-order pre|post
+  --source-order mid|pre|post
                      When rainfall and point sources (inflows, injections)
-                     enter a step. pre: before the face fluxes are computed;
-                     post: with the flux update, after it, so that a large
-                     inflow into a small cell does not lift the level its
-                     faces see by Q·dt/area (default: post with --flow-model
-                     sgs, pre otherwise; swe: pre only).
+                     enter a step. mid (default, every flow model): after the
+                     face fluxes, before the positivity limit and the volume
+                     update (swe: with each sub-step's update), as LISFLOOD-FP;
+                     the faces never see water that has not arrived, and a
+                     cell passes on what it receives in the same step.
+                     pre: before the face fluxes (the default for standard
+                     flow and swe before 0.29.0: a strong inflow's own cell
+                     can be emptied every step); post: after the step (the
+                     sgs default before 0.29.0; not with swe).
   --limiter-stats    (diagnostic) Record how often each limiter and switch
                      binds — Froude cap, volume limiter, donor cap, positivity,
                      diamond wet/dry fallback — by flow-depth band, with an hourly
@@ -7812,8 +7892,8 @@ function main(args=String[])
                 dt_source_val in ("on", "strict", "off") ? Symbol(dt_source_val) :
                 (println("ERROR: --dt-source requires 'on', 'strict' or 'off'\n"); print_help(1))
     source_order = source_order_val === nothing ? nothing :
-                   source_order_val in ("pre", "post") ? Symbol(source_order_val) :
-                   (println("ERROR: --source-order requires 'pre' or 'post'\n"); print_help(1))
+                   source_order_val in ("pre", "mid", "post") ? Symbol(source_order_val) :
+                   (println("ERROR: --source-order requires 'pre', 'mid' or 'post'\n"); print_help(1))
     source_order === :post && flow_method === :swe &&
         (println("ERROR: --source-order post is not available with --flow-model swe\n"); print_help(1))
     cell_order = cell_order_val === nothing ? :spatial :

@@ -33,6 +33,49 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+## [0.29.0] — 2026-12-25
+
+Sources enter in the middle of the step (MINOR: default results change;
+audit work package S, agent-hub #43). Every run with rain or point sources
+moves; the old order is a flag away, and `--rerun` / `--restart` of an older
+output keep it.
+
+### Changed
+- ⚠ **`--source-order mid|pre|post`, default `mid` for every flow model**
+  (Matthew's decision, agent-hub #43; HYDRAULICS §11.3, LEGACY §H11.3). Rain
+  and point sources now enter after the face fluxes are computed and before
+  the positivity limit and the volume update: the faces' discharges come from
+  the levels at the start of the step, and the limit sees the step's dose in
+  the cell. It is LISFLOOD-FP 8.3's order (`UpdateH` adds point sources after
+  the flows, before the volume check). Before, standard flow and SWE added
+  them before the face fluxes (`pre`) and SGS after the flux update (`post`).
+  Under `pre` a strong point source's cell was empty in every frame: the
+  faces saw the whole dose Q·Δt/A, drove it out with overshooting momentum,
+  and the positivity limit drained the cell, every step (300 m³/s into a 5 m
+  cell of `channel_constriction`: 0.000 m against 2.99 m around it; `mid`
+  3.29 m, the Froude-limit head, ±0.31 m). Over shallow water the `mid` cell
+  still swings (60 m³/s into a 10 m cell with 0.4 m around it: 0–1.2 m from
+  frame to frame); `--source-spread` / `--source-area` remove that. SGS
+  levels are within 1 mm of `post`. SWE: the step's dose enters over its
+  sub-steps, each taking the share of its length (`step_swe!` `dose`;
+  `post` is still refused for SWE). On the registry cases with point sources
+  (point_spread, ea_test4, the mesh families) the anisotropy metrics move by
+  ≤ 3 % and gauge maxima by < 0.1 %. Mass balance is unchanged in every
+  order. All backends (CPU, `ka_cpu`, GPU; `_std_step!` / `_sgs_step!`
+  `sources`, `_device_sources!` `V`).
+- `--rerun` and `--restart` pin the recorded `--source-order`, `--dt-floor`
+  and `--dt-source` of the output or checkpoint (`FO._argv_pin_defaults!`;
+  files without them: `pre`, `legacy`, `off`), so every older run is
+  reproduced under the new defaults.
+
+### Added
+- `test/test_source_order.jl` (O1–O4: the strong-source cell, mass balance
+  per flow model, the defaults, the pinning); `mid` in test_backend K1/K2/K5
+  and test_sgs_general S10.
+- ⚠ `point_spread_smoke` (the CI case) re-recorded on W39X: A4 0.20154 → 0.20265;
+  old values in `cases/expected/v0.28.1/`. The other cases are re-recorded
+  after this release.
+
 ## [0.28.1] — 2026-12-24
 
 ### Added

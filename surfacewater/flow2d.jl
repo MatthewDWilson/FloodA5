@@ -683,13 +683,15 @@ end
 const SGS_DEFAULT_COURANT = 0.5
 
 """
-    SGS_DEFAULT_SOURCE_ORDER
+    DEFAULT_SOURCE_ORDER
 
-When sources enter a step under `--flow-model sgs` if `--source-order` is not
-given: `:post`, with the flux update (`_apply_sources_post!`, FloodModel.jl).
-Standard flow keeps `:pre`; SWE always uses `:pre`.
+When sources (rain, point sources) enter a step if `--source-order` is not
+given, for every flow model (0.29.0): `:mid`, after the face fluxes and before
+the positivity limit and the continuity update (SWE: with each sub-step's
+update) — as LISFLOOD-FP. Before 0.29.0: `:post` for SGS (0.9.0), `:pre` for
+standard flow and SWE (HYDRAULICS §11.3, LEGACY.md §H11.3).
 """
-const SGS_DEFAULT_SOURCE_ORDER = :post
+const DEFAULT_SOURCE_ORDER = :mid
 
 """
     SGS_PATH[]

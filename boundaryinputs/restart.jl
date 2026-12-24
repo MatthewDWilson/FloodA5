@@ -235,6 +235,8 @@ function _restart_option_value(key::AbstractString, v)
     key == "dt_floor" && v === nothing && return "legacy"
     # and dt_source not recorded (before 0.28.0): no source-aware bound
     key == "dt_source" && v === nothing && return "off"
+    # and source_order not recorded (before 0.9.0): every run added its sources before the step
+    key == "source_order" && v === nothing && return "pre"
     # and the point sources' footprints not recorded (before --source-spread): one cell each
     key == "source_spread" && v === nothing && return 1
     key == "source_areas" && return v === nothing ? Any[] : [string.(collect(a)) for a in v]
