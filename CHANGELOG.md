@@ -33,6 +33,8 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+## [0.29.0] — 2026-12-25
+
 Sources enter in the middle of the step (MINOR: default results change;
 audit work package S, agent-hub #43). Every run with rain or point sources
 moves; the old order is a flag away, and `--rerun` / `--restart` of an older
