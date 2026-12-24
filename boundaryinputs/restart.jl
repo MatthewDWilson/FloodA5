@@ -234,6 +234,8 @@ function _restart_option_value(key::AbstractString, v)
     key == "dt_floor" && v === nothing && return "legacy"
     # and dt_source not recorded (before 0.28.0): no source-aware bound
     key == "dt_source" && v === nothing && return "off"
+    # and source_order not recorded (before 0.9.0): every run added its sources before the step
+    key == "source_order" && v === nothing && return "pre"
     if key == "inflow_points" && v isa AbstractVector
         return [[x for (k, x) in enumerate(p) if k != 3] for p in v]
     end

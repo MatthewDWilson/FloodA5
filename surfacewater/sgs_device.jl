@@ -312,12 +312,13 @@ function _sgs_device_args(state::FlowState; lev = AbsLevels())
 end
 
 "One SGS step on the arrays `a` (any backend), in `step_sgs!`'s phase order."
-function _sgs_step!(be::ComputeBackend, a, dt::Float64, glptr::Vector{Int})
+function _sgs_step!(be::ComputeBackend, a, dt::Float64, glptr::Vector{Int}; sources = nothing)
     foreach_index!(be, a.n, _sgs_wse_k!, a)
     a.gc && foreach_index!(be, a.n, _grad_wse_k!, _sgs_grad_args(_lev(a), a))
     copyto!(a.flux_Q_prev, a.flux_Q)
     _sgs_mom_passes!(be, a, a.n, a.ne, a.opts)        # --sgs-momentum advection: A0–A2 (sgs_momentum.jl)
     foreach_index!(be, a.ne, _face_flux_sgs!, a.opts, a, dt)
+    sources === nothing || sources()   # --source-order mid: after the faces, before positivity
     if a.positivity                    # scales flux_Q (Fix C); the alias is made on the
         p = merge(a, (flux = a.flux_Q, out = a.pos_out))  # device arrays, so both names are one array
         foreach_index!(be, a.n, _pos_out_k!, p)

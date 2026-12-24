@@ -69,7 +69,7 @@ explicit flags always win. `--scheme v0.2` reproduces the 0.2.x defaults and
 | `--eta-filter` | 0.05 | 0 (does not apply) | — |
 | `--momentum-damping` | 0 (off) | — | — |
 | `--open-boundary` | `normal` | `normal` | — (own transmissive boundary) |
-| `--source-order` | `pre` | `post` | `pre` (only) |
+| `--source-order` | `mid` | `mid` | `mid` |
 | `--dt-max` | 60 s | 60 s | 60 s |
 | `--dt-source` | `on` | `on` | `on` |
 | SGS only | — | `--sgs-conveyance 2d`, `--sgs-path face`, `--sgs-critical on`, `--sgs-momentum none`; at mesh generation `--sgs-connectivity on`, `--sgs-sampling bilinear`, `--sgs-samples 1600`, `--sgs-bins 100` | — |
@@ -77,7 +77,7 @@ explicit flags always win. `--scheme v0.2` reproduces the 0.2.x defaults and
 
 The scheme options do not apply to `--flow-model swe` (`scheme_options`
 returns the legacy values, none of which it reads). The SGS Courant number
-0.5 and the source orders are chosen by the flow model, not by the scheme.
+0.5 is chosen by the flow model, not by the scheme.
 
 ### Contents
 
@@ -979,12 +979,15 @@ Float32 tables whose levels are relative to each cell's lowest ground, with
 the volumes in Float64 (ARCHITECTURE §6a), with or without
 `--sgs-momentum advection` (0.22.0).
 
-### 9.6 Sources and source order (`--source-order post`, default for SGS)
+### 9.6 Sources and source order (`--source-order mid`)
 
-Under SGS, rainfall and point sources are added *after* the step's flux
-update, as part of the same volume change, and the depth of the cells they
-touch is brought up to date (`_apply_sources_post!`; since 0.9.0). Added
-before the fluxes (`pre`, still the standard-flow order), a point source of
+Under SGS, rainfall and point sources are added after the face fluxes are
+computed, before the positivity limit and the volume update (`mid`, the
+default for every flow model since 0.29.0; §11.3), and the depth of the cells
+they touch is brought up to date with the update. From 0.9.0 to 0.28.x SGS
+added them after the flux update (`post`), which gives levels within 1 mm of
+`mid`; the finding below is why neither adds them first. Added
+before the fluxes (`pre`), a point source of
 discharge $`Q`$ lifts its cell by $`Q \Delta t / a`$ just before the faces see it, and the
 outflow takes it back within the step: the level the faces see then moves
 with $`\Delta t`$ itself. Where $`Q \Delta t / a`$ is large (an inflow into one channel cell:
@@ -1376,11 +1379,15 @@ Outflow volume goes to the run's removed volume, so the mass balance closes
 $`\Delta t = C \cdot \min_i A_i / \sum_f w_f s_f`$, with $`s_f = \lvert u \rvert + \sqrt{g h}`$ of the faster of the
 face's two cells (a boundary face: the cell's own) — the per-cell condition
 for positivity of the first-order scheme ($`C \le 1`$; `--courant`, default 0.7) —
-plus the explicit limit of the eddy viscosity. Sources are always added before
-the step (`--source-order pre` only). Because the run loop chooses $`\Delta t`$ before
-the sources are added, a large inflow can put metres of water into a dry cell
-the step was not sized for, so `step_swe!` re-checks the limit on the current
-state and sub-steps as needed: the run loop's $`\Delta t`$ is a target, never a
+plus the explicit limit of the eddy viscosity. Sources enter over the
+sub-steps (`--source-order mid`, the default since 0.29.0): the run loop forms
+the step's dose $`Q \Delta t`$ per cell, and each sub-step of length $`\tau`$ adds the
+share $`\tau / \Delta t`$ of it after its own update (`_swe_dose_k!`), so the faces
+never see a dose larger than their own sub-step's. `pre` adds the whole dose
+before the step; `post` is not available. Because the run loop chooses $`\Delta t`$
+before the sources are added, a large inflow can put metres of water into a
+dry cell the step was not sized for, so `step_swe!` re-checks the limit on
+the current state and sub-steps as needed: the run loop's $`\Delta t`$ is a target, never a
 stability constraint. The source-aware bound of §5 (`--dt-source on`, with
 $`\ell = A/P`$) keeps that target from taking in a whole `--dt-max` of the sources
 at once on dry ground. There is no 0.1 s floor.
@@ -1470,13 +1477,52 @@ Rainfall (`--rainfall`, uniform), point injections and localised rain
 `--inflow-bci`) add volume to cells each step; an inflow point goes to the
 cell nearest its coordinates.
 
-`--source-order` decides when: `pre` adds them before the face fluxes are
-computed (standard flow, and always SWE), `post` with the flux update, after
-it (SGS, since 0.9.0). With `pre` a large inflow into a small cell lifts the
-level its faces see by $`Q \Delta t / \text{area}`$, which makes that level depend on $`\Delta t`$; under
-SGS this seeded a checkerboard (§9.6). Standard flow keeps `pre`: its results
-were smooth on every mesh family with it, and changing it would change every
-standard-flow result.
+`--source-order` decides when within a step; the default for every flow
+model is `mid` (since 0.29.0):
+
+- `mid`: after the face fluxes are computed and before the positivity limit
+  and the continuity update. The faces' discharges come from the levels and
+  momentum at the start of the step (§1); the step's dose
+  $`Q \Delta t`$ is then in the cell when the positivity limit (§6.2) decides how
+  much the cell can give, and the update adds it with the face volumes. This
+  is the order of LISFLOOD-FP 8.3, whose `UpdateH` adds point sources to the
+  depth after the flows and before the volume check. SWE has no positivity
+  limit: there the step's dose enters over its sub-steps (§10.3), each taking
+  the share of its length.
+- `pre`: before the face fluxes. A large inflow into a small cell lifts the
+  level its faces see by $`Q \Delta t / A`$; the faces drive the whole dose out
+  and their momentum overshoots, the positivity limit then empties the cell,
+  and the cycle repeats every step. The source cell is dry in every output
+  frame: 60 m³/s into a 10 m cell of a flat, closed square leaves it at
+  0.00 m against 0.44 m around it (test O1, `test/test_source_order.jl`).
+  Under SGS the same lift, with the adaptive $`\Delta t`$, seeded a checkerboard (§9.6).
+- `post`: after the flux update, the depths of the dosed cells brought up to
+  date (`_apply_sources_post!`). The faces see the level after the whole
+  previous step. SGS levels are within 1 mm of `mid` (test S10,
+  `test/test_sgs_general.jl`). Not available for SWE, whose sub-steps need
+  the dose inside the step.
+
+300 m³/s into one 5 m cell of `channel_constriction` (standard flow; depth
+of the source cell and the mean of its ring, 60 s frames from 2 h):
+
+| order | source cell (mean / sd) | ring | steps |
+|---|---|---|---|
+| `pre` | 0.000 m | 2.989 m | 21,661 |
+| `post` | 5.638 m | 2.989 m | 30,137 |
+| `mid` | 3.286 / 0.31 m | 2.983 m | 23,066 |
+| `mid`, `--source-spread 5` | 2.991 / 0 m | 2.986 m | 21,656 |
+
+`mid` holds the head that drives $`Q`$ out through the cell's faces at the
+Froude limit (about 3.3 m here); `post` holds the whole last dose on top of
+it. Over a shallow ring the `mid` cell still swings: in O1 (ring 0.2–0.4 m)
+it moves between 0 and about 1.2 m from frame to frame and is dry in a few
+of them. `mid` damps the cycle without removing it in every case; a
+footprint over several cells (`--source-spread`, `--source-area`; USER_GUIDE
+§4.4) removes it. Volumes and the mass balance are the same in every order.
+
+Before 0.29.0 standard flow and SWE used `pre` and SGS `post`
+(`LEGACY.md §H11.3`); `--rerun` and `--restart` of an older output keep the
+order it was run with.
 
 ### 11.4 Mass balance
 
@@ -1748,6 +1794,7 @@ Selectable earlier schemes: `--scheme v0.2` (the 0.2.x defaults) and
 | 0.9.2 | SGS tables from the DEM's pixels on block-aligned Cartesian meshes (`--sgs-sampling pixels`). | §H15.16 |
 | 0.12.0 | Manning's $`n`$ per cell from a raster by the area-weighted harmonic mean (was: interpolated at the cell centre); per face the harmonic mean of the two cells' in every model (was: the smaller in standard flow, the mean in SGS and in the SWE eddy viscosity). | §H11.5 |
 | 0.21.0 | `--precision float32` for SGS on the device backends. | CHANGELOG 0.21.0 |
+| 0.29.0 | Sources enter after the face fluxes and before the positivity limit (`--source-order mid`) in every flow model; was `pre` (standard, SWE) and `post` (SGS). | §H11.3 |
 
 ---
 

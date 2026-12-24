@@ -522,7 +522,7 @@ One standard-flow step on the arrays `a` (`_std_device_args`, on any
 backend), in `step_standard!`'s phase order; `glptr` are the Phase D level
 bounds (`_ghost_schedule`).
 """
-function _std_step!(be::ComputeBackend, a, dt64::Float64, glptr::Vector{Int})
+function _std_step!(be::ComputeBackend, a, dt64::Float64, glptr::Vector{Int}; sources = nothing)
     dt = convert(eltype(a.flux), dt64)
     abs_lev = _lev(a) isa AbsLevels                  # RelLevels needs no z + h arrays
     if a.gc
@@ -535,6 +535,7 @@ function _std_step!(be::ComputeBackend, a, dt64::Float64, glptr::Vector{Int})
     end
     a.edge_mom && copyto!(a.flux_prev, a.flux)
     foreach_index!(be, a.ne, _face_flux_std!, a.opts, a, dt)
+    sources === nothing || sources()   # --source-order mid: after the faces, before positivity
     if a.positivity
         foreach_index!(be, a.n, _pos_out_k!, a)
         foreach_index!(be, a.ne, _pos_scale_k!, a)

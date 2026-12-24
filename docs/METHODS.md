@@ -226,7 +226,7 @@ makes this mesh-general:
 | Free-surface filter | $`\eta`$ filter, $`C_s = 0.05`$: a conservative exchange across wet faces in proportion to the jump in the water-level residual from a local planar fit, at a rate $`C_s \sqrt{g h}/\ell`$ independent of $`\Delta t`$ | `--eta-filter 0.05` |
 | Momentum damping | off | `--momentum-damping 0` |
 | Open boundaries | free outflow at normal depth | `--open-boundary normal` |
-| Sources | added before the face fluxes | `--source-order pre` |
+| Sources | added after the face fluxes, before the positivity limit (0.29.0) | `--source-order mid` |
 | Time step | local CFL, Courant 0.7 | `--cfl-mode local` (§4) |
 
 Any flag given explicitly overrides the scheme's value. The previous default
@@ -262,7 +262,7 @@ and no gradient correction, plus options of its own, all on by default:
 | Flow path of partly wet cells | the head difference over the distance between the cells' wetted-area centroids, both at the face's flow level, and the face's flow area projected on that direction | `--sgs-path face` |
 | Critical-flow limit | no face (or open boundary side) passes more than critical flow, strip by strip, with the upstream level as head (0.8.0) | `--sgs-critical on` |
 | Connectivity | a face point conveys only from the level at which it is connected, below the water, to the main basins of both cells (set at mesh generation) | `--sgs-connectivity on` |
-| Sources | added with the flux update, after it (0.9.0) | `--source-order post` |
+| Sources | added after the face fluxes, before the positivity limit (0.29.0) | `--source-order mid` |
 | Time step | local CFL including a face-based limit, Courant 0.5 | §4 |
 
 **State of validation (0.9.2; HYDRAULICS §15.13–§15.16).** SGS's geometry is
@@ -367,13 +367,18 @@ edge, on any mesh (DATA_FORMATS.md §3.3); a `QFIX`/`QVAR` value there is per
 unit width (m²/s), and each of their cells receives q × the width its sides
 cover along the range.
 
-**When sources enter a step** (`--source-order`). `pre` adds them before the
-face fluxes are computed, so they take part in that step's routing (the
-default for standard flow, the only option for SWE). `post` adds them with
-the flux update (the SGS default since 0.9.0): the faces then see the level
-after the whole previous step, so a large inflow into a small cell does not
-raise the level its faces see by $`Q \, \Delta t / A`$, which made SGS levels depend on $`\Delta t`$
-and, with the adaptive step, oscillate (HYDRAULICS §15.15).
+**When sources enter a step** (`--source-order`). `mid`, the default for every
+flow model since 0.29.0, adds them after the face fluxes are computed and
+before the positivity limit and the volume update: the faces' discharges come
+from the start-of-step levels, and the limit sees the dose in the cell. It is
+the order of LISFLOOD-FP 8.3. Under SWE the step's dose enters over its
+sub-steps, each taking the share of its length. `pre` adds them before the
+face fluxes (the default for standard flow and SWE before 0.29.0): a large
+inflow into a small cell then raises the level its faces see by
+$`Q \, \Delta t / A`$, the faces drive it out with overshooting momentum and the
+positivity limit empties the cell every step. `post` adds them after the flux
+update (the SGS default 0.9.0–0.28.x, HYDRAULICS §15.15; not for SWE).
+HYDRAULICS §11.3 compares the three.
 
 ---
 
