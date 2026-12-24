@@ -4271,8 +4271,8 @@ function run_simulation!(state            :: FlowState,
     use_swe = method isa SWEFlow
     source_order in (:pre, :post, :mid) ||
         throw(ArgumentError("source_order must be :pre, :post or :mid (got :$source_order)"))
-    source_order === :mid && !(method isa Union{StandardFlow,SGSFlow} && backend isa CPUThreads) &&
-        throw(ArgumentError("--source-order mid (prototype) is CPU standard flow and SGS only"))
+    source_order === :mid && !(backend isa CPUThreads) &&
+        throw(ArgumentError("--source-order mid (prototype) is CPU only"))
     mid_sources = source_order === :mid
     dt_floor in (:legacy, :none) ||
         throw(ArgumentError("dt_floor must be :legacy or :none (got :$dt_floor)"))
@@ -4430,9 +4430,15 @@ function run_simulation!(state            :: FlowState,
                 end
                 end
                 # PROTOTYPE --source-order mid: applied inside step_standard!, after Phase A
-                mid_sources ? (_MID_SOURCES[] = () -> _apply_sources_post!(state, rainfall_rate, merged_sources,
-                                                   t_s, dt_s, use_sgs; rainfall, rain_area = rain_A)) :
-                              apply_pre()
+                if mid_sources && use_swe              # the dose, spread over the SWE sub-steps
+                    vsave = copy(state.volume); fill!(state.volume, 0.0); apply_pre()
+                    _MID_SWE_DOSE[] = copy(state.volume); copyto!(state.volume, vsave)
+                elseif mid_sources
+                    _MID_SOURCES[] = () -> _apply_sources_post!(state, rainfall_rate, merged_sources,
+                                                   t_s, dt_s, use_sgs; rainfall, rain_area = rain_A)
+                else
+                    apply_pre()
+                end
             else
                 _device_sources!(dev, rainfall_rate, merged_sources, t, dt; rainfall)
             end
@@ -4501,6 +4507,7 @@ function run_simulation!(state            :: FlowState,
             _MID_SOURCES[] = nothing
         elseif use_swe
             step_swe!(state, dt; courant = courant)      # sub-steps if the sources need it
+            _MID_SWE_DOSE[] = nothing
         else
             step_standard!(state, dt; velocity = false)
             _MID_SOURCES[] = nothing

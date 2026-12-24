@@ -589,12 +589,15 @@ end
 sub-step's boundary outflow to `removed[]`, and syncs the depth.
 """
 function _swe_advance!(be::ComputeBackend, a, dt::Float64, courant::Float64,
-                       removed::Base.RefValue{Float64})
+                       removed::Base.RefValue{Float64}; dose = nothing)
     left = dt; nsub = 0
     while left > 0.0
         h = min(left, _swe_cfl(be, a, courant))
         h >= left * (1 - 1e-9) && (h = left)                # no sliver sub-step at the end
         removed[] += _swe_substep!(be, a, h)
+        # PROTOTYPE --source-order mid: the step's dose enters with each sub-step's
+        # update, in proportion to its length (faces never see it beforehand)
+        dose === nothing || _swe_add_dose!(a.V, dose, h / dt)
         left -= h; nsub += 1
     end
     foreach_index!(be, a.n, _swe_depth_k!, a)
@@ -614,12 +617,21 @@ target, never a stability constraint. (From 0.28.0 the run loop also bounds
 boundaryinputs/source_dt.jl: the sub-steps remain.) Order 1: one Euler stage per
 sub-step. Order 2: SSP-RK2, U = ½(Uⁿ + (U⁽¹⁾ + Δt·L(U⁽¹⁾))).
 """
+# PROTOTYPE (--source-order mid): the step's dose per cell (m³), added over the sub-steps
+const _MID_SWE_DOSE = Ref{Any}(nothing)
+function _swe_add_dose!(V, dose, f)
+    @inbounds for i in eachindex(dose)
+        dose[i] != 0.0 && (V[i] += dose[i] * f)
+    end
+    return nothing
+end
+
 function step_swe!(state::FlowState, dt::Float64; courant::Float64 = 0.7)
     sw = state.swe
     sw === nothing && throw(ArgumentError("step_swe! needs a state initialised with SWEFlow()"))
     @inbounds for k in eachindex(sw.gbc); sw.gbc[k] = _swe_bc_code(state.ghost_cell_bc[k]); end
     removed = Ref(state.vol_removed)
-    nsub = _swe_advance!(CPUThreads(), _swe_args(state), dt, courant, removed)
+    nsub = _swe_advance!(CPUThreads(), _swe_args(state), dt, courant, removed; dose = _MID_SWE_DOSE[])
     state.vol_removed = removed[]
     return nsub
 end
