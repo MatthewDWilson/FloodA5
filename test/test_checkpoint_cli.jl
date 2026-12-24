@@ -187,7 +187,7 @@ end
     resume = _restore_state!(st, nothing, snap)
     @test resume.t == snap.t >= 300.0
     _quiet(() -> run_simulation!(st, mesh, 600.0, 10.0, nothing, :none, SimOutput();
-                                 method = StandardFlow(), courant = 0.7, source_order = :pre,
+                                 method = StandardFlow(), courant = 0.7, source_order = DEFAULT_SOURCE_ORDER,   # as the CLI run
                                  rainfall_rate = 40 / 3.6e6, resume))
     @test st.volume == S1.volume && st.water_depth == S1.water_depth && st.edges.flux == S1.flux
     @test st.qvec_u == S1.qvec_u && st.qvec_v == S1.qvec_v && st.vol_removed == S1.vol_removed

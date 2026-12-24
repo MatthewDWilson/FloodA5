@@ -268,14 +268,15 @@ end
 
 @testset "D1 — dry start, 100 m³/s into one 20 m cell, default --dt-max" begin
     Q, T = 100.0, 600.0
-    # Courant number of the source's cell as the step's faces see it (sources before the fluxes)
+    # Courant number of the source's cell as the step's faces see it (sources before the fluxes:
+    # `--source-order pre`, the order before 0.29.0, set below; `mid` at the end)
     function courant(ts, hs, A, ℓ)
         dts = diff([0.0; ts]); h0 = [0.0; hs[1:end-1]]
         return [sqrt(_G * (h0[i] + Q * dts[i] / A)) * dts[i] / ℓ for i in eachindex(dts)]
     end
     m, s, k = _std()
     A, ℓ = s.cell_area[k], s.cell_length[k]
-    ts, hs = _steps!(m, s, [_inj(m, s, k, Q)], T; cell = k)
+    ts, hs = _steps!(m, s, [_inj(m, s, k, Q)], T; cell = k, source_order = :pre)
     @test ts[1] == source_dt(Q, A, ℓ, _C)                    # the first step: the bound (4.3 s)
     @test Q * ts[1] / A < 1.1                                # 1.1 m into the cell, not 15 m
     cn = courant(ts, hs, A, ℓ)
@@ -290,7 +291,7 @@ end
     @test ts[end] == T
 
     m0, s0, k0 = _std()
-    t0, h0 = _steps!(m0, s0, [_inj(m0, s0, k0, Q)], T; cell = k0, dt_source = :off)
+    t0, h0 = _steps!(m0, s0, [_inj(m0, s0, k0, Q)], T; cell = k0, dt_source = :off, source_order = :pre)
     @test t0[1] == 60.0                                      # before: --dt-max, 6000 m³ at once
     @test courant(t0, h0, A, ℓ)[1] > 30.0                    # routed at Courant 36
     @test isapprox(sum(s0.volume), Q * T; rtol = 1e-12)
@@ -300,13 +301,20 @@ end
     # strict: every step's dose on top of the water in the cell keeps Courant C — and with the
     # cell dry at the start of nearly every step, that is the dry-cell bound in every step
     m1, s1, k1 = _std()
-    t1, h1 = _steps!(m1, s1, [_inj(m1, s1, k1, Q)], T; cell = k1, dt_source = :strict)
+    t1, h1 = _steps!(m1, s1, [_inj(m1, s1, k1, Q)], T; cell = k1, dt_source = :strict, source_order = :pre)
     @test t1[1] == ts[1]                                     # a dry cell: the same first step
     @test maximum(courant(t1, h1, A, ℓ)) <= _C * (1 + 1e-9)
     @test length(t1) > 1.3 * length(ts)                      # at the price of shorter steps all along
     @test count(≈(ts[1]), diff(t1)) > 0.9 * length(t1)
     @test isapprox(sum(s1.volume), Q * T; rtol = 1e-12)
     @test t1[end] == T
+
+    # mid (the default): the same first step; the cell then holds water instead of emptying
+    m2, s2, k2 = _std()
+    t2, h2 = _steps!(m2, s2, [_inj(m2, s2, k2, Q)], T; cell = k2)
+    @test t2[1] == ts[1]
+    @test count(>(1e-4), h2) > 0.9 * length(h2)
+    @test isapprox(sum(s2.volume), Q * T; rtol = 1e-12) && t2[end] == T
 end
 
 @testset "D2 — the same bound on every flow model and backend ($name)" for (name, method, mk, order) in (
