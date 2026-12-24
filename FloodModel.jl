@@ -3375,6 +3375,8 @@ function step_sgs!(state::FlowState, dt::Float64; velocity::Bool = true)
         end
     end
 
+    (msrc = _MID_SOURCES[]) === nothing || msrc()        # PROTOTYPE --source-order mid
+
     # ── Phase B: serial dV scatter with per-edge donor limiter ────────────
     # WP2: --limiter positivity|hybrid replaces the per-edge donor cap with
     # one scale factor per donor cell, written back to flux_Q (Fix C). (The
@@ -4269,8 +4271,8 @@ function run_simulation!(state            :: FlowState,
     use_swe = method isa SWEFlow
     source_order in (:pre, :post, :mid) ||
         throw(ArgumentError("source_order must be :pre, :post or :mid (got :$source_order)"))
-    source_order === :mid && !(method isa StandardFlow && backend isa CPUThreads) &&
-        throw(ArgumentError("--source-order mid (prototype) is CPU standard flow only"))
+    source_order === :mid && !(method isa Union{StandardFlow,SGSFlow} && backend isa CPUThreads) &&
+        throw(ArgumentError("--source-order mid (prototype) is CPU standard flow and SGS only"))
     mid_sources = source_order === :mid
     dt_floor in (:legacy, :none) ||
         throw(ArgumentError("dt_floor must be :legacy or :none (got :$dt_floor)"))
@@ -4428,7 +4430,9 @@ function run_simulation!(state            :: FlowState,
                 end
                 end
                 # PROTOTYPE --source-order mid: applied inside step_standard!, after Phase A
-                mid_sources ? (_MID_SOURCES[] = apply_pre) : apply_pre()
+                mid_sources ? (_MID_SOURCES[] = () -> _apply_sources_post!(state, rainfall_rate, merged_sources,
+                                                   t_s, dt_s, use_sgs; rainfall, rain_area = rain_A)) :
+                              apply_pre()
             else
                 _device_sources!(dev, rainfall_rate, merged_sources, t, dt; rainfall)
             end
@@ -4494,6 +4498,7 @@ function run_simulation!(state            :: FlowState,
             _device_step!(dev, dt, courant)
         elseif use_sgs
             step_sgs!(state, dt; velocity = false)
+            _MID_SOURCES[] = nothing
         elseif use_swe
             step_swe!(state, dt; courant = courant)      # sub-steps if the sources need it
         else
