@@ -33,6 +33,38 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+### Changed
+- The serial per-step CPU passes run on the CPU threads (audit WP C,
+  agent-hub #37/#63); results are bit-identical (determinism fingerprints at
+  1 and 4 threads equal to 0.29.0's, `test_wp4_stage2.jl`, the new
+  `test_threaded_passes.jl`). `_active_edges!` no longer sums the
+  elevations, sills and cell areas every step to notice a geometry change: a
+  version counter in the workspace, bumped by `geometry_changed!(state)` —
+  code that changes a stepped state's beds, sills or areas must call it (none
+  in the code base does; tests set the bed before the first step). Its
+  wet-cell count is threaded in chunks (`_count_wet`). `_cfl_dt_local` takes
+  each cell's rate on the threads (`_cfl_rate_k!` for standard flow, the
+  loop's own per-cell body `_cfl_cell_rate` for SGS, building the momentum
+  arrays once instead of per cell) and an order-free chunked maximum
+  (`_rate_max`, the loop's `rate > rate_max`: NaN never wins). Rain
+  (`_rain_k!`, `_rain_field_k!`, `_rain_field2_k!`) and the depth syncs
+  (`_sync_depths!`: `_depth_std_k!`, `_depth_sgs_k!` — under SGS a table
+  search per cell every step with rain) in `_apply_sources_post!`,
+  `_add_sources!`, `_apply_rain!` and the run loop, and `step_standard!`'s
+  WSE loop (`_wse_k!`), use the device's kernel bodies. Point sources stay
+  serial. On C002IT (Xeon E-2278G, 8 cores, 16 threads; `test/benchmark_passes.jl`:
+  frozen serial copies against the new passes in one process, ms per call):
+  SGS 512² synthetic tables, all wet — CFL 41.6 → 10.8,
+  rain + depth sync 29.2 → 7.1 (the step itself 86 ms); standard 1024², all
+  wet — CFL 2.6 → 1.1, rain + sync 6.0 → 1.3, run-loop depth sync 2.0 → 0.6,
+  geometry key + wet count 2.3 → 0.05 (the step 104 ms). `benchmarks/run.jl
+  --sections step` (CPU, 16 threads, Mc·s/s, before → after): standard 256²
+  10.6 → 11.2, 512² 8.3 → 9.9, 1024² 9.5 → 9.6, 2048² 9.5 → 9.5; SWE (no
+  pass changed) 3.2/3.0/3.1/3.2 → 3.2/3.1/3.0/3.2; the GPU−CPU depth
+  differences are the same to the bit. The step rows time `step_standard!`
+  alone on a wet grid, so the CFL, rain and depth-sync passes (run-loop
+  work) are not in them.
+
 ## [0.29.0] — 2026-12-25
 
 Sources enter in the middle of the step (MINOR: default results change;

@@ -69,7 +69,9 @@ and model, `ref_config`, `t_compare_s`, `storage_ratio`, `csi` and `bias`
 ## Older scripts
 
 `test/benchmark_baseline.jl` (the CPU step, with allocations) and
-`test/profile_backend.jl` (per-phase GPU times) are still current.
+`test/profile_backend.jl` (per-phase GPU times) are still current, as is
+`test/benchmark_passes.jl` (the run loop's per-cell CPU passes — local CFL,
+rain and depth sync, wet count — serial against threaded; audit WP C).
 `test/benchmark_sim.jl` with `test/run_benchmarks.ps1` / `.sh` (a thread
 sweep from before 0.3) needs a `benchmark_config.json` that is no longer in
 the repository; the `threads` section here replaces it.
