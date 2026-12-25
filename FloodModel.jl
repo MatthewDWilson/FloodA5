@@ -367,15 +367,21 @@ mutable struct StepWorkspace
     # Active-edge set (WP4 stage 3) — see _active_edges!. `act[1:n_act]` are the
     # edges visited this step, `prev` last step's wet-incident set; `stamp`
     # de-duplicates (generation counter `gen`); `dry_live` are edges that can
-    # carry flux even with both cells dry; `geo_key` detects changes of the
-    # elevations/sills/areas they were computed from.
+    # carry flux even with both cells dry. `geo_version` counts changes of the
+    # elevations/sills/areas they are computed from (`geometry_changed!`, audit
+    # WP C: was a key of three array sums every step); `geo_seen` is the count
+    # the set was built at.
     act       :: Vector{Int}
     n_act     :: Int
     prev      :: Vector{Int}
     stamp     :: Vector{UInt32}
     gen       :: UInt32
     dry_live  :: Vector{Int}
-    geo_key   :: Float64
+    geo_version :: Int
+    geo_seen  :: Int
+    wet_part  :: Vector{Int}       # wet-cell counts per chunk (_count_wet)
+    cfl       :: Vector{Float64}   # per-cell CFL rate (n; _cfl_dt_local)
+    cfl_part  :: Vector{Float64}   # its maximum per chunk (_rate_max)
     ready     :: Bool
     prev_all  :: Bool
     vact      :: Vector{Int}       # vertices of the active edges (diamond)
@@ -412,7 +418,8 @@ mutable struct StepWorkspace
 end
 StepWorkspace() = StepWorkspace(Float64[], Float64[], Float64[], Float64[], Float64[],
                                 Int[], Int[], Float64[], Bool[], Int[], Int[],
-                                Int[], 0, Int[], UInt32[], UInt32(0), Int[], NaN, false, true,
+                                Int[], 0, Int[], UInt32[], UInt32(0), Int[], 0, -1, Int[], Float64[],
+                                Float64[], false, true,
                                 Int[], UInt32[],
                                 zeros(0, 0), zeros(0, 0), Float64[], Float64[], Float64[], Float64[],
                                 Int[], Int[], Int[], Int[], Float64[], falses(0),
@@ -1048,6 +1055,101 @@ end
 const ACTIVE_MAX_FRACTION = Ref(0.5)
 
 """
+    geometry_changed!(state)
+
+Tell the step that the state's bed elevations, edge sills or cell areas have
+changed since a step last ran on it: the next step rebuilds the active-edge set
+from a full pass (`_active_edges!`). Changes before the first step need no
+call. Audit WP C (2026-12): this replaces a key of three array sums that
+`_active_edges!` took every step.
+"""
+geometry_changed!(state::FlowState) = (state.ws.geo_version += 1; state)
+
+# ── Threaded reductions over cells (audit WP C) ────────────────────────────
+# In fixed chunks of cells, one slot per chunk, then the chunks in order:
+# counts are integer sums and the maximum is order-free, so both are the same
+# on any thread count (and the same as the serial loops they replaced).
+const _CELL_CHUNK = 1 << 14
+
+@inline _chunk(c, n) = ((c - 1) * _CELL_CHUNK + 1):min(c * _CELL_CHUNK, n)
+
+@inline function _count_wet_k!(c, a)
+    k = 0
+    @inbounds for i in _chunk(c, a.n)
+        k += a.v[i] != 0.0                            # NaN counts as wet
+    end
+    @inbounds a.part[c] = k
+    return nothing
+end
+
+"""
+    _count_wet(volume, ws) → Int
+
+The number of cells with a volume ≠ 0 (NaN included), counted in chunks on
+the CPU threads.
+"""
+function _count_wet(v::Vector{Float64}, ws::StepWorkspace)::Int
+    n = length(v); nc = cld(n, _CELL_CHUNK)
+    nc <= 1 && return count(x -> x != 0.0, v)
+    part = ws.wet_part
+    length(part) == nc || resize!(part, nc)
+    foreach_index!(CPUThreads(), nc, _count_wet_k!, (v = v, part = part, n = n))
+    k = 0
+    @inbounds for c in 1:nc
+        k += part[c]
+    end
+    return k
+end
+
+@inline function _rate_max_k!(c, a)
+    m = 0.0
+    @inbounds for i in _chunk(c, a.n)
+        v = a.v[i]
+        v > m && (m = v)
+    end
+    @inbounds a.part[c] = m
+    return nothing
+end
+
+"""
+    _rate_max(rates, ws) → Float64
+
+The largest of `rates` above 0 (0 if none; NaN never wins), in chunks on the
+CPU threads: the `rate > rate_max && (rate_max = rate)` of the serial CFL loop.
+"""
+function _rate_max(v::Vector{Float64}, ws::StepWorkspace)::Float64
+    n = length(v); nc = cld(n, _CELL_CHUNK)
+    part = ws.cfl_part
+    length(part) == nc || resize!(part, nc)
+    foreach_index!(CPUThreads(), nc, _rate_max_k!, (v = v, part = part, n = n))
+    m = 0.0
+    @inbounds for c in 1:nc
+        p = part[c]
+        p > m && (m = p)
+    end
+    return m
+end
+
+"""
+    _sync_depths!(state, sgs)
+
+Every cell's depth from its volume, on the CPU threads (audit WP C; were
+serial loops): SGS through its table (`_depth_sgs_k!`), otherwise V/A where
+the area is positive (`_depth_std_k!`) — `_sync_cell_depth!` for each cell.
+"""
+function _sync_depths!(state::FlowState, sgs::Bool)
+    n = length(state.cell_ids)
+    if sgs
+        foreach_index!(CPUThreads(), n, _depth_sgs_k!,
+                       (tables = state.sgs_tables, volume = state.volume, water_depth = state.water_depth))
+    else
+        foreach_index!(CPUThreads(), n, _depth_std_k!,
+                       (cell_area = state.cell_area, volume = state.volume, water_depth = state.water_depth))
+    end
+    return nothing
+end
+
+"""
     _active_edges!(state, ws, sgs) → Bool
 
 WP4 stage 3: decide which edges Phase A must visit this step. Returns `true`
@@ -1068,15 +1170,19 @@ volume update still gathers every edge, so mass balance is exactly that of
 the full pass. `dry_live` (standard flow) are edges whose dry depth
 max(bed) − sill exceeds the threshold — empty on meshes built normally, where
 the sill is max(bed). A full pass runs on the first step, whenever the
-elevations, sills or areas change, and while more than ACTIVE_MAX_FRACTION of
-the cells hold water; the step after a full pass re-seeds `prev`.
+elevations, sills or areas change (`geometry_changed!`), and while more than
+ACTIVE_MAX_FRACTION of the cells hold water; the step after a full pass
+re-seeds `prev`.
+
+Audit WP C (2026-12): the geometry is tracked by a version counter rather
+than a key of three array sums taken every step; the wet-cell count is
+threaded (`_count_wet`, integer sums: the same count on any thread count).
 """
 function _active_edges!(state::FlowState, ws::StepWorkspace, sgs::Bool)::Bool
     E = state.edges; ne = E.n_edges; n = length(state.cell_ids)
     cptr, cedge = _cell_csr!(state, ws)
-    key = sum(state.elevation) + sum(view(E.sill, 1:ne)) + sum(state.cell_area)
-    if !ws.ready || !isequal(key, ws.geo_key)
-        ws.geo_key = key; ws.ready = true; ws.prev_all = true; ws.n_act = 0
+    if !ws.ready || ws.geo_seen != ws.geo_version
+        ws.geo_seen = ws.geo_version; ws.ready = true; ws.prev_all = true; ws.n_act = 0
         empty!(ws.dry_live)
         if !sgs
             @inbounds for e in 1:ne
@@ -1088,7 +1194,7 @@ function _active_edges!(state::FlowState, ws::StepWorkspace, sgs::Bool)::Bool
         end
         length(ws.stamp) == ne || (ws.stamp = zeros(UInt32, ne); ws.gen = UInt32(0))
     end
-    nw = count(v -> v != 0.0, state.volume)          # NaN counts as wet
+    nw = _count_wet(state.volume, ws)                # NaN counts as wet
     if nw > ACTIVE_MAX_FRACTION[] * n
         ws.prev_all = true; ws.n_act = 0
         return false
@@ -3129,9 +3235,9 @@ function step_standard!(state::FlowState, dt::Float64; velocity::Bool = true, so
     # assigned local boxes it, which made every Phase A access type-unstable.
     wse_all = ws.wse
     if state.gradient_correction
-        @inbounds for i in 1:n
-            wse_all[i] = state.elevation[i] + state.volume[i] / _area_or_one(state.cell_area[i])
-        end
+        # per-cell WSE, threaded with the device's body (audit WP C; was serial)
+        foreach_index!(CPUThreads(), n, _wse_k!, (wse = wse_all, elevation = state.elevation,
+                                                  volume = state.volume, cell_area = state.cell_area))
         _compute_wse_gradients!(state, wse_all)
     end
     # Diamond vertex values once per vertex (WP4; previously two Dict lookups
@@ -3529,21 +3635,22 @@ those levels, and the levels feed back on each other and the cell's gravity
 mode grows; it seeded the SGS checkerboard on every mesh family
 (HYDRAULICS §15.15). Added after, the faces see the level after the whole of
 the previous step, which at equilibrium does not depend on Δt.
+
+Rain and the depth sync run on the CPU threads with the device's bodies
+(`_rain_k!`, `_sync_depths!`; audit WP C — were serial, an SGS table search
+per cell every step under rain); point sources stay in order.
 """
 function _apply_sources_post!(state::FlowState, rainfall_rate::Float64, sources, t::Float64,
                               dt::Float64, sgs::Bool; rainfall = nothing,
                               rain_area::AbstractVector{Float64} = state.cell_area)
     if rainfall_rate > 0.0                    # (rain_area: 0 on inert cells, rain_cell_area)
-        for i in eachindex(state.cell_ids)
-            state.volume[i] += rainfall_rate * dt * rain_area[i]
-            _sync_cell_depth!(state, i, sgs)
-        end
+        foreach_index!(CPUThreads(), length(state.volume), _rain_k!, state.volume, rain_area,
+                       rainfall_rate * dt)
+        _sync_depths!(state, sgs)
     end
     if rainfall !== nothing                   # 0.11.2: time-varying rain (boundaryinputs/rainfall.jl)
         _apply_rain!(state, rainfall, t, dt, rain_area)
-        for i in eachindex(state.cell_ids)
-            _sync_cell_depth!(state, i, sgs)
-        end
+        _sync_depths!(state, sgs)
     end
     for src in sources
         apply_source!(state, src, t, dt)
@@ -3561,12 +3668,9 @@ step, and (into zeroed volumes) the per-cell dose of `--source-order mid` on SWE
 """
 function _add_sources!(state::FlowState, rainfall_rate::Float64, sources, t::Float64, dt::Float64;
                        rainfall = nothing, rain_area::AbstractVector{Float64} = state.cell_area)
-    # Uniform rainfall (none on inert cells: rain_area)
-    if rainfall_rate > 0.0
-        for i in eachindex(state.cell_ids)
-            state.volume[i] += rainfall_rate * dt * rain_area[i]
-        end
-    end
+    # Uniform rainfall (none on inert cells: rain_area); threaded (audit WP C)
+    rainfall_rate > 0.0 && foreach_index!(CPUThreads(), length(state.volume), _rain_k!, state.volume,
+                                          rain_area, rainfall_rate * dt)
     rainfall === nothing || _apply_rain!(state, rainfall, t, dt, rain_area)
     # AbstractSource dispatch (InjectionPoint, RainPoint, InflowPoint, ...)
     for src in sources
@@ -4547,10 +4651,7 @@ function run_simulation!(state            :: FlowState,
         if dev !== nothing
             _device_depth!(dev)
         elseif !use_sgs
-            for i in eachindex(state.cell_ids)
-                state.cell_area[i] > 0.0 &&
-                    (state.water_depth[i] = state.volume[i] / state.cell_area[i])
-            end
+            _sync_depths!(state, false)          # (threaded: audit WP C)
         end
 
         # Physics step (includes Phase D ghost-edge outflow)

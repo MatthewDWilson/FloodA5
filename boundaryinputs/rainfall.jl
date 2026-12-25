@@ -336,9 +336,8 @@ function _apply_rain!(state::FlowState, r::RainfallSeries, t::Float64, dt::Float
                       A::AbstractVector{Float64} = state.cell_area)
     d = rain_depth(r, t, t + dt)
     d > 0.0 || return nothing
-    @inbounds for i in eachindex(state.cell_ids)
-        state.volume[i] += d * A[i]
-    end
+    # V[i] += d·A[i], on the CPU threads (the device's body; audit WP C)
+    foreach_index!(CPUThreads(), length(state.volume), _rain_k!, state.volume, A, d)
     return nothing
 end
 

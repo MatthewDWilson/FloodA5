@@ -211,7 +211,9 @@ without `_orient_collinear!`-style signs.
   is frozen: the live steps must match it (`test/test_wp4_stage2.jl`).
   Phase A skips edges via the active set (`_active_edges!`): any new state an
   edge kernel reads must be covered by the skip condition there (an edge may
-  be skipped only if visiting it would change nothing).
+  be skipped only if visiting it would change nothing). Code that changes a
+  stepped state's beds, sills or cell areas calls `geometry_changed!(state)`
+  (the active set no longer sums them every step).
   Any new state that carries from one step to the next (a new solver array,
   a running sum, workspace contents a later step reads, output/statistics
   position) goes into `_snapshot_state` / `_restore_state!` (and, on a device,
