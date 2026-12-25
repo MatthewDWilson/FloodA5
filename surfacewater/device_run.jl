@@ -191,11 +191,15 @@ _device_source_depth!(dev::DeviceRun{:std}) = _device_depth!(dev)
 _device_source_depth!(dev::DeviceRun{:sgs}) = foreach_index!(dev.be, dev.a.n, _depth_sgs_k!, dev.a)
 # --source-order mid: `sources` (standard, SGS) adds the step's sources after the
 # face fluxes; `dose` (SWE) is their volume per cell, entered with the sub-steps
-_device_step!(dev::DeviceRun{:swe}, dt::Float64, courant::Float64; dose = nothing, sources = nothing) =
-    _swe_advance!(dev.be, dev.a, dt, courant, dev.removed; dose)
-_device_step!(dev::DeviceRun{:std}, dt::Float64, courant::Float64; dose = nothing, sources = nothing) =
+# (SWE: → the step's number of sub-steps; `max_substeps`: `_swe_advance!`'s cap)
+_device_step!(dev::DeviceRun{:swe}, dt::Float64, courant::Float64; dose = nothing, sources = nothing,
+              max_substeps::Int = typemax(Int)) =
+    _swe_advance!(dev.be, dev.a, dt, courant, dev.removed; dose, max_substeps)
+_device_step!(dev::DeviceRun{:std}, dt::Float64, courant::Float64; dose = nothing, sources = nothing,
+              max_substeps::Int = typemax(Int)) =
     _std_step!(dev.be, dev.a, dt, dev.glptr; sources)
-_device_step!(dev::DeviceRun{:sgs}, dt::Float64, courant::Float64; dose = nothing, sources = nothing) =
+_device_step!(dev::DeviceRun{:sgs}, dt::Float64, courant::Float64; dose = nothing, sources = nothing,
+              max_substeps::Int = typemax(Int)) =
     _sgs_step!(dev.be, dev.a, dt, dev.glptr; sources)
 
 # device array → host array (the host's is Float64 at any working precision)

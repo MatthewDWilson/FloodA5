@@ -504,6 +504,15 @@ on a GPU mostly kernel compilation), `wall_since_start_s`, `vol_initial_m3`
   `t_requested` (kind `at`), `state_id`, `bytes`, `wall_s`. Its `/run` has
   the attribute `run_uuid` (the checkpoints' `run_uuid`) and the options
   `checkpoint_every_s`, `checkpoint_at_s`, `checkpoint_path`.
+- A run the divergence guard stopped (USER_GUIDE §4.6b): `completed` is
+  false, and instead of the volumes the summary has `stopped` (the reason:
+  `nonfinite`, `dt_min` or `swe_substeps`), `stop_message` (the error's
+  text), `stop_step` (the steps completed), `stop_t`, `stop_dt` (the step
+  that failed or was refused), `stop_cell` (the first cell named, 1-based
+  in the file's cell order; 0 for none), `stop_cell_id`, `stop_n_cells`,
+  `stop_frame` (the state is the last frame, which `/statistics` leave
+  out) and `stop_checkpoint` (the checkpoint of the state, §2b; empty for
+  none).
 
 ### Reading in Julia
 
@@ -618,16 +627,21 @@ copied. Written by a run with `--checkpoint-every` (one file, overwritten:
 `kind = interval`, `sequence` counting the writes, and `kind = end` after
 the last step) and `--checkpoint-at` (a file per requested time:
 `kind = at`, `t_requested`); names, defaults and refusals in
-[USER_GUIDE.md](USER_GUIDE.md) §4.6a. A run's checkpoints and its output
+[USER_GUIDE.md](USER_GUIDE.md) §4.6a. A run the divergence guard stops
+(USER_GUIDE §4.6b) writes the state it stopped at as `kind = stop`
+(`<stem>_stop.ckpt.h5`), with or without those flags. A run's checkpoints and its output
 share `run_uuid`; `/accounting` has `vol_added` (the exact input up to t)
 and `/sources` the volume each source label has given by t (rain as
 `rainfall`; at most 200 labels, the rest summed as `other sources`).
 
 ```
 /            attrs: format = "FloodA5 checkpoint", format_version = 1,
-                    flooda5_version, created_utc, kind (interval | at | end),
+                    flooda5_version, created_utc, kind (interval | at | end | stop),
                     sequence, t, step, t_requested (kind = at), run_uuid,
-                    state_id, parent_state_id (a restarted run's), complete
+                    state_id, parent_state_id (a restarted run's), complete;
+                    kind = stop: stop_reason (nonfinite | dt_min | swe_substeps),
+                    stop_message, stop_cell (simulation order; 0 for none),
+                    stop_cell_id, stop_n_cells, stop_dt
 /run         the run record, as in the output (§2 /run); input files are
              referenced (sha256, size), never embedded
 /mesh_ref    attrs: kind (parquet | output | unsaved), path, sha256 (parquet),
@@ -684,6 +698,13 @@ and `/sources` the volume each source label has given by t (rain as
   mass balance of a restarted run. Non-finite values (`last_write_t = −Inf`
   before the first frame, `stats_interval = NaN`, NaN statistics) are stored
   as they are.
+- **A stop checkpoint** (`kind = stop`) is the state the divergence guard
+  stopped the run at: with `stop_reason = nonfinite` its arrays hold the NaN
+  and infinite values as they were (`vol_domain` too); with `swe_substeps`
+  the state part-way through a step. `--restart` refuses both. With
+  `dt_min` it is the state between two steps, as any checkpoint, and
+  `--restart` continues it. The output position is that before the frame of
+  the stop.
 - **Precision.** `volume` and `clamp_vol` are float64 at any precision. In a
   Float32 run (`precision = Float32`) the solver's arrays (`water_depth`,
   `qvec_u`, `qvec_v`, `flux`, `ghost_flux_prev`, and `flux_Q`, `face_A`,
@@ -740,6 +761,7 @@ FO.checkpoint_info("run.ckpt.h5")              # attrs, /run, /mesh_ref, /accoun
 |---|---|---|
 | 0.14.3 | Checkpoint format version 1 | — |
 | 0.19.6 | `/output/inputs`, the `/inputs/applied` ledger: its arrays (`sources`, `cum_sources`, with CRC32c) are in `state_id`, its scalars (attributes) and `keys` are not, as the statistics' scalars. Checkpoints without it restart with rows from t0 (`rows_from = t0`) | — |
+| Unreleased | `kind = stop` and the `stop_*` root attributes: the divergence guard's checkpoint (audit WP B) | — |
 
 ---
 

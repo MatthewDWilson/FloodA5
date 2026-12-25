@@ -1507,10 +1507,12 @@ Variables per frame:
   vel_u        — eastward velocity component (m/s)
   vel_v        — northward velocity component (m/s)
 """
-function _write_frame!(output::SimOutput, state::FlowState, t::Float64)
+function _write_frame!(output::SimOutput, state::FlowState, t::Float64; stats::Bool = true)
     output.enabled || return
     output.frame_count += 1
-    _stats_update!(output, state, t)            # (the frame's state; once per time)
+    # (the frame's state; once per time. `stats = false`: the frame of the state
+    # the divergence guard stopped at, kept out of them — `_guard_stop!`)
+    stats && _stats_update!(output, state, t)
     sat = saturation_fraction(state)
     vars = ("water_depth" => _to_file_order(output, state.water_depth),
             "volume"      => _to_file_order(output, state.volume),
@@ -4181,7 +4183,7 @@ function _ckpt_sources(p::_CheckpointPlan, t::Float64)
 end
 
 function _ckpt_write!(p::_CheckpointPlan, snap::NamedTuple, kind::Symbol, path::String, sequence::Int,
-                      t_requested::Float64)
+                      t_requested::Float64; stop::AbstractDict = Dict{String,Any}())
     w0 = time()
     try
         acc = Dict{String,Any}("vol_added" => total_cumulative_input(p.sources, p.rainfall_rate, p.cell_area,
@@ -4191,16 +4193,18 @@ function _ckpt_write!(p::_CheckpointPlan, snap::NamedTuple, kind::Symbol, path::
                                 mesh_ref = p.mesh_ref, output_path = p.output_path, accounting = acc,
                                 sources = _ckpt_sources(p, snap.t), flooda5_version = FLOODA5_VERSION,
                                 run_uuid = p.run_uuid, parent_state_id = p.parent_state_id,
-                                ghost_bc = p.ghost_bc)
+                                ghost_bc = p.ghost_bc, stop)
         wall = time() - w0
         p.n_writes += 1
         rec = Dict{String,Any}("path" => path, "written_to" => r.path, "kind" => String(kind),
                                "sequence" => sequence, "t" => snap.t, "step" => snap.step,
                                "state_id" => r.state_id, "bytes" => r.bytes, "wall_s" => wall)
         kind === :at && (rec["t_requested"] = t_requested)
+        kind === :stop && (rec["stop_reason"] = string(get(stop, "stop_reason", "")))
         k = findfirst(f -> f["path"] == path, p.files)
         k === nothing ? push!(p.files, rec) : (p.files[k] = rec)
         what = kind === :at ? "at, requested t = $(t_requested) s" :
+               kind === :stop ? "the run stopped: $(get(stop, "stop_reason", ""))" :
                kind === :end ? "end of run, #$sequence" : "interval, #$sequence"
         mb = round(r.bytes / 2^20; digits = 2)
         @info "Checkpoint ($what): t = $(snap.t) s, step $(snap.step) → $(r.path)  ($mb MiB in " *
@@ -4208,13 +4212,238 @@ function _ckpt_write!(p::_CheckpointPlan, snap::NamedTuple, kind::Symbol, path::
         kind === :end &&
             @info "  (an end-of-run checkpoint: its last step may have been shortened to end at " *
                   "--sim-duration, so a run extended from it can differ from a longer run)"
+        return rec
     catch e
         e isa InterruptException && rethrow()
         p.n_failed += 1
-        @warn "Checkpoint ($kind) at t = $(snap.t) s could not be written to $path; the run carries on" exception =
-            (e, catch_backtrace())
+        @warn "Checkpoint ($kind) at t = $(snap.t) s could not be written to $path" *
+              (kind === :stop ? "" : "; the run carries on") exception = (e, catch_backtrace())
     end
     return nothing
+end
+
+# ---------------------------------------------------------------------------
+# The divergence guard (audit WP B, agent-hub #37)
+# ---------------------------------------------------------------------------
+
+"""
+    DivergenceError
+
+A run the divergence guard stopped. Before it, a volume that was not a number
+only put a ⚠ on the progress lines: the time step skips such cells
+(`_cfl_dt_local`), so the run went on to its end and wrote frames of NaN.
+
+- `reason`: `:nonfinite` — a cell's volume is NaN or ±Inf at the end of a
+  step (tested every step, on any backend: `_all_finite`); `:dt_min` — the
+  step chosen is shorter than `--dt-min` (tested before the step: the state
+  is the previous step's, finite); `:swe_substeps` — an SWE step reached
+  `--swe-max-substeps` sub-steps before its end (the state is part-way
+  through the step).
+- `step`, `t`, `dt`: the steps completed, the time of the state, and the
+  length of the step that failed (or was refused).
+- `cell`, `cell_id`: the first cell (simulation order; 0 and "" for none)
+  the reason names, and `n_bad`, how many there are.
+- `frame`: a frame of the state went to the output (its last frame; kept out
+  of the run's statistics).
+- `checkpoint`: the checkpoint of the state ("" for none) — kind `stop`,
+  `<stem>_stop.ckpt.h5` beside the output (`_ckpt_stop_path`).
+
+`showerror` prints `msg`, which says all of this.
+"""
+struct DivergenceError <: Exception
+    reason     :: Symbol
+    step       :: Int
+    t          :: Float64
+    dt         :: Float64
+    cell       :: Int
+    cell_id    :: String
+    n_bad      :: Int
+    frame      :: Bool
+    checkpoint :: String
+    msg        :: String
+end
+Base.showerror(io::IO, e::DivergenceError) = print(io, "DivergenceError: ", e.msg)
+
+"""
+    _StopCheckpoint(path, plan)
+
+The checkpoint the divergence guard writes when it stops a run: its file and
+`plan()`, the `_CheckpointPlan` that writes it — the run's own
+(`--checkpoint-every`, `--checkpoint-at`) or one made only then, so that a run
+that never stops pays nothing for it (a plan hashes the mesh file).
+"""
+struct _StopCheckpoint{F}
+    path :: String
+    plan :: F
+end
+
+"""
+    _ckpt_stop_path(; checkpoint_path, output_path, taken = String[]) → String or nothing
+
+Where the divergence guard's checkpoint goes: `<stem>_stop.ckpt.h5`, the stem
+that of `--checkpoint-path` or else of the output (as the `--checkpoint-at`
+files, `_ckpt_paths`). `nothing` — no checkpoint — without either, or when
+the file is one of `taken` (the output, an input, another checkpoint).
+"""
+function _ckpt_stop_path(; checkpoint_path, output_path, taken = String[])
+    (checkpoint_path === nothing && output_path === nothing) && return nothing
+    stem = checkpoint_path !== nothing ? _ckpt_stem(checkpoint_path) : splitext(output_path)[1]
+    p = abspath(stem * "_stop.ckpt.h5")
+    key(q) = Sys.iswindows() ? lowercase(normpath(abspath(q))) : normpath(abspath(q))
+    any(q -> key(q) == key(p), taken) && return nothing
+    return p
+end
+
+"""
+    _stop_plan_maker(state, mesh, run, run_inputs; mesh_path, cell_perm, embed_output,
+                     prepared_mesh_id, kw...) → () → _CheckpointPlan
+
+The plan of the divergence guard's checkpoint in a run without checkpoints of
+its own, made when called (`_StopCheckpoint`): the mesh's identity and the
+input files' checksums are worked out only then. A mesh the run generated
+and did not save gives a checkpoint that can be read but not restarted
+(`mesh_ref` kind `unsaved`). `kw`: the rest of `_CheckpointPlan`'s keywords.
+"""
+function _stop_plan_maker(state::FlowState, mesh::AnyMesh, run::AbstractDict, run_inputs;
+                          mesh_path, cell_perm, embed_output, prepared_mesh_id, kw...)
+    return function ()
+        mref = _ckpt_mesh_ref(state, mesh; mesh_path, cell_order = isempty(cell_perm) ? :file : :spatial,
+                              cell_perm, output_path = embed_output, prepared_mesh_id)
+        mref["kind"] == "unsaved" &&
+            @warn "The mesh of this run is not saved (no --meshout FILE.parquet, no mesh embedded in the " *
+                  "output): the checkpoint of the stop can be read, not restarted"
+        return _CheckpointPlan(; run, inputs = FO.input_records(run_inputs), mesh_ref = mref, kw...)
+    end
+end
+
+"""
+    _stopped_summary!(output, e, ckpt_plan; wall_simulation, wall_total)
+
+The `/summary` of an output whose run the divergence guard stopped:
+`completed` false, `stopped` (the reason), `stop_message`, `stop_step`,
+`stop_t`, `stop_dt`, `stop_cell` (the first cell named, as numbered in the
+output file; 0 for none), `stop_cell_id`, `stop_n_cells`, `stop_frame` (the
+state is the last frame), `stop_checkpoint`. A summary that cannot be
+written is a warning.
+"""
+function _stopped_summary!(output::SimOutput, e::DivergenceError, ckpt_plan; wall_simulation::Real,
+                           wall_total::Real)
+    output.enabled || return nothing
+    try
+        cell = e.cell > 0 && !isempty(output.perm) ? output.perm[e.cell] : e.cell
+        FO.write_summary!(output.path, merge(Dict{String,Any}(
+            "completed" => false, "stopped" => String(e.reason), "stop_message" => e.msg,
+            "stop_step" => e.step, "stop_t" => e.t, "stop_dt" => e.dt, "stop_cell" => cell,
+            "stop_cell_id" => e.cell_id, "stop_n_cells" => e.n_bad, "stop_frame" => e.frame,
+            "stop_checkpoint" => e.checkpoint,
+            "n_frames" => output.frame_count, "n_steps" => e.step,
+            "wall_simulation_s" => Float64(wall_simulation), "wall_since_start_s" => Float64(wall_total)),
+            ckpt_plan === nothing ? Dict{String,Any}() : _ckpt_summary(ckpt_plan)))
+    catch err
+        err isa InterruptException && rethrow()
+        @warn "The summary of the stopped run could not be written to $(output.path)" exception =
+            (err, catch_backtrace())
+    end
+    return nothing
+end
+
+# a cell for the guard's message: its index, id and centre, and where it is in the output
+function _guard_cell_text(state::FlowState, output::SimOutput, i::Int)
+    s = "cell $i (id $(state.cell_ids[i])"
+    length(state.cell_lons) == length(state.cell_ids) &&
+        (s *= ", lon $(round(state.cell_lons[i]; digits = 6)), lat $(round(state.cell_lats[i]; digits = 6))")
+    isempty(output.perm) || (s *= "; cell $(output.perm[i]) of the output file")
+    return s * ")"
+end
+
+"""
+    _guard_stop!(reason, state, dev, output, stop_checkpoint, loop, dt; use_swe,
+                 timing = nothing, detail = "")
+
+The divergence guard's stop (never returns: throws `DivergenceError`). Brings
+the host state up to date (`_device_sync_ckpt!`), finds what `reason` names
+(`:nonfinite`: the first cell whose volume is not finite; `:dt_min`,
+`:swe_substeps`: `detail` says what happened), takes the snapshot of the
+state, writes a frame of it to the output (unless it has one at this time;
+kept out of the statistics, so that they are the run's up to its last
+step), the statistics so far, and the checkpoint (`stop_checkpoint`, a
+`_StopCheckpoint` or `nothing`: kind `stop`, from the snapshot taken before
+the frame — a `dt_min` stop's is the state a checkpoint between the steps
+would hold, and `--restart` continues from it). A frame or checkpoint that
+cannot be written is a warning: the error is thrown all the same. `loop`:
+`(t, step, vol_applied, vol_initial, flow_model)` as `_snapshot_state` takes
+it; `dt`: the length of the step that failed or was refused.
+"""
+function _guard_stop!(reason::Symbol, state::FlowState, dev, output::SimOutput, stop_checkpoint,
+                      loop::NamedTuple, dt::Float64; use_swe::Bool, timing = nothing, detail::String = "")
+    dev === nothing || _device_sync_ckpt!(dev, state)
+    t = Float64(loop.t); step = Int(loop.step)
+    cell = 0; n_bad = 0
+    what = detail
+    if reason === :nonfinite
+        cell = something(findfirst(!isfinite, state.volume), 0)
+        n_bad = count(!isfinite, state.volume)
+        what = "the volume of $n_bad cell$(n_bad == 1 ? " is" : "s is") not finite after step $step " *
+               "(t = $t s, Δt = $dt s)"
+        cell > 0 && (what *= "; the first is $(_guard_cell_text(state, output, cell)): volume " *
+                             "$(state.volume[cell]) m³, depth $(state.water_depth[cell]) m, bed " *
+                             "$(state.elevation[cell]) m, area $(state.cell_area[cell]) m²")
+    end
+    @error "The run stops: $what"
+    # the snapshot first (the output's position before the stop's frame), then
+    # a frame of the state (the output's last) and the statistics so far
+    snap = nothing
+    if stop_checkpoint !== nothing
+        try
+            snap = _snapshot_state(state, dev, loop, output)
+        catch e
+            e isa InterruptException && rethrow()
+            @warn "The state the run stopped at could not be copied for its checkpoint" exception =
+                (e, catch_backtrace())
+        end
+    end
+    frame = false
+    if output.enabled && t > output.last_write_t
+        try
+            use_swe ? _swe_velocity!(state) : _compute_velocity!(state)
+            _write_frame!(output, state, t; stats = false)
+            frame = true
+        catch e
+            e isa InterruptException && rethrow()
+            @warn "The frame of the state the run stopped at could not be written" exception = (e, catch_backtrace())
+        end
+    end
+    try
+        _write_statistics!(output)
+    catch e
+        e isa InterruptException && rethrow()
+        @warn "The statistics could not be written" exception = (e, catch_backtrace())
+    end
+    # the checkpoint of the state
+    ckpt = ""
+    if snap !== nothing
+        try
+            stop = Dict{String,Any}("stop_reason" => String(reason), "stop_message" => what,
+                                    "stop_cell" => cell, "stop_cell_id" => cell > 0 ? state.cell_ids[cell] : "",
+                                    "stop_n_cells" => n_bad, "stop_dt" => dt)
+            mkpath(dirname(stop_checkpoint.path))
+            rec = _ckpt_write!(stop_checkpoint.plan(), snap, :stop, stop_checkpoint.path, 1, NaN; stop)
+            rec === nothing || (ckpt = String(rec["written_to"]))
+        catch e
+            e isa InterruptException && rethrow()
+            @warn "The checkpoint of the state the run stopped at could not be written" exception =
+                (e, catch_backtrace())
+        end
+    end
+    timing === nothing || (timing.n_steps = step)
+    restartable = String(reason) in FO.CKPT_STOP_RESTARTABLE
+    msg = what * "." *
+          (frame ? " A frame of this state is the last of $(output.path) (frame $(output.frame_count))." :
+           output.enabled ? " The output's last frame is at this time." : " No output file: no frame.") *
+          (isempty(ckpt) ? " No checkpoint was written." :
+           " Checkpoint of this state: $ckpt" *
+           (restartable ? " (--restart continues from it)." : " (for inspection; it cannot be restarted)."))
+    throw(DivergenceError(reason, step, t, dt, cell, cell > 0 ? state.cell_ids[cell] : "", n_bad, frame, ckpt, msg))
 end
 
 "The output's `/summary` entries of a run that wrote checkpoints."
@@ -4285,6 +4514,25 @@ Checkpoint/restart (projectinstructions/FloodA5_Checkpoint_Design_2026-12.md)
                      the mass balance (log, `timing.vol_added`): a branch's
                      `vol_added(t0) − I_new(t0)` (`_restart_input_offset`;
                      0 otherwise).
+  stop_checkpoint  — `nothing`, or the `_StopCheckpoint` the divergence guard
+                     writes when it stops the run (below).
+
+Divergence guard (audit WP B)
+-----------------------------
+At the end of every step the volumes are tested (`_all_finite`; a device: one
+reduction). A volume that is NaN or ±Inf stops the run with a
+`DivergenceError` naming the step, the time and the first such cell, after a
+frame of the state has gone to the output and a checkpoint of it to
+`stop_checkpoint` (`_guard_stop!`). The test only reads: a run it does not
+stop is bit for bit the run without it.
+  dt_min           — `--dt-min` (s; 0 = off, the default): a step chosen
+                     shorter than this stops the run before it is taken
+                     (`DivergenceError` `:dt_min`); the last step, shortened
+                     to end at `sim_duration`, is exempt.
+  swe_max_substeps — `--swe-max-substeps` (SWE): a step that needs more
+                     sub-steps stops the run part-way through
+                     (`SWESubstepLimit` → `DivergenceError` `:swe_substeps`).
+                     Default `SWE_MAX_SUBSTEPS_DEFAULT`.
 
 Backward compatibility
 ----------------------
@@ -4318,8 +4566,14 @@ function run_simulation!(state            :: FlowState,
                          resume           :: Union{NamedTuple, Nothing} = nothing,
                          checkpoint                                 = nothing,
                          clock                                      = time,
-                         inputs_meta                                = nothing)
+                         inputs_meta                                = nothing,
+                         stop_checkpoint                            = nothing,
+                         dt_min           :: Float64 = 0.0,
+                         swe_max_substeps :: Int     = SWE_MAX_SUBSTEPS_DEFAULT)
     info_steps >= 1 || throw(ArgumentError("info_steps must be ≥ 1 (got $info_steps)"))
+    (isfinite(dt_min) && dt_min >= 0.0) || throw(ArgumentError("dt_min must be ≥ 0 s (got $dt_min)"))
+    swe_max_substeps >= 1 || throw(ArgumentError("swe_max_substeps must be ≥ 1 (got $swe_max_substeps)"))
+    dt_min <= dt_max || throw(ArgumentError("dt_min ($dt_min s) is above dt_max ($dt_max s)"))
     t     = resume === nothing ? 0.0 : Float64(resume.t)
     step  = resume === nothing ? 0 : Int(resume.step)
     step0 = step                                       # (a restart counts its steps from here)
@@ -4432,6 +4686,8 @@ function run_simulation!(state            :: FlowState,
                  dev === nothing ? SourceDepths(state.volume, state.cell_area, rain_A, src_bound.cell) :
                  SourceDepths(_dev_V(dev), _dev_A(dev), _dev_rain_A(dev), to_device(dev.be, src_bound.cell))
     src_steps = 0; src_dt_min = Inf
+    # SWE sub-steps per step (log only, not state: a restart counts again)
+    swe_sub_max = 0; swe_sub_max_t = 0.0; swe_sub_steps = 0
     # the time loop starts: a checkpoint plan starts its wall-clock interval here
     checkpoint === nothing || _checkpoint_start!(checkpoint, t, clock())
     while t < sim_duration
@@ -4465,6 +4721,18 @@ function run_simulation!(state            :: FlowState,
                       "above 0.707 on squares (about 0.87 with the η filter): deep water can break into a " *
                       "checkerboard. --dt-floor none keeps the CFL step (HYDRAULICS §5)."
             end
+        end
+        # ── Divergence guard: --dt-min (off at 0) ──
+        # The step chosen above, before it is taken; the last step, shortened to
+        # end at sim_duration, is exempt. Reads only.
+        if dt < dt_min && dt < sim_duration - t
+            by = src_bound !== nothing && dt < min(dt_cfl, dt_max) ? "the source-aware bound (--dt-source)" :
+                 "the CFL condition (Δt_CFL = $(dt_cfl) s)"
+            _guard_stop!(:dt_min, state, dev, output, stop_checkpoint,
+                         (t = t, step = step, vol_applied = vol_applied, vol_initial = vol_initial,
+                          flow_model = flow_model), dt; use_swe, timing,
+                         detail = "the step after step $step (t = $t s) would be Δt = $dt s, below --dt-min " *
+                                  "$dt_min s; it was set by $by")
         end
 
         # ── Apply all water sources ──────────────────────────────────────────
@@ -4554,12 +4822,30 @@ function run_simulation!(state            :: FlowState,
         end
 
         # Physics step (includes Phase D ghost-edge outflow)
-        if dev !== nothing
+        if use_swe
+            # SWE sub-steps if the step needs it; the divergence guard caps them
+            # (--swe-max-substeps: a step that reaches the cap stops the run)
+            nsub = try
+                dev !== nothing ? _device_step!(dev, dt, courant; dose = step_dose, max_substeps = swe_max_substeps) :
+                                  step_swe!(state, dt; courant = courant, dose = step_dose,
+                                            max_substeps = swe_max_substeps)
+            catch e
+                e isa SWESubstepLimit || rethrow()
+                _guard_stop!(:swe_substeps, state, dev, output, stop_checkpoint,
+                             (t = t + e.done, step = step, vol_applied = vol_applied, vol_initial = vol_initial,
+                              flow_model = flow_model), dt; use_swe, timing,
+                             detail = "step $(step + 1) (from t = $t s, Δt = $dt s) reached --swe-max-substeps " *
+                                      "$swe_max_substeps: its sub-steps covered $(e.done) s, the last " *
+                                      "$(e.h) s long; the state is part-way through the step, at " *
+                                      "t = $(t + e.done) s, and its sources (--source-order mid) " *
+                                      "only in part")
+            end
+            nsub > swe_sub_max && (swe_sub_max = nsub; swe_sub_max_t = t)
+            nsub > 1 && (swe_sub_steps += 1)
+        elseif dev !== nothing
             _device_step!(dev, dt, courant; dose = step_dose, sources = mid_step)
         elseif use_sgs
             step_sgs!(state, dt; velocity = false, sources = mid_step)
-        elseif use_swe
-            step_swe!(state, dt; courant = courant, dose = step_dose)   # sub-steps if the sources need it
         else
             step_standard!(state, dt; velocity = false, sources = mid_step)
         end
@@ -4576,6 +4862,15 @@ function run_simulation!(state            :: FlowState,
 
         t    += dt
         step += 1
+        # ── Divergence guard (audit WP B): every volume finite, every step ──
+        # One pass over the volumes (on a device: one reduction); it reads only,
+        # so a healthy run is bit for bit what it was. A volume that is not
+        # finite stops the run here — before this step's frame, statistics and
+        # checkpoint — with a frame and a checkpoint of the state (`_guard_stop!`).
+        _all_finite(dev === nothing ? state.volume : _dev_V(dev)) ||
+            _guard_stop!(:nonfinite, state, dev, output, stop_checkpoint,
+                         (t = t, step = step, vol_applied = vol_applied, vol_initial = vol_initial,
+                          flow_model = flow_model), dt; use_swe, timing)
         step - step0 == 5 && timing !== nothing && (dev !== nothing && synchronize!(dev.be);
                                             timing.first_steps = time() - t_wall0)
         LIMITER_STATS[] && _lstats_step!(t)                 # D1b (--limiter-stats)
@@ -4690,6 +4985,9 @@ function run_simulation!(state            :: FlowState,
               (src_steps > 0 ? " (smallest $(round(src_dt_min, sigdigits = 4)) s)" : "")
     use_swe && @info "SWE: volume added by clamping negative cells: " *
                      "$(round(sum(state.swe.clamp_vol), sigdigits = 4)) m³"
+    use_swe && step > step0 &&
+        @info "SWE sub-steps: at most $swe_sub_max in a step (the step from t = $(round(swe_sub_max_t, sigdigits = 6)) s); " *
+              "$swe_sub_steps of $(step - step0) steps took more than one (--swe-max-substeps $swe_max_substeps)"
     LIMITER_STATS[] && _lstats_report()
 
     if output.enabled && t > output.last_write_t
@@ -5200,6 +5498,8 @@ function run_flood_model(;
     dt_source         :: Union{Bool,Symbol} = :on,   # 0.28.0: the source-aware bound on Δt (boundaryinputs/source_dt.jl):
                                               # :on (dry source cells) | :strict (every source cell) | :off (as before)
     source_order      :: Union{Symbol,Nothing}  = nothing,  # :pre | :mid | :post; nothing: DEFAULT_SOURCE_ORDER (:mid)
+    dt_min            :: Float64 = 0.0,       # the divergence guard: a step chosen below it stops the run (0 = off)
+    swe_max_substeps  :: Int     = SWE_MAX_SUBSTEPS_DEFAULT,  # and an SWE step needing more sub-steps
     limiter_stats     :: Bool    = false,     # D1b: record limiter/switch activity
     # D1b/D4/D6′ (0.3.0): `nothing` takes the scheme's value
     boundary_limiter  :: Union{Symbol,Nothing}  = nothing,  # :legacy | :positivity
@@ -5292,6 +5592,16 @@ function run_flood_model(;
                                         rs === nothing ? nothing : rs.path] if p isa AbstractString]
     ckpt_every_path, ckpt_at_paths = _ckpt_paths(; every = ckpt_every, at = ckpt_at, checkpoint_path, output_path,
                                                  inputs = ckpt_inputs)
+    # the divergence guard (audit WP B): its limits, and its checkpoint,
+    # <stem>_stop.ckpt.h5, written only if it stops the run
+    (isfinite(dt_min) && dt_min >= 0.0) || throw(ArgumentError("--dt-min must be ≥ 0 s (got $dt_min)"))
+    dt_min <= dt_max || throw(ArgumentError("--dt-min ($dt_min s) is above --dt-max ($dt_max s)"))
+    swe_max_substeps >= 1 || throw(ArgumentError("--swe-max-substeps must be ≥ 1 (got $swe_max_substeps)"))
+    ckpt_taken = filter(!isempty, String[ckpt_inputs; ckpt_every_path; ckpt_at_paths; something(output_path, "")])
+    stop_path = _ckpt_stop_path(; checkpoint_path, output_path, taken = ckpt_taken)
+    stop_path === nothing && (checkpoint_path !== nothing || output_path !== nothing) &&
+        @warn "The divergence guard's checkpoint would overwrite a file of this run " *
+              "($(_ckpt_stop_path(; checkpoint_path, output_path))): if it stops the run, it writes none"
     if ckpt_on
         # a checkpoint points to the mesh: a saved GeoParquet file or the output that embeds it
         ms_save = mesh_source[1] === :load ? nothing : _mesh_save_path(mesh_source)
@@ -6052,6 +6362,8 @@ function run_flood_model(;
             "dt_floor" => string(dt_floor),
             "dt_source" => string(_dt_source_mode(dt_source)),
             "source_order" => source_order_r,
+            # the divergence guard (audit WP B): stops a run, never changes one
+            "dt_min" => dt_min, "swe_max_substeps" => flow_method === :swe ? swe_max_substeps : nothing,
             "cell_order" => cell_order, "backend" => backend, "precision" => precision,
             "limiter_stats" => limiter_stats,
             "rainfall_rate_m_per_s" => rainfall_rate,
@@ -6193,6 +6505,21 @@ function run_flood_model(;
             @warn "Checkpoints at t = $(join(late, ", ")) s are after the end of the run ($(sim_duration) s): " *
                   "not written"
     end
+    # The divergence guard's checkpoint: through the run's plan, or one made
+    # only if the guard stops the run (nothing is hashed for a run it does not)
+    stop_ckpt = stop_path === nothing ? nothing :
+        _StopCheckpoint(stop_path,
+            ckpt_plan !== nothing ? Returns(ckpt_plan) :
+            _stop_plan_maker(flow_state, mesh, run, run_inputs;
+                             mesh_path = (mesh_source[1] === :load && !mesh_modified) ? mesh_source[2] :
+                                         _mesh_save_path(mesh_source),
+                             cell_perm, embed_output = embed_mesh === :full ? output_path : nothing,
+                             prepared_mesh_id = _prepared_mesh_id(prep_rec),
+                             output_path = output_path === nothing ? "" : abspath(output_path),
+                             sources = all_sources, rainfall_rate,
+                             parent_state_id = rs === nothing ? "" : rs.state_id,
+                             rainfall = rain_obj, cell_area = rain_A, vol_added_offset,
+                             ghost_bc = UInt8[Int(b) for b in flow_state.ghost_cell_bc]))
     tl.source_setup = time() - t0_src
     @info "Starting simulation: duration=$(sim_duration)s  dt_max=$(dt_max)s  courant=$(courant)  " *
           "rainfall=$(round(rainfall_rate*3600*1000, digits=2)) mm/hr  " *
@@ -6215,27 +6542,45 @@ function run_flood_model(;
         @info "Globe viewer: open $vis_url in your browser"
         vis_open && VisualisationServer.open_browser(vis_url)
     end
-    Base.invokelatest(run_simulation!, flow_state, mesh, sim_duration, dt_max,
-                      vis, vis_mode, sim_output;
-                      method        = method_obj,
-                      courant       = courant,
-                      dt_floor      = dt_floor,
-                      dt_source     = dt_source,
-                      source_order  = source_order_r,
-                      rainfall_rate = rainfall_rate,
-                      rainfall      = rain_obj,
-                      all_sources   = all_sources,
-                      sgs_diag      = sgs_diag,
-                      timing        = tl,
-                      backend       = compute,
-                      info_steps    = info_steps,
-                      vol_initial   = vol_initial,
-                      vol_added_offset = vol_added_offset,
-                      initial_frame = start !== nothing,
-                      resume        = resume,
-                      checkpoint    = ckpt_plan,
-                      clock         = checkpoint_clock,
-                      inputs_meta   = inputs_meta)
+    try
+        Base.invokelatest(run_simulation!, flow_state, mesh, sim_duration, dt_max,
+                          vis, vis_mode, sim_output;
+                          method        = method_obj,
+                          courant       = courant,
+                          dt_floor      = dt_floor,
+                          dt_source     = dt_source,
+                          source_order  = source_order_r,
+                          rainfall_rate = rainfall_rate,
+                          rainfall      = rain_obj,
+                          all_sources   = all_sources,
+                          sgs_diag      = sgs_diag,
+                          timing        = tl,
+                          backend       = compute,
+                          info_steps    = info_steps,
+                          vol_initial   = vol_initial,
+                          vol_added_offset = vol_added_offset,
+                          initial_frame = start !== nothing,
+                          resume        = resume,
+                          checkpoint    = ckpt_plan,
+                          clock         = checkpoint_clock,
+                          inputs_meta   = inputs_meta,
+                          stop_checkpoint = stop_ckpt,
+                          dt_min        = dt_min,
+                          swe_max_substeps = swe_max_substeps)
+    catch stop_err
+        # the divergence guard stopped the run: the output says so (/summary), then the error
+        stop_err isa DivergenceError || rethrow()
+        _stopped_summary!(sim_output, stop_err, ckpt_plan; wall_simulation = time() - t0,
+                          wall_total = time() - t_total)
+        if vis !== nothing
+            try
+                _web_vis(vis_mode) ? VisualisationServer.stop(vis) :
+                vis_mode === :makie ? MakieVisualiser.stop(vis) : nothing
+            catch
+            end
+        end
+        rethrow()
+    end
     tl.simulation = time() - t0
     ckpt_plan === nothing ||
         @info "Checkpoints: $(ckpt_plan.n_writes) written" *
@@ -6748,6 +7093,19 @@ Flow model options:
                      an event wherever a point inflow enters a small cell.
                      For every flow model and backend.
                      off: the timestep before 0.28.0.
+  --dt-min S         Stop the run when the timestep chosen falls below S
+                     seconds (default: 0, off): the divergence guard writes a
+                     frame and a checkpoint (<stem>_stop.ckpt.h5) of the state
+                     and exits with an error naming the step and the time;
+                     --restart continues from that checkpoint (with a lower
+                     --dt-min). The last step, shortened to end at
+                     --sim-duration, is exempt. (A volume that is not a number
+                     stops any run the same way, always.)
+  --swe-max-substeps N
+                     --flow-model swe: stop the run when a step needs more
+                     than N sub-steps (default: 1000; a step sub-steps when
+                     its sources need it). The frame and checkpoint are of
+                     the state part-way through the step (not restartable).
   --source-order mid|pre|post
                      When rainfall and point sources (inflows, injections)
                      enter a step. mid (default, every flow model): after the
@@ -7896,6 +8254,15 @@ function main(args=String[])
                    (println("ERROR: --source-order requires 'pre', 'mid' or 'post'\n"); print_help(1))
     source_order === :post && flow_method === :swe &&
         (println("ERROR: --source-order post is not available with --flow-model swe\n"); print_help(1))
+    # the divergence guard (audit WP B): --dt-min S (0 = off), --swe-max-substeps N
+    dt_min_val, args = _pop_flag(args, "--dt-min")
+    dt_min = dt_min_val === nothing ? 0.0 : _flag_number(Float64, "--dt-min", dt_min_val; min = 0)
+    dt_min <= dt_max || throw(ArgumentError("--dt-min ($dt_min s) is above --dt-max ($dt_max s)"))
+    swe_sub_val, args = _pop_flag(args, "--swe-max-substeps")
+    swe_max_substeps = swe_sub_val === nothing ? SWE_MAX_SUBSTEPS_DEFAULT :
+                       _flag_number(Int, "--swe-max-substeps", swe_sub_val; min = 1)
+    swe_sub_val === nothing || flow_method === :swe ||
+        @warn "--swe-max-substeps applies to --flow-model swe only: ignored"
     cell_order = cell_order_val === nothing ? :spatial :
                  cell_order_val in ("spatial", "file") ? Symbol(cell_order_val) :
                  (println("ERROR: --cell-order requires 'spatial' or 'file'\n"); print_help(1))
@@ -8170,6 +8537,8 @@ function main(args=String[])
         dt_floor        = dt_floor,
         dt_source       = dt_source,
         source_order    = source_order,
+        dt_min          = dt_min,
+        swe_max_substeps = swe_max_substeps,
         cell_order      = cell_order,
         limiter_stats   = limiter_stats,
         boundary_limiter = boundary_limiter,
@@ -8250,7 +8619,15 @@ let
         is_shell    = abspath(PROGRAM_FILE) == @__FILE__
         is_debugger = occursin("run_debugger.jl", PROGRAM_FILE)
         if is_shell || is_debugger
-            Base.invokelatest(main, ARGS)
+            try
+                Base.invokelatest(main, ARGS)
+            catch stop_err
+                # the divergence guard stopped the run: its message (which names the
+                # step, the time, the cell, the frame and the checkpoint), exit status 1
+                stop_err isa DivergenceError || rethrow()
+                println(stderr, "ERROR: ", sprint(showerror, stop_err))
+                exit(1)
+            end
         end
     end
 end

@@ -480,6 +480,8 @@ centres (a non-orthogonal mesh). Then add the DEM with `--meshload … --dem`
 | `--courant C` | 0.7 (`sgs`: 0.5) | Courant number of the adaptive time step, in (0, 1]. SGS defaults to 0.5: at 0.7 its water surface in deep, fast channel flow breaks into cell-scale oscillations (0.7.0). |
 | `--dt-source on\|strict\|off` | `on` | The source-aware bound on the time step (the default from 0.28.0). The step is chosen before its sources are added and a dry cell sets no limit, so on a dry domain the first step was `--dt-max` long (100 m³/s: 6000 m³ into one cell in 60 s). `on`: $`\Delta t^3 \le C^2 \ell^2 A / (g Q)`$ for a cell with point sources ($`Q`$ their discharge, $`A`$ the cell's area, $`\ell`$ its CFL length) that is dry with dry neighbours, and $`C^2 \ell^2 / (g r)`$ for rain of rate $`r`$ while a cell it falls on is dry — 4.3 s for 100 m³/s into a 20 m cell; a wet domain's step is unchanged. `strict`: every source cell, with the dose on top of the water it holds, $`g \Delta t^2 (h_0 + Q \Delta t / A) \le C^2 \ell^2`$ — shorter steps all through an event wherever a point inflow enters a small cell. For every flow model and backend; the log says how many steps the bound set (`HYDRAULICS.md` §5). `off`: the step before 0.28.0. |
 | `--dt-floor none\|legacy` | `none` | The smallest adaptive step of standard flow and SGS. `none`: the CFL step only (the default from 0.25.0). `legacy`: the floor before 0.25.0, 0.1 s, scaled down in proportion when the smallest cell is under 1 m; it overrides the CFL step in water deeper than about 5 m on cells of 1 m or less (Courant 0.7), above the scheme's stability limit, and the run warns when it does (`HYDRAULICS.md` §5, §15.18). SWE has no floor. |
+| `--dt-min S` | 0 (off) | The divergence guard (§4.6b): a step chosen shorter than S seconds stops the run before it is taken, with a frame and a checkpoint of the state, which `--restart` continues (with a lower `--dt-min`, or 0). The last step, shortened to end at `--sim-duration`, is exempt. At most `--dt-max`. |
+| `--swe-max-substeps N` | 1000 | `swe` only. The divergence guard (§4.6b): a step that needs more than N sub-steps stops the run part-way through it (frame and checkpoint for inspection; not restartable). A step sub-steps only when water it was not sized for enters before its faces see it (`--source-order pre`); under `mid` the first sub-step is the whole step. |
 | `--source-order mid\|pre\|post` | `mid` | When rainfall and point sources enter a step. `mid` (the default from 0.29.0, every flow model): after the face fluxes are computed and before the positivity limit and the volume update, as in LISFLOOD-FP 8.3; under `swe` the step's dose enters over its sub-steps. `pre`: before the face fluxes — a large inflow into a small cell then lifts the level its faces see by $`Q \cdot \Delta t / \text{area}`$, and the cell is emptied every step (the default for standard flow and SWE before 0.29.0). `post`: after the flux update (the SGS default 0.9.0–0.28.x; not for `swe`). Volumes and mass balance are the same in every order. Over shallow water a strong source's cell can still swing under `mid`; spread it with `--source-spread` or `--source-area` (§4.4; `HYDRAULICS.md` §11.3). |
 | `--cell-order spatial\|file` | `spatial` | Order of the cells in memory during the run: along a Morton curve (faster) or the mesh file's order. Results agree to round-off (`HYDRAULICS.md` §15.5); output is in the file's order either way. |
 
@@ -867,6 +869,54 @@ julia --project=. --threads auto FloodModel.jl --restart base_t021600s.ckpt.h5 \
   boundary changed, the input offset and how the statistics started
   (DATA_FORMATS §2). The parent's frames up to `t0` followed by the
   branch's are the branch's whole event (`FA.stitch_restart`).
+
+### 4.6b When a run diverges
+
+A run whose numbers stop being numbers is stopped at once (the divergence
+guard). At the end of every step the volumes are tested (on any backend; the
+test only reads, so a run it does not stop is bit for bit the run without
+it). The first step that ends with a volume that is NaN or infinite ends the
+run with an error that names the step, the time, the step's length and the
+first such cell:
+
+```
+ERROR: DivergenceError: the volume of 3 cells is not finite after step 5121 (t = 3601.37 s, Δt = 0.7031 s);
+the first is cell 48213 (id 12_3077_1840, lon -2.934512, lat 54.897203; cell 51377 of the output file):
+volume NaN m³, depth NaN m, bed 12.41 m, area 99.6 m². A frame of this state is the last of D:\runs\run.h5
+(frame 61). Checkpoint of this state: D:\runs\run_stop.ckpt.h5 (for inspection; it cannot be restarted).
+```
+
+Two limits, off or far away by default, stop a run that is heading that way:
+
+- **`--dt-min S`**: the step chosen (CFL, `--dt-source`, `--dt-floor`) is
+  shorter than S seconds. The run stops *before* the step, with the state
+  of the step before — finite, so its checkpoint can be continued:
+  `--restart run_stop.ckpt.h5 --dt-min 0` goes on bit for bit as the run
+  without `--dt-min` would have. The last step, shortened to end at
+  `--sim-duration`, is exempt.
+- **`--swe-max-substeps N`** (`swe`, default 1000): a step that needs more
+  than N sub-steps. The run stops part-way through the step; its checkpoint
+  is for inspection only. Under `--source-order mid` (the default) an SWE
+  step's first sub-step is the whole step, so the cap acts only under `pre`.
+
+In each case:
+
+- **The frame.** The state the run stopped at is the output's last frame, so
+  a viewer shows where it broke; it is left out of `/statistics`. The
+  output's `/summary` has `completed` false and `stopped` (`nonfinite`,
+  `dt_min` or `swe_substeps`), `stop_step`, `stop_t`, `stop_cell` (as the
+  output numbers its cells), `stop_cell_id`, `stop_checkpoint`
+  ([DATA_FORMATS.md](DATA_FORMATS.md) §2).
+- **The checkpoint.** `<stem>_stop.ckpt.h5`, the stem that of
+  `--checkpoint-path` or else of the output — written also by a run without
+  checkpoint flags (no output and no `--checkpoint-path`: none). It holds
+  the whole state as it is (momentum, NaN and all; `FO.read_checkpoint`),
+  with `kind = stop`, `stop_reason` and `stop_message`. `--restart` refuses
+  it unless the reason is `dt_min`: restart from an earlier checkpoint
+  (`--checkpoint-at`, `--checkpoint-every`) with other options.
+- **The exit status** is 1; from Julia, `run_flood_model` throws a
+  `DivergenceError` (`reason`, `step`, `t`, `dt`, `cell`, `cell_id`,
+  `n_bad`, `frame`, `checkpoint`).
 
 ### 4.7 Visualisation options
 
