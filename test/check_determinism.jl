@@ -92,6 +92,35 @@ function _det_swe(; nsteps::Int = 300, kwargs...)
     return hash((state.volume, state.qvec_u, state.qvec_v))
 end
 
+# Whole runs through the time loop (run_simulation!: adaptive Δt, the
+# source-aware bound, sources mid and pre, the divergence guard's tests): a
+# sloping bed half under water, an injection upslope, rain, open sides
+function _det_run(method, source_order::Symbol)
+    R = A5Grid._EARTH_R; dx = 25.0; dd = rad2deg(dx / R); nrc = 31
+    mesh = generate_cartesian_mesh_bounds(0.0, 0.0, (nrc - 0.5) * dd, (nrc - 0.5) * dd, dx; lat_ref = 0.0)
+    x = [c.center_lon for c in mesh.cells]; y = [c.center_lat for c in mesh.cells]
+    xm = (x .- minimum(x)) ./ (maximum(x) - minimum(x)); ym = (y .- minimum(y)) ./ (maximum(y) - minimum(y))
+    mesh.static_vars["elevation"] = 2.0 .* (1 .- xm) .+ 0.5 .* exp.(-((xm .- 0.4) .^ 2 .+ (ym .- 0.5) .^ 2) ./ 0.01)
+    kw = method isa SWEFlow ? (;) : scheme_options(:recommended, method isa SGSFlow ? :sgs : :standard)
+    s = initialise_flow_model(mesh, method isa SGSFlow ? StandardFlow() : method; manning_n = 0.03, kw...)
+    fill!(s.ghost_cell_bc, ZeroGradient)
+    s.volume .= max.(1.0 .- s.elevation, 0.0) .* s.cell_area
+    s.water_depth .= s.volume ./ s.cell_area
+    if method isa SGSFlow                    # synthetic prismatic tables
+        nb = 8; nsl = s.max_neighbours
+        s.sgs_tables = [begin
+            z = s.elevation[i]; A = s.cell_area[i]; eb = collect(range(z, z + 2.0; length = nb))
+            SGSTable(eb, A .* (eb .- z) .* (1 .+ 0.1 .* (eb .- z)), fill(A, nb), A, z, z + 2.0,
+                     repeat(10.0 .* (eb .- z) .+ 0.5, 1, nsl), repeat(10.0 .+ 2.0 .* (eb .- z), 1, nsl))
+        end for i in eachindex(s.cell_ids)]
+    end
+    k = argmin(abs.(xm .- 0.8) .+ abs.(ym .- 0.5))
+    src = InjectionPoint(k, s.cell_ids[k], 5.0, mesh.cells[k].center_lon, mesh.cells[k].center_lat)
+    run_simulation!(s, mesh, 300.0, 10.0, nothing, :none, SimOutput(); method, rainfall_rate = 20e-3 / 3600,
+                    all_sources = AbstractSource[src], source_order)
+    return hash((s.volume, s.water_depth, s.qvec_u, s.qvec_v, s.edges.flux, s.edges.flux_Q, s.vol_removed))
+end
+
 with_logger(ConsoleLogger(stderr, Logging.Warn)) do
     for (label, kw) in configs
         h = _det_case(; kw...)
@@ -100,6 +129,11 @@ with_logger(ConsoleLogger(stderr, Logging.Warn)) do
     for (label, kw) in (("r1_swe_order2", (;)), ("r1_swe_order1_visc", (; swe_order = 1, swe_viscosity = 1.0)))
         h = _det_swe(; kw...)
         println("FINGERPRINT $label $(string(h, base = 16))")
+    end
+    for (label, method) in (("standard", StandardFlow()), ("sgs", SGSFlow()), ("swe", SWEFlow())),
+            order in (:mid, :pre)
+        h = _det_run(method, order)
+        println("FINGERPRINT run_$(label)_$order $(string(h, base = 16))")
     end
 end
 println(stderr, "threads = $(Threads.nthreads())")

@@ -148,6 +148,24 @@ _dot_sum(dt::Float64, x::AbstractArray, y::AbstractArray) =
     dt * mapreduce((a, b) -> Float64(a * b), +, x, y; init = 0.0)
 
 """
+    _all_finite(v) → Bool
+
+Whether every value of `v` is finite — the divergence guard's test of the
+volumes, once per step (audit WP B). x − x is 0 for a finite x and NaN for
+±Inf and NaN, so one sum tells (the volumes' own sum would overflow first):
+vectorised on a host array, the device's reduction otherwise. Reads only.
+"""
+function _all_finite(v::Array{T}) where {T<:AbstractFloat}
+    s = zero(T)
+    @inbounds @simd for i in eachindex(v)
+        s += v[i] - v[i]
+    end
+    return s == zero(T)
+end
+_all_finite(v::AbstractArray) = mapreduce(_nonfinite_mark, +, v; init = zero(eltype(v))) == zero(eltype(v))
+@inline _nonfinite_mark(x) = x - x
+
+"""
     _cuda_backend(; precision = Float64) → KADevice
 
 Load CUDA.jl (on first use) and return `KADevice(CUDABackend(); precision)`;

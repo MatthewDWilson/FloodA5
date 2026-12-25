@@ -158,7 +158,8 @@ run's options are all classified — a new option goes in here.
   clock, kept by any restart (refused if changed, as `:scheme`). A
   checkpoint from before the option has none (`_restart_option_value`).
 - `:free` — end time, output, frame interval, backend (exact between
-  Float64 CPU and `ka_cpu`), log, diagnostics, checkpoints, mesh embedding.
+  Float64 CPU and `ka_cpu`), log, diagnostics, checkpoints, mesh embedding,
+  the divergence guard's limits (`--dt-min`, `--swe-max-substeps`).
 """
 const RESTART_OPTION_CLASSES = Dict{Symbol,Vector{String}}(
     :scheme => ["flow_model", "scheme", "gradient_correction", "gradient_correction_alpha", "momentum_model",
@@ -180,7 +181,9 @@ const RESTART_OPTION_CLASSES = Dict{Symbol,Vector{String}}(
     :initial => ["start_depth", "start_depth_epsg"],
     :clock => ["start_time"],
     :free => ["sim_duration", "output_interval", "backend", "limiter_stats", "info_steps",
-              "checkpoint_every_s", "checkpoint_at_s", "checkpoint_path", "embed_mesh"])
+              "checkpoint_every_s", "checkpoint_at_s", "checkpoint_path", "embed_mesh",
+              # the divergence guard (audit WP B): it stops a run, never changes one
+              "dt_min", "swe_max_substeps"])
 
 """
 The classes of `RESTART_OPTION_CLASSES` each restart mode may change: a
@@ -303,6 +306,17 @@ function _restart_prelude(rs::_RestartSpec; output_path, sim_duration::Float64, 
     sim_duration > t0 ||
         throw(ArgumentError("--restart: --sim-duration is the event's end time and must be after the " *
                             "checkpoint's t = $t0 s (got $sim_duration s)"))
+    # a checkpoint of the divergence guard (kind "stop"): one between two steps
+    # with a finite state continues; the others are records of a broken state
+    if get(info, "kind", "") == "stop"
+        why = String(get(info, "stop_reason", ""))
+        why in FO.CKPT_STOP_RESTARTABLE ||
+            throw(ArgumentError("--restart: $(rs.path) holds the state a run was stopped at ($why: " *
+                                "$(get(info, "stop_message", "no message"))) — kept for inspection, it cannot " *
+                                "be continued; restart from an earlier checkpoint"))
+        @info "Restart from a checkpoint written when the run was stopped ($why): give the options that " *
+              "let it go on (a lower --dt-min, or none)"
+    end
     # the options known before any work (the rest after the set-up: _restart_check_run)
     opts = info["run"]["options"]
     for (k, v) in (("flow_model", flow_method), ("cell_order", cell_order), ("precision", precision))

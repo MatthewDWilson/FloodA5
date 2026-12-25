@@ -24,7 +24,12 @@ using CRC32c
 
 const CKPT_FORMAT_NAME    = "FloodA5 checkpoint"
 const CKPT_FORMAT_VERSION = 1
-const CKPT_KINDS = ("interval", "at", "end")
+const CKPT_KINDS = ("interval", "at", "end", "stop")
+# why a "stop" checkpoint was written (the divergence guard, audit WP B), and
+# the reasons whose state a run can continue from: one between two steps, all
+# of it finite
+const CKPT_STOP_REASONS = ("nonfinite", "dt_min", "swe_substeps")
+const CKPT_STOP_RESTARTABLE = ("dt_min",)
 
 "A checkpoint the reader refuses (incomplete, another format version, damaged)."
 struct CheckpointError <: Exception
@@ -152,8 +157,13 @@ cell and edge arrays in simulation order, `output`) as a checkpoint file
 (format "FloodA5 checkpoint" 1; docs/DATA_FORMATS.md §2b).
 
 - `kind`: `:interval` (every N of wall-clock time; one file, overwritten),
-  `:at` (at a requested simulation time `t_requested`; a file each) or
-  `:end` (after the last step, before the end-of-run frame).
+  `:at` (at a requested simulation time `t_requested`; a file each),
+  `:end` (after the last step, before the end-of-run frame) or `:stop` (the
+  state the divergence guard stopped the run at; `stop` says why).
+- `stop`: for `:stop`, the root attributes `stop_reason` (one of
+  `CKPT_STOP_REASONS`; required), `stop_message`, `stop_cell`, … — a
+  `nonfinite` state is kept as it is (NaN and Inf are stored), for
+  inspection; only the reasons of `CKPT_STOP_RESTARTABLE` can be restarted.
 - `sequence`: the write's number (for `:interval`, counts the overwrites).
 - `run`, `inputs`: the run record as `create_output` takes them (inputs are
   referenced, not embedded; pass `input_records(inputs)` to hash them once).
@@ -185,9 +195,19 @@ function write_checkpoint(path::AbstractString, snap::NamedTuple;
                           flooda5_version::AbstractString = "unknown", run_uuid::AbstractString = "",
                           parent_state_id::AbstractString = "", levels::AbstractString = "",
                           ghost_bc::AbstractVector{<:Integer} = UInt8[],
+                          stop::AbstractDict = Dict{String,Any}(),
                           rename = Base.Filesystem.rename, _hook = nothing)
     kind = String(kind)
     kind in CKPT_KINDS || throw(ArgumentError("checkpoint kind \"$kind\": one of $(join(CKPT_KINDS, ", "))"))
+    if kind == "stop"
+        string(get(stop, "stop_reason", "")) in CKPT_STOP_REASONS ||
+            throw(ArgumentError("a stop checkpoint needs stop[\"stop_reason\"]: one of " *
+                                join(CKPT_STOP_REASONS, ", ")))
+        all(k -> startswith(String(k), "stop_"), keys(stop)) ||
+            throw(ArgumentError("a stop checkpoint's attributes are named stop_…"))
+    else
+        isempty(stop) || throw(ArgumentError("stop attributes belong to a checkpoint of kind \"stop\""))
+    end
     fm = snap.flow_model
     haskey(_CKPT_MODEL, fm) || throw(ArgumentError("unknown flow model :$fm"))
     prec = snap.precision
@@ -209,6 +229,7 @@ function write_checkpoint(path::AbstractString, snap::NamedTuple;
         a["t"] = Float64(snap.t)
         a["step"] = Int(snap.step)
         kind == "at" && (a["t_requested"] = Float64(t_requested))
+        _set_attrs!(f, stop)                            # (kind "stop": stop_reason, …)
         a["run_uuid"] = String(run_uuid)
         isempty(parent_state_id) || (a["parent_state_id"] = String(parent_state_id))
         # /run: inputs referenced (sha256), never embedded

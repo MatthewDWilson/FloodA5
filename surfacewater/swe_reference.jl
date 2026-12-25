@@ -589,18 +589,52 @@ function _swe_substep!(be::ComputeBackend, a, dt::Float64)
 end
 
 """
-    _swe_advance!(be, a, dt, courant, removed; dose = nothing) → number of sub-steps
+The run loop's cap on an SWE step's sub-steps (`--swe-max-substeps`; the
+divergence guard, audit WP B): far above any registry case's count, so that
+only a step whose CFL step has collapsed reaches it.
+"""
+const SWE_MAX_SUBSTEPS_DEFAULT = 1000
+
+"""
+    SWESubstepLimit(nsub, dt, done, h)
+
+`_swe_advance!` stopped a step at its sub-step cap (`max_substeps`,
+`--swe-max-substeps`; the divergence guard, audit WP B): `nsub` sub-steps
+covered `done` of the step's `dt` seconds, the last `h` s long. The state is
+left as those sub-steps made it, with its depth synced (and, on the host,
+`state.vol_removed` counting their outflow); the rest of the step's dose
+(`--source-order mid`) is not added.
+"""
+struct SWESubstepLimit <: Exception
+    nsub :: Int
+    dt   :: Float64
+    done :: Float64
+    h    :: Float64
+end
+Base.showerror(io::IO, e::SWESubstepLimit) =
+    print(io, "SWESubstepLimit: $(e.nsub) sub-steps covered $(e.done) s of a step of $(e.dt) s (the last ",
+          "$(e.h) s long)")
+
+"""
+    _swe_advance!(be, a, dt, courant, removed; dose = nothing, max_substeps = typemax(Int))
+        → number of sub-steps
 
 `step_swe!` on the arrays `a` (host or device): sub-steps to `dt`, adds each
 sub-step's boundary outflow to `removed[]`, and syncs the depth. `dose`
 (`--source-order mid`, the default since 0.29.0): the volume (m³) the sources
 add to each cell over `dt`, entered with each sub-step's update in proportion
 to its length — the faces of a sub-step never see water that has not arrived.
+`max_substeps`: a step that has taken that many sub-steps and is not done
+throws `SWESubstepLimit` (after syncing the depth) instead of going on.
 """
 function _swe_advance!(be::ComputeBackend, a, dt::Float64, courant::Float64,
-                       removed::Base.RefValue{Float64}; dose = nothing)
-    left = dt; nsub = 0
+                       removed::Base.RefValue{Float64}; dose = nothing, max_substeps::Int = typemax(Int))
+    left = dt; nsub = 0; h = 0.0
     while left > 0.0
+        if nsub >= max_substeps                             # (the divergence guard's cap)
+            foreach_index!(be, a.n, _swe_depth_k!, a)
+            throw(SWESubstepLimit(nsub, dt, dt - left, h))
+        end
         h = min(left, _swe_cfl(be, a, courant))
         h >= left * (1 - 1e-9) && (h = left)                # no sliver sub-step at the end
         removed[] += _swe_substep!(be, a, h)
@@ -624,15 +658,20 @@ target, never a stability constraint. (From 0.28.0 the run loop also bounds
 boundaryinputs/source_dt.jl: the sub-steps remain.) Order 1: one Euler stage per
 sub-step. Order 2: SSP-RK2, U = ½(Uⁿ + (U⁽¹⁾ + Δt·L(U⁽¹⁾))).
 `dose`: the sources over `dt` per cell, entered with the sub-steps
-(`_swe_advance!`; `--source-order mid`).
+(`_swe_advance!`; `--source-order mid`). `max_substeps` (`--swe-max-substeps`):
+more sub-steps than that throw `SWESubstepLimit` (the state as far as they got).
 """
-function step_swe!(state::FlowState, dt::Float64; courant::Float64 = 0.7, dose = nothing)
+function step_swe!(state::FlowState, dt::Float64; courant::Float64 = 0.7, dose = nothing,
+                   max_substeps::Int = typemax(Int))
     sw = state.swe
     sw === nothing && throw(ArgumentError("step_swe! needs a state initialised with SWEFlow()"))
     @inbounds for k in eachindex(sw.gbc); sw.gbc[k] = _swe_bc_code(state.ghost_cell_bc[k]); end
     removed = Ref(state.vol_removed)
-    nsub = _swe_advance!(CPUThreads(), _swe_args(state), dt, courant, removed; dose)
-    state.vol_removed = removed[]
+    nsub = try
+        _swe_advance!(CPUThreads(), _swe_args(state), dt, courant, removed; dose, max_substeps)
+    finally
+        state.vol_removed = removed[]
+    end
     return nsub
 end
 

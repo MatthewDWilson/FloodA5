@@ -33,6 +33,61 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+The divergence guard (audit work package B, agent-hub #37). A run that stays
+finite and within the limits is bit for bit what it was: the determinism
+fingerprints at 1 and 4 threads (with new whole-run lines through
+`run_simulation!`, `run_<model>_<order>`) and `test_divergence_guard.jl`'s 36
+`RUNPRINT` lines (every flow model on CPU threads and the device path,
+Float64 and Float32, sources `mid` and `pre`) are identical before and after.
+
+### Changed
+
+- ⚠ **A volume that is not finite stops the run.** Until now a NaN or
+  infinite volume only put a ⚠ on the progress lines: the time step skips
+  such cells (`_cfl_dt_local`), so the run went on to `--sim-duration`,
+  wrote frames of NaN and finished with exit status 0. Now the volumes are
+  tested at the end of every step, on every backend (`_all_finite`: one
+  vectorised pass on the host, one reduction on a device; it only reads),
+  and the first step that ends with one stops the run with a
+  `DivergenceError` naming the step, the time, Δt and the first such cell
+  (index, id, centre, its number in the output file) and how many there
+  are. Before it stops, the run writes
+  - a **frame** of that state, the output's last (kept out of
+    `/statistics`, which hold the states before it), and a `/summary` with
+    `completed` false, `stopped`, `stop_step`, `stop_t`, `stop_cell`,
+    `stop_cell_id`, `stop_checkpoint`, … — the case runner counts such a run
+    as failed;
+  - a **checkpoint** of it, kind `stop`: `<stem>_stop.ckpt.h5` beside the
+    output (the stem of `--checkpoint-path` when given), also in a run
+    without checkpoint flags (the mesh file is hashed only then; no output
+    and no checkpoint path: none). It records `stop_reason`,
+    `stop_message`, `stop_cell`; `--restart` refuses it (the state is kept
+    for inspection).
+
+  From the command line the message is printed without a stack trace and
+  the exit status is 1. USER_GUIDE §4.6b, DATA_FORMATS §2 `/summary`, §2b;
+  `test/test_divergence_guard.jl` G0, G1.
+
+### Added
+
+- **`--dt-min S`** (default 0, off): a step chosen (CFL, `--dt-source`,
+  `--dt-floor`) shorter than S seconds stops the run *before* the step, the
+  same way (`stopped = dt_min`). The state is the previous step's, finite,
+  so this stop checkpoint can be continued: `--restart X_stop.ckpt.h5
+  --dt-min 0` ends bit for bit where the run without `--dt-min` ends. The
+  last step, shortened to end at `--sim-duration`, is exempt; at most
+  `--dt-max`. Restart class `:free`. `test_divergence_guard.jl` G2.
+- **`--swe-max-substeps N`** (`swe`; default 1000): a step that needs more
+  than N sub-steps stops the run part-way through it (`SWESubstepLimit` from
+  `_swe_advance!`, `stopped = swe_substeps`; the checkpoint is for
+  inspection). The log now ends an SWE run with its largest sub-step count.
+  Under `--source-order mid` (the default since 0.29.0) the first sub-step
+  is always the whole step (its CFL limit is the run loop's Δt, and the dose
+  enters after it): every step of the standard tier's SWE runs took 1
+  sub-step. Sub-steps arise under `pre`, where a source's dose is in its
+  cell before the faces see it. Restart class `:free`.
+  `test_divergence_guard.jl` G3.
+
 ## [0.29.0] — 2026-12-25
 
 Sources enter in the middle of the step (MINOR: default results change;
