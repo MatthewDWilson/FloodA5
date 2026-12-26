@@ -12,6 +12,7 @@ TESTS=(
   test/test_version.jl
   test/test_wp0_regressions.jl
   test/test_pya5_compat.jl
+  test/test_a5grid.jl
   test/test_mesh_families.jl
   test/test_cartesian_nodata.jl
   test/test_sridharan2021.jl
@@ -55,6 +56,7 @@ TESTS=(
   test/test_sgs_connectivity.jl
   test/test_sgs_path_level.jl
   test/test_inflow_point.jl
+  test/test_bdy_load.jl
   test/test_bci_edges.jl
   test/test_rainfall_dynamic.jl
   test/test_rain_inert.jl
@@ -93,7 +95,34 @@ TESTS=(
   test/test_notebooks.jl
 )
 
+# test_*.jl files that are not run here, and why: they analyse the outputs of
+# runs made by hand, or need data or packages that CI does not have. Every
+# other test/test_*.jl (and test/<dir>/test_*.jl outside test/analysis/, which
+# test/test_analysis.jl runs) must be in TESTS: checked below.
+NOT_IN_CI=(
+  test/test_analytical_gradient_threeway.jl   # diagnostic on a generated A5 mesh (test/square/*.parquet, git-ignored)
+  test/test_flat_rainpoint.jl                 # a manual --gen / run / --analyse workflow
+  test/test_octagonal_anisotropy.jl           # CLI over a run's HDF5 output
+  test/test_planar_slope.jl                   # CLI over two runs' outputs (metrics tested in test/analysis/test_shape.jl)
+  test/test_planar_symmetry.jl                # CLI over two runs' outputs (likewise)
+  test/test_point_spread.jl                   # CLI over two runs' outputs (likewise)
+  test/test_plots_render.jl                   # needs CairoMakie (full project); test/test_plots.jl is its CI part
+  test/synthetic_dem/test_sgs_synthetic.jl    # needs a generated DEM and meshes (git-ignored)
+)
+
 failed=()
+
+# Test layout: a new test file must be added to TESTS (or, with a reason, to NOT_IN_CI)
+listed=" ${TESTS[*]} ${NOT_IN_CI[*]} "
+for f in test/test_*.jl test/*/test_*.jl; do
+  [ -e "$f" ] || continue
+  case "$f" in test/analysis/*) continue ;; esac
+  case "$listed" in
+    *" $f "*) ;;
+    *) echo "::error file=$f::not in ci/run_tests.sh (add it to TESTS, or to NOT_IN_CI with the reason)"
+       failed+=("$f (not listed in ci/run_tests.sh)") ;;
+  esac
+done
 for t in "${TESTS[@]}"; do
   echo "::group::$t"
   start=$(date +%s)

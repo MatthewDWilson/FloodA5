@@ -1246,9 +1246,11 @@ end
 # Individual cell queries via PyCall (for flow model use)
 # ---------------------------------------------------------------------------
 
-# pya5 uses signed int64 internally (struct.pack '>q').
-# Pass UInt64 as reinterpreted Int64; receive back as Int64 or BigInt from PyCall.
-@inline _to_pyint(u::UInt64)  = PyObject(reinterpret(Int64, u))
+# pya5 0.x uses signed int64 internally (struct.pack '>q'): pass the UInt64 as
+# a reinterpreted Int64. pya5 1.x takes the unsigned id and refuses a negative
+# one (OverflowError for every id ≥ 2^63 until the 0.29 audit; test/test_a5grid.jl).
+# Ids come back as Int64 or BigInt from PyCall either way (`_to_hex`).
+@inline _to_pyint(u::UInt64)  = _A5_MAJOR[] >= 1 ? PyObject(u) : PyObject(reinterpret(Int64, u))
 @inline _hex_to_pyint(h::String) = _to_pyint(parse(UInt64, h, base=16))
 
 # BigInt mask handles both Int64 (possibly negative) and BigInt returns from PyCall
