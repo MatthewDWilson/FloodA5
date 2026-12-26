@@ -64,7 +64,7 @@ are in [docs/MESHES.md](docs/MESHES.md).
 |---|---|---|---|
 | `standard` (default) | Local-inertial on cell-mean elevations, `--scheme recommended` | General flood inundation: fast, robust, close to the full equations on most floodplains | Mature: the default since 0.5.0, its numerical scheme since 0.3.0 |
 | `swe` | Full shallow-water equations (HLLC fluxes, hydrostatic reconstruction, second order in space and time) on cell-mean elevations | Flows where inertia and advection matter — dam breaks, rapidly varying or supercritical flow, flow through constrictions and around obstacles — and as a reference | Mature; typically 5–10× the time steps of `standard` |
-| `sgs` | Local-inertial on sub-grid tables: each cell's stored volume and wetted area against level, each face's flow area and conveyance, from the DEM | Coarse cells over fine terrain: sub-cell channels, embankments and walls | Opt-in. Its geometry is exact, and it matches fine-grid local-inertial runs closely. Without momentum it loses none of the head that constrictions cost the full equations; momentum is the next development |
+| `sgs` | Local-inertial on sub-grid tables: each cell's stored volume and wetted area against level, each face's flow area and conveyance, from the DEM | Coarse cells over fine terrain: sub-cell channels, embankments and walls | Opt-in. Its geometry is exact, and it matches fine-grid local-inertial runs closely. Without momentum (the default) it loses none of the head that constrictions cost the full equations; `--sgs-momentum advection` (opt-in, every backend) adds convective momentum on its faces and recovers that loss (HYDRAULICS §9.8) |
 
 The numerical options of each engine default from `--scheme recommended` and
 are set individually only for research. The full description of each engine,
@@ -259,10 +259,14 @@ FloodA5/
 
 The next developments, roughly in order (not a commitment):
 
-- **Momentum in the sub-grid engine.** A face flux on the SGS tables that
-  carries convective momentum, or at least form losses where a face's flow area
-  changes sharply. This would close the gap to the full equations at
-  constrictions, judged first on the `channel_constriction` case.
+- **Momentum in the sub-grid engine: validation.** `--sgs-momentum advection`
+  (opt-in since 0.19.0, every backend since 0.22.0) carries convective
+  momentum on the SGS faces and closes most of the gap to the full equations
+  at constrictions (`channel_constriction` within 2 cm of Borda; Carlisle
+  0.85 of 5 m SWE). Open before it can be the default: head lost on channels
+  oblique to the cells (`oblique_channel`; `--sgs-mom-inflow speedcap`, 0.23.0,
+  removes most of it) and the choice among the 0.23.0 fix flags
+  (HYDRAULICS §9.8).
 - **Grid-alignment uncertainty.** Fixed-grid results depend on how the grid
   is aligned with the terrain (Nguyen et al. 2025). Ensembles of alignments as a
   measure of it, and the sub-grid model as a way to reduce it.

@@ -1,43 +1,41 @@
 # boundaryinputs/boundary_conditions.jl
 # ---------------------------------------
-# Open/closed outflow boundary conditions for domain-edge cells.
+# Boundary conditions on the domain's outer sides (ghost edges), and the
+# LISFLOOD-FP .bci file reader.
 #
 # Design
 # ------
-# Boundary cells are mesh cells with fewer neighbours than the mesh's own
-# maximum (5 for A5 pentagons, 4 for a Cartesian grid, passed in as
-# `n_sides` below and derived per-mesh in initialise_flow_model — see
-# FlowState.max_neighbours). Their "missing" edges face the exterior of the
-# domain.
-# Currently these are implicit closed walls.  This module makes the BC
-# type explicit per ghost edge, defaulting to ZeroGradient (open outflow).
+# A boundary cell is one whose polygon has a side shared with no neighbour
+# (`_build_ghost_geometry`; not a neighbour count against the mesh's maximum,
+# which is wrong on mixed-valence meshes — CLAUDE.md gotcha 7). Each unshared
+# side is a ghost edge with its own BCType. The geometry is mesh-only and is
+# built once by `prepare_mesh`; `_assemble_ghost_edges` makes the GhostEdges
+# for a run. Each step, Phase D of the step functions applies a flux kernel
+# across every non-Closed ghost edge and accumulates vol_removed.
 #
-# Ghost edges are pre-computed at initialise_flow_model time and stored in
-# FlowState.  Each step, Phase E (boundary outflow) applies a flux kernel
-# across each non-Closed ghost edge and accumulates vol_removed.
+# Order of the boundary inputs (0.18.0, as LISFLOOD-FP): every side starts
+# open (ZeroGradient), or Closed under --closed-boundaries; sides facing a
+# dropped nodata pixel start Closed (0.11.0); then .bci N/E/S/W edge entries
+# (`apply_bci_edge_entries!`, 0.14.0) and FREE point entries
+# (`apply_bci_free_entries!`), then --bc-file features (`load_bc_file`).
 #
-# BCType hierarchy
+# BCType hierarchy (defined in FloodModel.jl, before FlowState)
 # ----------------
-#   Closed       — no flux (--closed-boundaries, or per segment from --bc-file)
-#   ZeroGradient — open outflow (the default): with --open-boundary normal a
-#                  free outflow at normal depth; see docs/HYDRAULICS.md §11.2
+#   Closed       — no flux
+#   ZeroGradient — open outflow: with --open-boundary normal (the default) a
+#                  free outflow at normal depth; docs/HYDRAULICS.md §11.2
 #   Critical     — critical-depth outflow: ghost WSE = sill + (2/3)(WSE − sill)
-#   FixedWSE     — fixed water surface (tide); not implemented (skipped with
-#                  a warning)
+#   FixedWSE     — fixed water surface (tide, .bci HFIX/HVAR); not
+#                  implemented (skipped with a warning)
 #   FixedQ       — prescribed outflow discharge; not implemented (likewise)
+# A .bci QFIX/QVAR edge entry closes its sides and adds its inflow
+# (q per unit width × the selected width) as sources in their cells.
 #
 # Unsupported .bci boundary types
 # --------------------------------
-# N/E/S/W (rectangular edge boundaries): these require an axis-aligned
-#   rectangular domain.  FloodA5 supports arbitrary polygon domains, so
-#   cardinal-direction edge BCs have no natural mapping.  If encountered in
-#   a .bci file, a helpful message is logged directing the user to specify
-#   boundaries using a GeoJSON --bc-file instead.  See PROJECT_STATE.md.
-#
 # F (sub-grid channel internal free boundary): LISFLOOD-FP uses this for
-#   internal channel boundaries in the SGC solver.  FloodA5 has no direct
-#   equivalent in the current architecture.  Parsed without error; logged as
-#   unsupported.  See PROJECT_STATE.md for planned reconsideration.
+#   internal channel boundaries in the SGC solver; FloodA5 has no equivalent.
+#   Parsed without error; logged as unsupported.
 #
 # GeoJSON boundary file
 # ---------------------
@@ -47,35 +45,18 @@
 # feature geometry.
 
 # ---------------------------------------------------------------------------
-# BCType enum
-# ---------------------------------------------------------------------------
-
-"""
-    BCType
-
-Boundary condition type for domain-edge (ghost) edges.
-
-  Closed       — no flux through this boundary edge (--closed-boundaries, or
-                 per segment from --bc-file).
-  ZeroGradient — open outflow, the default. With --open-boundary normal
-                 (the default since 0.3.0) a free outflow at normal depth: the
-                 ghost continues the bed slope from the inward neighbour at the
-                 boundary cell's depth; with legacy, it extrapolates the water-
-                 surface slope from a neighbour (`_ghost_wse`; docs/HYDRAULICS.md
-                 §11.2).
-  Critical     — critical-depth outflow: the ghost WSE is
-                 sill + (2/3)(WSE − sill) (`_ghost_wse`).
-  FixedWSE     — prescribed water surface elevation (tide / downstream stage).
-                 Not implemented: skipped with a warning.
-  FixedQ       — prescribed outflow discharge. Not implemented: skipped with
-                 a warning.
-"""
+# BCType names
 # ---------------------------------------------------------------------------
 # BCType and GhostEdge are defined in FloodModel.jl (before FlowState) so
-# that FlowState can reference them in its field declarations.
-# This file uses them but does not redefine them.
-# ---------------------------------------------------------------------------
+# that FlowState can reference them in its field declarations (the types'
+# documentation is there). This file uses them but does not redefine them.
 
+"""
+    BCType_from_string(s) → BCType
+
+The BCType named by `s` (case-insensitive): a `--bc-file` feature's
+`bc_type`, or a LISFLOOD-FP code (FREE → ZeroGradient, HFIX → FixedWSE).
+"""
 function BCType_from_string(s::AbstractString)::BCType
     u = uppercase(strip(s))
     u == "CLOSED"        && return Closed
@@ -198,36 +179,6 @@ function _ghost_edge_sides(boundary::Vector{Vector{Float64}})
     return [(k, mod1(k+1, n)) for k in 1:n]
 end
 
-"""
-    _build_ghost_edges(cells, adj, id_idx, edges, elevations, sgs_tables,
-                        n_sides, default_bc) → (BitVector, Vector{GhostEdge}, Vector{BCType})
-
-Identify all domain-edge (boundary) cells and pre-compute a GhostEdge for
-each missing neighbour slot.
-
-Returns:
-  boundary_mask  :: BitVector         — true for each domain-edge cell
-  ghost_edges    :: Vector{GhostEdge} — flat list of all ghost edges
-  ghost_cell_bc  :: Vector{BCType}    — BC type per ghost edge: default_bc, but
-                                        Closed on the sides flagged in `nodata_sides`
-
-`nodata_sides` (keyword, 0.11.0): the mesh's per-cell bit mask of the sides
-that faced a dropped nodata pixel (`static_vars["nodata_sides"]` of a
-raster-aligned Cartesian mesh; `_nodata_side_closed`), or `nothing`. Those
-ghost edges start Closed; the explicit boundary inputs applied after this
-(.bci FREE entries, --bc-file) can still open them, and --closed-boundaries
-closes every ghost edge.
-
-Ghost edge geometry:
-  width — haversine length of the actual missing polygon side, identified by
-          checking which cell polygon sides are not shared with any mesh neighbour.
-          Falls back to mean of existing edge widths if polygon analysis fails.
-  L     — haversine distance from cell centre to the midpoint of the ghost edge,
-          doubled (to approximate ghost cell centre-to-cell-centre distance).
-  sill  — elevation[ci] for standard flow; sgs_tables[ci].z_min for SGS.
-
-Called once from initialise_flow_model after _build_edge_list.
-"""
 # an inward neighbour must lie within acos(INWARD_NB_COS) of the inward normal
 const INWARD_NB_COS = 0.5
 
@@ -697,10 +648,30 @@ end
 """
     _build_ghost_edges(cells, adj, id_idx, edges, elevations, sgs_tables,
                        n_sides, default_bc; inward, nodata_sides)
+        → (boundary_mask, ghost_edges, ghost_cell_bc)
 
 `_build_ghost_geometry` then `_assemble_ghost_edges` (SGS when `sgs_tables`
-is not empty): returns `(boundary_mask, ghost_edges, ghost_cell_bc)` as
-described above. `n_sides` is not used (kept for the callers).
+is not empty): identify the domain-edge (boundary) cells and make a GhostEdge
+for each polygon side shared with no neighbour. `n_sides` is not used (kept
+for the callers). Runs build the same in two parts (`prepare_mesh`, then
+`assemble_state`); this one-call form is for tests.
+
+Returns:
+  boundary_mask  :: BitVector         — true for each domain-edge cell
+  ghost_edges    :: Vector{GhostEdge} — flat list of all ghost edges
+  ghost_cell_bc  :: Vector{BCType}    — BC type per ghost edge: default_bc, but
+                                        Closed on the sides flagged in `nodata_sides`
+
+`nodata_sides` (keyword, 0.11.0): the mesh's per-cell bit mask of the sides
+that faced a dropped nodata pixel (`static_vars["nodata_sides"]` of a
+raster-aligned Cartesian mesh; `_nodata_side_closed`), or `nothing`. Those
+ghost edges start Closed; the explicit boundary inputs applied after this
+(.bci entries, --bc-file) can still open them.
+
+Ghost edge geometry: `_build_ghost_geometry` (width of the unshared side,
+L, outward normal, interior neighbour, SGS slot/slope/sill); the sill is the
+cell's bed for standard flow, the SGS face sill or lowest ground for SGS
+(`_assemble_ghost_edges`).
 """
 function _build_ghost_edges(cells       :: Vector{A5Grid.A5Cell},
                               adj         :: Dict{String,Vector{String}},

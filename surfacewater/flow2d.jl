@@ -1,29 +1,23 @@
 # surfacewater/flow2d.jl
 # ----------------------
-# Pure physics kernels for 2D diffusive-wave surface water modelling.
+# Physics kernels of the local-inertial (Bates et al. 2010) face flux —
+# standard flow and SGS — and the constants and defaults they share: g,
+# HFLOW_THRESHOLD, FROUDE_LIMIT, the Q-centring θ, friction (component or
+# vector), the Bates kernels (legacy and WLSQ-corrected), the SGS Manning R-A
+# kernels and face helpers (conveyance, flow path, critical-flow limit, Δt
+# depth), the CFL time step (`_cfl_dt`), the positivity donor scaling and the
+# open-boundary ghost fluxes. The full shallow-water solver is elsewhere
+# (surfacewater/swe_reference.jl).
 #
-# This file contains all functions and constants that depend only on scalar
-# hydraulic arguments — no FlowState, no mesh, no I/O.  The intent is:
+# The flux kernels take scalar arguments only (no FlowState, no mesh, no I/O);
+# the ones the solvers call are generic in the float type (`@fp T …`,
+# surfacewater/precision.jl, CLAUDE.md "Kernel bodies") and allocate nothing,
+# so the same bodies run on the CPU and in the device kernels
+# (surfacewater/kernels.jl, std_device.jl, sgs_device.jl). `_cfl_dt` and
+# `_positivity_scale!` take the state and are CPU-side.
 #
-#   1. These kernels are included by FloodModel.jl after the type definitions.
-#   2. They can also be included independently by external code (e.g. a 3DGeo
-#      plugin or a GPU kernel wrapper) without pulling in the full application.
-#   3. When the FlowState type boundary is formalised, this file becomes the
-#      body of a `module Flow2D` with a clean export list.
-#
-# GPU note: all @inline functions here take only Float64 scalars and have no
-# heap allocations — they map directly to CUDA device functions.  The step
-# functions (step_standard!, step_sgs!) in FloodModel.jl that call these in
-# a loop become the CUDA kernel launch wrappers.
-#
-# Process additions: for infiltration, evaporation, or other surface-water
-# processes, add a companion file (e.g. surfacewater/infiltration.jl) that
-# follows the same pattern: pure scalar kernels, no FlowState dependency,
-# included by FloodModel.jl.
-#
-# ENV["FLOODMODEL_INCLUDE_ONLY"] note: this file contains only definitions
-# and constants — no top-level executable code.  It is safe to include at
-# any point without triggering side effects.
+# Included by FloodModel.jl after the type definitions. Only definitions and
+# constants — no top-level executable code.
 
 # ---------------------------------------------------------------------------
 # Physical constants
@@ -219,9 +213,12 @@ normal.  cos θ is stored in EdgeList.cos_theta (1.0 = orthogonal).
     paper (point-spread test: NW–SE axis bias; planar slope test: 30–60°
     deviation from downslope). Use `_bates_flux_corrected` (WLSQ gradient
     reconstruction + skewness correction) for production simulations —
-    see FloodA5_NonOrthogonal_Correction_Plan.md. This function is
-    retained for benchmarking and A/B comparison only
-    (`--gradient-correction off`).
+    see FloodA5_NonOrthogonal_Correction_Plan.md.
+
+No solver calls this kernel (`--gradient-correction off` runs
+`_bates_flux_limited`); it is kept as the unlimited reference the unit tests
+check the other kernels against (`test/test_edge_geometry.jl`,
+`test/test_noc_correction.jl` T-NOC4, `test/test_wp1_vector_friction.jl`).
 """
 @inline function _bates_flux(q_prev     :: Float64,
                               wse_i      :: Float64,
@@ -409,10 +406,12 @@ head instead of a raw WSE difference scaled by `cos_theta`.
 Returns volumetric flux Q (m³/s). Sign convention matches `_bates_flux`:
 Q < 0 when WSE_i > WSE_j (flow i→j). Returns 0.0 if h_flow ≤ HFLOW_THRESHOLD.
 
-This function is selected by `step_standard!`/`step_sgs!` Phase A when
-`state.gradient_correction == true` (on for standard flow under `--scheme
-recommended`; docs/HYDRAULICS.md §7); see `_bates_flux` for the uncorrected
-two-point path used when `false` (SGS, and `--scheme legacy`).
+No solver calls this kernel: standard flow's Phase A runs the limited
+variant, `_bates_flux_limited_corrected`, when `state.gradient_correction`
+is true (docs/HYDRAULICS.md §7), and `_bates_flux_limited` otherwise. It is
+kept as the unlimited reference the unit tests check against
+(`test/test_noc_correction.jl` T-NOC4, `test/test_wp1_vector_friction.jl`,
+`test/test_analytical_gradient_threeway.jl`).
 """
 @inline function _bates_flux_corrected(q_prev :: Float64,
                                         h_flow :: Float64,

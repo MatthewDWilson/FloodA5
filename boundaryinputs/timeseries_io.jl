@@ -1,33 +1,33 @@
 # boundaryinputs/timeseries_io.jl
 # --------------------------------
-# Time-series file I/O for boundary condition inputs.
+# Time-series file I/O for the inputs that vary in time: inflow hydrographs
+# (--inflow-point, .bci QVAR entries) and uniform rain (--rainfall-series,
+# boundaryinputs/rainfall.jl), and the LISFLOOD-FP .bci file.
 #
 # Supported formats
 # -----------------
-#   LisfloodBDYReader  — LISFLOOD-FP .bdy file (one or more named series)
-#   TwoColumnCSVReader — plain two-column CSV (t_s, Q_m3s); auto-detects header
+#   LisfloodBDYReader  — LISFLOOD-FP .bdy file (one or more named series,
+#                        "value time" rows, time unit per series)
+#   TwoColumnCSVReader — plain two-column CSV (time s, value); auto-detects a
+#                        header row; a .bdy path is handed to the BDY reader
+#   auto_timeseries_reader(path) chooses by extension.
 #
 # Reader abstraction
 # ------------------
 # All readers implement:
 #   read_timeseries(reader) → Dict{String, Tuple{Vector{Float64}, Vector{Float64}}}
-# where the Dict maps series name → (t_seconds, Q_m3s).
-# For single-series files (CSV, single-series .bdy), the dict has one entry
-# keyed by the filename stem.
+# where the Dict maps series name → (t_seconds, values): the .bdy series'
+# own names; a CSV's single series is keyed by the filename stem.
+#
+# check_hydrograph(t, Q, name) refuses a series that cannot be an inflow
+# (0.27.0: times out of order, negative or non-finite values).
 #
 # BCI file parsing
 # ----------------
-# parse_bci_file(path; epsg=nothing) → Vector{BCIEntry}
-# Parses a LISFLOOD-FP .bci file and returns structured entries.
-# The companion .bdy file (same directory, referenced by QVAR entries) is
-# located and read automatically.
-#
-# Future additions
-# ----------------
-# WaterML2Reader <: AbstractTimeSeriesReader
-# CFNetCDFGaugeReader <: AbstractTimeSeriesReader
-# HydroMLReader <: AbstractTimeSeriesReader
-# All follow the same read_timeseries interface.
+# parse_bci_file(path; bdy_path = nothing) → (Vector{BCIEntry}, series)
+# Parses a LISFLOOD-FP .bci file (point P, edge N/E/S/W and F entries) and
+# reads the companion .bdy file (same stem, for QVAR entries) when present.
+# Coordinates are returned as in the file; the caller converts them.
 
 abstract type AbstractTimeSeriesReader end
 
@@ -84,9 +84,10 @@ Reader for LISFLOOD-FP .bdy boundary data files.
 File format (one or more named series per file), per the LISFLOOD-FP manual
 §3.2.5:
 
+    File header (a free-text first line, skipped)
     SERIES_NAME
-    N                     # number of time steps
-    seconds               # time unit: seconds | hours | days
+    N   seconds           # number of rows and the time unit, on one line:
+                          #   seconds | minutes (mins) | hours | days
     0.0    0.0            # Value1  Time1
     5.2    3600           # Value2  Time2
     ...

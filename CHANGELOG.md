@@ -33,6 +33,58 @@ fully resolves the bias on its own.
 
 ## [Unreleased]
 
+Audit work packages G and H (agent-hub #37, #64): documentation, stale
+comments, dead code and the test layout. No result changes: Float64 runs
+are bit-identical (no ⚠ entry).
+
+### Fixed
+- `A5Grid.cell_to_lonlat`, `cell_to_boundary`, `cell_to_children`,
+  `cell_to_parent`, `get_resolution`, `grid_disk_neighbours` and
+  `migrate_cell_id` failed (`OverflowError`) under pya5 1.x for every A5 id
+  ≥ 2^63: `_to_pyint` passed ids as signed Int64, pya5 0.x's convention.
+  pya5 1.x now gets the unsigned id. Mesh generation (through
+  `a5_bridge.py`) and simulations never called these; `build_sgs_tables!`
+  on an A5 mesh without adjacency did (`grid_disk_neighbours`). Found by
+  `test/test_a5grid.jl`, now in CI.
+- Docs that disagreed with the code: SGS momentum was called "the next
+  development" (README engine table and roadmap, METHODS §3.3, HYDRAULICS
+  §9.7) — `--sgs-momentum advection` exists, opt-in, since 0.19.0; the 0.1 s
+  Δt floor (HYDRAULICS §5's formula, METHODS §4, ARCHITECTURE's step
+  outline) — none by default since 0.25.0.
+- File headers and docstrings that described old code: `flow2d.jl` (it
+  called the model diffusive-wave), `boundary_conditions.jl` (boundary cells
+  by neighbour count, N/E/S/W `.bci` entries unsupported, "Phase E"),
+  `eta_filter.jl` (filter off by default — it is 0.05 for standard flow
+  under `recommended`), `A5Grid.jl` (an A5-only interface; it holds every
+  mesh family), `timeseries_io.jl` (`parse_bci_file`'s signature), the
+  `.bdy` format in `LisfloodBDYReader`'s docstring (count and unit on one
+  line), `_bates_flux` / `_bates_flux_corrected` (said to run under
+  `--gradient-correction off`; no solver calls them), `step_standard!`.
+  Three docstrings attached to the wrong object moved onto theirs
+  (`_build_edge_list`, `_build_ghost_edges`, `BCType`).
+
+### Removed
+- The debug log of `step_standard!`'s first two calls (NaN counts, sample
+  cells); the frozen `step_standard_reference!` keeps its own.
+- Dead code: `_haversine_deg`, `DONOR_EDGE_DIVISOR` (no reader), three
+  unused locals in `step_standard!`. Kept: `N_SIDES` (test fixtures and
+  `prepare_mesh`'s neighbour ceiling for a mesh without adjacency) and
+  `_bates_flux` / `_bates_flux_corrected` (the unlimited kernels three CI
+  tests check the others against).
+
+### Changed
+- `FlowState` is `Base.@kwdef`: it can be built by keyword, the 31 original
+  fields required, the appended ones defaulting as the positional shims do.
+  Every positional form is unchanged (`test/test_wp0_regressions.jl` W7).
+- Tests: `test/test_a5grid.jl` and `test/test_bdy_load.jl` (now with
+  assertions: the Carlisle `.bdy`, the format's rules, truncated and
+  out-of-order series, units) run in CI. `ci/run_tests.sh` lists the
+  `test_*.jl` files it does not run, with the reason (`NOT_IN_CI`: scripts
+  over hand-made runs, CairoMakie, git-ignored data), and fails on a test
+  file in neither list.
+- `Manifest.toml` is no longer in `.gitignore` (it was already tracked; the
+  paper versions pin it). No package version changes.
+
 ## [0.29.0] — 2026-12-25
 
 Sources enter in the middle of the step (MINOR: default results change;

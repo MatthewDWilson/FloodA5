@@ -13,6 +13,8 @@
 #   W5  _compute_velocity! recovers a uniform velocity field exactly (m/s)
 #   W6  Lake at rest: a still, non-flat water surface stays still under every
 #       flux/momentum option (legacy, WLSQ-corrected, diamond, cell momentum)
+#   W7  FlowState by keyword (Base.@kwdef, 0.29 audit) equals the positional
+#       forms
 #
 # Uses a small Cartesian mesh generated in-process — no Python mesh bridge,
 # no data files.  (pya5 must still be importable, because A5Grid's __init__
@@ -212,6 +214,30 @@ end
     max_dev, max_flux = _lake_case(; kw...)
     @test max_dev  < 1e-10
     @test max_flux < 1e-10
+end
+
+# ---------------------------------------------------------------------------
+# W7 — FlowState by keyword (Base.@kwdef, 0.29 audit WP H). The positional
+# forms are untouched (every hand-built fixture in test/ uses them); the
+# keyword form takes all 45 fields, or the first 31 with the appended ones
+# defaulted exactly as the 31-argument positional shim does.
+@testset "W7 — FlowState keyword constructor" begin
+    st    = initialise_flow_model(_cart_mesh(nr = 3, nc = 3), StandardFlow())
+    names = fieldnames(FlowState)
+    @test length(names) == 45
+    full = FlowState(; (f => getfield(st, f) for f in names)...)
+    @test all(getfield(full, f) === getfield(st, f) for f in names)
+    req = names[1:31]
+    kw  = FlowState(; (f => getfield(st, f) for f in req)...)
+    pos = FlowState((getfield(st, f) for f in req)...)
+    for f in names
+        a = getfield(kw, f); b = getfield(pos, f)
+        @test a isa StepWorkspace ? b isa StepWorkspace : isequal(a, b)
+    end
+    @test kw.max_neighbours == N_SIDES && kw.friction_model === :component &&
+          kw.limiter === :legacy && kw.open_boundary === :legacy &&
+          kw.friction_face === :legacy && kw.swe === nothing && kw.sgs_mom === nothing
+    @test_throws UndefKeywordError FlowState(; (f => getfield(st, f) for f in names[2:31])...)
 end
 
 println("\nWP0 regression tests complete.")

@@ -147,31 +147,22 @@ _web_vis(m::Symbol) = m === :cesium || m === :giro3d
 
 # Number of sides (neighbours) of an A5 pentagon interior cell.
 #
-# NOTE (cartesian-formulation branch, generalisation refactor): this constant
-# is retained ONLY as a convenience literal for A5-specific test fixtures and
-# for the derivation comment below — production geometry-dependent code no
-# longer reads it directly. The actual mesh-wide neighbour ceiling is now a
-# per-mesh, runtime-derived quantity, `FlowState.max_neighbours` (computed in
-# `initialise_flow_model` from the mesh's own adjacency, not assumed to be
-# 5), so that a non-pentagonal backend (Cartesian: 4; a future mixed
-# hex/pentagon or hex/quad tiling such as IGEO7/HEALPix: 6+) sizes and caps
-# everything correctly without editing this constant or any of the functions
-# that used to read it. See `_donor_edge_divisor(state)` below and
-# `FlowState.max_neighbours`'s docstring. A future refactor could retire this
-# constant entirely once the A5 test-fixture files are updated to stop
-# referencing it directly; not done in this pass to avoid touching ~15 test
-# files for a change with no behavioural effect on A5 itself.
+# Retained as a convenience literal for A5-specific test fixtures (about ten
+# test files size their adjacency arrays with it) and as the neighbour
+# ceiling of a mesh without adjacency (`prepare_mesh`). Production geometry
+# code reads the per-mesh `FlowState.max_neighbours` instead (CLAUDE.md
+# gotcha 4), so non-pentagonal meshes (Cartesian: 4; hexagonal DGGS: 6+;
+# triangles: 3) size and cap everything correctly.
 #
 # The per-edge donor limiter caps each edge transfer at
-# volume[donor] / (2 * max_neighbours). Divisor = 2*N_SIDES = 10 for A5:
-# even if all 5 edges of a cell fire simultaneously, the maximum total
+# volume[donor] / (2 * max_neighbours) — `_donor_edge_divisor(state)`; 10 on
+# A5: even if all 5 edges of a cell fire simultaneously, the maximum total
 # outflow is 5 * V/10 = V/2 = 50%, preserving the intended half-step
-# stability criterion.  (Divisor = N_SIDES = 5 allowed 100% drainage when all
-# edges fired together, driving oscillations — Bug 49 Fix A.) The same ×2
-# safety-margin reasoning applies verbatim to any neighbour count — see
-# `_donor_edge_divisor`.
+# stability criterion.  (Divisor = 5 allowed 100% drainage when all edges
+# fired together, driving oscillations — Bug 49 Fix A.) The A5-only constant
+# DONOR_EDGE_DIVISOR = 10 that preceded it was removed in the 0.29 audit
+# (WP H; it had no reader).
 const N_SIDES           = 5
-const DONOR_EDGE_DIVISOR = 2 * N_SIDES   # = 10, A5-specific default; see note above
 
 """
     _norm_cell_id(id::AbstractString) -> String
@@ -192,10 +183,6 @@ applicable, so every other backend's own ID scheme passes through
 unmodified rather than crashing here.
 """
 @inline _norm_cell_id(id::AbstractString)::String = A5Grid._norm_hex_id(id)   # 0.10.0: fast path
-
-# ---------------------------------------------------------------------------
-# Flow model types
-# ---------------------------------------------------------------------------
 
 # ---------------------------------------------------------------------------
 # Flow model types
@@ -427,8 +414,23 @@ StepWorkspace() = StepWorkspace(Float64[], Float64[], Float64[], Float64[], Floa
 """
     BCType
 
-Boundary condition type for domain-edge (ghost) edges.
-See `boundaryinputs/boundary_conditions.jl` for full documentation.
+Boundary condition type for domain-edge (ghost) edges
+(`boundaryinputs/boundary_conditions.jl`).
+
+  Closed       — no flux through this boundary edge (--closed-boundaries,
+                 .bci CLOSED, QFIX/QVAR edge entries, --bc-file features).
+  ZeroGradient — open outflow, the default. With --open-boundary normal
+                 (the default since 0.3.0) a free outflow at normal depth: the
+                 ghost continues the bed slope from the inward neighbour at the
+                 boundary cell's depth; with legacy, it extrapolates the water-
+                 surface slope from a neighbour (`_ghost_wse`; docs/HYDRAULICS.md
+                 §11.2).
+  Critical     — critical-depth outflow: the ghost WSE is
+                 sill + (2/3)(WSE − sill) (`_ghost_wse`).
+  FixedWSE     — prescribed water surface elevation (tide / downstream stage).
+                 Not implemented: skipped with a warning.
+  FixedQ       — prescribed outflow discharge. Not implemented: skipped with
+                 a warning.
 """
 @enum BCType begin
     Closed
@@ -533,8 +535,15 @@ Fields are in mesh.cells order (index i ↔ cell i).
 `edges` holds all undirected mesh edges; `adj_matrix` is retained for
 neighbour queries (wet/dry triggers, BC injection) independently of the
 flux computation.
+
+Construction: positionally (all 45 fields, or the shorter legacy forms
+below, which default the fields appended since), or by keyword
+(`Base.@kwdef`, 0.29 audit WP H): the first 31 fields are required keywords,
+the appended ones (`max_neighbours` onwards) default as the positional
+shims do — `FlowState(; cell_ids = …, …, diamond_table = nothing)` equals
+the 31-argument call.
 """
-mutable struct FlowState
+Base.@kwdef mutable struct FlowState
     cell_ids    :: Vector{String}
     water_depth :: Vector{Float64}   # m above local bed (diagnostic)
     volume      :: Vector{Float64}   # m³ stored — primary state variable
@@ -660,7 +669,7 @@ mutable struct FlowState
     # this field existed. The ACTUAL neighbour count for a specific cell i
     # is always available on demand — count(!iszero, view(adj_matrix,:,i))
     # — so no separate per-cell array is stored here.
-    max_neighbours :: Int
+    max_neighbours :: Int = N_SIDES
     # ── Friction model (WP1, 2026-10) ──────────────────────────────────────
     # :component (default, Bates 2010 / LISFLOOD-FP ACC: friction uses the
     # face-normal |q_n| only) or :vector (friction and the Froude limiter use
@@ -668,49 +677,50 @@ mutable struct FlowState
     # Under :vector the cell-vector reconstruction (Phase F) runs every step
     # whatever the momentum model. Set via --friction-model. See flow2d.jl
     # "Friction model" and FloodA5_Review_and_ForwardPlan_2026-10.md §3.
-    friction_model :: Symbol
+    friction_model :: Symbol = :component
     # ── Limiters and CFL (WP2, 2026-10) ────────────────────────────────────
     # limiter: :legacy (default — per-edge volume limiter Fix B + per-edge
     # donor cap in Phase B) or :positivity (one positivity-preserving scale
     # factor per donor cell, applied to all of its outflows; see flow2d.jl
     # _positivity_scale!). Set via --limiter.
-    limiter        :: Symbol
+    limiter        :: Symbol = :legacy
     # cfl_mode: :legacy (default — √(min area) with the 99th-percentile depth)
     # or :local (per-cell max-reduction of √(g h_i)/ℓ_i; see _cfl_dt).
     # Set via --cfl-mode.
-    cfl_mode       :: Symbol
+    cfl_mode       :: Symbol = :legacy
     # cell_length: ℓ_i = 4A_i/P_i (m), the per-cell CFL length for
     # cfl_mode = :local; P_i includes ghost (domain-edge) faces. Built in
     # initialise_flow_model; empty for hand-built states (→ √A fallback).
-    cell_length    :: Vector{Float64}
+    cell_length    :: Vector{Float64} = Float64[]
     # ── Q-centring partners (WP2c, 2026-10) ────────────────────────────────
     # :legacy (default — partner fluxes added as stored), :oriented (sign of
     # reversed partners flipped; the signs live in edges.collinear_i/j) or
     # :consistent (partners also mapped onto the edge normal with the cell
     # vectors; Phase F then runs every step). See _q_centred_consistent.
-    q_centre_mode  :: Symbol
+    q_centre_mode  :: Symbol = :legacy
     # ── Reused per-step work arrays (WP4, 2026-10) — see StepWorkspace ────
-    ws             :: StepWorkspace
+    ws             :: StepWorkspace = StepWorkspace()
     # ── Free-surface filter (D4, 2026-10) ─────────────────────────────────
     # C_s of the conservative η high-pass filter (surfacewater/eta_filter.jl);
-    # 0.0 = off (the default). Set via --eta-filter. Standard flow only.
-    eta_filter_cs  :: Float64
+    # 0.0 = off. Set via --eta-filter (default from --scheme: 0.05 for
+    # standard flow under recommended). Standard flow only.
+    eta_filter_cs  :: Float64 = 0.0
     # ── Momentum damping (D6′, 2026-10) ────────────────────────────────────
     # C_m of the divergence-free damping of circulating face discharges
     # (surfacewater/momentum_damping.jl); 0.0 = off (the default). Scale
     # :wave (ν = C_m·√(gh)·ℓ) or :flow (ν = C_m·|u|·ℓ). Set via
     # --momentum-damping / --momentum-damping-scale. Standard flow only.
-    mom_damping_cs    :: Float64
-    mom_damping_scale :: Symbol
+    mom_damping_cs    :: Float64 = 0.0
+    mom_damping_scale :: Symbol = :wave
     # ── Shallow-water reference solver (R1, 2026-10) ────────────────────────
     # Geometry and work arrays of `--flow-model swe` (SWEFlow); `nothing` for
     # the local-inertial solvers. See surfacewater/swe_reference.jl.
-    swe               :: Union{Nothing,SWEWork}
+    swe               :: Union{Nothing,SWEWork} = nothing
     # ── Open boundaries (0.3.0) ──────────────────────────────────────────────
     # :normal — ZeroGradient faces extrapolate the bed slope from the inward
     # neighbour at the cell's own depth (normal-depth free outflow); :legacy —
     # the water-surface slope from the most outward neighbour, as before 0.3.0.
-    open_boundary     :: Symbol
+    open_boundary     :: Symbol = :legacy
     # ── Face Manning's n (0.12.0) ──────────────────────────────────────────
     # :harmonic — every flow model takes a face's n as the harmonic mean of
     # its two cells', 2/(1/n_i + 1/n_j) (n_i when they are equal; the CLI
@@ -718,13 +728,13 @@ mutable struct FlowState
     # standard flow, (n_i + n_j)/2 in SGS and in SWE's eddy viscosity. Ghost
     # faces take the boundary cell's n either way. Set via --friction-face;
     # see `_face_n_std` / `_face_n_mean` (surfacewater/kernels.jl).
-    friction_face     :: Symbol
+    friction_face     :: Symbol = :legacy
     # ── SGS momentum (Track M) ────────────────────────────────────
     # Face geometry and scratch of `--sgs-momentum advection`
     # (surfacewater/sgs_momentum.jl, HYDRAULICS §9.8); `nothing` under the
     # default `none` and for the other flow models. No state of its own: the
     # discharges stay in edges.flux_Q.
-    sgs_mom           :: Union{Nothing,SGSMomWork}
+    sgs_mom           :: Union{Nothing,SGSMomWork} = nothing
 end
 
 # 0.12.0: `friction_face` was appended as field 44. The 43-argument form
@@ -1178,11 +1188,10 @@ end
 """
     _donor_edge_divisor(state) -> Float64
 
-Mesh-aware replacement for the A5-specific `DONOR_EDGE_DIVISOR` constant:
-`2 * state.max_neighbours`. Same ×2 safety-margin reasoning as the constant's
-declaration comment (even if every one of a cell's edges fires
-simultaneously, total outflow is capped at 50% of the donor's volume), just
-evaluated against this mesh's own neighbour ceiling instead of an assumed 5.
+The per-edge donor cap's divisor, `2 * state.max_neighbours` (see the comment
+at `N_SIDES`): even if every one of a cell's edges fires simultaneously, total
+outflow is capped at 50% of the donor's volume, on this mesh's own neighbour
+ceiling (it replaced the A5-only constant 10).
 """
 @inline _donor_edge_divisor(state::FlowState) = 2.0 * state.max_neighbours
 
@@ -1627,13 +1636,6 @@ _interval_index(t::Float64, interval::Float64) = floor(t / interval + 1e-9)
 # Flow model helpers
 # ---------------------------------------------------------------------------
 
-"""Haversine-based angular distance in degrees — fast scalar approximation."""
-function _haversine_deg(lon1, lat1, lon2, lat2)
-    dlat = lat2 - lat1
-    dlon = lon2 - lon1
-    return sqrt(dlat^2 + (dlon * cosd((lat1 + lat2) / 2))^2)
-end
-
 """
     _build_adjacency_shared_vertices(mesh) → Dict{String,Vector{String}}
 
@@ -2044,25 +2046,6 @@ end
 
 
 """
-    _build_edge_list(cells, id_idx, adj, areas, sill_matrix) → EdgeList
-
-Build a flat list of all undirected edges in the mesh.  Each edge is stored
-exactly once with `cell_i < cell_j` (canonical lower-index convention).
-
-Accepts an optional pre-computed `sill_matrix` (max_nb × n) from SGS
-pre-processing.  If `nothing`, sills default to `max(elev_i, elev_j)` and
-must be overridden by the caller for SGS runs.
-
-Works for mixed A5 resolution levels — cell geometry is read directly from
-`A5Cell.boundary` and centre coordinates, making no assumption of uniform
-cell size.  This makes the function valid for Phase 3 multi-resolution meshes
-without modification.
-
-Logs the edge count, and the min/mean/max of cos θ for the non-orthogonality
-distribution of the loaded mesh.
-"""
-
-"""
     _check_mesh_connectivity(edges, n_cells) → Vector{Int}
 
 Finds connected components in the cell graph using BFS.
@@ -2122,6 +2105,21 @@ function _check_mesh_connectivity(edges::EdgeList, n_cells::Int)::Vector{Int}
     return component
 end
 
+"""
+    _build_edge_list(cells, id_idx, adj, areas, sill_matrix = nothing,
+                     elevations = nothing) → EdgeList
+
+Build a flat list of all undirected edges in the mesh.  Each edge is stored
+exactly once with `cell_i < cell_j` (canonical lower-index convention).
+The geometry comes from `_build_edge_geometry`, the sills from `_edge_sills`.
+
+Accepts an optional pre-computed `sill_matrix` (max_nb × n) from SGS
+pre-processing, looked up by adjacency slot.  If `nothing`, sills are the
+higher of the two cells' `elevations` (0 without them).
+
+Cell geometry is read directly from `A5Cell.boundary` and the centre
+coordinates, with no assumption of uniform cell size or of the polygon type.
+"""
 function _build_edge_list(cells       :: Vector{A5Cell},
                            id_idx      :: Dict{String,Int},
                            adj         :: Dict{String,Vector{String}},
@@ -2818,7 +2816,7 @@ Called as Phase D of `step_standard!` after the interior edge scatter.
 For each ghost edge whose BC type is not Closed:
   1. Compute ghost-cell WSE via `_ghost_wse`.
   2. Call `_bates_ghost_flux` to get Q_out and updated q_stored.
-  3. Apply donor cap (same DONOR_EDGE_DIVISOR as interior edges).
+  3. Apply donor cap (same `_donor_edge_divisor` as interior edges).
   4. Subtract volume from the boundary cell; accumulate in `state.vol_removed`.
   5. Update `ghost_edge.flux_prev` (Fix C write-back for ghost edges).
 """
@@ -3020,7 +3018,9 @@ function _compute_velocity!(state::FlowState)
     end
 end
 
-# Debug counter for step_standard! — counts calls, logs first 2
+# Call counter for the frozen step_standard_reference!'s first-call log
+# (surfacewater/reference_steps.jl); tests set it to typemax(Int) to silence
+# that log. The live step_standard! logs nothing per step.
 const _step_debug_count = Ref{Int}(0)
 
 """
@@ -3033,72 +3033,29 @@ primary state variable; water_depth is a derived diagnostic.  The sill
 between adjacent cells is the maximum of their two bed elevations.  The
 slope distance L is stored in `state.edges.L`.
 
-## Parallel two-phase design
+`sources` (a function or `nothing`) is the `--source-order mid` hook: called
+after Phase A, before the positivity limit and the volume update.
 
-The combined read-compute-scatter loop is split into three phases so that
-the expensive flux computation is embarrassingly parallel while the
-write-hazard (multiple edges sharing a cell) is confined to a cheap serial
-scatter pass.
+## Phases (threaded with Polyester `@batch per=core`)
 
-**Phase A — edge flux computation** (`Threads.@threads`, one task per edge):
-  - Reads `state.volume`, `elevation`, `cell_area`, `manning_n` — all
-    read-only during this phase; no writes to cell state.
-  - Writes only to `edge_vol[e]` and `edges.flux[e]`, each indexed by `e`
-    (unique per thread — no data race).
-  - `_bates_flux` is a pure function with no side effects.
+**Phase A — face fluxes** (`_face_flux_std_all!` / `_face_flux_std_list!`,
+`surfacewater/kernels.jl`; one iteration per edge, or per active edge):
+  - Reads cell state only; writes only `edge_vol[e]` and `edges.flux[e]`.
+  - `_bates_flux_limited` / `_bates_flux_limited_corrected` are pure.
 
-**Phase B — dV scatter with donor limiter** (serial):
-  - Applies the Bug-46 per-edge donor limit using the start-of-step volume
-    (still unmodified) then accumulates into `dV[ci]` / `dV[cj]`.
-  - Must be serial: `ci` and `cj` are not unique across edges, so
-    concurrent `+=` would race.  Cost is O(n_edges) additions — negligible.
+**Phases B + C — positivity limit and volume update** (`_positivity_scale_gather!`,
+`_gather_apply!`): a per-cell gather over the cell's edges, so every
+iteration writes only its own cell — no atomics, deterministic.
 
-**Phase C — cell volume update** (`Threads.@threads`, one task per cell):
-  - Each thread works on a unique index `i` — no data race.
-
-## GPU roadmap
-When `SOLVER_BACKEND[] == :gpu` (Phase 5):
-  - Phase A → CUDA kernel, one thread per edge.
-  - Phase B → `CUDA.@atomic` scatter-add kernel, or prefix-sum reduce.
-  - Phase C → CUDA kernel, one thread per cell.
-  The interface between phases (edge_vol, dV vectors) is the same for
-  both CPU and GPU paths; only the dispatch changes.
+Then D (open boundaries), D2 (η filter), E (velocity), F (cell vectors) and
+G (momentum damping). The device backends run the same kernel bodies
+(`surfacewater/std_device.jl`); the frozen pre-kernel version is
+`step_standard_reference!` (`surfacewater/reference_steps.jl`).
 """
 function step_standard!(state::FlowState, dt::Float64; velocity::Bool = true, sources = nothing)
     n     = length(state.cell_ids)
     edges = state.edges
     ne    = edges.n_edges
-
-    # ── Debug: log NaN/depth state before flux loop (first 2 calls) ───────
-    if _step_debug_count[] < 2
-        _step_debug_count[] += 1
-        k = _step_debug_count[]
-        n_nan_vol   = count(isnan, state.volume)
-        n_nan_elev  = count(isnan, state.elevation)
-        n_nan_area  = count(isnan, state.cell_area)
-        n_zero_area = count(a -> a <= 0.0, state.cell_area)
-        vol_sum     = sum(v for v in state.volume if isfinite(v); init=0.0)
-        max_depth   = maximum(state.water_depth; init=0.0)
-        @info "step_standard! call $k: NaN_vol=$n_nan_vol  NaN_elev=$n_nan_elev" *
-              " NaN_area=$n_nan_area  zero_area=$n_zero_area" *
-              " vol_sum=$(round(vol_sum,sigdigits=4))" *
-              "  max_water_depth=$(round(max_depth,sigdigits=4))"
-        if n_nan_vol > 0
-            bad = findall(isnan, state.volume)
-            @warn "  NaN volumes at indices: $(bad[1:min(5,end)])"
-        end
-        # Sample up to the first 3 cells plus the max-volume cell, for context
-        # on small synthetic meshes (unit tests can have as few as 1-2 cells).
-        # unique() avoids printing the same cell twice when argmax coincides
-        # with one of the first three, or when n < 3.
-        sample_idxs = unique(filter(i -> 1 <= i <= n, [1, 2, 3, argmax(state.volume)]))
-        for i in sample_idxs
-            wse = state.elevation[i] + state.volume[i] / _area_or_one(state.cell_area[i])
-            @info "  cell[$i]: vol=$(round(state.volume[i],sigdigits=4))" *
-                  "  depth=$(round(state.water_depth[i],sigdigits=4))" *
-                  "  wse=$(round(wse,sigdigits=6))"
-        end
-    end
 
     # ── Phase A: parallel edge flux computation ─────────────────────────────────────
     # Each iteration reads cell state (read-only) and writes to unique edge
@@ -3172,14 +3129,9 @@ function step_standard!(state::FlowState, dt::Float64; velocity::Bool = true, so
     # (Fix B) is disabled — the kernels skip it when depth_donor ≤ 0 — and
     # positivity is enforced per donor cell in Phase B instead. --limiter
     # hybrid keeps Fix B and replaces only the per-edge donor cap.
+    # (Fix B, the donor cap `_donor_edge_divisor` and vector friction — qvec
+    # from the previous step's Phase F — are applied inside the Phase A kernel.)
     positivity = state.limiter !== :legacy
-    keep_fixB  = state.limiter !== :positivity
-    donor_div  = _donor_edge_divisor(state)
-
-    # WP1 (2026-10): vector friction. qvec_u/qvec_v hold the cell discharge
-    # vectors reconstructed by Phase F at the end of the previous step (zero
-    # before the first step, which reduces to component friction).
-    vector_friction = state.friction_model === :vector
 
     # Phase A as a kernel (WP4 stage 2, surfacewater/kernels.jl): options as
     # type parameters, arrays passed explicitly. The loop body it replaces is
@@ -3197,8 +3149,8 @@ function step_standard!(state::FlowState, dt::Float64; velocity::Bool = true, so
 
     # ── Phase B: serial dV scatter ─────────────────────────────────────────────
     # _bates_flux_limited already bounds the transfer via the Froude and volume
-    # limiters.  The DONOR_EDGE_DIVISOR cap is retained as a last-resort
-    # mass-conservation guard (should rarely trigger).
+    # limiters.  The per-edge donor cap (`_donor_edge_divisor`, under
+    # --limiter legacy) is retained as a last-resort mass-conservation guard.
     # state.volume[] is the start-of-step snapshot (Phase A did not modify it)
     # plus, under --source-order mid, this step's sources: the positivity
     # limit lets a cell pass on what it receives in the same step.

@@ -520,8 +520,8 @@ edge_vol_capped = min(edge_vol, state.volume[donor] / _donor_edge_divisor(state)
 # _donor_edge_divisor(state) = 2 * state.max_neighbours
 # A5: 2*5=10 -> <=50% total drain across all 5 edges
 # Cartesian (mesh/CartesianGrid.jl): 2*4=8 -> <=50% total drain across all 4 edges
-# (DONOR_EDGE_DIVISOR = 10 still exists as the old A5-only constant, kept
-#  for existing test fixtures — production code uses the line above.)
+# (DONOR_EDGE_DIVISOR = 10 was the old A5-only constant, kept for test
+#  fixtures until the 0.29 audit removed it — production code uses the line above.)
 ```
 
 The same clipped value is applied to both donor and recipient, so mass is
@@ -614,9 +614,10 @@ work, both touching this document's earlier sections:
 `state.max_neighbours` instead — 5 on A5, 4 on the new Cartesian backend
 (`mesh/CartesianGrid.jl`, a plain rectangular grid, pure Julia, no Python
 bridge), computed once from the loaded mesh's own adjacency rather than
-assumed. `N_SIDES`/`DONOR_EDGE_DIVISOR` still exist as module constants in
-`FloodModel.jl`, but only as legacy defaults for existing A5 test fixtures
-— production code no longer reads either directly. Everything else in this
+assumed. `N_SIDES` still exists as a module constant in `FloodModel.jl`,
+as a legacy default for existing A5 test fixtures (`DONOR_EDGE_DIVISOR`,
+which had no reader, was removed in the 0.29 audit) — production code no
+longer reads it directly. Everything else in this
 document (the governing equation, sign convention, CFL formula, dry-edge
 threshold, sill elevation, SGS solver, velocity computation) is unchanged
 and applies identically regardless of mesh backend; the face-flux/geometry
@@ -3321,10 +3322,10 @@ Key functions:
 | `_bates_flux_corrected` / `_bates_flux_limited_corrected` | WLSQ or diamond-corrected driving head, standard flow. See `HYDRAULICS.md` §7. |
 
 Constants: `_G = 9.81`, `HFLOW_THRESHOLD = 0.001`, `FROUDE_LIMIT = 0.8`.
-`N_SIDES = 5` and `DONOR_EDGE_DIVISOR = 10` (`= 2 × N_SIDES`) still exist in
-`FloodModel.jl`, but only as **A5-specific legacy defaults** kept for the
-existing A5 test fixtures — production code no longer reads either
-directly. The live, mesh-derived equivalents are `state.max_neighbours`
+`N_SIDES = 5` still exists in `FloodModel.jl`, but only as an **A5-specific
+legacy default** kept for the existing A5 test fixtures (and
+`DONOR_EDGE_DIVISOR = 10`, `= 2 × N_SIDES`, until the 0.29 audit removed
+it) — production code no longer reads either directly. The live, mesh-derived equivalents are `state.max_neighbours`
 (5 on A5, 4 on the Cartesian backend, derived from the loaded mesh's own
 adjacency) and `_donor_edge_divisor(state) = 2.0 * state.max_neighbours`,
 and the Fix B volume limiter in `_bates_flux_limited`/

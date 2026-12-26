@@ -1,21 +1,31 @@
 """
 A5Grid.jl
 ---------
-Julia interface to the A5 pentagonal DGGS.
+The polygon mesh of every mesh family, its files, its DEM and SGS tables,
+and the A5 pentagonal DGGS interface. (The module keeps its first name: A5
+was the first family.)
 
-Architecture
-------------
-Mesh generation is delegated entirely to `a5_bridge.py` via subprocess.
-Python handles all pya5 calls, coordinate conventions, WKB encoding, and
-GeoParquet/GeoJSON writing — eliminating all PyCall interop issues with
-UInt64 cell IDs, pya5's internal coordinate conventions, and WKB geometry.
+Contents
+--------
+- Mesh types: `A5Mesh`/`A5Cell` (aliases `PolyMesh`/`PolyCell`) hold a mesh
+  of any family — A5, the other DGGS (mesh/DGGSGrid.jl), Cartesian
+  (mesh/CartesianGrid.jl), triangles and other planar polygons
+  (docs/MESHES.md); `MeshData` is the flat-array form a warm run reads from a
+  prepared file (0.18.1); `AnyMesh` is either.
+- Mesh files: GeoParquet load/save through `mesh/mesh_io.py` (columnar,
+  0.12.1; `FLOODA5_MESH_IO=legacy` the old path), GeoJSON.
+- DEM sampling (`sample_dem!` and below), SGS tables (`build_sgs_tables!`,
+  `SGSTable`, the face tables), the edge geometry shared by the solvers
+  (`_shared_edge`, `_edge_geometry`, `_polygon_area_m2`, `_haversine_m`).
+- Included here: `CRSEval.jl`, `CRSOps.jl` (coordinate operations, 0.13.0 /
+  0.17.0) and `RasterCells.jl` (the raster → cell operator, 0.11.1).
 
-Individual cell queries (lonlat_to_cell, cell_to_boundary, etc.) use PyCall
-directly for use in the flow model, with a GIL lock for thread safety.
-
-GPU/CPU parallelism is used for the point-in-polygon sampling step, which
-is the bottleneck at high resolution. The PIP kernel runs in parallel; the
-pya5 cell indexing runs serially in Python (GIL-safe).
+A5 mesh generation (`mesh_for_aoi`) samples the AOI with a point-in-polygon
+mask (CPU threads, or CUDA above `CUDA_PIP_THRESHOLD` points) and hands the
+points to `a5_bridge.py` in a subprocess, which does the pya5 calls, the
+WKB encoding and the file writing (no PyCall interop with UInt64 cell IDs).
+Single-cell queries (lonlat_to_cell, cell_to_boundary, …) use PyCall
+directly, under a lock.
 
 Static variables
 ----------------
@@ -1236,9 +1246,11 @@ end
 # Individual cell queries via PyCall (for flow model use)
 # ---------------------------------------------------------------------------
 
-# pya5 uses signed int64 internally (struct.pack '>q').
-# Pass UInt64 as reinterpreted Int64; receive back as Int64 or BigInt from PyCall.
-@inline _to_pyint(u::UInt64)  = PyObject(reinterpret(Int64, u))
+# pya5 0.x uses signed int64 internally (struct.pack '>q'): pass the UInt64 as
+# a reinterpreted Int64. pya5 1.x takes the unsigned id and refuses a negative
+# one (OverflowError for every id ≥ 2^63 until the 0.29 audit; test/test_a5grid.jl).
+# Ids come back as Int64 or BigInt from PyCall either way (`_to_hex`).
+@inline _to_pyint(u::UInt64)  = _A5_MAJOR[] >= 1 ? PyObject(u) : PyObject(reinterpret(Int64, u))
 @inline _hex_to_pyint(h::String) = _to_pyint(parse(UInt64, h, base=16))
 
 # BigInt mask handles both Int64 (possibly negative) and BigInt returns from PyCall
@@ -2455,7 +2467,8 @@ Usage
 -----
 Given a current stored volume V, look up the corresponding WSE via the
 inverse of vol_curve (linear interpolation).  The wetted area A follows
-directly.  Both lookups use Interpolations.jl for O(log n) binary search.
+directly.  Both lookups are O(log n) binary searches over the knots
+(`wse_from_volume`, `wetted_area_from_wse`; no interpolation package).
 """
 struct SGSTable
     elev_bins        :: Vector{Float64}   # WSE knots (n_bins)
