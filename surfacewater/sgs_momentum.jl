@@ -690,7 +690,8 @@ end
 """
     _sgs_mom_speed(state, ws, sm, i, aw) → Float64
 
-`_sgs_mom_speed_k` on the CPU state (`_cfl_dt_local`).
+`_sgs_mom_speed_k` on the CPU state, for one cell (diagnostics and tests;
+`_cfl_dt_local` builds the same arrays once and calls the kernel, 0.29.x).
 """
 _sgs_mom_speed(state::FlowState, ws::StepWorkspace, sm::SGSMomWork, i::Int, aw::Float64)::Float64 =
     _sgs_mom_speed_k(i, (wcx = ws.wcx, wcy = ws.wcy, cptr = ws.cptr, cedge = ws.cedge,
@@ -756,7 +757,7 @@ A function of the state alone. `a`: the arrays of `_sgs_mom_speed` or a device's
     end
 end
 
-"`_sgs_mom_res_rate_k` on the CPU state (`_cfl_dt_local`): `aw` floored, `awt` the cell's own wetted area."
+"`_sgs_mom_res_rate_k` on the CPU state, for one cell (as `_sgs_mom_speed`): `aw` floored, `awt` the cell's own wetted area."
 _sgs_mom_res_rate(state::FlowState, ws::StepWorkspace, sm::SGSMomWork, i::Int, aw::Float64, awt::Float64)::Float64 =
     _sgs_mom_res_rate_k(i, (cptr = ws.cptr, cedge = ws.cedge, flux_Q = state.edges.flux_Q,
                             ci = state.edges.cell_i, gptr = sm.gptr, gface = sm.gface,

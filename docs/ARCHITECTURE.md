@@ -959,7 +959,18 @@ for pya5 0.x: `LEGACY.md` §A3.
   step, when elevations, sills or areas change, and while more than half the
   cells hold water. The gather still covers every face, so the result is that
   of a full pass. See `_active_edges!`; any new state a face kernel reads must
-  be covered by its skip condition.
+  be covered by its skip condition. Geometry changes are counted, not
+  detected: code that changes the beds, sills or cell areas of a state that
+  has already stepped calls `geometry_changed!(state)` (a version counter in
+  the workspace; until 0.29.0 a key of three array sums, taken every step).
+- **Per-cell passes outside the step** — the local CFL rate
+  (`_cfl_dt_local`: `_cfl_rate_k!` for standard flow, the per-cell body
+  `_cfl_cell_rate` for SGS; the maximum taken over chunks, order-free), the
+  depth sync of the run loop and of the sources (`_sync_depths!`:
+  `_depth_std_k!`, `_depth_sgs_k!`), rain (`_rain_k!`, `_rain_field_k!`) and
+  the wet-cell count of the active set (`_count_wet`, integer sums) run on the
+  CPU threads with the device's kernel bodies; point sources stay serial
+  (their order matters where two share a cell).
 - **Cell order** — cells are permuted into Morton order before the flow
   model is built (`--cell-order spatial`, the default; output in file
   order). This changes round-off, and the local-inertial solvers amplify
@@ -1267,7 +1278,7 @@ the viewer's `node --test`, and then the thread-determinism check (1 against
 | Meshes and DEM | `test_pya5_compat.jl` (pya5 0.x/1.x, ID schemes), `test_mesh_families.jl` (planar families), `test_dggs_meshes.jl` (DGGS families), `test_dem_registration.jl` (pixel-centre sampling), `test_edge_geometry.jl` (`_edge_geometry`) |
 | SGS | `test_sgs_general.jl` (tables on a hexagonal mesh, slot order), `test_sgs_pixels.jl` (`--sgs-sampling pixels`), `test_sgs_unit.jl` (lookups, a 5-cell chain), `test_sgs_edge_ra_tables.jl` (face tables, critical-flow limit), `test_sgs_connectivity.jl` (connectivity, flow-path geometry) |
 | Scheme and hydraulic options | `test_default_scheme.jl` (`--scheme`), `test_qcentre.jl` (Q-centring orientation), `test_wp1_vector_friction.jl`, `test_wp2_momentum_limiters.jl`, `test_limiter_stats.jl`, `test_eta_filter.jl`, `test_momentum_damping.jl`, `test_noc_correction.jl` (WLSQ gradient), `test_gradient_direction.jl`, `test_mirror_symmetry.jl`, `test_cell_momentum.jl` |
-| Solvers and backends | `test_swe_reference.jl` (SWE), `test_wp4_equivalence.jl` (fast paths `===` the code they replaced), `test_wp4_stage2.jl` (live steps against `reference_steps.jl`, cell order, active edges), `test_startup_equivalence.jl` (start-up builders against the code they replaced), `test_prepare_mesh.jl` (`prepare_mesh` + `assemble_state` against `reference_init.jl`, also through a prepared file), `test_prepared_file.jl` (prepared file: no file, cold, warm runs identical; invalidation; builder digest), `test_warm_mesh.jl` (the mesh from the prepared file: `MeshData` against `A5Mesh`, warm runs without an `A5Mesh` identical, output `/mesh` included), `test_backend.jl` (device path on the CPU bit-identical), `test_precision.jl` (Float32) |
+| Solvers and backends | `test_swe_reference.jl` (SWE), `test_wp4_equivalence.jl` (fast paths `===` the code they replaced), `test_wp4_stage2.jl` (live steps against `reference_steps.jl`, cell order, active edges), `test_threaded_passes.jl` (the threaded CFL, depth-sync, rain and wet-count passes against the serial loops; the geometry-version counter), `test_startup_equivalence.jl` (start-up builders against the code they replaced), `test_prepare_mesh.jl` (`prepare_mesh` + `assemble_state` against `reference_init.jl`, also through a prepared file), `test_prepared_file.jl` (prepared file: no file, cold, warm runs identical; invalidation; builder digest), `test_warm_mesh.jl` (the mesh from the prepared file: `MeshData` against `A5Mesh`, warm runs without an `A5Mesh` identical, output `/mesh` included), `test_backend.jl` (device path on the CPU bit-identical), `test_precision.jl` (Float32) |
 | Sources and boundaries | `test_inflow_point.jl` (hydrographs, `.bdy`/`.bci`), `test_open_boundary.jl` (ghost edges, BC types, outflow, mass balance) |
 | Output and analysis | `test_output_format.jl` (format 2, run record, `--rerun` bit-identical, format-1 reader), `test_run_statistics.jl` (`/statistics`), `test_analysis.jl` (runs `test/analysis/test_*.jl`) |
 | Visualisation | `test_replay.jl` (replay data), `test_vis_server.jl` (protocol 2), `test_keys.jl`, `test_vis_live.jl` (a live run with the server), `test_vis_local.jl` (browser-side reader against the server), `test_plots.jl` (FP without CairoMakie) |

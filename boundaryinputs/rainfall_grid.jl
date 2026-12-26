@@ -345,26 +345,21 @@ rain_cumulative_volume(r::RainfallGrid, cell_areas::AbstractVector{Float64}, t::
 
 function _apply_rain!(state::FlowState, r::RainfallGrid, t::Float64, dt::Float64,
                       A::AbstractVector{Float64} = state.cell_area)
+    # per cell on the CPU threads, with the device's bodies (audit WP C)
+    V = state.volume; n = length(V)
     if r.interp === :step
         _foreach_interval(r, t, t + dt) do k, s
-            rate = _rain_cells!(r, k)
-            @inbounds for i in eachindex(state.cell_ids)
-                state.volume[i] += rate[i] * s * A[i]
-            end
+            foreach_index!(CPUThreads(), n, _rain_field_k!, V, A, _rain_cells!(r, k), s)
         end
         return nothing
     end
     _foreach_linear(r.starts, t, t + dt) do k, sa, k2, sb
         ra = _rain_cells!(r, k; keep = k2)
         if k2 == 0
-            @inbounds for i in eachindex(state.cell_ids)
-                state.volume[i] += ra[i] * sa * A[i]
-            end
+            foreach_index!(CPUThreads(), n, _rain_field_k!, V, A, ra, sa)
         else
             rb = _rain_cells!(r, k2; keep = k)
-            @inbounds for i in eachindex(state.cell_ids)
-                state.volume[i] += (ra[i] * sa + rb[i] * sb) * A[i]
-            end
+            foreach_index!(CPUThreads(), n, _rain_field2_k!, V, A, ra, sa, rb, sb)
         end
     end
     return nothing

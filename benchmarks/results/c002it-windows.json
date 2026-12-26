@@ -1,10 +1,10 @@
 {
     "sections": {
         "step": {
-            "git_commit": "99ebf63",
+            "git_commit": "eed6a6c",
             "julia": "1.12.6",
-            "elapsed_s": 2404.2,
-            "flooda5_version": "0.6.0",
+            "elapsed_s": 2134.4,
+            "flooda5_version": "0.29.0",
             "rows": [
                 {
                     "cells": 65536,
@@ -12,11 +12,11 @@
                     "max_dh": null,
                     "threads": 16,
                     "solver": "standard",
-                    "mcs": 10.535175745812028,
+                    "mcs": 11.17785242276876,
                     "mass_rel": 4.369944630480019e-15,
                     "config": "cpu",
                     "rms_dh": null,
-                    "setup_s": 1.0516493,
+                    "setup_s": 1.0211442,
                     "n": 256
                 },
                 {
@@ -25,11 +25,11 @@
                     "max_dh": 2.4424906541753444e-15,
                     "threads": 16,
                     "solver": "standard",
-                    "mcs": 24.987659199672308,
+                    "mcs": 22.406768744849792,
                     "mass_rel": 4.369944630480019e-15,
                     "config": "gpu64",
                     "rms_dh": 4.733606322092013e-16,
-                    "setup_s": 40.5636905,
+                    "setup_s": 43.6645646,
                     "n": 256
                 },
                 {
@@ -38,11 +38,11 @@
                     "max_dh": 1.6545879627516413e-6,
                     "threads": 16,
                     "solver": "standard",
-                    "mcs": 26.587134198704234,
+                    "mcs": 24.291454699048266,
                     "mass_rel": 0,
                     "config": "gpu32",
                     "rms_dh": 7.588924045741704e-7,
-                    "setup_s": 20.4771093,
+                    "setup_s": 21.7468403,
                     "n": 256
                 },
                 {
@@ -51,11 +51,11 @@
                     "max_dh": null,
                     "threads": 16,
                     "solver": "standard",
-                    "mcs": 9.57266663246321,
+                    "mcs": 9.949852900390484,
                     "mass_rel": 0,
                     "config": "cpu",
                     "rms_dh": null,
-                    "setup_s": 0.2351082,
+                    "setup_s": 0.0673826,
                     "n": 512
                 },
                 {
@@ -64,11 +64,11 @@
                     "max_dh": 3.774758283725532e-15,
                     "threads": 16,
                     "solver": "standard",
-                    "mcs": 64.33281634437195,
+                    "mcs": 57.45480166020433,
                     "mass_rel": 0,
                     "config": "gpu64",
                     "rms_dh": 6.317027827052832e-16,
-                    "setup_s": 0.1762465,
+                    "setup_s": 0.1807428,
                     "n": 512
                 },
                 {
@@ -77,11 +77,11 @@
                     "max_dh": 1.5634699290778542e-6,
                     "threads": 16,
                     "solver": "standard",
-                    "mcs": 60.25977552138702,
+                    "mcs": 57.81911237949252,
                     "mass_rel": 0,
                     "config": "gpu32",
                     "rms_dh": 2.335801786889937e-7,
-                    "setup_s": 0.1653304,
+                    "setup_s": 0.1816804,
                     "n": 512
                 },
                 {
@@ -90,11 +90,11 @@
                     "max_dh": null,
                     "threads": 16,
                     "solver": "standard",
-                    "mcs": 8.743054109368831,
+                    "mcs": 9.648251470785413,
                     "mass_rel": 2.1866147996996192e-16,
                     "config": "cpu",
                     "rms_dh": null,
-                    "setup_s": 0.2873214,
+                    "setup_s": 0.8368175,
                     "n": 1024
                 },
                 {
@@ -103,11 +103,11 @@
                     "max_dh": 3.9968028886505635e-15,
                     "threads": 16,
                     "solver": "standard",
-                    "mcs": 81.2780239929457,
+                    "mcs": 109.50046535630106,
                     "mass_rel": 2.1866147996996192e-16,
                     "config": "gpu64",
                     "rms_dh": 5.796598778103757e-16,
-                    "setup_s": 0.4423766,
+                    "setup_s": 0.3870378,
                     "n": 1024
                 },
                 {
@@ -116,11 +116,11 @@
                     "max_dh": 1.2275783600745882e-6,
                     "threads": 16,
                     "solver": "standard",
-                    "mcs": 202.93133239027583,
+                    "mcs": 203.46702440331802,
                     "mass_rel": 2.1866147996996192e-16,
                     "config": "gpu32",
                     "rms_dh": 1.2078616164256722e-7,
-                    "setup_s": 1.1495804,
+                    "setup_s": 0.7570603,
                     "n": 1024
                 },
                 {
@@ -129,11 +129,11 @@
                     "max_dh": null,
                     "threads": 16,
                     "solver": "standard",
-                    "mcs": 8.341742422720671,
+                    "mcs": 9.530554244271489,
                     "mass_rel": 2.186617623832135e-16,
                     "config": "cpu",
                     "rms_dh": null,
-                    "setup_s": 2.7832571,
+                    "setup_s": 4.3535788,
                     "n": 2048
                 },
                 {
@@ -142,11 +142,11 @@
                     "max_dh": 3.552713678800501e-15,
                     "threads": 16,
                     "solver": "standard",
-                    "mcs": 113.29192412368201,
+                    "mcs": 114.55599398082929,
                     "mass_rel": 2.186617623832135e-16,
                     "config": "gpu64",
                     "rms_dh": 4.372263507081545e-16,
-                    "setup_s": 3.3579897,
+                    "setup_s": 3.9243628,
                     "n": 2048
                 },
                 {
@@ -155,11 +155,11 @@
                     "max_dh": 1.2240235709448655e-6,
                     "threads": 16,
                     "solver": "standard",
-                    "mcs": 214.02786140735827,
+                    "mcs": 213.25361053276492,
                     "mass_rel": 2.186617623832135e-16,
                     "config": "gpu32",
                     "rms_dh": 6.366164836540273e-8,
-                    "setup_s": 5.959384,
+                    "setup_s": 7.7010873,
                     "n": 2048
                 },
                 {
@@ -168,11 +168,11 @@
                     "max_dh": null,
                     "threads": 16,
                     "solver": "swe",
-                    "mcs": 3.340461959249264,
+                    "mcs": 3.2029761229711995,
                     "mass_rel": 0,
                     "config": "cpu",
                     "rms_dh": null,
-                    "setup_s": 0.3777538,
+                    "setup_s": 0.3918432,
                     "n": 256
                 },
                 {
@@ -181,11 +181,11 @@
                     "max_dh": 2.4635515849524836e-9,
                     "threads": 16,
                     "solver": "swe",
-                    "mcs": 17.86525915315995,
+                    "mcs": 17.725700179607358,
                     "mass_rel": 2.1849723152400093e-16,
                     "config": "gpu64",
                     "rms_dh": 4.400717650679434e-11,
-                    "setup_s": 36.019211,
+                    "setup_s": 39.581188,
                     "n": 256
                 },
                 {
@@ -194,11 +194,11 @@
                     "max_dh": 8.317866050155942e-6,
                     "threads": 16,
                     "solver": "swe",
-                    "mcs": 25.551747738824222,
+                    "mcs": 23.674146124740922,
                     "mass_rel": 2.1849723152400093e-16,
                     "config": "gpu32",
                     "rms_dh": 1.1167345712295595e-6,
-                    "setup_s": 16.2180346,
+                    "setup_s": 17.4766903,
                     "n": 256
                 },
                 {
@@ -207,11 +207,11 @@
                     "max_dh": null,
                     "threads": 16,
                     "solver": "swe",
-                    "mcs": 3.362600289439006,
+                    "mcs": 3.056753759207921,
                     "mass_rel": 2.1882581644834676e-16,
                     "config": "cpu",
                     "rms_dh": null,
-                    "setup_s": 0.1119563,
+                    "setup_s": 0.1292372,
                     "n": 512
                 },
                 {
@@ -220,11 +220,11 @@
                     "max_dh": 4.309952394976335e-11,
                     "threads": 16,
                     "solver": "swe",
-                    "mcs": 26.93391051118239,
+                    "mcs": 26.36317318341155,
                     "mass_rel": 0,
                     "config": "gpu64",
                     "rms_dh": 6.673601239032372e-13,
-                    "setup_s": 0.2343607,
+                    "setup_s": 0.2264831,
                     "n": 512
                 },
                 {
@@ -233,11 +233,11 @@
                     "max_dh": 2.1760676192084105e-6,
                     "threads": 16,
                     "solver": "swe",
-                    "mcs": 54.282393097752426,
+                    "mcs": 48.73097379455462,
                     "mass_rel": 2.1882581644834676e-16,
                     "config": "gpu32",
                     "rms_dh": 5.481835374489305e-7,
-                    "setup_s": 0.1400458,
+                    "setup_s": 0.0943526,
                     "n": 512
                 },
                 {
@@ -246,11 +246,11 @@
                     "max_dh": null,
                     "threads": 16,
                     "solver": "swe",
-                    "mcs": 3.4629007859498815,
+                    "mcs": 3.010556857143281,
                     "mass_rel": 2.1866147996996192e-16,
                     "config": "cpu",
                     "rms_dh": null,
-                    "setup_s": 0.4690294,
+                    "setup_s": 0.5028957,
                     "n": 1024
                 },
                 {
@@ -259,11 +259,11 @@
                     "max_dh": 4.5075054799781356e-14,
                     "threads": 16,
                     "solver": "swe",
-                    "mcs": 31.966275001057465,
+                    "mcs": 30.135773590454775,
                     "mass_rel": 2.1866147996996192e-16,
                     "config": "gpu64",
                     "rms_dh": 3.900433853520239e-16,
-                    "setup_s": 0.3622982,
+                    "setup_s": 0.267315,
                     "n": 1024
                 },
                 {
@@ -272,11 +272,11 @@
                     "max_dh": 8.434267799728445e-7,
                     "threads": 16,
                     "solver": "swe",
-                    "mcs": 69.86201420041566,
+                    "mcs": 77.4582402104062,
                     "mass_rel": 4.3732295993992384e-16,
                     "config": "gpu32",
                     "rms_dh": 6.482173837570989e-8,
-                    "setup_s": 0.3429315,
+                    "setup_s": 0.7281469,
                     "n": 1024
                 },
                 {
@@ -285,11 +285,11 @@
                     "max_dh": null,
                     "threads": 16,
                     "solver": "swe",
-                    "mcs": 3.445600542605785,
+                    "mcs": 3.2208227197138615,
                     "mass_rel": 2.186617623832135e-16,
                     "config": "cpu",
                     "rms_dh": null,
-                    "setup_s": 1.8193906,
+                    "setup_s": 2.0651292,
                     "n": 2048
                 },
                 {
@@ -298,11 +298,11 @@
                     "max_dh": 1.3322676295501878e-15,
                     "threads": 16,
                     "solver": "swe",
-                    "mcs": 36.1926701492372,
+                    "mcs": 35.914022803623126,
                     "mass_rel": 2.186617623832135e-16,
                     "config": "gpu64",
                     "rms_dh": 4.374389647694934e-17,
-                    "setup_s": 0.756313,
+                    "setup_s": 0.7528239,
                     "n": 2048
                 },
                 {
@@ -311,16 +311,16 @@
                     "max_dh": 2.521602162630643e-7,
                     "threads": 16,
                     "solver": "swe",
-                    "mcs": 82.98699201294905,
+                    "mcs": 82.10928971019779,
                     "mass_rel": 0,
                     "config": "gpu32",
                     "rms_dh": 1.45565830223166e-8,
-                    "setup_s": 0.983631,
+                    "setup_s": 2.3540019,
                     "n": 2048
                 }
             ],
             "git_dirty": true,
-            "date": "2026-11-15 16:23",
+            "date": "2026-12-26 12:21",
             "params": {
                 "min_cellsteps": 100000000,
                 "steps": 20,
@@ -853,20 +853,20 @@
                     "cells": 29902,
                     "steps": 18595,
                     "flooda5_version": "0.22.0",
-                    "mesh": "a5_res18",
                     "model": "sgs",
-                    "config": "cpu",
                     "command": "julia --project=. --threads 16 FloodModel.jl --meshload test/case_runs/carlisle/carlisle_a5_res18_sgs.parquet --flow-model sgs --inflow-bci test/carlisle/carlisle_wgs84.bci --rainfall 10 --sim-duration 21600 --dt-max 10 --output-interval 900 --output test/case_runs/perf/a5_res18_sgs_cpu.h5",
+                    "threads": 16,
+                    "wall_s": 588.7869999408722,
+                    "mesh": "a5_res18",
+                    "config": "cpu",
                     "git_dirty": true,
                     "date": "2026-12-20 18:55",
                     "conservation_rel": 2.0219788548101956e-14,
                     "first5_s": 2.2799999713897705,
                     "git_commit": "5f3e96d",
-                    "threads": 16,
                     "speed": 36.68559258640075,
                     "storage_m3": 1.7745569164219052e6,
-                    "sim_s": 21600,
-                    "wall_s": 588.7869999408722
+                    "sim_s": 21600
                 },
                 {
                     "frac_dh_gt_1cm": 0.021001939669587317,
@@ -928,20 +928,20 @@
                     "cells": 29902,
                     "steps": 19207,
                     "flooda5_version": "0.22.0",
-                    "mesh": "a5_res18",
                     "model": "sgs_adv",
-                    "config": "cpu",
                     "command": "julia --project=. --threads 16 FloodModel.jl --meshload test/case_runs/carlisle/carlisle_a5_res18_sgs.parquet --flow-model sgs --sgs-momentum advection --inflow-bci test/carlisle/carlisle_wgs84.bci --rainfall 10 --sim-duration 21600 --dt-max 10 --output-interval 900 --output test/case_runs/perf/a5_res18_sgs_adv_cpu.h5",
+                    "threads": 16,
+                    "wall_s": 899.1779999732971,
+                    "mesh": "a5_res18",
+                    "config": "cpu",
                     "git_dirty": true,
                     "date": "2026-12-20 18:55",
                     "conservation_rel": 3.96527987471147e-14,
                     "first5_s": 3.9680001735687256,
                     "git_commit": "5f3e96d",
-                    "threads": 16,
                     "speed": 24.02194003928194,
                     "storage_m3": 1.9036571875474013e6,
-                    "sim_s": 21600,
-                    "wall_s": 899.1779999732971
+                    "sim_s": 21600
                 },
                 {
                     "frac_dh_gt_1cm": 0.02926225670523711,

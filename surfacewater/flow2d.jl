@@ -987,55 +987,104 @@ end
     _cfl_dt_local(state, method, courant) → Float64
 
 Per-cell CFL max-reduction for `cfl_mode === :local` — see `_cfl_dt`.
+
+Audit WP C (2026-12): on the CPU threads (was a serial loop). Each cell's
+rate goes into `ws.cfl` — standard flow through the device's body
+`_cfl_rate_k!`, SGS (and a state without `cell_length`) through
+`_cfl_cell_rate`, the serial loop's body for one cell — and `_rate_max`
+takes the largest. Every candidate rate of the serial loop entered its
+running maximum by `rate > rate_max`, which ignores NaN and does not depend
+on the order, so the maximum per cell, then over chunks of cells, is the
+same number on any thread count.
 """
 function _cfl_dt_local(state::FlowState, method::FlowMethod, courant::Float64)::Float64
     is_sgs   = method isa SGSFlow && !isempty(state.sgs_tables)
-    has_len  = length(state.cell_length) == length(state.cell_ids)
-    rate_max = 0.0                            # max √(g h_i)/ℓ_i  (s⁻¹)
+    n        = length(state.cell_ids)
+    has_len  = length(state.cell_length) == n
     ws = state.ws                             # SGS: face areas of the last step, once a step has run
     faces = is_sgs && length(ws.face_A) == state.edges.n_edges &&
-            length(ws.cptr) == length(state.cell_ids) + 1
+            length(ws.cptr) == n + 1
     # Track M: under --sgs-momentum advection limit (i) is (|ū| + √(g h))/ℓ;
     # 0.23.0: --sgs-mom-residence adds the residence-time rate (`_sgs_mom_res_rate_k`)
     sm = is_sgs ? state.sgs_mom : nothing
     adv = sm !== nothing && sm.mode === :advection && faces
     res = adv && sm.residence > 0.0
-    for i in eachindex(state.cell_ids)
-        h = state.water_depth[i]
-        h > 1e-4 || continue                  # also skips NaN
+    cfl = ws.cfl
+    length(cfl) == n || resize!(cfl, n)
+    if !is_sgs && has_len                     # √(g h_i)/ℓ_i, 0 for a dry cell (and NaN)
+        foreach_index!(CPUThreads(), n, _cfl_rate_k!,
+                       (water_depth = state.water_depth, cell_length = state.cell_length, cfl = cfl))
+    else
+        # the arrays of _sgs_mom_speed / _sgs_mom_res_rate, built once
+        m = adv ? (wcx = ws.wcx, wcy = ws.wcy, cptr = ws.cptr, cedge = ws.cedge,
+                   flux_Q = state.edges.flux_Q, ci = state.edges.cell_i, width = state.edges.width,
+                   face_A = ws.face_A, mnx = sm.nx, mny = sm.ny, rxi = sm.rxi, ryi = sm.ryi,
+                   rxj = sm.rxj, ryj = sm.ryj, gptr = sm.gptr, gface = sm.gface,
+                   ghosts = state.ghost_edges, volume = state.volume, Astar = sm.Astar,
+                   mom_dtA = sm.dt_area, mom_res = sm.residence) : nothing
+        foreach_index!(CPUThreads(), n, _cfl_cell_rate_k!,
+                       (water_depth = state.water_depth, volume = state.volume, tables = state.sgs_tables,
+                        cell_length = state.cell_length, cell_area = state.cell_area,
+                        cptr = ws.cptr, cedge = ws.cedge, face_A = ws.face_A, L = state.edges.L,
+                        cfl = cfl, m = m, is_sgs = is_sgs, has_len = has_len, faces = faces,
+                        adv = adv, res = res))
+    end
+    rate_max = _rate_max(cfl, ws)             # max √(g h_i)/ℓ_i  (s⁻¹)
+    rate_max > 0.0 || return 60.0             # all cells dry — safe default
+    return courant / rate_max
+end
+
+@inline function _cfl_cell_rate_k!(i, a)
+    @inbounds a.cfl[i] = _cfl_cell_rate(i, a)
+    return nothing
+end
+
+"""
+    _cfl_cell_rate(i, a) → Float64
+
+Cell i's largest CFL rate (s⁻¹; 0 if dry): the body of `_cfl_dt_local`'s
+serial loop until 0.29.0 for one cell, its running maximum started at 0 —
+the wave rate √(g h)/ℓ (SGS: the hydraulic depth, `_sgs_cfl_depth`; under
+`--sgs-momentum advection` (|ū| + √(g h))/ℓ), the SGS face rate and the
+residence-time rate.
+"""
+@inline function _cfl_cell_rate(i::Int, a)::Float64
+    rate_max = 0.0
+    @inbounds begin
+        h = a.water_depth[i]
+        h > 1e-4 || return rate_max           # also skips NaN
         ub = 0.0
         rf = 0.0; rr = 0.0                    # the cell's face rate; its residence rate
-        if is_sgs
-            tbl = state.sgs_tables[i]
+        if a.is_sgs
+            tbl = a.tables[i]
             if !isnan(tbl.z_min)
-                if faces
+                if a.faces
                     awt = wetted_area_from_wse(tbl, tbl.z_min + h)
                     aw = max(awt, SGS_CFL_AREA_FLOOR * tbl.cell_area)
-                    r = _sgs_face_rate(i, ws.cptr, ws.cedge, ws.face_A, state.edges.L, aw)
+                    r = _sgs_face_rate(i, a.cptr, a.cedge, a.face_A, a.L, aw)
                     r > rate_max && (rate_max = r)
                     rf = r
-                    adv && (ub = _sgs_mom_speed(state, ws, sm, i, aw))
-                    res && (rr = _sgs_mom_res_rate(state, ws, sm, i, aw, awt))
+                    a.adv && (ub = _sgs_mom_speed_k(i, a.m, aw))
+                    a.res && (rr = _sgs_mom_res_rate_k(i, a.m, aw, awt))
                 end
-                h = _sgs_cfl_depth(tbl, state.volume[i], h)
+                h = _sgs_cfl_depth(tbl, a.volume[i], h)
             end
             if !(h > 1e-4)
                 # the residence rate at most SGS_RES_CAP times the cell's own CFL rate
-                res && (rr = min(rr, SGS_RES_CAP * rf); rr > rate_max && (rate_max = rr))
-                continue
+                a.res && (rr = min(rr, SGS_RES_CAP * rf); rr > rate_max && (rate_max = rr))
+                return rate_max
             end
         end
-        ℓ = has_len ? state.cell_length[i] : sqrt(state.cell_area[i])
+        ℓ = a.has_len ? a.cell_length[i] : sqrt(a.cell_area[i])
         if !(ℓ > 0.0)
-            res && (rr = min(rr, SGS_RES_CAP * rf); rr > rate_max && (rate_max = rr))
-            continue
+            a.res && (rr = min(rr, SGS_RES_CAP * rf); rr > rate_max && (rate_max = rr))
+            return rate_max
         end
-        rate = adv ? (ub + sqrt(_G * h)) / ℓ : sqrt(_G * h) / ℓ
+        rate = a.adv ? (ub + sqrt(_G * h)) / ℓ : sqrt(_G * h) / ℓ
         rate > rate_max && (rate_max = rate)
-        res && (rr = min(rr, SGS_RES_CAP * max(rf, rate)); rr > rate_max && (rate_max = rr))
+        a.res && (rr = min(rr, SGS_RES_CAP * max(rf, rate)); rr > rate_max && (rate_max = rr))
     end
-    rate_max > 0.0 || return 60.0             # all cells dry — safe default
-    return courant / rate_max
+    return rate_max
 end
 
 
