@@ -2467,7 +2467,8 @@ Usage
 -----
 Given a current stored volume V, look up the corresponding WSE via the
 inverse of vol_curve (linear interpolation).  The wetted area A follows
-directly.  Both lookups use Interpolations.jl for O(log n) binary search.
+directly.  Both lookups are O(log n) binary searches over the knots
+(`wse_from_volume`, `wetted_area_from_wse`; no interpolation package).
 """
 struct SGSTable
     elev_bins        :: Vector{Float64}   # WSE knots (n_bins)
