@@ -265,15 +265,20 @@ and no gradient correction, plus options of its own, all on by default:
 | Sources | added after the face fluxes, before the positivity limit (0.29.0) | `--source-order mid` |
 | Time step | local CFL including a face-based limit, Courant 0.5 | §4 |
 
-**State of validation (0.9.2; HYDRAULICS §15.13–§15.16).** SGS's geometry is
+**State of validation (0.9.2–0.23.0; HYDRAULICS §9.8, §15.13–§15.16).** SGS's geometry is
 exact: with pixel tables a pool at rest reaches the exact level to 0.1 mm
 (case `sgs_pool`). With local-inertial hydraulics SGS matches 5 m
 local-inertial runs closely — on Carlisle on an aligned 25 m grid it stores
 0.89 of 5 m standard flow — but it stores 0.70–0.79 of the 5 m SWE benchmark
 on every mesh family, with levels 0.4–0.55 m low (HYDRAULICS §15.15): the
 head SWE loses at the river's constrictions needs convective momentum, which
-local-inertial hydraulics do not have. A hydraulic formulation with momentum
-on the same tables is the next development. Until then SGS is opt-in.
+local-inertial hydraulics do not have. `--sgs-momentum advection` (0.19.0,
+opt-in, every backend since 0.22.0; HYDRAULICS §9.8) adds it on the same
+tables: `channel_constriction` within 2 cm of Borda's afflux, Carlisle
+storage 0.85 of 5 m SWE (0.74 without; HYDRAULICS §9.8 has the evidence).
+Head lost on channels oblique to the cells is mostly removed by the opt-in
+`--sgs-mom-inflow speedcap` (0.23.0). SGS remains opt-in, with
+`--sgs-momentum none` its default.
 
 ### 3.4 SWE: the full shallow-water equations
 
@@ -336,8 +341,10 @@ through an event (HYDRAULICS §5). `--dt-source off` gives the step before
   each step and sub-steps as needed, so a large inflow into a dry cell is
   always stable.
 
-The local-inertial models never take a step shorter than 0.1 s (0.1 s × ℓ/1 m on a
-mesh whose smallest cell length ℓ = 4A/P is under 1 m). The legacy
+There is no lower bound on the step (`--dt-floor none`, the default from
+0.25.0): the 0.1 s floor before it overrode the CFL step in deep water on
+cells of a metre or less and checkerboarded (`--dt-floor legacy` keeps it;
+HYDRAULICS §5, §15.18). The legacy
 rule (smallest cell with the 99th-percentile depth, `--cfl-mode legacy`)
 remains selectable (§10).
 

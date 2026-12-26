@@ -169,8 +169,9 @@ command-line defaults (`--flow-model standard`; Courant 0.7, or 0.5 for
 
 **One step of `run_simulation!`:**
 
-1. $`\Delta t = \min`$(CFL limit, `--dt-max`, time left); at least 0.1 s for the
-   local-inertial models (0.1 s × ℓ/1 m on a mesh whose smallest ℓ = 4A/P is under 1 m). The CFL limit is `_cfl_dt` (host) or `_device_cfl`.
+1. $`\Delta t = \min`$(CFL limit, `--dt-max`, time left), with no lower bound
+   (`--dt-floor none`, the default from 0.25.0; `legacy` keeps the earlier
+   0.1 s floor for the local-inertial models, HYDRAULICS §5). The CFL limit is `_cfl_dt` (host) or `_device_cfl`.
    With `--dt-source on` (the default from 0.28.0) or `strict` also the
    source-aware bound, `source_dt_bound` (`boundaryinputs/source_dt.jl`): on
    the host, from the sources and the depths at their cells (`SourceDepths`:

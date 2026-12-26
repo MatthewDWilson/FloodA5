@@ -1,7 +1,9 @@
 # surfacewater/eta_filter.jl
 # --------------------------
 # D4 (deep-channel damping, 2026-10): conservative free-surface high-pass
-# filter, `--eta-filter C_s` (standard flow; 0 = off, the default).
+# filter, `--eta-filter C_s` (standard flow only; 0 = off). The default comes
+# from --scheme: 0.05 for standard flow under `recommended` (since 0.3.0), 0
+# under v02/legacy; `initialise_flow_model`'s own keyword default is 0.
 #
 # After the volume update, water is exchanged across wet faces in proportion
 # to the difference of the high-frequency WSE residual

@@ -315,7 +315,7 @@ bounds it.
 The run loop takes, each step,
 
 ```math
-\Delta t = \min\left( \frac{\text{courant}}{\max_i \text{rate}_i},\ \texttt{--dt-max},\ \text{time left} \right), \qquad \Delta t \ge 0.1\ \text{s}
+\Delta t = \min\left( \frac{\text{courant}}{\max_i \text{rate}_i},\ \texttt{--dt-max},\ \text{time left} \right)
 ```
 
 (`_cfl_dt`, `--cfl-mode local`, the default since 0.2.0). For standard flow
@@ -1050,10 +1050,10 @@ local-inertial hydraulics. In detail (§15.13–§15.16):
   the city; at `channel_constriction` SWE's head loss matches the
   step-backwater coefficients for abrupt transitions within 0.03 m. A
   sub-grid geometry with local-inertial hydraulics cannot lose that head;
-  the next development is a hydraulic formulation for SGS that carries
-  convective momentum, or at least form losses where a face's flow area
-  changes sharply (§15.16). `--sgs-momentum advection` (§9.8) is that
-  formulation; it is opt-in while it is being validated.
+  it needs a hydraulic formulation that carries convective momentum, or at
+  least form losses where a face's flow area changes sharply (§15.16).
+  `--sgs-momentum advection` (§9.8, 0.19.0) is that formulation (Carlisle
+  0.85 of 5 m SWE); it is opt-in while it is being validated.
 
 ### 9.8 Momentum (`--sgs-momentum none|advection`, opt-in)
 
@@ -1237,7 +1237,8 @@ not done).
   rate (face and wave rates; `SGS_RES_CAP`), so the limit shortens Δt at
   most twice: at Carlisle, without the cap, sub-grid streams across sloping
   22 m cells (a level-pool volume of a few m³ against a throughflow of a few
-  m³/s) held Δt at its 0.1 s floor, 11 times the steps of `advection`.
+  m³/s) held Δt at the 0.1 s floor it had then (before 0.25.0, §5), 11
+  times the steps of `advection`.
   `on` is $`C = 1`$; $`C = 2`$ (at Courant 0.5, $`Q\,\Delta t \le V`$)
   leaves the limiter at the edge and the chute at 0.342 m.
 
