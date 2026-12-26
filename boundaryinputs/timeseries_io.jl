@@ -84,9 +84,10 @@ Reader for LISFLOOD-FP .bdy boundary data files.
 File format (one or more named series per file), per the LISFLOOD-FP manual
 §3.2.5:
 
+    File header (a free-text first line, skipped)
     SERIES_NAME
-    N                     # number of time steps
-    seconds               # time unit: seconds | hours | days
+    N   seconds           # number of rows and the time unit, on one line:
+                          #   seconds | minutes (mins) | hours | days
     0.0    0.0            # Value1  Time1
     5.2    3600           # Value2  Time2
     ...

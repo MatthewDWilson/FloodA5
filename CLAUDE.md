@@ -309,6 +309,8 @@ without `_orient_collinear!`-style signs.
 - Physics changes: keep the old behaviour behind a flag until validated; update
   `CHANGELOG.md` `[Unreleased]`, and mark result-changing fixes with ⚠.
 - Every behaviour change needs a test in `test/` that CI runs (`ci/run_tests.sh`).
+  A new `test/test_*.jl` goes into its `TESTS`, or into `NOT_IN_CI` with the
+  reason (a script over hand-made runs); the runner fails on a file in neither.
 - Report numbers with the run command that produced them; compare at matched
   simulation times.
 - Public docs (README, `docs/*.md`) describe the current version only; FloodA5
